@@ -1835,6 +1835,9 @@ class Camp(
 
     /** A host's files sent, by friend and hash; a member's own additions by hash; songs added that the host waits for. */
     private val sentFiles = HashSet<String>()
+
+    /** A host's files on their way to members ([sendFile]): the End's stamp stops them, so none goes after its state. */
+    private val fileSends = ArrayList<Job>()
     private val mine = HashMap<String, SongRef>()
     private val adds = ArrayList<Addition>()
 
@@ -4261,17 +4264,20 @@ class Camp(
     }
 
     /**
-     * A member lacks the song of [hash]: the host sends its file, once per member; none once the Camp's End is on its way.
-     * In the member's post order ([posting]), so a file that passed that check goes before the End's state to them.
+     * A member lacks the song of [hash]: the host sends its file, once per member, on its own ([fileSends]), so the member's
+     * states never wait for it; none once the Camp's End is stamped, and one on its way then stops ([sendState]).
      */
     private suspend fun sendFile(friendId: String, hash: String) {
-        lock.withLock { posting.getOrPut(friendId) { Mutex() } }.withLock {
+        lock.withLock {
             val v = _view.value
             val state = v.state?.takeIf { !it.ended } ?: return
             val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
-            if (!lock.withLock { sentFiles.add("$friendId/$hash") }) return
-            val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return
-            files.send(copy, listOf(friendId), v.campId ?: return)
+            val campId = v.campId ?: return
+            if (!sentFiles.add("$friendId/$hash")) return
+            fileSends += scope.launch {
+                val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return@launch
+                files.send(copy, listOf(friendId), campId)
+            }
         }
     }
 
@@ -4388,6 +4394,7 @@ class Camp(
         var answers = emptyMap<String, Timeline.Answer>()
         var cues = emptyList<CampCue>()
         var suggested = emptyMap<String, CampSuggestAnswer>()
+        var stopped = emptyList<Job>()
         val (state, to, reactions) = sending.withLock {
             // Without the player (its service stopped) the host's Camp plays on from its timeline, as while it is away.
             val player = player
@@ -4491,6 +4498,10 @@ class Camp(
                 lastSent = nowMs()
                 lastSentBoot = bootMs()
                 gen = generation
+                if (ended) {
+                    stopped = fileSends.onEach { it.cancel() }.toList()
+                    fileSends.clear()
+                }
                 if (sent != null) {
                     // Stored moved on to now, so its readers (the hasher, the feeder, End) see the live place with no tap.
                     line = written.rebased(serverNow)
@@ -4515,6 +4526,8 @@ class Camp(
                 Triple(state, joined.associate { it.friendId to posting.getOrPut(it.friendId) { Mutex() } }, riding)
             }
         }
+        // The files stopped by the End's stamp, done before its state goes, so none follows it (b2 council r4, G2).
+        stopped.joinAll()
         // Reactions only to a member at level 3: a 4.2 phone gets the same state without them. Each member's is made once,
         // so one that got no answer goes again as it was, its timeline's anchor and all (rt1).
         val made = to.keys.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty(), k = answers[friend], cues = cues, suggestAnswer = suggested[friend]) } }
@@ -4979,6 +4992,8 @@ class Camp(
         picks++
         resends.values.forEach { it.cancel() }
         resends.clear()
+        fileSends.forEach { it.cancel() }
+        fileSends.clear()
         line = null
         refs.clear()
         lineSent.clear()

@@ -1124,7 +1124,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `a file a member asked for as the host's End is stamped goes before that member's ended state`() = runTest {
+    fun `a file a member asked for still on its way as the host's End is stamped never goes`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         // Wren's file takes 5 s to make ready: the End is stamped while it is.
         sim["wren"].files.sendMs = 5_000
@@ -1133,10 +1133,24 @@ class CampRuleDTest {
         backgroundScope.launch { sim["wren"].camp.end() }
         runCurrent()
         assertEquals(true, sim["wren"].view.state?.ended, "stamped")
-        assertTrue(sim.net.states("kit").none { it.ended }, "kit's ended state went before the file asked")
         wait(15_000)
-        assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
+        assertTrue(sim["wren"].files.sent.isEmpty(), "a file went after the End's stamp")
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `a state to a member goes while that member's file is still on its way`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim["wren"].files.sendMs = 5_000
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
+        runCurrent()
+        val before = sim.net.states("kit").size
+        sim["wren"].camp.control(CampAction.NEXT)
+        wait(Camp.COALESCE_MS + 100)
+        assertTrue(sim["wren"].files.sent.isEmpty(), "the file is still on its way")
+        assertTrue(sim.net.states("kit").size > before, "kit's state waited for kit's file")
+        wait(5_000)
+        assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
     }
 
     @Test
