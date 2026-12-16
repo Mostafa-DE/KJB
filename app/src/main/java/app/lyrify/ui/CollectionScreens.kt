@@ -496,7 +496,7 @@ private fun FolderPage(ui: LibraryUi, library: Library, path: String) {
     val reduced = LocalReducedMotion.current
     // The strip goes by the folder's own songs, the rows under its subfolders; by the subfolders when it has no songs of its
     // own, as the Folders tab does.
-    SongListFrame(ui, songs, source, loaded = sorted != null, index = if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) } else rememberSongIndex(own, sort.key, ui.settings.library), topBar = { under, backdrop ->
+    SongListFrame(ui, songs, source, loaded = sorted != null, index = if (folder.songs.isEmpty()) rememberListIndex(folder.rows, rowKey = { it.folder.path }) { IndexKey.Name(it.names.first()) } else rememberSongIndex(own, sort.key, ui.settings.library), topBar = { under, backdrop ->
         CollectionTopBar(folder.name, under, backdrop, ui, heart = FavouriteCollection(CollectionKind.FOLDER, path), alwaysTitle = true) {
             // Audiobooks: Mark as book and Not a book for the folder's own files (BooksScreen.kt), above Hide folder.
             FolderMenu(folder, onHidden = { nav.back() }) { close -> BookFolderRow(folder, library, close) }
@@ -600,7 +600,7 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
     val reduced = LocalReducedMotion.current
     val rows = rememberLazyListState()
     val reorder = rememberSongReorder(rows, ordered, { entries.map { it.place } }) { shown -> actions.arrange(playlist, shown) }
-    SongListFrame(ui, songs, QueueSource(SourceKind.PLAYLIST, id, playlist.name), state = rows, loaded = sorted != null, index = rememberSongIndex(songs, order.key, ui.settings.library), topBar = { under, backdrop ->
+    SongListFrame(ui, songs, QueueSource(SourceKind.PLAYLIST, id, playlist.name), state = rows, loaded = sorted != null, index = rememberListIndex(entries, order.key, ui.settings.library, rowKey = { it.key }) { songIndexKey(it.song, order.key, ui.settings.library) }, topBar = { under, backdrop ->
         CollectionTopBar(playlist.name, under, backdrop, ui, heart = FavouriteCollection(CollectionKind.PLAYLIST, id)) {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.lib_more_playlist), { menu = true })
@@ -872,7 +872,7 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
     }
     SongPageFrame(ui, songs, QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { under, backdrop -> CollectionTopBar(title, under || heroUnder, backdrop, ui, root = root) }, loaded = loaded) { list, padding ->
         // A long list of songs has the strip or the handle, as every page of songs does (item 146).
-        val index = rememberListIndex(songs, order.key, ui.settings.library, ui.playlists.favouriteAdded) { song ->
+        val index = rememberListIndex(entries, order.key, ui.settings.library, ui.playlists.favouriteAdded, rowKey = { it.key }) { (_, song) ->
             if (order.key == SortSongs.RECENTLY_ADDED) IndexKey.Added(ui.playlists.favouriteAdded[song.path] ?: song.addedAt) else songIndexKey(song, order.key, ui.settings.library)
         }
         if (tabs.isEmpty()) {
