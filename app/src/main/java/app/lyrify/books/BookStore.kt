@@ -141,8 +141,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     /**
      * This state, written from [was], with the reads and joins of [was] that the write left as they are: all but those of the
-     * books a written entry is in, whose joins hold too. None when the write changed what joins an entry to a book, or the
-     * marks. [was] gives them up, or each state would keep the one before it.
+     * books a written entry is in, whose joins hold too. None when the write changed what joins an entry to a book. [was]
+     * gives them up, or each state would keep the one before it.
      */
     private fun keeping(was: BookState): BookState = apply {
         fun joined(entry: BookEntry) = entry.copy(
@@ -150,7 +150,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             chapters = null, chaptersStamp = null, writtenAt = null, chaptersLeftOut = 0,
         )
         val pairs = books.values.zip(was.books.values).filter { (now, then) -> now !== then }
-        if (books.size != was.books.size || marks != was.marks || pairs.any { (now, then) -> joined(now) != joined(then) }) return@apply
+        if (books.size != was.books.size || pairs.any { (now, then) -> joined(now) != joined(then) }) return@apply
         val written = pairs.mapTo(HashSet()) { (now, _) -> now.id }
         joins = was.joins
         reads = was.reads.map { old ->
@@ -562,6 +562,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
         // An entry and the book it goes to, its files there by its own list.
         data class Move(val entry: BookEntry, val id: String, val songs: List<Song?>)
+        // A book's entries brought home as one, under the id of the one kept.
+        data class Home(val ids: Set<String>, val was: String, val entry: BookEntry)
         val used = library.books.flatMapTo(HashSet()) { book -> listOf(book.id) + listOfNotNull(oldFolderBookId(book.id)) + book.parts.map { it.path } }
         val orphans = noted.values.filter { entry -> entry.id !in used && entry.parts.none(used::contains) && entry.parts.all { SongResolver.volumeOf(it) in library.mounted } }
         // Read from the disk only for an entry about to move, on the volumes its [left] paths leave: a partial scan proves nothing, the disk does (Words, MOUNTED).
@@ -620,7 +622,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 val kept = today(entry).withIndex().distinctBy { it.value }
                 val songs = kept.map { (_, path) -> book.parts.firstOrNull { it.path == path } }
                 val chapters = all.firstOrNull { book.kind == BookKind.SINGLE && it.chapters != null && it.chaptersStamp == chaptersStamp(book.parts.single()) } ?: entry
-                Triple(all.mapTo(HashSet()) { it.id }, entry.id, entry.copy(
+                Home(all.mapTo(HashSet()) { it.id }, entry.id, entry.copy(
                     id = book.id,
                     parts = kept.map { it.value },
                     partIds = kept.mapIndexed { i, (at, _) -> songs[i]?.ref?.mediaStoreId ?: entry.partIds.getOrNull(at) },
@@ -634,7 +636,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
         // A file renamed in its folder is stored where it is, or a later move, which gives new ids, loses it (M14). Never one that sorts elsewhere among its entry's files now: deleted, heard ones would come after it. Never onto a path an entry stores, nor one two files would take (W15).
         val held = noted.values.flatMapTo(HashSet()) { it.parts }
-        val busy = (alone + sets).mapTo(HashSet()) { it.entry.id } + home.flatMap { it.first }
+        val busy = (alone + sets).mapTo(HashSet()) { it.entry.id } + home.flatMap { it.ids }
         val renamed = noted.values.filter { it.id !in busy }.associateWith { entry ->
             entry.parts.mapIndexed { i, path ->
                 library.resolver.find(SongClue(path, entry.partIds.getOrNull(i)), setOf(FindBy.ID_HINT))?.takeIf { song ->
@@ -665,7 +667,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
         val named = marks.songs + marks.notSongs + marks.folders + marks.notFolders
         val files = if (named.all(marks.files::containsKey)) marks.files else marks.files + withFiles(library.all).marks.files.filterKeys { it !in marks.files }
-        val settled = noted - moved.map { it.first }.toSet() - home.flatMapTo(HashSet()) { it.first } + (moved.map { it.second } + home.map { it.third }).map { it.id to it }
+        val settled = noted - moved.map { it.first }.toSet() - home.flatMapTo(HashSet()) { it.ids } + (moved.map { it.second } + home.map { it.entry }).map { it.id to it }
         // An entry's superseding follows the ids given here, or what it superseded counts again: an old place, a book unfinished.
         val ids = moved.associate { (id, entry) -> id to entry.id } + home.associate { (_, id, entry) -> id to entry.id }
         return BookState(settled.mapValues { (_, entry) -> if (entry.supersedes.any(ids::containsKey)) entry.copy(supersedes = entry.supersedes.mapTo(HashSet()) { ids[it] ?: it }) else entry }, marks.copy(files = files))
