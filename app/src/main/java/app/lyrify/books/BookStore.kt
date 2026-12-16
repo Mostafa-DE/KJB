@@ -243,7 +243,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val twins: Map<String, Int> = was?.twins ?: run {
             val below by lazy { parts.indices.groupBy { SongMatcher.relativeToRoot(parts[it].path) } }
             fun twin(path: String, size: Long?) = SongMatcher.relativeToRoot(path)?.let { below[it] }.orEmpty().filter { size == null || parts[it].sizeBytes == size }.singleOrNull()?.let { path to it }
-            val noted = (near + twinned).flatMap { entry -> entry.parts.mapIndexedNotNull { i, path -> entry.partSizes.getOrNull(i)?.takeIf { it > 0 && path !in listed }?.let { twin(path, it) } } }.toMap()
+            // A file found by its id is that file (M2), never a twin.
+            val noted = (near + twinned).flatMap { entry ->
+                entry.parts.mapIndexedNotNull { i, path ->
+                    entry.partSizes.getOrNull(i)?.takeIf { it > 0 && path !in listed && entry.partIds.getOrNull(i)?.let { id -> library?.resolver?.find(SongClue(path, id), setOf(FindBy.ID_HINT)) } == null }?.let { twin(path, it) }
+                }
+            }.toMap()
             noted + (near + twinned).mapNotNull { entry ->
                 entry.partPath?.takeIf { it !in listed && it !in entry.parts && entry.parts.all { path -> path in noted || path in entry.carried } }?.let { twin(it, null) }
             }
