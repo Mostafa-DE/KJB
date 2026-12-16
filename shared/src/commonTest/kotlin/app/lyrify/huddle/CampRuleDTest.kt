@@ -2275,6 +2275,57 @@ class CampRuleDTest {
         assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
     }
 
+    /**
+     * M2's Camp (state table, the cap row): Wren held to its cap, Kit and Auk heard 100 s before it, Rook and Moss gone at it;
+     * [before] runs [lead] ms before the cap.
+     */
+    private suspend fun TestScope.shrunk(lead: Long, before: (CampSim) -> Unit): CampSim {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit", "auk", "rook", "moss"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 100_000)
+        listOf("kit", "auk").forEach { name ->
+            sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-$name" }, Message.CampSignal("m-here-$name", 0, sim["wren"].view.campId, CampSignalType.HERE))
+        }
+        wait(100_000 - lead - 1)
+        before(sim)
+        wait(lead)
+        assertTrue(sim.drivers.getValue("wren").held)
+        advanceTimeBy(1)
+        listOf("rook", "moss").forEach { assertTrue(sim[it].camp.leave()) }
+        runCurrent()
+        assertTrue(sim["wren"].camp.listeningNow().isEmpty(), "quiet on the line of two")
+        turn(sim)
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        return sim
+    }
+
+    @Test
+    fun `T-A11-17 M2 a state post sent before a host's cap and answered after it does not start the re-read's wait`() = runTest {
+        // Wren's posts take 20 s, so one is on its way at the cap and the first sent after it waits behind it.
+        val sim = shrunk(30_000) { sim -> listOf("f-kit", "f-auk").forEach { sim["wren"].link.slowTo[it] = 20_000 } }
+        wait(60_000)
+        assertEquals(1, sim.net.signals(CampSignalType.HAND_OVER).size, "kept: kit and auk back in before the re-read")
+    }
+
+    @Test
+    fun `T-A11-17 M2 a state post with no answer after a host's cap starts the re-read's wait again`() = runTest {
+        // Kit's REJOIN takes 20 s; Auk's states, each answered 1 s after Kit's, fail till the heartbeat HEARTBEAT_MS on.
+        val sim = shrunk(0) { sim ->
+            sim["kit"].link.slowTo["f-wren"] = 20_000
+            sim["wren"].link.slowTo["f-auk"] = 1_000
+            sim["wren"].link.failStates["f-auk"] = 100
+        }
+        wait(Camp.HEARTBEAT_MS + 500)
+        sim["wren"].link.failStates["f-auk"] = 0
+        wait(45_000)
+        assertTrue(sim["wren"].link.failed.any { it.first == "f-auk" }, "auk's state got no answer")
+        assertEquals(1, sim.net.signals(CampSignalType.HAND_OVER).size, "kept: kit and auk back in before the re-read")
+    }
+
     @Test
     fun `T-A11-17 M3 a boundary wait open at a host's cap that clears into a song hands the Camp on`() = runTest {
         // Its player gone, so the song after this one waits unread (case 9) from just before the cap; back after it, it is read.
@@ -2345,10 +2396,14 @@ class CampRuleDTest {
         wait(3_000)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "GONE_MS from the cap with no post answered")
         assertTrue(sim.net.sent.drop(sent).none { it.from == "wren" }, "nothing posted")
+        assertTrue(sim["wren"].view.state?.ended != true, "no ended state made to post")
         assertTrue(sim.follows.getValue("wren").ends.isEmpty(), "End returned before kit's file send was done")
         wait(10_000)
         assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
         assertEquals(1, sim.follows.getValue("wren").ends.size, "End returned once kit's file send was done")
+        sim["wren"].link.online = true
+        wait(60_000)
+        assertTrue(sim.net.sent.drop(sent).none { it.from == "wren" }, "nothing posted once back online")
     }
 
     @Test
