@@ -556,17 +556,25 @@ class BookReplayTest : BookMergeRows() {
         private fun whole(i: Int, book: Book): Boolean = disks.values.filter { !it.deleted && owner[it.uid] == i }.let { all -> all.all { it.path in byPath } && filesOf(book).keys == all.mapTo(HashSet()) { it.uid } }
 
         /**
-         * The written limits on [book], read as [then], before it moves to another volume; null for neither. Never sized: an entry
+         * The written limits on [book], read as [then], before it moves to another volume; null for none. Never sized: an entry
          * of the book with no size noted for its kept file, or for any of its files when it no longer stores that one (M7). The
          * kept file renamed with a new id: the place is read on rule N's stand-in, which no write stores (E3, W1), by no id noted.
+         * The kept file found by its id in another folder, or where it sorts elsewhere among its entry's files: settle leaves its
+         * old path stored, or it could go back to heard files (M14).
          */
         private fun limit(book: Book, then: Seen): String? {
             val here = book.parts.mapTo(HashSet()) { SongMatcher.relativeToRoot(it.path) }
             val kept = state.books.values.filter { entry -> entry.parts.any { SongMatcher.relativeToRoot(it) in here } }.associateWith { it.partPath ?: it.parts.getOrNull(it.place.partIndex) }
             val file = disks.getValue(then.uid)
+            fun elsewhere(entry: BookEntry): Boolean {
+                val i = entry.partIds.indexOf(file.id)
+                val at = entry.parts.indices.map { k -> book.parts.indexOfFirst { it.path == entry.parts[k] || it.ref.mediaStoreId == entry.partIds.getOrNull(k) } }
+                return i >= 0 && (entry.parts[i].substringBeforeLast('/') != file.path.substringBeforeLast('/') || at.take(i).any { it > at[i] } || at.drop(i + 1).any { it in 0 until at[i] })
+            }
             return when {
                 kept.any { (entry, path) -> entry.parts.indices.none { i -> (entry.parts[i] == path || path !in entry.parts) && entry.partSizes.getOrNull(i) != null } } -> "never sized (M7)"
                 then.kind == PlaceKind.DIRECT && kept.none { (entry, path) -> path != null && SongMatcher.relativeToRoot(path) == file.rel || file.id in entry.partIds } -> "the kept file renamed with a new id (E3)"
+                then.kind == PlaceKind.DIRECT && kept.none { (_, path) -> path != null && SongMatcher.relativeToRoot(path) == file.rel } && kept.keys.any(::elsewhere) -> "the kept file moved or renamed out of its order (M14)"
                 else -> null
             }
         }
