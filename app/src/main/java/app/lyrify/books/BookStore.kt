@@ -300,19 +300,21 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /**
          * The order of pieces (J37): the latest activity first, a merged entry before those it supersedes, a place before a start,
-         * then [byPlace]. Entries holding the same files that no entry supersedes (copies a move joined) stand by the latest
+         * then [byPlace]. Entries whose files today overlap that no entry supersedes (copies a move joined, R13) stand by the latest
          * activity of any of them, the one the listener last played, marked finished or started over first (R6, R12).
          */
         val ordered: List<BookEntry> = run {
             val holding = entries.associateWith { entry -> entry.parts.mapNotNullTo(HashSet(), ::today) }
             val supersededIds = entries.flatMapTo(HashSet()) { it.supersedes }
-            val copies = entries.filter { entry -> entry.id !in supersededIds && holding.getValue(entry).isNotEmpty() && entries.any { it !== entry && it.id !in supersededIds && holding[it] == holding[entry] } }.mapTo(HashSet()) { it.id }
-            val rank = entries.associateWith { entry ->
-                if (entry.id in copies) entries.filter { it.id in copies && holding[it] == holding[entry] }.mapNotNull { latest(it) }.maxOrNull() else latest(entry)
-            }
+            // Each entry no entry supersedes, by the files of every such entry its files today overlap, through any chain (R13).
+            val spans = generateSequence(entries.filter { it.id !in supersededIds && holding.getValue(it).isNotEmpty() }.associateWith(holding::getValue)) { span ->
+                span.mapValues { (_, files) -> span.values.filter { it.any(files::contains) }.flatMapTo(HashSet()) { it } }.takeIf { it != span }
+            }.last()
+            val copies = spans.filter { (entry, span) -> spans.any { (other, files) -> other !== entry && files == span } }
+            val rank = entries.associateWith { entry -> copies[entry]?.let { span -> copies.filterValues(span::equals).keys.mapNotNull { latest(it) }.maxOrNull() } ?: latest(entry) }
             entries.sortedWith(
                 compareByDescending<BookEntry> { rank[it] }
-                    .thenByDescending { entry -> entry.takeIf { it.id in copies }?.let { listOfNotNull(it.lastPlayedAt, it.markedAt).maxOrNull() } }
+                    .thenByDescending { entry -> entry.takeIf { it in copies }?.let { listOfNotNull(it.lastPlayedAt, it.markedAt).maxOrNull() } }
                     .thenByDescending { latest(it) }
                     .then { a, b -> if (a.id == book.id && b.id in a.supersedes) -1 else if (b.id == book.id && a.id in b.supersedes) 1 else 0 }
                     .thenBy { atStart(it) }.then(byPlace),
@@ -626,7 +628,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val left = entries.flatMap { it.parts }.filter(reading.twins::containsKey)
             // A file of theirs found nowhere may be one this scan did not list yet: then all stay.
             val whole = entries.all { entry -> entry.parts.all { it in entry.carried || it in library.paths || it in reading.twins } }
-            fun covers(latest: BookEntry, other: BookEntry) = ((other.speed ?: Speed()) == Speed() || latest.speed != null) && (other.speedSetAt ?: Long.MIN_VALUE) <= (latest.speedSetAt ?: Long.MIN_VALUE) && (other.lastPlayedAt == null || latest.lastPlayedAt != null) && (!other.finished || latest.finished)
+            fun covers(latest: BookEntry, other: BookEntry) = ((other.speed ?: Speed()) == Speed() || latest.speed != null) && (other.speedSetAt ?: Long.MIN_VALUE) <= (latest.speedSetAt ?: Long.MIN_VALUE) &&
+                (other.lastPlayedAt ?: Long.MIN_VALUE) <= (latest.lastPlayedAt ?: Long.MIN_VALUE) && (other.markedAt ?: Long.MIN_VALUE) <= (latest.markedAt ?: Long.MIN_VALUE) && (!other.finished || latest.finished)
             entries.takeIf { all ->
                 whole && files.containsAll(book.parts.map { it.path }) && all.all { files.containsAll(today(it)) && covers(all.first(), it) && gone(it, left) } && left.all { SongResolver.volumeOf(it) in library.mounted } && (alone + sets).none { it.entry in all }
             }?.let { all ->
