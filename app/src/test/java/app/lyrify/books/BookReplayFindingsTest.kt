@@ -1500,13 +1500,11 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertFinished(renamedThenMoved(tinRoof("mp3", 3), null) { true })
     }
 
-    // Out of its order, the old path stays stored (M14). An mp3 is its folder and album's (G1 (b)); a set's `.m4b` part is found by nothing.
+    // Out of its order, the old path stays stored (M14). An mp3 is its folder and album's (G1 (b)); a set's `.m4b` part is covered by G1 (c).
     @Test
-    fun `M14 a finished book with a file renamed out of its order, then moved, stays Finished, but a set of m4b parts with one renamed to its end does not`() = runTest {
+    fun `M14 a finished book with a file renamed out of its order, then moved, stays Finished, a set of m4b parts too`() = runTest {
         for (to in listOf("00", "zz")) assertFinished(renamedThenMoved(named("Paper Moon/ember", "Paper Moon/grove", "Paper Moon/heron"), null, to) { it == 1 })
-        assertFinished(renamedThenMoved(tinRoof("m4b", 3), null, "00") { it == 1 })
-        val (state, library) = renamedThenMoved(tinRoof("m4b", 3), null, "zz") { it == 1 }
-        assertRead(state.read(library), BookPlace(2), kind = PlaceKind.FALLBACK)
+        for (to in listOf("00", "zz")) assertFinished(renamedThenMoved(tinRoof("m4b", 3), null, to) { it == 1 })
     }
 
     // Council r2 nit 1: G1 (c) covered the book folder's first files, own ones again, so a part renamed to sort anywhere but first was unheard.

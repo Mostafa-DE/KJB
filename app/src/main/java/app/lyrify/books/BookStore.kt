@@ -351,9 +351,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             fun alone(i: Int) = parts[i].path.endsWith(M4B, ignoreCase = true) || parts[i].path in marks.songs
             fun bookOf(i: Int) = parts[i].path.substringBeforeLast('/') to parts[i].album?.trim()?.takeIf(String::isNotEmpty)
             val kin = own.filterNot(::alone).mapTo(HashSet(), ::bookOf)
-            val lost = done.sumOf { entry -> entry.parts.count { it !in listed && today(it) == null } }
+            // A set-aside finished entry covers nothing (G1), so its gone files stand in for none (D7).
+            val lost = done.filter { files(it).isNotEmpty() }.sumOf { entry -> entry.parts.count { it !in listed && today(it) == null } }
             val ended = heads.filter { it.finished && it in pieces }.flatMap { head -> pieces.filter { it.id in head.supersedes } }.flatMap(::files)
-            own + parts.indices.filter { !alone(it) && bookOf(it) in kin } + parts.indices.filter { parts[it].path.substringBeforeLast('/') == root }.take(lost) + ended
+            own + parts.indices.filter { !alone(it) && bookOf(it) in kin } + parts.indices.filter { it !in own && parts[it].path.substringBeforeLast('/') == root }.take(lost) + ended
         }
 
         /** What superseded entries have heard (Words), claimed duplicates too, never a filtered one: their files before the kept one wholly, the kept one up to its second. */
