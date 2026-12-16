@@ -789,7 +789,7 @@ private fun OneQueuePage(id: String) {
         val shownSongs = reorder.shown(queue)
         EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }, pinned = "buttons") { dy, row, _ -> reorder.drag(queue, dy, row) }
         val cut = if (playing) autoplayCut(queue, shownSongs) else null
-        IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) {
+        IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }, rowKey = { it.uid }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) {
             LazyColumn(Modifier.padding(top = padding.calculateTopPadding()), state = list, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
                 item(key = "head", contentType = "head") {
                     Column(Modifier.fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

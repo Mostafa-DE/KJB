@@ -194,7 +194,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     ReselectToTop(reselect) { grid.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
     // Played first, in no order of letters: a long shelf has the handle (item 146), as Albums beside it has the strip.
-    IndexedList(rememberListIndex(books) { null }, grid, padding) {
+    IndexedList(rememberListIndex(books, rowKey = { it.id }) { null }, grid, padding) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(BOOK_CARD_MIN),
             state = grid,
