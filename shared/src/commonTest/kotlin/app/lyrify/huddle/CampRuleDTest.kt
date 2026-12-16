@@ -2177,4 +2177,144 @@ class CampRuleDTest {
         assertEquals(CampMemberState.LISTENING, assertNotNull(sim["auk"].view.state).members.single { it.self == "s-kit" }.state)
         assertEquals(CampPhase.HOSTING, sim["auk"].view.phase)
     }
+
+    @Test
+    fun `T-A11-17 M1 a host offline before its cap ends nothing on that read and hands its Camp on once its state reached the taker and brought it back`() = runTest {
+        val sim = held(listOf("kit", "auk"), heres = setOf("kit", "auk"))
+        wait(CampDriver.HOLD_CAP_MS - 100_000)
+        sim["wren"].link.online = false
+        wait(101_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "no end on a read made offline")
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        assertTrue(sim["wren"].camp.listeningNow().isEmpty(), "its members read as quiet, as it heard nothing")
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "kit took over")
+        sim["wren"].link.online = true
+        wait(45_000)
+        assertEquals(1, sim.net.signals(CampSignalType.HAND_OVER).size)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+        assertEquals(1, listOf("kit", "auk").count { sim[it].view.phase == CampPhase.HOSTING }, "one host")
+    }
+
+    @Test
+    fun `T-A11-17 M2 members on time for the quiet line of four read quiet on the line of two at a host's cap and are heard again before it ends anything`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit", "auk", "rook", "moss"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        val wren = sim.drivers.getValue("wren")
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 100_000)
+        listOf("kit", "auk").forEach { name ->
+            sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-$name" }, Message.CampSignal("m-here-$name", 0, sim["wren"].view.campId, CampSignalType.HERE))
+        }
+        wait(100_000 - 1)
+        assertTrue(wren.held)
+        advanceTimeBy(1)
+        assertEquals(4, sim["wren"].camp.listeningNow().size, "100 s is on time for four")
+        listOf("rook", "moss").forEach { assertTrue(sim[it].camp.leave()) }
+        runCurrent()
+        assertTrue(sim["wren"].camp.listeningNow().isEmpty(), "quiet on the line of two")
+        turn(sim)
+        assertFalse(wren.held, "the cap")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "no end on that read")
+        wait(45_000)
+        assertEquals(1, sim.net.signals(CampSignalType.HAND_OVER).size)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+    }
+
+    @Test
+    fun `T-A11-17 M3 a boundary wait open at a host's cap that clears into a song hands the Camp on`() = runTest {
+        // Its player gone while it read the song after this one, as in case 9; back after the cap, it reads that song.
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(next = emptyList()), songMs = mapOf(refs[1].path to 60 * 60_000L))
+        sim["wren"].camp.attach(null)
+        wait(3 * 60_000)
+        sim.drivers.getValue("wren").front(false)
+        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        assertTrue(sim["wren"].camp.silentForAll(), "in the boundary wait for a song not read")
+        wait(4_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "no end on that read")
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        sim["wren"].player.songMs = emptyMap()
+        sim["wren"].camp.attach(sim["wren"].player)
+        wait(45_000)
+        assertEquals(listOf("kit"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+    }
+
+    @Test
+    fun `T-A11-17 M4 a member's add still waiting for its file keeps a run-out Camp from ending at its host's cap`() = runTest {
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(next = emptyList(), queue = playing.queue.take(1)))
+        assertTrue(sim["wren"].camp.changeRules(CampSettings(membersAdd = true)))
+        wait(3 * 60_000)
+        assertTrue(sim["wren"].camp.ranOutAt())
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
+        sim["kit"].player.songs = mapOf(gale.path to CampSong(bell, "h-gale"))
+        assertTrue(sim["kit"].camp.add(listOf(gale)))
+        runCurrent()
+        assertEquals(listOf("h-gale"), sim.net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
+        advanceTimeBy(1)
+        turn(sim)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "no end at the cap")
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        wait(45_000)
+        assertEquals(listOf("kit"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+    }
+
+    @Test
+    fun `T-A11-17 an iPhone host offline from its cap to GONE_MS on ends there alone with nothing posted once its member's file send is done`() = runTest {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), now = playing.copy(next = emptyList(), queue = playing.queue.take(1)))
+        wait(3 * 60_000)
+        assertTrue(sim["wren"].camp.ranOutAt())
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        sim["wren"].files.sendMs = Camp.GONE_MS + 10_000
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-lantern")) }
+        runCurrent()
+        sim["wren"].link.online = false
+        val sent = sim.net.sent.size
+        advanceTimeBy(1)
+        turn(sim)
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "no end on a read made offline")
+        wait(Camp.GONE_MS - 2_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        wait(3_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "GONE_MS from the cap with no post answered")
+        assertTrue(sim.net.sent.drop(sent).none { it.from == "wren" }, "nothing posted")
+        assertTrue(sim.follows.getValue("wren").ends.isEmpty(), "End returned before kit's file send was done")
+        wait(10_000)
+        assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
+        assertEquals(1, sim.follows.getValue("wren").ends.size, "End returned once kit's file send was done")
+    }
+
+    @Test
+    fun `T-A11-17 a host whose gate holds as it hands the Camp over ends there alone with nothing posted once its member's file send is done`() = runTest {
+        // A resume starts the hold again (L1), so no cap comes while the gate holds: E19's call (I3) can, as here.
+        val sim = held(listOf("kit", "auk"))
+        sim["wren"].files.sendMs = 62_000
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-lantern")) }
+        runCurrent()
+        // Its members hear no server, so none takes over meanwhile.
+        listOf("kit", "auk").forEach { sim[it].link.online = false }
+        sim.net.freeze("wren")
+        wait(50_000)
+        repeat(200) { sim["wren"].link.syncAnswers += false }
+        val sent = sim.net.sent.size
+        sim.net.thaw("wren", awakeMs = 0)
+        sim["wren"].camp.resumed()
+        wait(2_000)
+        val handOver = backgroundScope.launch { sim["wren"].camp.handOver() }
+        runCurrent()
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertTrue(sim.net.sent.drop(sent).none { it.from == "wren" }, "nothing posted")
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
+        assertTrue(handOver.isActive, "it waits for kit's file send")
+        wait(11_000)
+        assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
+        assertFalse(handOver.isActive, "back once kit's file send was done")
+    }
 }
