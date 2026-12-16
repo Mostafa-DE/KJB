@@ -19,6 +19,11 @@ kotlin {
             }
         }
         minSdk = 30
+
+        // As :app's unit tests: Robolectric reads the Android resources of the screens it draws.
+        withHostTest {
+            isIncludeAndroidResources = true
+        }
     }
     // Phones, and the simulator for CI's tests only. Each links the static framework the iPhone app embeds through
     // embedAndSignAppleFrameworkForXcode (iosApp/project.yml; the direct integration, design.md F-K14), with :shared's
@@ -37,10 +42,22 @@ kotlin {
             implementation(libs.jetbrains.compose.foundation)
             implementation(libs.jetbrains.compose.ui)
         }
+        getByName("androidHostTest").dependencies {
+            implementation(libs.junit)
+            implementation(libs.robolectric)
+            implementation(project.dependencies.platform(libs.androidx.compose.bom))
+            implementation(libs.androidx.compose.ui.test.junit4)
+            implementation(libs.androidx.compose.ui.test.manifest)
+        }
     }
 }
 
 // :shared's model classes stay stable for the screens here, as for :app's: one file for both (compose-stability.conf).
 composeCompiler {
     stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
+}
+
+// As :app: test classes spread over a quarter of the cores.
+tasks.withType<Test>().configureEach {
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
 }
