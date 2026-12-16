@@ -1503,6 +1503,18 @@ class BookMergeWritesTest : BookMergeRows() {
         assertEquals(parts, today.books.getValue(id).parts)
     }
 
+    // Council r3: a stamp on an entry with no speed went with another entry's speed (R6).
+    @Test
+    fun `W1 a speed stamp on an entry with no speed is no speed set, so a write keeps the speed and its stamp as a pair`() {
+        val cd1 = disc(1)
+        val cd2 = disc(2)
+        val library = lib(cd1 + cd2)
+        val book = library.only()
+        val stamped = piece(cd2, played = 30).let { (id, entry) -> id to entry.copy(speedSetAt = 35) }
+        val written = state(piece(cd1, at = cd1[1], ms = 30_000, played = 40, speed = 1.5f), stamped).withPlace(book, BookPlace(1, 60_000), 50, library)
+        assertEquals(Speed(1.5f) to null, written.books.getValue(book.id).let { it.speed to it.speedSetAt })
+    }
+
     @Test
     fun `W1 a speed keeps the time it was set in books json and a backup, and a record from before has none`() {
         val library = lib(disc(1, tracks = 2))

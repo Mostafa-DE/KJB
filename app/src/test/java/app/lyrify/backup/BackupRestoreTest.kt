@@ -51,6 +51,7 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SongState
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Speed
 import app.lyrify.settings.BackupSettings
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.NavSettings
@@ -426,6 +427,19 @@ class BackupRestoreTest {
         assertEquals(phone.copy(lastPlayedAt = T0 + 9), merged(phone.copy(lastPlayedAt = T0 + 9), backup))
         assertEquals(phone.copy(lastPlayedAt = T0 + 7), merged(phone.copy(lastPlayedAt = T0 + 7), backup))
         assertEquals(phone.copy(lastPlayedAt = T0 + 2), merged(phone.copy(lastPlayedAt = T0 + 2), backup.copy(lastPlayedAt = null)))
+    }
+
+    // Council r3: the speed goes with its stamp, from the one set last (R6); a Mark finished or Start over counts as an act like a play (R12).
+    @Test
+    fun `of a book on both, the speed set last stays with its stamp, and a Mark finished after the other's play wins`() {
+        val backup = BackupFixtures.booksKept.books.getValue(archive.path).copy(lastPlayedAt = T0 + 5, speed = Speed(1.25f), speedSetAt = T0 + 1)
+        val phone = backup.copy(place = BookPlace(), partPath = null, lastPlayedAt = T0 + 2, finished = true, markedAt = T0 + 9, speed = Speed(2f), speedSetAt = T0 + 8)
+        fun merged(phone: BookEntry, backup: BookEntry) = RestorePlan.mergeBooks(BookState(mapOf(phone.id to phone)), BookState(mapOf(backup.id to backup))).books.getValue(archive.path)
+
+        assertEquals(phone, merged(phone, backup))
+        assertEquals(phone, merged(backup, phone))
+        assertEquals(backup.copy(speed = Speed(2f), speedSetAt = T0 + 8), merged(phone.copy(markedAt = null), backup))
+        assertEquals(phone.copy(speed = Speed(1.25f), speedSetAt = T0 + 10), merged(phone, backup.copy(speedSetAt = T0 + 10)))
     }
 
     // Books audit round 2: the count of chapters not shown goes with the chapters and stamp it was counted with, the phone's.
