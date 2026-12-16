@@ -1840,8 +1840,8 @@ class Camp(
     /**
      * A host's files on their way to members ([sendFile]): the End's stamp and [stop] stop those not started; one started runs
      * to its end. [end] waits for those only after its ended states and ENDs went, at most [FILE_STOP_MS], so it returns once
-     * a started send is safe, its upload queued, and no member waits for a file. Its card, held by Huddle.send at least
-     * UNDO_MS, may come after that member's ended state: the member drops it, its Camp not live ([received]).
+     * a started send is safe, its upload queued, or the cap wins, and no member waits for a file. Its card, held by Huddle.send
+     * at least UNDO_MS, may come after that member's ended state: the member drops it, its Camp not live ([received]).
      */
     private val fileSends = ArrayList<Job>()
     private val mine = HashMap<String, SongRef>()
@@ -2359,7 +2359,7 @@ class Camp(
      * ended state is made, under one [lock], or just after: else it hosts on, nothing sent. Once that state is made nothing
      * calls the end off, its caller's own end (the sheet it was tapped on gone) neither, and the call that made it finishes
      * it: one [whenIdle] leaves it to that, any other (End tapped again) ends at once, with the stamped state's closing line,
-     * none if it has none.
+     * none if it has none. The call that sets ENDED waits for the started file sends; one that finds it set returns at once.
      */
     suspend fun end(closing: String? = null, whenIdle: Boolean = false): Unit = withContext(NonCancellable) {
         gapCheck()
@@ -2393,10 +2393,9 @@ class Camp(
         playOn(rest, keepIn)
         log(if (tell) "camp: ended, ${told.size} told" else "camp: ended here")
         line?.let { _moments.tryEmit(CampMoment.Closed(campId, it)) }
-        if (!tell) return@withContext
         // Out of the live loop, its own beat keeps the gap check's baseline while no gap shows: a post frozen till a member could
         // have taken over stops the rest, as an END would end that member's Camp, and slow posts do not (F-26).
-        val beat = resumeGapMs?.let { gap ->
+        val beat = resumeGapMs?.takeIf { tell }?.let { gap ->
             scope.launch {
                 while (true) {
                     delay(TICK_MS)
@@ -2410,13 +2409,13 @@ class Camp(
             }
         }
         try {
-            told.forEach { friend ->
+            if (tell) told.forEach { friend ->
                 if (resumeGapMs != null && lock.withLock { frozen(resumeGapMs) && bootMs() - lastSentBoot >= WAITING_MS }) return@withContext
                 postOrGone(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) }
             }
         } finally {
             beat?.cancel()
-            // Only after its posts, so no member waits for a file (b2 council r7, P1).
+            // Only after its posts, so no member waits for a file (b2 council r7, P1); with none sent too (r8, Q1).
             withTimeoutOrNull(FILE_STOP_MS) { sends.joinAll() }
         }
     }
@@ -4512,6 +4511,7 @@ class Camp(
                 lastSent = nowMs()
                 lastSentBoot = bootMs()
                 gen = generation
+                // Not cleared: end() takes these to wait for those started.
                 if (ended) fileSends.forEach { it.cancel() }
                 if (sent != null) {
                     // Stored moved on to now, so its readers (the hasher, the feeder, End) see the live place with no tap.
