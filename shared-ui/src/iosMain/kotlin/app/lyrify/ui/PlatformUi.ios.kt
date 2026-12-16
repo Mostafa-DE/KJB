@@ -43,7 +43,7 @@ internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAcce
 /** As Android's: no blur in Low Power Mode or with raised contrast, nor when the phone asks for less transparency. */
 @Composable
 internal actual fun glassBlur(): Boolean = phoneSetting(
-    onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification),
+    onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification),
 ) {
     !UIAccessibilityIsReduceTransparencyEnabled() && !UIAccessibilityDarkerSystemColorsEnabled() && !NSProcessInfo.processInfo.isLowPowerModeEnabled()
 }

@@ -120,6 +120,32 @@ class ThemeIosTest {
         assertEquals(gone, reads)
     }
 
+    /** Through the real actuals: Reduce Motion for the motion, the other three for the glass, each heard once and let go. */
+    @Test
+    fun `the theme listens for each of the phone's four settings while it is shown and for none once it is gone`() = runComposeUiTest {
+        var shown by mutableStateOf(false)
+        setContent { if (shown) LyrifyTheme { BasicText("Wren") } }
+        waitForIdle()
+        val before = listeners()
+        shown = true
+        waitForIdle()
+        val open = listeners()
+        shown = false
+        waitForIdle()
+        assertEquals(CHANGES.associateWith { 1 }, CHANGES.associateWith { open.getValue(it) - before.getValue(it) }, "$before then $open")
+        assertEquals(before, listeners())
+    }
+
+    @Test
+    fun `a missing name hears nothing`() = runComposeUiTest {
+        var heard = 0
+        val stop = onPhoneChange(null).invoke { heard++ }
+        NSNotificationCenter.defaultCenter.postNotificationName("Wren", null)
+        waitForIdle()
+        stop()
+        assertEquals(0, heard)
+    }
+
     @Test
     fun `a number is written plain`() {
         assertEquals("1234", plainNumber(1_234))
@@ -132,6 +158,12 @@ class ThemeIosTest {
         val written = listOf("en_US", "ar_EG", "sv_SE").associateWith { id -> listOf(1_234L, -5L).map { plainNumber(it, NSLocale(localeIdentifier = id)) } }
         val expected = mapOf("en_US" to listOf("1234", "-5"), "ar_EG" to listOf("\u0661\u0662\u0663\u0664", "-\u0665"), "sv_SE" to listOf("1234", "-5"))
         assertEquals(expected, written, written.mapValues { (_, numbers) -> numbers.map { number -> number.map { it.code.toString(16) } } }.toString())
+    }
+
+    /** The app's observers of each of [CHANGES]: NSNotificationCenter's debugDescription has a "Name, Object, Observer, Options" line for each. */
+    private fun listeners(): Map<String?, Int> {
+        val lines = NSNotificationCenter.defaultCenter.debugDescription().orEmpty().lines()
+        return CHANGES.associateWith { name -> lines.count { it.substringBefore(',').trim() == name } }
     }
 
     private companion object {
