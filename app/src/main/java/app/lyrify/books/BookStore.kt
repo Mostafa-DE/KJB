@@ -582,7 +582,23 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 ))
             }
         }
-        val moved = (alone + sets).map { (entry, id, songs) ->
+        // A file renamed on its volume is stored where it is, or a later move, which gives new ids, loses it (M14). Never onto a path an entry stores, nor one two files would take (W15).
+        val held = noted.values.flatMapTo(HashSet()) { it.parts }
+        val busy = (alone + sets).mapTo(HashSet()) { it.entry.id } + home.flatMap { it.first }
+        val renamed = noted.values.filter { it.id !in busy }.associateWith { entry ->
+            entry.parts.mapIndexed { i, path ->
+                library.resolver.find(SongClue(path, entry.partIds.getOrNull(i)), setOf(FindBy.ID_HINT))?.takeIf { song ->
+                    path !in library.paths && path !in entry.carried && song.sizeBytes == entry.partSizes.getOrNull(i) && song.path !in held &&
+                        library.bookOf(song.path)?.let { entry in reading(it, library).ordered } == true && !library.onDisk(path)
+                }
+            }
+        }.filterValues { songs -> songs.any { it != null } }
+        val takers = renamed.values.flatten().groupingBy { it }.eachCount()
+        val renames = renamed.map { (entry, all) ->
+            val songs = all.map { song -> song.takeIf { takers[it] == 1 } }
+            Move(entry, songs.singleOrNull()?.path?.takeIf { entry.id == entry.parts.single() && it !in noted } ?: entry.id, songs)
+        }
+        val moved = (alone + sets + renames).map { (entry, id, songs) ->
             val parts = songs.zip(entry.parts) { song, path -> song?.path ?: path }
             entry.id to entry.copy(
                 id = id,
