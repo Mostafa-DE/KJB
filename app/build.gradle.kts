@@ -505,6 +505,8 @@ dependencies {
     testImplementation(libs.onnxruntime.jvm)
     // Screens drawn and touched on the laptop (ui/IndexStripLayoutTest.kt).
     testImplementation(libs.robolectric)
+    // StringsParityTest reads :shared-ui's strings.
+    testImplementation(libs.jetbrains.compose.components.resources)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
 
