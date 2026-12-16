@@ -69,7 +69,7 @@ class BookMergeReadsTest : BookMergeRows() {
         val rows = Regex("""^\| ($id) \|""", RegexOption.MULTILINE).findAll(spec).map { it.groupValues[1] }.toSortedSet()
         val tests = listOf(BookMergeReadsTest::class.java, BookMergeWritesTest::class.java).flatMap { it.declaredMethods.toList() }.filter { it.isAnnotationPresent(Test::class.java) }
             .mapNotNull { Regex("""^($id) """).find(it.name)?.groupValues?.get(1) }.toSortedSet()
-        assertEquals(114, rows.size)
+        assertEquals(115, rows.size)
         assertEquals("rows with no test", emptySet<String>(), rows - tests)
         assertEquals("tests naming no row", emptySet<String>(), tests - rows)
     }

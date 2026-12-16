@@ -796,13 +796,15 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         const val MAX_MARKS: Int = 2_000
 
         /**
-         * At most [MAX_BOOKS], those with the oldest activity ([latest], none first) going first; never an entry a merged one
-         * supersedes (G1 (d), W12) nor one only marked finished, which no play would bring back.
+         * At most [MAX_BOOKS], those with the oldest activity ([latest], none first) going first. Beside them, not counted, every
+         * entry a merged one supersedes (G1 (d), W12) and every one only marked finished, which no play would bring back: counted,
+         * 200 of those left no room for the book being played (W16).
          */
         internal fun keepNewest(books: Map<String, BookEntry>): Map<String, BookEntry> {
             if (books.size <= MAX_BOOKS) return books
             val superseded = books.values.flatMapTo(HashSet()) { it.supersedes }
-            val gone = books.values.filterNot { it.id in superseded || it.finished && it.lastPlayedAt == null }.sortedBy { latest(it) ?: Long.MIN_VALUE }.take(books.size - MAX_BOOKS)
+            val counted = books.values.filterNot { it.id in superseded || it.finished && it.lastPlayedAt == null }
+            val gone = counted.sortedBy { latest(it) ?: Long.MIN_VALUE }.take((counted.size - MAX_BOOKS).coerceAtLeast(0))
             return books - gone.mapTo(HashSet()) { it.id }
         }
 

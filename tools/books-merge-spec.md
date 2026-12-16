@@ -15,7 +15,7 @@ What a book shows when 4.6.0 kept its discs (or other files) as separate books, 
 | Hidden or filtered; absent (deleted, unmounted, a partial scan, missing permission, a move with a new id) | X1 to X10, MK3, MK5, D1, W4, W5, W8 to W10, W12 to W14 |
 | The 4.6.0 upgrade | M7 to M9, V1 to V9, K1, K2 |
 | Duplicate ids | D5, D6, M4 |
-| Writes | W1 to W14 |
+| Writes | W1 to W16 |
 
 **(b) The default, for any state or event outside that list:**
 - writes delete only the entries ALL of whose stored files the merged entry lists, and claimed duplicates; absent, filtered and shared entries are kept untouched, and an absent entry is never deleted by anything; a write keeps on the merged entry every path that the entry it replaces under the book's id stored and that today's book does not hold (absent or filtered), marked carried (W1, X11); a separate absent entry keeps its own paths and is never folded in;
@@ -314,6 +314,7 @@ Why the default is safe:
 | W13 | CD1 unfinished at track 8 of 10, played earlier; CD2 at track 4, played last; CD2's folder moved out (the place: CD1 track 8, rule B clause 2); the user plays to the end of CD1, now the book's last file; CD2 moved back | leave() finishes the book (BookPlayback.kt:392): the merged entry is finished and supersedes CD2's entry; that finish covers CD2's files (G1 (d)), so the book reads Finished, at the start, and stays Finished. | CD1 Finished; CD2 its own book at track 4. | Deliberate change, owner rule O2, J41, J42: playing to the end is a finish, as Mark finished is (W12). |
 | W14 | CD1 and CD2 folded into one merged entry by a write while both were present (W1), CD2 finished or not; CD2's folder then absent (a card out, a partial scan); a speed change, or a CD1 progress write; CD2 returns at its paths | The write keeps CD2's stored paths on the merged entry, absent, at their book-order positions, on top of the 500. When CD2 returns, its files read directly at those paths as the merged entry's files: the place, finished flag and coverage are as before CD2 went away, plus the write's own change (the speed, or the place further on CD1). A finished book stays Finished (G1 (a)). Nothing reads as new or free. | Each disc its own entry; a write to CD1's book removed only CD1's keys (BookStore.kt:95-99, :201), so CD2's entry stayed. | Same as 4.6.0 for CD2's records, J41, J42: a write never drops an absent path. |
 | W15 | A split part marked finished (its write supersedes the set's entry), then a write to the rejoined set (which supersedes the part's), then the set split again | A write under an id takes that id out of every other stored entry's `supersedes` set, so two entries never supersede each other: the set's newer place reads for the part, unfinished (G1). | n/a | J41. |
+| W16 | 200 or more books only marked finished, then one played | `books.json` keeps the 200 entries with the latest activity, and beside them, not counted, every entry a merged one supersedes (W12) and every one only marked finished. So the book played keeps its place, and so does one played before it. On a write, a read of the file and a restore alike. | The 200 played last; a book only marked finished goes first. | Deliberate change: no entry that is never dropped takes the room of one being played. |
 
 ## Filtered or absent, never deleted (J42)
 

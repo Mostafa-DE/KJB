@@ -913,15 +913,26 @@ class BookMergeWritesTest : BookMergeRows() {
         val away = lib(cd1)
         val cd2Entry = piece(cd2, at = cd2[3], ms = 200_000, played = 20)
         val quiet = lib(listOf(song("Audiobooks/Quiet Harbour.m4b", id = 70)))
-        val fillers = (0 until 197).associate { i -> "${VOLUME}Audiobooks/Filler $i.m4b".let { path -> path to BookEntry(path, "Filler $i", parts = listOf(path), lastPlayedAt = 100L + i) } }
+        val fillers = (0 until 199).associate { i -> "${VOLUME}Audiobooks/Filler $i.m4b".let { path -> path to BookEntry(path, "Filler $i", parts = listOf(path), lastPlayedAt = 100L + i) } }
         val before = state(piece(cd1, finished = true, played = 10), cd2Entry).markFinished(away.only(), 5_000, away)
             .markFinished(quiet.only(), 5_001, quiet)
             .let { it.copy(books = it.books + fillers) }
-        assertEquals(200, before.books.size)
+        // 200 that count, beside CD2's and Quiet Harbour's, which do not (W16).
+        assertEquals(202, before.books.size)
         val tide = lib(listOf(song("Audiobooks/New Tide.m4b", id = 71)))
         val after = before.withPlace(tide.only(), BookPlace(0, 60_000), 6_000, tide)
         // Spec (b): an absent entry is never deleted (CD2's, superseded, holds W12's Finished); then by latest activity.
         assertEquals(setOf("${VOLUME}Audiobooks/Filler 0.m4b"), before.books.keys + tide.only().id - after.books.keys)
+    }
+
+    @Test
+    fun `W16 two books played in turn beside 220 only marked finished each keep their place`() {
+        val library = lib((1..222).map { song("Audiobooks/Harbour $it.m4b", id = 1_000L + it) })
+        val (a, b) = library.books.takeLast(2)
+        val after = library.books.dropLast(2).fold(BookState()) { state, book -> state.markFinished(book, 5_000, library) }
+            .withPlace(a, BookPlace(0, 60_000), 6_000, library).withPlace(b, BookPlace(0, 120_000), 6_001, library)
+        assertEquals(listOf(BookPlace(0, 60_000), BookPlace(0, 120_000)), listOf(a, b).map { after.placeOf(it, library) })
+        assertEquals(222, after.books.size)
     }
 
     @Test
