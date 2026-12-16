@@ -1,7 +1,14 @@
 package app.lyrify
 
+import java.io.File
+
 /**
- * :shared's source roots, from :app's folder: every test that walks KJB's sources reads them beside :app's own, so the
- * guards keep seeing code that moved (lyrify-bench handoff/ios/design.md 4, "Tests that read source paths").
+ * :shared's and :shared-ui's source roots, from :app's folder: every main source set on disk, so a new one is read too
+ * (their test sets aren't KJB's code). Every test that walks KJB's sources reads them beside :app's own, so the guards
+ * keep seeing code that moved (lyrify-bench handoff/ios/design.md 4, "Tests that read source paths").
  */
-internal val SHARED_SOURCE_ROOTS = listOf("../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin", "../shared/src/iosMain/kotlin")
+internal val SHARED_SOURCE_ROOTS = listOf("../shared/src", "../shared-ui/src").flatMap { src ->
+    val roots = File(src).list().orEmpty().filter { it.endsWith("Main") }.sorted().map { "$src/$it/kotlin" }.filter { File(it).isDirectory }
+    check(roots.isNotEmpty()) { "run from the app module: no source set in ${File(src).absolutePath}" }
+    roots
+}

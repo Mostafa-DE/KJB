@@ -439,9 +439,10 @@ baselineProfile {
 }
 
 // Classes :app's composables take from :shared, which has no Compose compiler: stable, as :app's compiler found them
-// before they moved, so those composables still skip on equal values (lyrify-bench handoff/ios/design.md 4.2).
+// before they moved, so those composables still skip on equal values (lyrify-bench handoff/ios/design.md 4.2). One file
+// for :app and :shared-ui.
 composeCompiler {
-    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
 }
 
 // Unit tests run in parallel JVMs, each test class whole in one of them: a quarter of the cores (4 on a 16-core
@@ -450,8 +451,9 @@ tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
     // ProfileKeysTest reads :baselineprofile's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir(rootProject.file("baselineprofile/src/main")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profileJourneys")
-    // The tests that walk the source folders (LogPrivacyTest and more) read :shared's too: a change there runs them again.
+    // The tests that walk the source folders (LogPrivacyTest and more) read :shared's and :shared-ui's too: a change there runs them again.
     inputs.dir(rootProject.file("shared/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources")
+    inputs.dir(rootProject.file("shared-ui/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedUiSources")
 }
 
 dependencies {
@@ -470,6 +472,8 @@ dependencies {
     implementation(project(":addon-shared"))
     // What KJB on Android and on iPhone share (shared/): models and logic moved out of :app, in the same packages.
     implementation(project(":shared"))
+    // The screens KJB on Android and on iPhone share (shared-ui/).
+    implementation(project(":shared-ui"))
     implementation(libs.androidx.work.runtime)
     // The sound analysis's models (sound/Sound.kt), on the CPU: the same ONNX Runtime the AI add-on runs.
     implementation(libs.onnxruntime.android)
