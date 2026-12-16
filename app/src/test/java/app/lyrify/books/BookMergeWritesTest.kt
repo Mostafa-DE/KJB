@@ -885,7 +885,8 @@ class BookMergeWritesTest : BookMergeRows() {
         val old = piece(cd1, at = cd1[1], ms = 300_000, played = 10)
         val written = state(old).markFinished(sequel, 10, library)
         assertEquals(setOf(sequel.id, old.first), written.books.keys)
-        assertEquals(10L, written.books.getValue(sequel.id).writtenAt)
+        // R11: written after the book's latest time, one past the old entry's played time.
+        assertEquals(11L, written.books.getValue(sequel.id).writtenAt)
         val read = written.read(library, sequel)
         assertRead(read, BookPlace(), finished = true)
         assertEquals(10L, read.playedAt)
@@ -1391,7 +1392,7 @@ class BookMergeWritesTest : BookMergeRows() {
 
         for (now in listOf(50L, 100L)) {
             val written = before.markFinished(book, now = now, library = library)
-            assertEquals("writtenAt, now $now", now, written.books.getValue(book.id).writtenAt)
+            assertEquals("writtenAt, now $now (R11: after the old record's 50)", maxOf(now, 51L), written.books.getValue(book.id).writtenAt)
             assertTrue("finished, now $now", written.readOf(book, library).finished)
             assertEquals("the old record kept, now $now", old.second, written.books[old.first])
             val back = lib(cd1 + cd2)
