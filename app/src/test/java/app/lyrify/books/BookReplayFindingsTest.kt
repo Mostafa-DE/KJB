@@ -1364,6 +1364,18 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { 2f }, listOf(sped, sped.settled(left)).map { it.readOf(left.only(), left).speed.speed })
     }
 
+    // 20k seeds 6129, 707, 11373: the 2x set while both copies are in, so the card's entry is another book's then; it joins once the card is out.
+    @Test
+    fun `R11 a speed set on one copy after the clock is set back, while the other copy is still in, is read once that copy is out`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val (phone, card) = keeper.copy(ref = SongRef(keeper.path, 1)) to keeper.copy(ref = SongRef(keeper.path.replace(VOLUME, CARD), 2))
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
+        val left = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { it == phone.path })
+        val sped = BookState().withSpeed(checkNotNull(both.bookOf(card.path)), Speed(1.5f), NOW + 5_000, both).withSpeed(checkNotNull(both.bookOf(phone.path)), Speed(2f), NOW + 1_000, both)
+        assertEquals(List(2) { 2f }, listOf(sped, sped.settled(left)).map { it.readOf(left.only(), left).speed.speed })
+    }
+
     // 100k seeds 6008, 8164, 47793: the card part's entry supersedes the phone part's, which superseded the folder's. The folder's
     // is no copy of the card part's, or the phone part's, written between, came first and the write on the card was lost.
     @Test
