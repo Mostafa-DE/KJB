@@ -1658,6 +1658,19 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertPlays(BookPlace(501, 0), trips(long, Triple(VOLUME, 503, BookPlace(501, 23_000)), Triple(CARD, 502, null), on = { n, all -> if (n == 1) all.drop(1) else all }))
     }
 
+    // The next library is read before it is shown (readAll); a write in the one shown meanwhile hands its reads on (R2). Past
+    // the stored 500, the kept file's path is what finds it on the phone's copy (M14), so a write that moves it is no such write.
+    @Test
+    fun `M14 a place written past the 500th file on the card is read on the phone's copy in the library read before the write`() {
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val card = Library.of(long.mapIndexed { i, file -> file.copy(ref = SongRef(file.path.replace(VOLUME, CARD), 9_000L + i)) }, Settings(), volumes = volumes)
+        val phone = Library.of(long, Settings(), volumes = setOf("/storage/emulated/0"))
+        val played = BookState().withPlace(card.only(), BookPlace(501, 23_000), NOW, card).readAll(phone)
+        assertEquals(BookPlace(501, 23_000), played.playPlaceOf(phone.only(), phone))
+        val on = played.withPlace(card.only(), BookPlace(502, 5_000), NOW + 1, card)
+        assertEquals(BookPlace(502, 5_000), on.playPlaceOf(phone.only(), phone))
+    }
+
     // Settle brings the entry home once its files are gone from the card, so the card's id keeps no older place for the next
     // trip's partial scan, which lists 01 only, to read. The place stays on 03, not listed: nothing to play, never 01 again.
     @Test
