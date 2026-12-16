@@ -3498,10 +3498,10 @@ class CampPlayerLayoutTest {
         // Auk in the Camp and its End on its way: leave() refuses for the End, so nothing is handed and no toast says a word.
         val activity = compose.activity
         val camp = HuddleGraph.camp(activity)
-        inTheAppsCamp(listOf(friend)) {
-            camp(hosting)
-            joins(friend)
+        val auk = friend.copy(level = Messages.CAMP_LEVEL)
+        inTheAppsCamp(listOf(auk)) {
             camp(hosting.copy(state = hosting.state!!.copy(ended = true)))
+            joins(auk)
             passTheMicSaysNothing()
             assertEquals(CampPhase.HOSTING, camp.view.value.phase)
         }
@@ -3512,16 +3512,17 @@ class CampPlayerLayoutTest {
         // The sheet still open as the Camp ended with its ENDs alone, no ended state made: nothing is handed, nothing said.
         val activity = compose.activity
         val camp = HuddleGraph.camp(activity)
-        inTheAppsCamp(listOf(friend)) {
-            camp(hosting)
-            joins(friend)
+        val auk = friend.copy(level = Messages.CAMP_LEVEL)
+        inTheAppsCamp(listOf(auk)) {
+            camp(hosting.copy(state = hosting.state!!.copy(ended = true)))
+            joins(auk)
             camp(hosting.copy(phase = CampPhase.ENDED))
             passTheMicSaysNothing()
             assertEquals(CampPhase.ENDED, camp.view.value.phase)
         }
     }
 
-    /** [who] joins the app's Camp, as invited. */
+    /** [who] joins the app's Camp, as invited; its ended state made first, so no state goes. */
     private fun joins(who: Friend) {
         val camp = HuddleGraph.camp(compose.activity)
         Camp::class.java.getDeclaredField("invited").apply { isAccessible = true }.set(camp, setOf(who.id))
