@@ -439,9 +439,10 @@ baselineProfile {
 }
 
 // Classes :app's composables take from :shared, which has no Compose compiler: stable, as :app's compiler found them
-// before they moved, so those composables still skip on equal values (lyrify-bench handoff/ios/design.md 4.2).
+// before they moved, so those composables still skip on equal values (lyrify-bench handoff/ios/design.md 4.2). One file
+// for :app and :shared-ui.
 composeCompiler {
-    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
 }
 
 // Unit tests run in parallel JVMs, each test class whole in one of them: a quarter of the cores (4 on a 16-core

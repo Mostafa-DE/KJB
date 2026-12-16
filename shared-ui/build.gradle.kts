@@ -39,3 +39,8 @@ kotlin {
         }
     }
 }
+
+// :shared's model classes stay stable for the screens here, as for :app's: one file for both (compose-stability.conf).
+composeCompiler {
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
+}
