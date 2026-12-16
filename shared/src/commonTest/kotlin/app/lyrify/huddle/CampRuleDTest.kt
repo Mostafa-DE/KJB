@@ -1069,6 +1069,39 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `a member whose state's resend throws is out of the Camp before the next state goes`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim["wren"].link.failStates["f-kit"] = 1
+        sim["wren"].camp.control(CampAction.NEXT)
+        wait(Camp.COALESCE_MS + 100)
+        assertEquals(1, sim["wren"].link.failed.size, "kit's state got no answer")
+        sim["wren"].link.throwsTo += "f-kit"
+        wait(1_000)
+        sim["wren"].camp.control(CampAction.NEXT)
+        wait(Camp.COALESCE_MS + 100)
+        assertTrue(sim.net.states("auk").last().members.none { it.name == "kit" })
+    }
+
+    @Test
+    fun `a member whose KJB went back and whose END post throws stops no state to the others`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim.net.relevel("auk", Messages.LYRICS_LEVEL)
+        sim["wren"].link.throwsTo += "f-auk"
+        wait(16_000)
+        val heard = sim.net.states("kit").size
+        wait(45_000)
+        assertTrue(sim.net.states("kit").size >= heard + 3, "${sim.net.states("kit").size - heard} states in 45 s")
+        assertTrue(sim.net.states("kit").last().members.none { it.name == "auk" })
+    }
+
+    @Test
+    fun `a phone in no Camp hands nothing over`() = runTest {
+        val sim = CampSim(this, listOf("wren", "kit"))
+        assertFalse(sim["wren"].camp.leave("f-kit"))
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
+    }
+
+    @Test
     fun `a song asked of a member as the host's End is stamped is asked before that member's ended state`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         sim["wren"].camp.changeRules(CampSettings(membersAdd = true))
