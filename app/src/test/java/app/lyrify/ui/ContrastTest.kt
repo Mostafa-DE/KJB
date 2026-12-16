@@ -346,7 +346,7 @@ class ContrastTest {
         return found
     }
 
-    /** The roles Material pairs with an ink of their own (contentColorFor, material3 1.4): a Surface on any other names one. */
+    /** The roles Material pairs with an ink of their own (contentColorFor, material3 1.5): a Surface on any other names one. */
     private val containerRole = Regex(
         "(MaterialTheme\\.colorScheme|colors)\\.((primary|secondary|tertiary)(Container|Fixed|FixedDim)?|error(Container)?|background|inverseSurface|" +
             "surface|surfaceVariant|surfaceDim|surfaceBright|surfaceContainer(Lowest|Low|High|Highest)?)",

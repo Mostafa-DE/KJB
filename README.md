@@ -239,7 +239,7 @@ Android Auto shows apps from outside an app store only once you allow it:
 Requirements:
 
 - JDK 17 or newer (tested with JDK 21);
-- the Android SDK with platform `android-37.0` and build-tools 36.0.0;
+- the Android SDK with platforms `android-37.1` (the app) and `android-37.0` (the other modules), and build-tools 36.0.0;
 - NDK `27.1.12297006` and CMake 3.22.1, for the TagLib module (`taglib/`, the tag writer's native library). Install
   both with the SDK Manager (SDK Tools > NDK (Side by side) and CMake).
 
@@ -266,8 +266,8 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME is not s
   `google-services.json` (`mobilesdk_app_id`, `project_id`, `current_key`, `project_number`). A debug build uses
   `kjb.firebase.debug.*` (the `app.lyrify.debug` app's) where set. Without them KJB builds and runs with no wake-ups.
 
-Toolchain: AGP 9.4.1, Gradle 9.8.2, Kotlin 2.4.21, Compose BOM 2026.09.00, Media3 1.11.1, Glance 1.2.0,
-WorkManager 2.12.0, compileSdk 37, targetSdk 36, minSdk 30. Network requests use `HttpURLConnection`. The AI add-on
+Toolchain: AGP 9.4.1, Gradle 9.8.2, Kotlin 2.4.21, Compose BOM 2026.11.01, Media3 1.11.1, Glance 1.2.0,
+WorkManager 2.12.0, compileSdk 37.1 for the app and 37 for the other modules, targetSdk 36, minSdk 30. Network requests use `HttpURLConnection`. The AI add-on
 runs on ONNX Runtime 1.30.0 with Qualcomm's QNN execution provider 2.6.0 and the QNN runtime 2.50.0; KJB runs the same
 ONNX Runtime on the CPU for the sound analysis. Its models come from the GitHub release named by `soundModelsUrl` in
 `app/build.gradle.kts` (`-PsoundModelsUrl=` points a test build at another release).
