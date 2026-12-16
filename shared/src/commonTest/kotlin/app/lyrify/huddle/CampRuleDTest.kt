@@ -1137,6 +1137,19 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `a file a member asked for not started yet as the host's End is stamped never goes while the ended states take their time`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim["wren"].link.slowMs = 2_000
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
+        backgroundScope.launch { sim["wren"].camp.end() }
+        runCurrent()
+        assertEquals(true, sim["wren"].view.state?.ended, "stamped")
+        wait(15_000)
+        assertTrue(sim["wren"].files.booked.isEmpty(), "a file went after the End's stamp")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+    }
+
+    @Test
     fun `a file whose copy was still being read as the host's End was stamped never goes`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         // Wren looks its copy up (none known yet), and that read goes on past a cancel.
