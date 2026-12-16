@@ -266,7 +266,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * the rest is merged in, and on a phone with nothing yet the result is the old phone's. Every section is matched to
      * this phone before the first write. A section that fails leaves its store as it was, and the ones before it stay
      * restored. [newId] names new playlists. [huddleBack]: Huddle came back in this restore, so did its history, which
-     * `plays.db` holds with the plays. The log gets section names and counts only.
+     * `plays.db` holds with the plays. [now] is the restore's time, past which no book's stamp comes in (H2). The log gets
+     * section names and counts only.
      */
     suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, now: Long = System.currentTimeMillis(), log: (String) -> Unit = {}): RestoreResult {
         val ready = chosen(chosen).map { it to prepare(it) }
@@ -276,7 +277,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         val tally = Tally()
         ready.forEach { (section, prepared) ->
             val count = try {
-                write(prepared, stores, newId, tally)
+                write(prepared, stores, newId, tally, now)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -560,7 +561,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * switch are two writes, and the first is taken back when the second fails. The count it restored, or null when it
      * could not be written.
      */
-    private suspend fun write(prepared: Prepared, stores: BackupStores, newId: () -> String, tally: Tally): Int? = when (prepared) {
+    private suspend fun write(prepared: Prepared, stores: BackupStores, newId: () -> String, tally: Tally, at: Long): Int? = when (prepared) {
         is Prepared.Playlists -> counted(stores.updatePlaylists { mergePlaylists(it, prepared.state, newId) }, prepared.state.playlists.size)
         is Prepared.Queues -> {
             var before: QueueBook? = null
@@ -608,7 +609,13 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         }
         is Prepared.Names -> counted(stores.addKeptApart(prepared.pairs), prepared.pairs.size)
         is Prepared.Searches -> counted(stores.addSearches(prepared.searches), prepared.searches.size)
-        is Prepared.Books -> counted(stores.updateBooks { mergeBooks(it, prepared.state) }, prepared.state.books.size)
+        is Prepared.Books -> {
+            // A stamp after the restore (another phone's clock ahead, or a far-future one) comes in as the restore's time, so a later play here wins.
+            val restored = prepared.state.books.mapValues { (_, entry) ->
+                entry.copy(lastPlayedAt = entry.lastPlayedAt?.coerceAtMost(at), writtenAt = entry.writtenAt?.coerceAtMost(at), speedSetAt = entry.speedSetAt?.coerceAtMost(at), markedAt = entry.markedAt?.coerceAtMost(at))
+            }
+            counted(stores.updateBooks { mergeBooks(it, prepared.state.copy(books = restored)) }, prepared.state.books.size)
+        }
         // The settings replace the phone's, as Settings do; each download joins the list once, by key (the phone's own
         // first), the newest first; each answer to "Is this the song?" once, by song and copy (the phone's own first).
         is Prepared.Downloads -> counted(

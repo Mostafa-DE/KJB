@@ -560,7 +560,7 @@ class BookReplayTest : BookMergeRows() {
             unlisted = emptySet()
             rebuild()
             val phone = MemoryStores()
-            runBlocking { RestorePlan(BackupFixtures.contents(bytes), library.all).apply(setOf(Section.BOOKS), phone, newId = { "restored" }) }
+            runBlocking { RestorePlan(BackupFixtures.contents(bytes), library.all).apply(setOf(Section.BOOKS), phone, newId = { "restored" }, now = clock) }
             state = phone.books
             songs = SongState()
             marks.clear()

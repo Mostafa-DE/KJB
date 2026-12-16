@@ -5,6 +5,7 @@ import app.lyrify.audio.EqProfiles
 import app.lyrify.audio.EqSound
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
+import app.lyrify.backup.BackupFixtures.RESTORED_AT
 import app.lyrify.backup.BackupFixtures.T0
 import app.lyrify.backup.BackupFixtures.bell
 import app.lyrify.backup.BackupFixtures.contents
@@ -83,7 +84,7 @@ class BackupRestoreTest {
     private fun plan(library: List<Song> = BackupFixtures.library, contents: BackupContents = contents()) = RestorePlan(contents, library)
 
     private fun restore(stores: MemoryStores, library: List<Song> = BackupFixtures.library, chosen: Set<Section> = all): RestoreResult =
-        runBlocking { plan(library).apply(chosen, stores, newId) }
+        runBlocking { plan(library).apply(chosen, stores, newId, now = RESTORED_AT) }
 
     // Each section on an empty phone
 
@@ -415,17 +416,18 @@ class BackupRestoreTest {
         assertEquals(null, keeper.partPath)
     }
 
-    // Item 8: a stamp after the restore comes in as the restore's time (H5).
+    // Item 8: a stamp after the restore comes in as the restore's time (H2).
     @Test
     fun `a backup's far-future stamp comes in as the restore's time, so a later play on this phone wins`() {
         val far = 4_102_444_800_000L
-        val ahead = BackupFixtures.booksKept.books.getValue(archive.path).copy(place = BookPlace(0, 600_000), partPath = archive.path, finished = false, lastPlayedAt = far, writtenAt = far, speedSetAt = far)
+        val ahead = BackupFixtures.booksKept.books.getValue(archive.path).copy(place = BookPlace(0, 600_000), partPath = archive.path, finished = false, lastPlayedAt = far, writtenAt = far, speedSetAt = far, markedAt = far)
         val stores = MemoryStores()
         val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState(mapOf(archive.path to ahead)))))
         runBlocking { plan(contents = backup).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
         val library = Library.of(BackupFixtures.library, Settings())
         val book = checkNotNull(library.bookOf(archive.path))
-        assertEquals(T0 + 100, stores.books.entryOf(book, library)?.lastPlayedAt)
+        val entry = checkNotNull(stores.books.entryOf(book, library))
+        assertEquals(List(4) { T0 + 100 }, listOf(entry.lastPlayedAt, entry.writtenAt, entry.speedSetAt, entry.markedAt))
         // Played here later: at its own time, and an Opened file queue left later goes on at its own place.
         assertEquals(T0 + 200, stores.books.withPlace(book, BookPlace(0, 300_000), now = T0 + 200, library = library).entryOf(book, library)?.lastPlayedAt)
         val opened = QueueBook().play(listOf(archive.ref), 0, QueueSource(SourceKind.OPENED, "opened", ""), now = 1).book.place(0, 300_000, at = T0 + 200)
@@ -501,7 +503,7 @@ class BackupRestoreTest {
         val bytes = BackupFixtures.zip(BackupSnapshot(books = BooksJson.decode(Books460.json)), Books460.then)
         val stores = MemoryStores()
 
-        runBlocking { RestorePlan(BackupFixtures.contents(bytes), Books460.library).apply(setOf(Section.BOOKS), stores, newId) }
+        runBlocking { RestorePlan(BackupFixtures.contents(bytes), Books460.library).apply(setOf(Section.BOOKS), stores, newId, now = RESTORED_AT) }
 
         Books460.assertKept(stores.books)
     }
@@ -553,10 +555,10 @@ class BackupRestoreTest {
         val backup = contents(BackupFixtures.zip(BackupFixtures.snapshot.copy(queues = queues)))
         val chosen = setOf(Section.PLAYLISTS, Section.QUEUES)
         // Tide Bell not found yet: the new phone was still reading its songs.
-        runBlocking { RestorePlan(backup, BackupFixtures.library - bell).apply(chosen, stores, newId) }
+        runBlocking { RestorePlan(backup, BackupFixtures.library - bell).apply(chosen, stores, newId, now = RESTORED_AT) }
         assertEquals(listOf(lantern.ref, lantern.ref), stores.playlists.playlists.single { it.name == "Road trip (restored)" }.songs)
 
-        runBlocking { RestorePlan(backup, BackupFixtures.library).apply(chosen, stores, newId) }
+        runBlocking { RestorePlan(backup, BackupFixtures.library).apply(chosen, stores, newId, now = RESTORED_AT) }
 
         assertEquals(listOf("Road trip", "Road trip (restored)", "Night drive"), stores.playlists.playlists.map { it.name })
         assertEquals(listOf(lantern.ref, bell.ref, lantern.ref), stores.playlists.playlists[1].songs)

@@ -86,6 +86,9 @@ import kotlinx.serialization.json.JsonObject
  */
 object BackupFixtures {
     const val T0: Long = 1_800_000_000_000L
+
+    /** A restore's time in the tests: after every stamp they hold, so none comes in cut back to it (H2). */
+    const val RESTORED_AT: Long = 2_000_000_000_000L
     const val VERSION: String = "3.0.0"
 
     val lantern: Song = song("Music/Harbour Glass/01 Paper Lantern.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000, id = 11)

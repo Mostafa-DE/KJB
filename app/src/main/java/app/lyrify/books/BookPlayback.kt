@@ -151,7 +151,7 @@ fun QueueBook.asBook(switched: Switched, library: Library?, state: BookState, no
  * library's song a cache copy is ([copyOf], by its name and size). It goes on where it was listened to last: the queue's
  * own place when it played after the place `books.json` ([state]) keeps (since 3.1.0 an opened book kept nothing there)
  * or that place is an end shown only, else the book's place ([playPlaceOf]); stamped after [now], the one of the two further
- * on in book order (H4). Null when nothing changes: another queue,
+ * on in book order (H2). Null when nothing changes: another queue,
  * music, an unmatched copy, the library not read.
  */
 fun QueueBook.openedAsBook(library: Library?, state: BookState, copyOf: (SongRef) -> Song?, now: Long): Switched? =

@@ -240,7 +240,7 @@ class BackupNewPhoneTest {
     /** Backs up [old] (the old phone's library [library]), then restores every section on [phone] with [phoneLibrary]. */
     private fun move(old: MemoryStores = oldPhone(), library: List<Song> = oldLibrary, phone: MemoryStores = newPhone(), phoneLibrary: List<Song> = newLibrary): RestoreResult {
         val bytes = ByteArrayOutputStream().also { BackupBundle.write(runBlocking { old.snapshot() }, library, VERSION, T0, it) }.toByteArray()
-        return runBlocking { RestorePlan(BackupFixtures.contents(bytes), phoneLibrary).apply(Section.entries.toSet(), phone, newId) }
+        return runBlocking { RestorePlan(BackupFixtures.contents(bytes), phoneLibrary).apply(Section.entries.toSet(), phone, newId, now = BackupFixtures.RESTORED_AT) }
     }
 
     // The new phone shows KJB as it was
@@ -678,7 +678,7 @@ class BackupNewPhoneTest {
         val retagged = newBell.copy(title = "Tide Bell (Live)")
         val library = newLibrary - newBell + retagged
 
-        val result = runBlocking { RestorePlan(BackupFixtures.contents(OldBackup.zip()), library).apply(Section.entries.toSet(), phone, newId) }
+        val result = runBlocking { RestorePlan(BackupFixtures.contents(OldBackup.zip()), library).apply(Section.entries.toSet(), phone, newId, now = BackupFixtures.RESTORED_AT) }
 
         assertEquals(listOf(Section.PLAYLISTS, Section.QUEUES, Section.PLAYS, Section.BOOKMARKS, Section.SETTINGS), result.restored)
         assertEquals(0, result.notFound)

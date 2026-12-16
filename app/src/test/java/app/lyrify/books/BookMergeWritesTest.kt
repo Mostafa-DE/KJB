@@ -1437,7 +1437,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val bytes = BackupFixtures.zip(BackupSnapshot(books = backedUp), here)
         val stores = MemoryStores()
 
-        runBlocking { RestorePlan(BackupFixtures.contents(bytes), here).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        runBlocking { RestorePlan(BackupFixtures.contents(bytes), here).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
 
         assertEquals(setOf(book.id, old.first), stores.books.books.keys)
         val restored = stores.books.books.getValue(book.id)
@@ -1460,7 +1460,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val bytes = BackupFixtures.zipOf(BackupFixtures.entries(made).map { (name, text) -> name to (if (name == Section.BOOKS.file) bytes460 else text).encodeToByteArray() })
         val stores = MemoryStores()
 
-        runBlocking { RestorePlan(BackupFixtures.contents(bytes), Books460.library).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        runBlocking { RestorePlan(BackupFixtures.contents(bytes), Books460.library).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
 
         uAssert460(stores.books)
         uWritesOnlyOnAct(stores.books)
@@ -1523,7 +1523,7 @@ class BookMergeWritesTest : BookMergeRows() {
         assertEquals(50L, state.books.getValue(book.id).speedSetAt)
         assertEquals(state, BooksJson.decode(BooksJson.encode(state)))
         val stores = MemoryStores()
-        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = state), library.all)), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = state), library.all)), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
         assertEquals(Speed(1.5f) to 50L, stores.books.books.values.single().let { it.speed to it.speedSetAt })
         val old = BooksJson.encode(BookState(mapOf(book.id to state.books.getValue(book.id).copy(speedSetAt = null))))
         assertFalse("speedSetAt" in old)
@@ -1539,7 +1539,7 @@ class BookMergeWritesTest : BookMergeRows() {
             assertEquals(50L, state.books.getValue(book.id).markedAt)
             assertEquals(state, BooksJson.decode(BooksJson.encode(state)))
             val stores = MemoryStores()
-            runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = state), library.all)), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+            runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = state), library.all)), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
             assertEquals(50L, stores.books.books.values.single().markedAt)
             val old = BooksJson.encode(BookState(mapOf(book.id to state.books.getValue(book.id).copy(markedAt = null))))
             assertFalse("markedAt" in old)

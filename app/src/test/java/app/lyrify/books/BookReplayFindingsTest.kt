@@ -55,7 +55,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val written = state.withChapters(orchard, chaptersStamp(orchard.parts.single()), listOf(Chapter(0, 1_000, "One")), library, 1)
         val bytes = BackupFixtures.zip(BackupSnapshot(books = written), library.all)
         val stores = MemoryStores()
-        runBlocking { RestorePlan(BackupFixtures.contents(bytes), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        runBlocking { RestorePlan(BackupFixtures.contents(bytes), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
         assertEquals(stores.books, BooksJson.decode(BooksJson.encode(stores.books)))
     }
 
@@ -128,7 +128,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val moved = (here + card).mapIndexed { i, it -> it.copy(ref = SongRef("/storage/BBBB-2222/Audiobooks/" + it.path.substringAfterLast('/'), 100L + i)) }
         val stores = MemoryStores()
         val bytes = BackupFixtures.zip(BackupSnapshot(books = stored), old.all)
-        runBlocking { RestorePlan(BackupFixtures.contents(bytes), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        runBlocking { RestorePlan(BackupFixtures.contents(bytes), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
         val new = lib(moved)
         fun reads(state: BookState, library: Library) = library.books.map { book -> state.readOf(book, library).let { book.parts.single().fileName to (it.speed to (it.playedAt != null)) } }.sortedBy { it.first }
         assertEquals(reads(stored, old), reads(stores.books.settled(new), new))
@@ -394,7 +394,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray()).settled(old)
         val moved = (steps + card).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 100L + i), folder = "Spoken/" + it.folder) }
         val stores = MemoryStores()
-        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
         val new = lib(moved)
         assertEquals(true to 10L, stores.books.settled(new).readOf(new.bookOf(moved[0].path)!!, new).let { it.finished to it.playedAt })
     }
@@ -408,7 +408,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray()).settled(old)
         val moved = (steps + card).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 100L + i), folder = "Spoken/" + it.folder) }
         val stores = MemoryStores()
-        RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" })
+        RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT)
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = stores.books
 
@@ -477,7 +477,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val stored = BookState().withPlace(listed.bookOf(card[4].path)!!, BookPlace(0, 60_000), NOW, listed).markFinished(listed.bookOf(card[1].path)!!, NOW + 1, listed)
         val phone = listOf(old[3], old[4]).mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 50L + i)) }
         val stores = MemoryStores()
-        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), listed.all)), phone).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), listed.all)), phone).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
         val new = lib(phone)
         assertEquals(true, stores.books.settled(new).readOf(new.bookOf(phone[0].path)!!, new).finished)
     }
@@ -491,7 +491,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val stored = BookState().withPlace(listed.bookOf(card[4].path)!!, BookPlace(0, 60_000), NOW, listed).markFinished(listed.bookOf(card[1].path)!!, NOW + 1, listed)
         val phone = listOf(old[3], old[4]).mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 50L + i)) }
         val stores = MemoryStores()
-        RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), listed.all)), phone).apply(setOf(Section.BOOKS), stores, newId = { "u" })
+        RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), listed.all)), phone).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT)
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = stores.books
 
@@ -1033,7 +1033,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     /** [state], backed up on a phone of [from], restored onto one of [to]. */
     private fun restored(state: BookState, from: List<Song>, to: List<Song>): BookState {
         val stores = MemoryStores()
-        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = state), from)), to).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = state), from)), to).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
         return stores.books
     }
 
@@ -1787,7 +1787,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val (two, library) = shelfOf(220, 222, listOf(220 to 60_000L, 221 to 120_000L))
         val bytes = BackupFixtures.zip(BackupSnapshot(books = two), library.all)
         val stores = MemoryStores()
-        RestorePlan(BackupFixtures.contents(bytes), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" })
+        RestorePlan(BackupFixtures.contents(bytes), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT)
         for (state in listOf(two, checkNotNull(BooksJson.decode(BooksJson.encode(two))), stores.books)) {
             assertEquals(listOf(BookPlace(0, 60_000), BookPlace(0, 120_000)), library.books.drop(220).map { state.placeOf(it, library) })
             assertEquals(220, library.books.count { state.readOf(it, library).finished })
