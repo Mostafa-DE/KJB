@@ -158,20 +158,14 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             }
         }
 
-        /**
-         * By book id, the entries none of whose files is listed that join the one book their files are found in on another
-         * volume (M14): all of them, carried ones aside, or the kept one found there, or all that book's files found so.
-         */
+        /** By book id, the entries none of whose files is listed that join the one book any of them, carried ones aside, is found in on another volume (M14). */
         val twinned: Map<String, List<BookEntry>> by lazy {
             val gone = books.values.filter { entry -> entry.partSizes.isNotEmpty() && entry.parts.none(library.paths::contains) }
-            val below = if (gone.isEmpty()) emptyMap() else library.books.flatMap { book -> book.parts.map { (SongMatcher.relativeToRoot(it.path) to it.sizeBytes) to (it.path to book) } }.groupBy({ it.first }, { it.second })
+            val below = if (gone.isEmpty()) emptyMap() else library.books.flatMap { book -> book.parts.map { (SongMatcher.relativeToRoot(it.path) to it.sizeBytes) to book.id } }.groupBy({ it.first }, { it.second })
             gone.mapNotNull { entry ->
-                val found = entry.parts.indices.filter { entry.parts[it] !in entry.carried }.associate { i ->
-                    entry.parts[i] to entry.partSizes.getOrNull(i)?.takeIf { it > 0 }?.let { size -> SongMatcher.relativeToRoot(entry.parts[i])?.let { below[it to size] } }.orEmpty()
-                }
-                val book = found.values.flatten().distinctBy { (_, book) -> book.id }.singleOrNull()?.second ?: return@mapNotNull null
-                val kept = entry.partPath ?: entry.parts.getOrNull(entry.place.partIndex)
-                (book.id to entry).takeIf { found.values.none { it.isEmpty() } || !found[kept].isNullOrEmpty() || found.values.flatMapTo(HashSet()) { songs -> songs.map { it.first } }.size == book.parts.size }
+                entry.parts.indices.filter { entry.parts[it] !in entry.carried }.flatMap { i ->
+                    entry.partSizes.getOrNull(i)?.takeIf { it > 0 }?.let { size -> SongMatcher.relativeToRoot(entry.parts[i])?.let { below[it to size] } }.orEmpty()
+                }.distinct().singleOrNull()?.let { it to entry }
             }.groupBy({ it.first }, { it.second })
         }
     }
