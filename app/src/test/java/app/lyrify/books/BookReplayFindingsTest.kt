@@ -1303,6 +1303,18 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    // Seed 81: 4.6.0's one entry over loose files that are books of their own today. A chapters write copies its played time,
+    // so on that tie the Mark finished written later comes first (R6, then the latest activity).
+    @Test
+    fun `M14 R6 a loose book marked finished beside 4_6_0's shared entry of the same played time stays Finished`() {
+        val loose = listOf("", " Tales", " Notes").mapIndexed { i, it -> song("Audiobooks/Lantern Road$it.mp3", genre = "Audiobook", id = 31L + i, durationMs = 3_600_000).copy(sizeBytes = 6_000L + i) }
+        val library = lib(loose)
+        val tales = checkNotNull(library.bookOf(loose[1].path))
+        val state = state(piece(loose, played = NOW - 10))
+            .withChapters(tales, chaptersStamp(tales.parts.single()), listOf(Chapter(0, 1_000, "One")), library).markFinished(tales, NOW, library)
+        assertEquals(true, state.readOf(tales, library).finished)
+    }
+
     private fun readAt(state: BookState, library: Library, root: String) = state.readOf(library.books.single { it.parts[0].path.startsWith(root) }, library)
 
     // X4 and M14: two copies are two books while both are listed. The card out, the phone's copy goes on from the later place,
