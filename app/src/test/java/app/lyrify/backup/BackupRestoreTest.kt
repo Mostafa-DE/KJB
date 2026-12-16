@@ -28,12 +28,14 @@ import app.lyrify.books.Books460
 import app.lyrify.books.BooksJson
 import app.lyrify.books.Chapter
 import app.lyrify.books.folderBookId
+import app.lyrify.books.openedAsBook
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
+import app.lyrify.library.Library
 import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
@@ -411,6 +413,23 @@ class BackupRestoreTest {
         assertEquals(listOf(keeperOne.path), keeper.parts)
         assertEquals(BookPlace(), keeper.place)
         assertEquals(null, keeper.partPath)
+    }
+
+    // Item 8: a stamp after the restore comes in as the restore's time (H5).
+    @Test
+    fun `a backup's far-future stamp comes in as the restore's time, so a later play on this phone wins`() {
+        val far = 4_102_444_800_000L
+        val ahead = BackupFixtures.booksKept.books.getValue(archive.path).copy(place = BookPlace(0, 600_000), partPath = archive.path, finished = false, lastPlayedAt = far, writtenAt = far, speedSetAt = far)
+        val stores = MemoryStores()
+        val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState(mapOf(archive.path to ahead)))))
+        runBlocking { plan(contents = backup).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+        val library = Library.of(BackupFixtures.library, Settings())
+        val book = checkNotNull(library.bookOf(archive.path))
+        assertEquals(T0 + 100, stores.books.entryOf(book, library)?.lastPlayedAt)
+        // Played here later: at its own time, and an Opened file queue left later goes on at its own place.
+        assertEquals(T0 + 200, stores.books.withPlace(book, BookPlace(0, 300_000), now = T0 + 200, library = library).entryOf(book, library)?.lastPlayedAt)
+        val opened = QueueBook().play(listOf(archive.ref), 0, QueueSource(SourceKind.OPENED, "opened", ""), now = 1).book.place(0, 300_000, at = T0 + 200)
+        assertEquals(300_000L, opened.openedAsBook(library, stores.books, { null }, now = T0 + 300)!!.book.current!!.positionMs)
     }
 
     @Test

@@ -268,7 +268,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * restored. [newId] names new playlists. [huddleBack]: Huddle came back in this restore, so did its history, which
      * `plays.db` holds with the plays. The log gets section names and counts only.
      */
-    suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, log: (String) -> Unit = {}): RestoreResult {
+    suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, now: Long = System.currentTimeMillis(), log: (String) -> Unit = {}): RestoreResult {
         val ready = chosen(chosen).map { it to prepare(it) }
         val restored = mutableListOf<Section>()
         val failed = mutableListOf<Section>()
