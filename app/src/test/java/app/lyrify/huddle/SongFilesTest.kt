@@ -4031,6 +4031,23 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp send cancelled while the server makes its file still books it and queues its upload, so no server file is left with no book row (b2 council r6)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(72).nextBytes(100_000))
+        sender.phone.library += song
+        val making = CompletableDeferred<Unit>()
+        server.beforeCreate = { making.complete(Unit) }
+        server.answerMs = 5_000
+        val send = backgroundScope.launch { files.send(song.ref, listOf(wren.id), "k".repeat(22)) }
+        making.await()
+        send.cancel()
+        send.join()
+        assertEquals(server.files.keys.toList(), sender.phone.uploads)
+    }
+
+    @Test
     fun `a Camp card that could not go and could not be kept for the upload is no send (Grok review)`() = runTest {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren))
@@ -5152,6 +5169,9 @@ class SongFilesTest {
         var tamper: (String, ByteArray) -> ByteArray = { _, part -> part }
         var afterPut: () -> Unit = {}
         var beforeCreate: suspend () -> Unit = {}
+
+        /** How long a made file's answer takes back to the phone. */
+        var answerMs = 0L
         var beforeAck: suspend () -> Unit = {}
         var beforeDelete: suspend () -> Unit = {}
 
@@ -5172,14 +5192,16 @@ class SongFilesTest {
 
         override suspend fun createFile(owner: String, size: Long, recipients: List<FileRecipient>): FileMade {
             beforeCreate()
-            synchronized(this) {
+            val answer = synchronized(this) {
                 calls += "create"
                 // Random on the real server: never the same id twice, here across servers too.
                 val file = "F${made.getAndIncrement()}".padEnd(22, 'x')
                 val parts = ((size + Messages.FILE_PART_BYTES - 1) / Messages.FILE_PART_BYTES).toInt()
                 files[file] = Stored(owner, size, parts, clock() + 3 * DAY_MS, recipients.mapTo(HashSet()) { it.token })
-                return FileMade.Made(file, parts, clock() + 3 * DAY_MS, links(file, (0 until parts).toList(), "put"))
+                FileMade.Made(file, parts, clock() + 3 * DAY_MS, links(file, (0 until parts).toList(), "put"))
             }
+            delay(answerMs)
+            return answer
         }
 
         override suspend fun grantFile(owner: String, file: String, recipient: FileRecipient): FileGrant {

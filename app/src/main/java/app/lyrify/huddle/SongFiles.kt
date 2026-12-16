@@ -791,41 +791,43 @@ class SongFiles(
             val owner = newId()
             val key = ByteArray(KEY_BYTES).also(random::nextBytes)
             val tokens = left.associate { it.id to newId() }
-            when (val made = server.createFile(owner, size, left.map { FileRecipient(it.outBox, tokens.getValue(it.id)) })) {
-                FileMade.NoAnswer -> SendAnswer.NO_ANSWER
-                is FileMade.Refused -> {
-                    log("song file: not sent (${made.error ?: "refused"})")
-                    SendAnswer.REFUSED
-                }
-                // From its book write to its upload queued, never cut short (b2 council r5, K1): a file in the book with nothing
-                // uploading it would be granted to the next friend, whose song stalls.
-                is FileMade.Made -> withContext(NonCancellable) {
-                    val mine = cards.filter { it.friendId in tokens }
-                    // Friends on 4.4 asked first (u6): their cards wait with the upload too, till they went.
-                    val asked = if (onRequest) left.filter { it.level >= Messages.CAMP_LEVEL }.map { it.id } else emptyList()
-                    val sent = SentFile(
-                        made.file, owner, HuddleCrypto.encode(key), hash, path, ext, size, modifiedAt, made.parts, made.expiresAt, song, tokens,
-                        waiting = mine.filter { it.campId == null }, asked = asked, askedUntil = if (asked.isEmpty()) 0 else clock() + askMs,
-                    )
-                    // Not in the book, nothing would upload it: it goes from the server too, and the send did not go (fx17).
-                    if (change { it.copy(sent = it.sent + sent) } == null) {
-                        server.deleteFile(owner, made.file)
-                        return@withContext SendAnswer.NO_ANSWER
+            // From the server's file made to its upload queued, never cut short (b2 council r5, K1; r6, N3): a file with no book row,
+            // or in the book with nothing uploading it, stalls the next friend's song. The client's timeouts bound each step.
+            withContext(NonCancellable) {
+                when (val made = server.createFile(owner, size, left.map { FileRecipient(it.outBox, tokens.getValue(it.id)) })) {
+                    FileMade.NoAnswer -> SendAnswer.NO_ANSWER
+                    is FileMade.Refused -> {
+                        log("song file: not sent (${made.error ?: "refused"})")
+                        SendAnswer.REFUSED
                     }
-                    links[made.file] = made.urls
-                    uploadedAt[made.file] = clock()
-                    // A Camp's card goes now: the member streams while the host uploads; an asked friend's too (u6). One that could
-                    // not go waits with the upload (c5), and its friend is not waited for.
-                    val now = mine.filter { it.campId != null || it.friendId in asked }
-                    val unsent = now.filter { !friends.send(it.friendId, cardOf(sent, it), it.lyrics) }
-                    val went = now.filter { it.campId == null && it !in unsent }
-                    // Cards that went but stay with the upload (the book not written) go again after it: never none.
-                    val kept = (unsent.isEmpty() && went.isEmpty()) || change { book ->
-                        book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting - went.toSet() + unsent.filter { card -> card.campId != null }, asked = it.asked - unsent.map { card -> card.friendId }.toSet()) else it })
-                    } != null || unsent.isEmpty()
-                    withContext(Dispatchers.IO) { phone.sendLater(made.file) }
-                    // Neither gone nor kept for the upload (Grok review): no send, so the Camp sends it again.
-                    if (kept) SendAnswer.SENT else SendAnswer.NO_ANSWER
+                    is FileMade.Made -> {
+                        val mine = cards.filter { it.friendId in tokens }
+                        // Friends on 4.4 asked first (u6): their cards wait with the upload too, till they went.
+                        val asked = if (onRequest) left.filter { it.level >= Messages.CAMP_LEVEL }.map { it.id } else emptyList()
+                        val sent = SentFile(
+                            made.file, owner, HuddleCrypto.encode(key), hash, path, ext, size, modifiedAt, made.parts, made.expiresAt, song, tokens,
+                            waiting = mine.filter { it.campId == null }, asked = asked, askedUntil = if (asked.isEmpty()) 0 else clock() + askMs,
+                        )
+                        // Not in the book, nothing would upload it: it goes from the server too, and the send did not go (fx17).
+                        if (change { it.copy(sent = it.sent + sent) } == null) {
+                            server.deleteFile(owner, made.file)
+                            return@withContext SendAnswer.NO_ANSWER
+                        }
+                        links[made.file] = made.urls
+                        uploadedAt[made.file] = clock()
+                        // A Camp's card goes now: the member streams while the host uploads; an asked friend's too (u6). One that could
+                        // not go waits with the upload (c5), and its friend is not waited for.
+                        val now = mine.filter { it.campId != null || it.friendId in asked }
+                        val unsent = now.filter { !friends.send(it.friendId, cardOf(sent, it), it.lyrics) }
+                        val went = now.filter { it.campId == null && it !in unsent }
+                        // Cards that went but stay with the upload (the book not written) go again after it: never none.
+                        val kept = (unsent.isEmpty() && went.isEmpty()) || change { book ->
+                            book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting - went.toSet() + unsent.filter { card -> card.campId != null }, asked = it.asked - unsent.map { card -> card.friendId }.toSet()) else it })
+                        } != null || unsent.isEmpty()
+                        withContext(Dispatchers.IO) { phone.sendLater(made.file) }
+                        // Neither gone nor kept for the upload (Grok review): no send, so the Camp sends it again.
+                        if (kept) SendAnswer.SENT else SendAnswer.NO_ANSWER
+                    }
                 }
             }
         }
