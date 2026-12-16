@@ -130,9 +130,10 @@ class ThemeIosTest {
         shown = true
         waitForIdle()
         val open = listeners()
+        val seen = NSNotificationCenter.defaultCenter.debugDescription().orEmpty().lines().let { it.take(3) + it.filter { line -> CHANGES.any { name -> name.orEmpty() in line } } }
         shown = false
         waitForIdle()
-        assertEquals(CHANGES.associateWith { 1 }, CHANGES.associateWith { open.getValue(it) - before.getValue(it) }, "$before then $open")
+        assertEquals(CHANGES.associateWith { 1 }, CHANGES.associateWith { open.getValue(it) - before.getValue(it) }, "$before then $open; the center listed ${seen.joinToString(" | ")}")
         assertEquals(before, listeners())
     }
 
