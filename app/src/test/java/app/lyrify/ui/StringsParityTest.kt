@@ -26,20 +26,21 @@ class StringsParityTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test
-    fun `in English every shared string reads as KJB's own`() = assertSame("en-rUS", "1234")
+    fun `in English every shared string reads as KJB's own`() = assertSame("en-rUS", "1234", "-5")
 
     @Test
-    fun `in Arabic the numbers keep the phone's own digits`() = assertSame("ar-rEG", "\u0661\u0662\u0663\u0664")
+    fun `in Arabic the numbers keep the phone's own digits`() = assertSame("ar-rEG", "\u0661\u0662\u0663\u0664", "-\u0665")
 
     @Test
-    fun `in Swedish, whose own minus and grouping are others, the numbers stay plain`() = assertSame("sv-rSE", "1234")
+    fun `in Swedish, whose own minus and grouping are others, the numbers stay plain`() = assertSame("sv-rSE", "1234", "-5")
 
-    /** The whole set in [language], where getString writes 1234 as [digits]. */
+    /** The whole set in [language], where getString writes 1234 as [digits] and -5 as [minusFive] (ThemeIosTest asks the iPhone the same). */
     @SuppressLint("DiscouragedApi")
-    private fun assertSame(language: String, digits: String) {
+    private fun assertSame(language: String, digits: String, minusFive: String) {
         RuntimeEnvironment.setQualifiers(language)
         val resources = context.resources
         assertEquals(digits, String.format(resources.configuration.locales[0], "%d", 1234))
+        assertEquals(minusFive, String.format(resources.configuration.locales[0], "%d", -5))
         val strings = shared<StringResource>("getAllStringResources")
         assertTrue("${strings.size}", strings.size >= 40)
         val wrong = NUMBERS.flatMap { number ->
