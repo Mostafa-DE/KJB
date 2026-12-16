@@ -9,6 +9,7 @@ import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.SortSongs
 import app.lyrify.stats.SongPlays
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -584,7 +585,7 @@ class LibraryListsTest {
 
     @Test
     fun `every song's length in the app is written as the player's clock, and the other formatter is gone (read from the source)`() {
-        val ui = File("src/main/java/app/lyrify/ui").listFiles().orEmpty().filter { it.extension == "kt" }.associate { it.name to it.readText() }
+        val ui = uiSources().associate { it.name to it.readText() }
         // The other one went through DateUtils.formatElapsedTime: "05:07" where the rows say "5:07".
         ui.forEach { (name, text) ->
             assertFalse(name, Regex("""\bsongLength\(""").containsMatchIn(text))

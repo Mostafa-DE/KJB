@@ -1,0 +1,93 @@
+package app.lyrify.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.PluralStringResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/**
+ * Every string of :shared-ui reads through compose resources as :app's own of the same name does through Android's
+ * getString, numbers and all, so a screen that moves says the same words (lyrify-bench handoff/ios/u-plan.md, U1b).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class StringsParityTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test
+    fun `in English every shared string reads as KJB's own`() = assertSame("en-rUS", "1234", "-5")
+
+    @Test
+    fun `in Arabic the numbers keep the phone's own digits`() = assertSame("ar-rEG", "\u0661\u0662\u0663\u0664", "-\u0665")
+
+    @Test
+    fun `in Swedish, whose own minus and grouping are others, the numbers stay plain`() = assertSame("sv-rSE", "1234", "-5")
+
+    /** The whole set in [language], where getString writes 1234 as [digits] and -5 as [minusFive] (ThemeIosTest asks the iPhone the same). */
+    @SuppressLint("DiscouragedApi")
+    private fun assertSame(language: String, digits: String, minusFive: String) {
+        RuntimeEnvironment.setQualifiers(language)
+        val resources = context.resources
+        assertEquals(digits, String.format(resources.configuration.locales[0], "%d", 1234))
+        assertEquals(minusFive, String.format(resources.configuration.locales[0], "%d", -5))
+        val strings = shared<StringResource>("getAllStringResources")
+        assertTrue("${strings.size}", strings.size >= 40)
+        val wrong = NUMBERS.flatMap { number ->
+            strings.mapNotNull { (name, shared) ->
+                val id = resources.getIdentifier(name, "string", context.packageName)
+                val text = resources.getString(id)
+                val (own, args) = arguments(text, number)
+                // With nothing to fill in, a screen asks for the text as it is, where a lone % is fine.
+                difference(name, if (own.isEmpty()) text else resources.getString(id, *own), runBlocking { getString(shared, *args) })
+            } + shared<PluralStringResource>("getAllPluralStringResources").mapNotNull { (name, shared) ->
+                val id = resources.getIdentifier(name, "plurals", context.packageName)
+                val count = number.toInt()
+                // A screen passes the same arguments whichever form the count takes, so the form with the most places names them.
+                val (own, args) = arguments(NUMBERS.map { resources.getQuantityString(id, it.toInt()) }.maxBy { PLACE.findAll(it).count() }, number)
+                difference("$name for $count", if (own.isEmpty()) resources.getQuantityString(id, count) else resources.getQuantityString(id, count, *own), runBlocking { getPluralString(shared, count, *args) })
+            }
+        }
+        assertEquals(wrong.joinToString("\n"), 0, wrong.size)
+    }
+
+    /**
+     * What :app's [text] takes, and the same as a shared string takes it. Each place gets its own value, so a swapped or
+     * repeated place reads differently: [number] in the first %d, [number] with the place's own digit after it in the
+     * others, and a name of its own in each %s.
+     */
+    private fun arguments(text: String, number: Long): Pair<Array<Any>, Array<Any>> {
+        var next = 0
+        val places = PLACE.findAll(text).associate { (it.groupValues[1].toIntOrNull() ?: ++next) to it.groupValues[2] }
+        val own: List<Any> = places.toSortedMap().map { (place, kind) ->
+            if (kind == "s") NAMES.getOrElse(place - 1) { "Wren$place" } else if (place == 1) number else number * 10 + place
+        }
+        return own.toTypedArray() to own.map { if (it is Long) plainNumber(it) else it }.toTypedArray()
+    }
+
+    private fun difference(name: String, own: String, shared: String): String? = "$name: $own / $shared".takeIf { own != shared }
+
+    /** :shared-ui's resources by name: its Res is internal, so they are read by reflection. */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> shared(getter: String): Map<String, T> {
+        val res = Class.forName("app.lyrify.sharedui.Res")
+        return Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod(getter, res).invoke(null, res.getField("INSTANCE").get(null)) as Map<String, T>
+    }
+
+    private companion object {
+        /** Every plural form of English and Arabic, a grouped number and one below zero. */
+        val NUMBERS = listOf(0L, 1L, 2L, 3L, 11L, 100L, 1_234L, -5L)
+        val PLACE = Regex("""%(?:(\d+)\$)?[+,]?([ds])""")
+        val NAMES = listOf("Wren", "Auk", "Kit", "Rook")
+    }
+}

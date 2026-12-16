@@ -4,10 +4,10 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
  * Every word in KJB reads on what is under it, light and dark (user feedback 2026-11-11, point 7: texts black in the dark
@@ -245,7 +245,7 @@ class ContrastTest {
     /** The guard, over every file of the ui package: colours come from the theme ([inkFindings]). */
     @Test
     fun `no word or icon in the ui takes a colour from outside the theme`() {
-        val files = File("src/main/java/app/lyrify/ui").listFiles { f -> f.extension == "kt" }!!.sortedBy { it.name }
+        val files = uiSources().sortedBy { it.name }
         assertTrue(files.size > 30)
         val found = files.filter { it.name != "Theme.kt" }.flatMap { inkFindings(it.name, it.readText()) }
         assertTrue(found.joinToString("\n"), found.isEmpty())
@@ -274,6 +274,10 @@ class ContrastTest {
         passes("Surface(color = colors.primaryContainer) { Text(\"Hi\") }")
         flags("val knob = if (on) brand.onHighlight else Color.White")
         flags("drawRect(Color.Black)")
+        // Only the iPhone placeholder's own two lines may: a second composable in its file is checked.
+        if (inkFindings("MainViewController.kt", "Text(\"Hi\", color = Color.White)").isEmpty()) wrong += "not caught in MainViewController.kt"
+        val copy = "        BasicText(\"Wren\", Modifier.testTag(\"wren\"), style = TextStyle(color = Color.White, fontSize = 20.sp))"
+        if (inkFindings("MainViewController.kt", copy).isEmpty()) wrong += "not caught in MainViewController.kt: $copy"
         flags("Surface(modifier = Modifier.semantics { contentDescription = \")\" }, color = chrome.toast) { Text(\"Hi\") }")
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
@@ -303,6 +307,8 @@ class ContrastTest {
      */
     private fun inkFindings(name: String, text: String): List<String> {
         val src = maskStrings(code(text))
+        // An exemption may name its strings (the placeholder's words), so it reads the line with them.
+        val plain = code(text).lines()
         val found = mutableListOf<String>()
         val ownPalette = mapOf("LockLyricsActivity.kt" to setOf("LockInk", "LockText"), "QueueScreens.kt" to setOf("QueueOverlay"))
         src.lines().forEachIndexed { i, line ->
@@ -310,7 +316,7 @@ class ContrastTest {
                 val named = Regex("^\\s*(?:private|internal) val (\\w+) = Color\\(0x").find(line)?.groupValues?.get(1)
                 if (named == null || named !in ownPalette[name].orEmpty()) found += "$name:${i + 1} literal colour: ${line.trim()}"
             }
-            if (Regex("Color\\.(Black|White|DarkGray|Gray|LightGray)\\b").containsMatchIn(line) && blackOrWhite[name]?.containsMatchIn(line) != true) {
+            if (Regex("Color\\.(Black|White|DarkGray|Gray|LightGray)\\b").containsMatchIn(line) && blackOrWhite[name]?.containsMatchIn(plain[i]) != true) {
                 found += "$name:${i + 1} black or white: ${line.trim()}"
             }
         }
@@ -358,7 +364,7 @@ class ContrastTest {
             "(chrome|LocalChromeColors\\.current)\\.(sheet|topBar|bar|glass|glassSolid)|Color\\.Transparent)(\\.copy\\(alpha = [^)]*\\))?",
     )
 
-    /** The Black and White the ui may use, none of them ink, each with why; a line must match its file's pattern. */
+    /** The Black and White the ui may use, none of them ink, each with why; a line, strings and all, must match its file's pattern. */
     private val blackOrWhite = mapOf(
         // The dim under a page or a view while another goes over it.
         "AppShell.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
@@ -369,9 +375,14 @@ class ContrastTest {
         "Controls.kt" to Regex("val knob = if \\(checked && LocalDarkTheme\\.current\\) brand\\.onHighlight else Color\\.White"),
         // The play icon on the queue's cover shade, the same dark in both themes.
         "QueueScreens.kt" to Regex("tint = Color\\.White"),
+        // The iPhone's placeholder, outside the theme, until onboarding takes its place (U1f): its two lines only.
+        "MainViewController.kt" to Regex(
+            "^\\s*(Box\\(Modifier\\.fillMaxSize\\(\\)\\.background\\(Color\\.Black\\), contentAlignment = Alignment\\.Center\\) \\{|" +
+                "BasicText\\(\"KJB is coming to iPhone\\.\", Modifier\\.testTag\\(\"placeholder\"\\), style = TextStyle\\(color = Color\\.White, fontSize = 20\\.sp\\)\\))$",
+        ),
     )
 
-    private fun source(name: String): String = File("src/main/java/app/lyrify/ui/$name").readText()
+    private fun source(name: String): String = uiSources().single { it.name == name }.readText()
 
     /** [text] without its comments, whose commas and brackets are not the code's; the lines stay where they were. */
     private fun code(text: String): String = text

@@ -3,6 +3,7 @@ package app.lyrify.ui
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.settings.DockTab
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -131,7 +132,7 @@ class VectorIconsTest {
 
     @Test
     fun `wherever the app shows its logo it draws the Note arm K on black, never the karaoke line on ink`() {
-        val ui = File("src/main/java/app/lyrify/ui").listFiles { file -> file.extension == "kt" }.orEmpty().associate { it.name to it.readText() }
+        val ui = uiSources().associate { it.name to it.readText() }
         val components = ui.getValue("Components.kt")
         // The bare K draws the in-app mark; the brand mark puts it on a black tile.
         assertTrue(Regex("""fun BrandK\([^\n]*\n[^\n]*R\.drawable\.ic_brand_k""").containsMatchIn(components))
@@ -196,7 +197,7 @@ class VectorIconsTest {
 
     @Test
     fun `every queue shows the Queue icon, and Playlists keep theirs`() {
-        val ui = File("src/main/java/app/lyrify/ui").listFiles { file -> file.extension == "kt" }.orEmpty().associate { it.name to it.readText() }
+        val ui = uiSources().associate { it.name to it.readText() }
         // The bar's Queues item in both states, Playlists' its own.
         assertEquals(R.drawable.ic_queues, DockTab.QUEUES.icon)
         assertEquals(R.drawable.ic_queue_music, DockTab.PLAYLISTS.icon)
