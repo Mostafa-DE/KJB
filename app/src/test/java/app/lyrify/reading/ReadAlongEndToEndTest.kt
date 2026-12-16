@@ -272,8 +272,9 @@ class ReadAlongEndToEndTest {
             runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
             val started = checkNotNull(shadowOf(app).nextStartedService) { "no run started; log: ${log()}" }
             ShadowPowerManager.clearWakeLocks()
-            val run = Robolectric.buildService(ReadAlongRun::class.java, started).create().startCommand(0, 1).get()
-            // In the foreground before the text is read or a step handed.
+            val run = Robolectric.buildService(ReadAlongRun::class.java).create().get()
+            // In the foreground before the text is read or a step handed; the controller's startCommand would also run the main looper.
+            run.onStartCommand(started, 0, 1)
             assertNotNull(shadowOf(run).lastForegroundNotification)
             assertEquals(0, reads.get())
             val lock = ShadowPowerManager.getLatestWakeLock()
