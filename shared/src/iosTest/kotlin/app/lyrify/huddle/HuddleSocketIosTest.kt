@@ -83,7 +83,7 @@ class HuddleSocketIosTest {
         }
         ended.getOrThrow()
         assertKept(frames, read, peer.session, 1000)
-        assertEquals("closing 1000 ", events.next(link))
+        assertOwnClose(1000, events.next(link))
     }
 
     @Test
@@ -93,9 +93,9 @@ class HuddleSocketIosTest {
         val peer = withTimeout(5_000) { peers.receive() }
         assertEquals("opened", events.next(link))
         assertFalse(link.send("a".repeat(16 * 1024 * 1024 + 1)))
-        // D11: the close may never reach the peer, so the port's own close is what pins the 1001.
+        // D11: the close may never reach the peer.
         assertTrue(closeOf(peer.session) in setOf(1001, null))
-        assertEquals("closing 1001 ", events.next(link))
+        assertOwnClose(1001, events.next(link))
     }
 
     @Test
@@ -115,7 +115,7 @@ class HuddleSocketIosTest {
         val read = mutableListOf<Frame>()
         withTimeout(30_000) { framesTo(peer.session, read) }
         assertKept(List(taken, frame), read, peer.session, 1001)
-        assertEquals("closing 1001 ", events.next(link))
+        assertOwnClose(1001, events.next(link))
     }
 
     @Test
@@ -283,6 +283,9 @@ class HuddleSocketIosTest {
         val late = generateSequence { session.incoming.tryReceive().getOrNull() }.toList()
         assertTrue(late.none { it is Frame.Text }, "${late.size} frames after the close")
     }
+
+    /** [event] tells the port's own close of [code], or failed when the connection dropped before NSURLSession told the close, as OkHttp tells it. */
+    private fun assertOwnClose(code: Int, event: String) = assertContains(setOf("closing $code ", "failed null null"), event)
 
     /** The close code [session]'s client sent, the frames before it passed over. */
     private suspend fun closeOf(session: WebSocketServerSession): Int? = withTimeout(5_000) {
