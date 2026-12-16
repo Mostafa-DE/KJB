@@ -1287,6 +1287,22 @@ class BookReplayFindingsTest : BookMergeRows() {
         return Triple(if (finished) played.finished(cards, NOW + 2, both) else played.withPlace(cards, BookPlace(1, 0), NOW + 2, both), both, out)
     }
 
+    // Council r2 B1: the copy changed last held the files, so the copy played later gave no place, and settle kept the other.
+    @Test
+    fun `M14 R6 the copy played last gives the place once the other, changed later, is deleted, before and after settle`() {
+        val home = harbour.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 1L + i)) }
+        val card = harbour.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 11L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(home + card, Settings(), volumes = volumes, onDisk = { true })
+        val left = Library.of(home, Settings(), volumes = volumes, onDisk = { !it.startsWith(CARD) })
+        val (phones, cards) = both.bookOf(home[0].path)!! to both.bookOf(card[0].path)!!
+        // One copy to 1:00, the other to 5:00:00 later, then the first one's speed changed; the card's copy then deleted.
+        for ((first, last) in listOf(cards to phones, phones to cards)) {
+            val state = BookState().settled(both).withPlace(first, BookPlace(0, 60_000), NOW, both).withPlace(last, BookPlace(1, 0), NOW + 1, both).withSpeed(first, Speed(1.5f), NOW + 3, both)
+            assertEquals(listOf(BookPlace(1, 0), BookPlace(1, 0)), listOf(state, state.settled(left)).map { it.playPlaceOf(left.only(), left) })
+        }
+    }
+
     private fun readAt(state: BookState, library: Library, root: String) = state.readOf(library.books.single { it.parts[0].path.startsWith(root) }, library)
 
     // X4 and M14: two copies are two books while both are listed. The card out, the phone's copy goes on from the later place,
@@ -1479,6 +1495,12 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertFinished(renamedThenMoved(tinRoof("m4b", 3), null, "00") { it == 1 })
         val (state, library) = renamedThenMoved(tinRoof("m4b", 3), null, "zz") { it == 1 }
         assertRead(state.read(library), BookPlace(2), kind = PlaceKind.FALLBACK)
+    }
+
+    // Council r2 nit 1: G1 (c) covered the book folder's first files, own ones again, so a part renamed to sort anywhere but first was unheard.
+    @Test
+    fun `M14 R7 a finished set of m4b parts with one renamed to any place in its order, then moved, stays Finished`() = runTest {
+        for ((part, to) in listOf(0 to "Tin Roof Part 2b", 2 to "Tin Roof Part 1b", 2 to "Tin Roof Part 0")) assertFinished(renamedThenMoved(tinRoof("m4b", 3), null, to) { it == part })
     }
 
     @Test
