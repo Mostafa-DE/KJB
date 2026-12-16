@@ -387,11 +387,11 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /** The place piece: the live unfinished piece played or with a place, set aside or not, played last; on a tie or none, the first. */
         val placePiece: BookEntry? by lazy { live.filter { !it.finished && (it.lastPlayedAt != null || !atStart(it)) }.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } }
 
-        // Steps 7 and 8: a set-aside piece gives no speed or played time unless it is the place piece.
+        // Steps 7 and 8: a set-aside piece gives no played time, nor a speed with no stamp, unless it is the place piece.
         private val voiced: List<BookEntry> by lazy { live.filter { files(it).isNotEmpty() || it == placePiece } }
 
         /** Of the entries not superseded with a file in the book today or set aside, the one whose speed the user set last: the book's, wherever the place comes from (R6). */
-        private val speedPiece: BookEntry? by lazy { ordered.filter { it.speedSetAt != null && !superseded(it) && (it.parts.any { path -> today(path) != null } || it in live) }.maxByOrNull { checkNotNull(it.speedSetAt) } }
+        private val speedPiece: BookEntry? by lazy { ordered.filter { it.speed != null && it.speedSetAt != null && !superseded(it) && (it.parts.any { path -> today(path) != null } || it in live) }.maxByOrNull { it.speedSetAt ?: Long.MIN_VALUE } }
 
         val read: BookRead by lazy {
             val fresh = live.none { it.finished || it.lastPlayedAt != null || !atStart(it) }

@@ -855,16 +855,18 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         }
 
         /**
-         * [now] with the backup's books ([restored], matched to this phone): of a book on both, the one played last
-         * wins (one never played loses to one played, and a tie keeps the phone's), always with the phone's chapters
+         * [now] with the backup's books ([restored], matched to this phone): of a book on both, the one played, marked
+         * finished or started over last wins (R12; one never acted on loses, and a tie keeps the phone's), with the speed
+         * and its stamp of the one set last (R6), always with the phone's chapters
          * and their count past the cap, as a backup has none. The phone's marks stay; the backup's are added for the songs and folders the phone has
          * no mark for either way. Within [BookState.MAX_BOOKS], those played longest ago left out.
          */
         internal fun mergeBooks(now: BookState, restored: BookState): BookState {
             val newer = restored.books.values.mapNotNull { entry ->
                 val mine = now.books[entry.id] ?: return@mapNotNull entry
-                val played = entry.lastPlayedAt ?: return@mapNotNull null
-                if (played > (mine.lastPlayedAt ?: Long.MIN_VALUE)) entry.copy(chapters = mine.chapters, chaptersStamp = mine.chaptersStamp, chaptersLeftOut = mine.chaptersLeftOut) else null
+                val (won, lost) = if ((listOfNotNull(entry.lastPlayedAt, entry.markedAt).maxOrNull() ?: Long.MIN_VALUE) > (listOfNotNull(mine.lastPlayedAt, mine.markedAt).maxOrNull() ?: Long.MIN_VALUE)) entry to mine else mine to entry
+                val speed = lost.takeIf { (it.speedSetAt ?: Long.MIN_VALUE) > (won.speedSetAt ?: Long.MIN_VALUE) } ?: won
+                won.copy(speed = speed.speed, speedSetAt = speed.speedSetAt, chapters = mine.chapters, chaptersStamp = mine.chaptersStamp, chaptersLeftOut = mine.chaptersLeftOut).takeIf { it != mine }
             }
             val marks = now.marks
             val songs = marks.songs + marks.notSongs
