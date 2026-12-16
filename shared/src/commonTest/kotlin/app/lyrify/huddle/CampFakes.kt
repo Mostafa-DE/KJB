@@ -329,14 +329,21 @@ internal class FakeFiles : CampFiles {
     val played = mutableListOf<String>()
     var ended = 0
 
-    /** How long a send takes to make its file ready (its hash read, the server's file made) before it is sent. */
+    /** How long a send takes to put its file in the book (its hash read, the server's file made), then to post its card. */
     var sendMs = 0L
+    var postMs = 0L
 
-    /** Whether a cancel stops a send meanwhile; one that does not is a request already on its way, and goes. */
-    var stops = true
+    /** Each song a send put in the book; [sent] those whose upload it queued after their card, as SongFiles.send does. */
+    val booked = mutableListOf<SongRef>()
+
+    /** Each card a send posts, to whom: none unset ([Net.cards]). */
+    var cards: ((friendId: String, card: Card) -> Unit)? = null
 
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean {
-        if (stops) delay(sendMs) else withContext(NonCancellable) { delay(sendMs) }
+        delay(sendMs)
+        booked += song
+        delay(postMs)
+        friendIds.forEach { cards?.invoke(it, Card(CardKind.SONG, listOf(CardSong(song.path, "", null, 0)), file = SongFile(song.path, "mp3", "f".repeat(22), "files.example", 1, 1, 1, campId = campId))) }
         return sent.add(Triple(song, friendIds, campId))
     }
 
@@ -455,6 +462,17 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
     init {
         // Each phone's said is heard from the start.
         scope.runCurrent()
+    }
+
+    /** [name]'s sends post their cards as Huddle.send does: each held [Huddle.UNDO_MS], then posted on its own. */
+    fun cards(name: String) {
+        val phone = phones.getValue(name)
+        phone.files.cards = { friendId, card ->
+            scope.backgroundScope.launch {
+                delay(Huddle.UNDO_MS)
+                phone.link.post(friendId) { id, at -> Message.Share(id, at, card) }
+            }
+        }
     }
 
     /** [name]'s process frozen: its clocks stand (its ticks see no time go by), nothing goes out, and what comes waits in its mailbox. */

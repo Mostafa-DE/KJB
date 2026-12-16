@@ -1124,62 +1124,92 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `a file a member asked for still on its way as the host's End is stamped never goes`() = runTest {
+    fun `a file a member asked for not started yet as the host's End is stamped never goes`() = runTest {
         val sim = camped(listOf("kit", "auk"))
-        // Wren's file takes 5 s to make ready: the End is stamped while it is, and waits 10 s on its state to auk.
-        sim["wren"].files.sendMs = 5_000
-        sim["wren"].link.slowTo["f-auk"] = 10_000
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
-        runCurrent()
         backgroundScope.launch { sim["wren"].camp.end() }
         runCurrent()
         assertEquals(true, sim["wren"].view.state?.ended, "stamped")
         wait(15_000)
-        assertTrue(sim["wren"].files.sent.isEmpty(), "a file went after the End's stamp")
+        assertTrue(sim["wren"].files.booked.isEmpty(), "a file went after the End's stamp")
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
     }
 
     @Test
-    fun `an End waits for a file it can no longer stop so the file goes before the member's ended state`() = runTest {
+    fun `a file send past its book write as the host's End is stamped runs on to its upload`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        // Its card takes 5 s: the End is stamped once the file is in the book, before its upload is queued.
+        sim["wren"].files.postMs = 5_000
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
+        runCurrent()
+        assertEquals(1, sim["wren"].files.booked.size)
+        backgroundScope.launch { sim["wren"].camp.end() }
+        runCurrent()
+        assertEquals(true, sim["wren"].view.state?.ended, "stamped")
+        wait(20_000)
+        assertEquals(sim["wren"].files.booked, sim["wren"].files.sent.map { it.first }, "a file left in the book with nothing uploading it")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `a file send under way as the host hands the Camp over runs on to its upload`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim["wren"].files.postMs = 5_000
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
+        runCurrent()
+        assertEquals(1, sim["wren"].files.booked.size)
+        assertTrue(sim["wren"].camp.leave("f-auk"))
+        wait(15_000)
+        assertEquals(sim["wren"].files.booked, sim["wren"].files.sent.map { it.first }, "a file left in the book with nothing uploading it")
+        assertEquals(CampPhase.HOSTING, sim["auk"].view.phase)
+    }
+
+    @Test
+    fun `a member's ended state waits for that member's file send under way`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         sim["wren"].files.sendMs = 5_000
-        sim["wren"].files.stops = false
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
         runCurrent()
         backgroundScope.launch { sim["wren"].camp.end() }
         runCurrent()
         assertEquals(true, sim["wren"].view.state?.ended, "stamped")
-        assertTrue(sim.net.states("kit").none { it.ended }, "kit's ended state went before the file on its way")
-        wait(15_000)
+        wait(4_900)
+        assertTrue(sim.net.states("kit").none { it.ended }, "kit's ended state went before its file's send was done")
+        wait(1_000)
         assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
     }
 
     @Test
-    fun `an End waits no longer than its cap for a file it can no longer stop`() = runTest {
+    fun `a member drops the card of a file that comes after its ended state`() = runTest {
         val sim = camped(listOf("kit", "auk"))
-        sim["wren"].files.sendMs = 60_000
-        sim["wren"].files.stops = false
+        sim.net.cards("wren")
+        sim["wren"].files.sendMs = 5_000
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
         runCurrent()
         backgroundScope.launch { sim["wren"].camp.end() }
         runCurrent()
-        wait(Camp.FILE_STOP_MS + 1_000)
-        assertTrue(sim["wren"].files.sent.isEmpty(), "the file is still on its way")
-        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "kit's ended state waited past the cap")
-        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        wait(15_000)
+        val toKit = sim.net.sent.filter { it.to == "kit" }.map { it.message }
+        val ended = toKit.indexOfFirst { it is Message.CampState && it.ended }
+        assertTrue(ended >= 0, "kit's ended state")
+        assertTrue(toKit.indexOfFirst { it is Message.Share } > ended, "the card, held as Huddle.send holds it, came after kit's ended state")
+        assertTrue(sim["kit"].files.fetched.isEmpty(), "kit fetched a file for a Camp that ended")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
     }
 
     @Test
-    fun `a file on its way to a member stops when the host hands the Camp over`() = runTest {
+    fun `an End holds a member's ended state no longer than its cap for that member's file and the others' not at all`() = runTest {
         val sim = camped(listOf("kit", "auk"))
-        sim["wren"].files.sendMs = 5_000
+        sim["wren"].files.sendMs = 60_000
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
         runCurrent()
-        assertTrue(sim["wren"].camp.leave("f-auk"))
-        wait(15_000)
-        assertTrue(sim["wren"].files.sent.isEmpty(), "a file went from a host that handed the Camp over")
-        assertEquals(CampPhase.HOSTING, sim["auk"].view.phase)
+        backgroundScope.launch { sim["wren"].camp.end() }
+        wait(100)
+        assertTrue(sim.net.states("auk").any { it.ended }, "auk's ended state waited for kit's file")
+        wait(Camp.FILE_STOP_MS)
+        assertTrue(sim["wren"].files.sent.isEmpty(), "the file is still on its way")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "kit's ended state waited past the cap")
     }
 
     @Test

@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -1836,8 +1837,11 @@ class Camp(
     /** A host's files sent, by friend and hash; a member's own additions by hash; songs added that the host waits for. */
     private val sentFiles = HashSet<String>()
 
-    /** A host's files on their way to members ([sendFile]): the End's stamp stops them, so none goes after its state. */
-    private val fileSends = ArrayList<Job>()
+    /**
+     * A host's files on their way to members, by friend ([sendFile]): the End's stamp and [stop] stop those not started; one
+     * started runs to its end, which that member's ended state waits for, at most [FILE_STOP_MS].
+     */
+    private val fileSends = ArrayList<Pair<String, Job>>()
     private val mine = HashMap<String, SongRef>()
     private val adds = ArrayList<Addition>()
 
@@ -3933,7 +3937,7 @@ class Camp(
                 val dedicates = lock.withLock { songs.firstNotNullOfOrNull { it.dedication }?.let { mayDedicate(friend.self, it.to, host) } == true }
                 added(friend, songs.take(Messages.CAMP_ADD_MAX).map { it.copy(by = friend.self, dedication = it.dedication?.takeIf { dedicates }) }, member!!.name)
             }
-            CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return)
+            CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return, signal.campId ?: return)
             // On the Timeline every tap folds, let in or not, the gate read at the fold (18.11); a host on its own queue hears only
             // the ones it lets in, and a Next's or a Previous's place is for a Timeline host: its player goes from its own.
             CampSignalType.CONTROL -> if (!_view.value.ownQueue || campControls(_view.value.state, friend.self)) {
@@ -4265,18 +4269,23 @@ class Camp(
 
     /**
      * A member lacks the song of [hash]: the host sends its file, once per member, on its own ([fileSends]), so the member's
-     * states never wait for it; none once the Camp's End is stamped, and one on its way then stops ([sendState]).
+     * states never wait for it; none once the Camp's End is stamped or [campId] is not this host's Camp, and one not started
+     * by then never is ([sendState], [stop]).
      */
-    private suspend fun sendFile(friendId: String, hash: String) {
+    private suspend fun sendFile(friendId: String, hash: String, campId: String) {
         lock.withLock {
             val v = _view.value
+            if (v.phase != CampPhase.HOSTING || v.campId != campId) return
             val state = v.state?.takeIf { !it.ended } ?: return
             val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
-            val campId = v.campId ?: return
             if (!sentFiles.add("$friendId/$hash")) return
-            fileSends += scope.launch {
+            fileSends.removeAll { it.second.isCompleted }
+            fileSends += friendId to scope.launch {
                 val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return@launch
-                files.send(copy, listOf(friendId), campId)
+                // Started under [lock], it runs to its end: one cut short leaves its file in the book with nothing uploading it
+                // (b2 council r5, K1).
+                if (!lock.withLock { isActive }) return@launch
+                withContext(NonCancellable) { files.send(copy, listOf(friendId), campId) }
             }
         }
     }
@@ -4394,7 +4403,7 @@ class Camp(
         var answers = emptyMap<String, Timeline.Answer>()
         var cues = emptyList<CampCue>()
         var suggested = emptyMap<String, CampSuggestAnswer>()
-        var stopped = emptyList<Job>()
+        var stopped = emptyMap<String, List<Job>>()
         val (state, to, reactions) = sending.withLock {
             // Without the player (its service stopped) the host's Camp plays on from its timeline, as while it is away.
             val player = player
@@ -4499,7 +4508,7 @@ class Camp(
                 lastSentBoot = bootMs()
                 gen = generation
                 if (ended) {
-                    stopped = fileSends.onEach { it.cancel() }.toList()
+                    stopped = fileSends.onEach { it.second.cancel() }.groupBy({ it.first }, { it.second })
                     fileSends.clear()
                 }
                 if (sent != null) {
@@ -4526,9 +4535,6 @@ class Camp(
                 Triple(state, joined.associate { it.friendId to posting.getOrPut(it.friendId) { Mutex() } }, riding)
             }
         }
-        // The files stopped by the End's stamp, done before its state goes, so none follows it (b2 council r4, G2); one that
-        // cannot stop holds it no longer than [FILE_STOP_MS].
-        withTimeoutOrNull(FILE_STOP_MS) { stopped.joinAll() }
         // Reactions only to a member at level 3: a 4.2 phone gets the same state without them. Each member's is made once,
         // so one that got no answer goes again as it was, its timeline's anchor and all (rt1).
         val made = to.keys.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty(), k = answers[friend], cues = cues, suggestAnswer = suggested[friend]) } }
@@ -4537,6 +4543,8 @@ class Camp(
         // returns once all are on their way; End's waits for its posts, the last the members get.
         val posts = to.map { (friend, posting) ->
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                // That member's file sends under way as the End was stamped, done first, at most [FILE_STOP_MS] (b2 council r5, K3).
+                stopped[friend]?.let { withTimeoutOrNull(FILE_STOP_MS) { it.joinAll() } }
                 val answer = posting.withLock {
                     // Queued behind a post that froze, it goes only past the gap check, as the resend does (F-26).
                     gapCheck()
@@ -4993,7 +5001,7 @@ class Camp(
         picks++
         resends.values.forEach { it.cancel() }
         resends.clear()
-        fileSends.forEach { it.cancel() }
+        fileSends.forEach { it.second.cancel() }
         fileSends.clear()
         line = null
         refs.clear()
@@ -5173,10 +5181,10 @@ class Camp(
         const val DEFER_MS: Long = 30_000
 
         /**
-         * The End's state waits this long at most for the files its stamp stopped: a state post's own longest, its connect
-         * and its read ([HuddleClient]).
+         * A member's ended state waits this long at most for that member's file send under way: an iPhone's longest state post,
+         * its read timeout, which bounds its connect too (HuddleClient.ios.kt); with that post, 30 s, under [WAITING_MS].
          */
-        const val FILE_STOP_MS: Long = 30_000
+        const val FILE_STOP_MS: Long = 15_000
 
         /** A member takes its Camp over only with a clock sample from the server this recent (fx3 item 6). */
         private const val SERVER_HEARD_MS: Long = 10_000
