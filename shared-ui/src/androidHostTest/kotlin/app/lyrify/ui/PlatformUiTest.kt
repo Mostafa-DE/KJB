@@ -22,6 +22,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.io.File
 
 /** What KJB's theme takes from Android through PlatformUi: the fonts and the phone's own settings, as before it was shared. */
 @RunWith(RobolectricTestRunner::class)
@@ -41,6 +42,13 @@ class PlatformUiTest {
             FontFamily(weights.map { Font(R.font.bricolage_grotesque, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it), FontVariation.Setting("opsz", 28f))) }),
             displayFont(28),
         )
+    }
+
+    /** The iPhone reads this folder as its compose resources (build.gradle.kts), where anything but fonts fails or ships twice. */
+    @Test
+    fun `the Android resources are the two fonts and nothing else`() {
+        assertEquals(listOf("font"), File("src/androidMain/res").list()?.sorted())
+        assertEquals(listOf("bricolage_grotesque.ttf", "roboto_flex.ttf"), File("src/androidMain/res/font").list()?.sorted())
     }
 
     @Test(timeout = 60_000)
