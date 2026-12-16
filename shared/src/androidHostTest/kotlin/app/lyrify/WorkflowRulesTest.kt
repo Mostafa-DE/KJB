@@ -373,7 +373,7 @@ class WorkflowRulesTest {
             |    scripts:
             |      - script: |
             |          brew install xcodegen
-            |          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+            |          ./gradlew :shared-ui:embedAndSignAppleFrameworkForXcode
             |  ios-sign:
             |    environment:
             |      ios_signing:

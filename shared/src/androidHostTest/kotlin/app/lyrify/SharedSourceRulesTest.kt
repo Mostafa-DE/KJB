@@ -13,18 +13,20 @@ import java.io.File
  * nothing on Kotlin/Native (atomicfu's `synchronized` and `kotlin.concurrent.Volatile` instead). Read as text, comments
  * left out, as ProfileKeysTest reads the profile journeys. And no public name in commonMain or iosMain that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
- * header, ios/spike CI cb3a1095).
+ * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but its common code may use Compose, which
+ * :shared's may not.
  */
 class SharedSourceRulesTest {
     @Test
     fun `common code imports nothing from the JDK or Android and has no JVM-only lock or volatile`() {
-        val found = sources("src/commonMain", "src/commonTest").flatMap { source -> broken(source.readText()).map { "${source.name}: $it" } }
+        val found = sources("src/commonMain", "src/commonTest").flatMap { source -> broken(source.readText()).map { "${source.name}: $it" } } +
+            uiSources("commonMain", "commonTest").flatMap { source -> broken(source.readText(), UI_IMPORTS).map { "${source.name}: $it" } }
         assertEquals(emptyList<String>(), found)
     }
 
     @Test
     fun `no name the iPhone's header exports is a Darwin or POSIX macro`() {
-        val found = sources("src/commonMain", "src/iosMain").flatMap { source -> macroNames(source.readText()).map { "${source.name}: $it" } }
+        val found = (sources("src/commonMain", "src/iosMain") + uiSources("commonMain", "iosMain")).flatMap { source -> macroNames(source.readText()).map { "${source.name}: $it" } }
         assertEquals(emptyList<String>(), found)
     }
 
@@ -69,6 +71,11 @@ class SharedSourceRulesTest {
         // androidx.sqlite's Android-only parts.
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.sqlite.db.SupportSQLiteDatabase"))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.sqlite.framework.FrameworkSQLiteOpenHelperFactory"))
+        // Compose is :shared-ui's alone, and AndroidX's Android-only libraries are no one's.
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.compose.ui.Modifier"))
+        assertEquals(emptyList<String>(), broken("import androidx.compose.ui.Modifier", UI_IMPORTS))
+        assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.activity.compose.BackHandler", UI_IMPORTS))
+        assertEquals(listOf(UI_IMPORTS.pattern), broken("import java.io.File", UI_IMPORTS))
     }
 
     private fun sources(vararg roots: String): List<File> {
@@ -78,11 +85,14 @@ class SharedSourceRulesTest {
         }
     }
 
+    /** :shared-ui's files in [sets]; a set with no file yet has none. */
+    private fun uiSources(vararg sets: String): List<File> = File("../shared-ui/src").let { src -> sources(src.path).filter { it.relativeTo(src).path.substringBefore('/') in sets } }
+
     /** The patterns [text] breaks; a bare `@Volatile` is the JVM's unless the file imports Kotlin's common one. */
-    private fun broken(text: String): List<String> {
+    private fun broken(text: String, imports: Regex = IMPORTS): List<String> {
         val code = codeOf(text)
         val bare = BARE_VOLATILE.takeUnless { COMMON_VOLATILE.containsMatchIn(code) }
-        return listOfNotNull(IMPORTS, SYNCHRONIZED, JVM_VOLATILE, bare).filter { it.containsMatchIn(code) }.map { it.pattern }
+        return listOfNotNull(imports, SYNCHRONIZED, JVM_VOLATILE, bare).filter { it.containsMatchIn(code) }.map { it.pattern }
     }
 
     /** The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are macros. */
@@ -96,6 +106,7 @@ class SharedSourceRulesTest {
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")
