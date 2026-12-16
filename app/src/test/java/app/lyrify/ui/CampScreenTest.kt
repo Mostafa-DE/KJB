@@ -750,7 +750,7 @@ class CampScreenTest {
         // Grok review of fx5: camp.leave() makes this phone LEFT before it posts LEAVE, which takes the row away; a launch on
         // the row's own scope was cancelled with it and the host never heard. The activity's scope, as Camp settings' Leave.
         val row = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().substringAfter("internal fun CampRow(").substringBefore("\n}\n")
-        assertTrue(row.contains("lifecycle.launch {\n                    camp.leave()"))
+        assertTrue(row.contains("lifecycle.launch {\n                    if (camp.leave())"))
         // More's sheet acts on this phone's own copy, as the library knows it (Share and Send need it).
         assertTrue(File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().contains("ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)"))
     }
