@@ -456,6 +456,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             return away.groupBy { bookDirOf(it) to folderOf(it.id)?.second }.values.mapNotNull { set ->
                 set.associateWith { entry ->
                     val named = entry.id in reads.named
+                    // Read by its title, author and relative paths (M9): by the book of that title and author only.
+                    if (named && (book.title.take(MAX_TITLE) != entry.title || book.author?.take(MAX_TITLE) != entry.author)) return@mapNotNull null
                     fun match(path: String) = (if (named) index["$root/${path.removePrefix(bookDirOf(entry) + "/")}"]?.takeIf { parts[it].path !in joins.byPart } else moved[path].takeUnless { renumbered(entry, path) })
                         ?.takeIf { SongResolver.volumeOf(path) in reads.library.mounted }
                     // A carried path follows when found, and never holds the set back (M10).
