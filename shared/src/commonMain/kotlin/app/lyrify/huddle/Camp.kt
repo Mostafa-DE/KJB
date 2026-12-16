@@ -1662,8 +1662,14 @@ class Camp(
     private var serverHeardAt = Long.MIN_VALUE / 2
     private var serverAskedAt = Long.MIN_VALUE / 2
 
-    /** This phone hosts a Camp it took over ([takeOver]): a newer state from another host of it takes it back to listening. */
+    /**
+     * This phone hosts a Camp it took over ([takeOver]): a newer state from another host of it takes it back to listening,
+     * and so does its old host's ([tookOverFrom]) ended state, at any seq, for [HAND_OVER_MS] and a post's timeout from the
+     * take-over ([tookOverAt], on the clock since boot): an End posted before it, slower than it (b2 council r7, state table 2c).
+     */
     private var tookOver = false
+    private var tookOverFrom: String? = null
+    private var tookOverAt = 0L
 
     /**
      * The Timeline this phone writes while it hosts off its own queue (tl2a, 18.27 item 2: handed over, taken over, or its own
@@ -3426,8 +3432,9 @@ class Camp(
             val v = _view.value
             // A Camp this phone took over whose host played on, its state newer than this phone's own (its host only out of
             // reach): listening to it again (fx3 item 6, Fable P2-3).
-            val back = tookOver && v.phase == CampPhase.HOSTING && state.campId == v.campId && state.seq > (v.state?.seq ?: -1)
-            if (state.campId != v.campId || v.phase !in MEMBER && !back || state.seq <= (v.state?.seq ?: -1)) return
+            val back = tookOver && v.phase == CampPhase.HOSTING && state.campId == v.campId &&
+                (state.seq > (v.state?.seq ?: -1) || state.ended && friend.id == tookOverFrom && bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS)
+            if (state.campId != v.campId || v.phase !in MEMBER && !back || !back && state.seq <= (v.state?.seq ?: -1)) return
             if (back) {
                 tookOver = false
                 // No longer writing this Camp: a car pick still reading loses its token, as stop() does.
@@ -4500,6 +4507,8 @@ class Camp(
             lastSentBoot = bootMs()
             _view.update { it.copy(phase = CampPhase.HOSTING, hostId = null, hostName = huddle.name, away = null, waiting = false, ownQueue = false) }
             tookOver = true
+            tookOverFrom = v.hostId
+            tookOverAt = bootMs()
             // Its own songs added that the old host still waited for go on its timeline (cf2).
             told = base.song
             // A plain one of a song also dedicated goes in once, dedicated, as a member's would fold.

@@ -371,7 +371,7 @@ class HuddleClient(
         private const val API = "/api/v1"
         private const val POST = "POST"
         private const val JSON_TYPE = "application/json"
-        private const val TIMEOUT_MS = 15_000
+        internal const val TIMEOUT_MS = 15_000
 
         /** A part's PUT or GET: 1 MiB on a slow network. */
         private const val BUCKET_TIMEOUT_MS = 60_000
