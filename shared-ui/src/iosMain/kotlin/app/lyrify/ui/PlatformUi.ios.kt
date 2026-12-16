@@ -9,22 +9,31 @@ import androidx.compose.ui.text.platform.Font
 import app.lyrify.sharedui.Res
 import kotlinx.coroutines.runBlocking
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSProcessInfoPowerStateDidChangeNotification
 import platform.Foundation.isLowPowerModeEnabled
 import platform.UIKit.UIAccessibilityDarkerSystemColorsEnabled
+import platform.UIKit.UIAccessibilityDarkerSystemColorsStatusDidChangeNotification
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIAccessibilityIsReduceTransparencyEnabled
+import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
+import platform.UIKit.UIAccessibilityReduceTransparencyStatusDidChangeNotification
 
 /** Each font's file, read once for all its weights and sizes. */
 private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocking { Res.readBytes("font/${file.name.lowercase()}.ttf") } } }
 
 internal actual fun font(file: FontFile, weight: FontWeight, settings: FontVariation.Settings): Font =
-    Font(file.name, { fontData.getValue(file).value }, weight, FontStyle.Normal, settings)
+    Font(file.name, { fontData.getValue(file).value }, weight, FontStyle.Normal, FontVariation.Settings(FontVariation.weight(600)))
+
+/** Calls changed whenever the phone posts one of [names], until the call it gives back. */
+internal fun onPhoneChange(vararg names: String?): (changed: () -> Unit) -> () -> Unit = { { } }
 
 @Composable
-internal actual fun reducedMotion(): Boolean = phoneSetting { UIAccessibilityIsReduceMotionEnabled() }
+internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAccessibilityReduceMotionStatusDidChangeNotification)) { UIAccessibilityIsReduceMotionEnabled() }
 
 /** As Android's: no blur in Low Power Mode or with raised contrast, nor when the phone asks for less transparency. */
 @Composable
-internal actual fun glassBlur(): Boolean = phoneSetting {
+internal actual fun glassBlur(): Boolean = phoneSetting(
+    onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification),
+) {
     !UIAccessibilityIsReduceTransparencyEnabled() && !UIAccessibilityDarkerSystemColorsEnabled() && !NSProcessInfo.processInfo.isLowPowerModeEnabled()
 }

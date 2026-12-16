@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -19,6 +20,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.FontLoadResult
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.ThemeChoice
+import platform.Foundation.NSLocale
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSProcessInfoPowerStateDidChangeNotification
+import platform.UIKit.UIAccessibilityDarkerSystemColorsStatusDidChangeNotification
+import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
+import platform.UIKit.UIAccessibilityReduceTransparencyStatusDidChangeNotification
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -69,8 +76,73 @@ class ThemeIosTest {
     }
 
     @Test
+    fun `every weight is a face of its own and the display font's optical size follows its size`() = runComposeUiTest {
+        val found = mutableListOf<String>()
+        setContent {
+            val resolver = LocalFontFamilyResolver.current
+            LyrifyTheme {
+                listOf(BodyFont, displayFont(28), displayFont(44)).forEach { family ->
+                    WEIGHTS.forEach { weight ->
+                        val face = (resolver.resolve(family, FontWeight(weight)).value as FontLoadResult).typeface!!
+                        val axes = face.variations.orEmpty().associate { it.tag to it.value }
+                        found += "${face.familyName} ${axes["wght"]}" + if (family == BodyFont) "" else " opsz ${axes["opsz"]}"
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        assertEquals(WEIGHTS.map { "Roboto Flex $it.0" } + listOf(28, 44).flatMap { size -> WEIGHTS.map { "Bricolage Grotesque $it.0 opsz $size.0" } }, found)
+    }
+
+    @Test
+    fun `a phone setting is read again as soon as the phone says it changed with KJB still open`() = runComposeUiTest {
+        var on = false
+        setContent { BasicText("on ${phoneSetting(onPhoneChange(*CHANGES)) { on }}") }
+        CHANGES.forEach { name ->
+            on = !on
+            NSNotificationCenter.defaultCenter.postNotificationName(name, null)
+            waitForIdle()
+            onNodeWithText("on $on").assertExists("after $name")
+        }
+    }
+
+    @Test
+    fun `once the screen is gone the phone's changes are no longer heard`() = runComposeUiTest {
+        var reads = 0
+        var shown by mutableStateOf(true)
+        setContent { if (shown) BasicText("on ${phoneSetting(onPhoneChange(*CHANGES)) { reads++ < 0 }}") }
+        waitForIdle()
+        shown = false
+        waitForIdle()
+        val gone = reads
+        CHANGES.forEach { NSNotificationCenter.defaultCenter.postNotificationName(it, null) }
+        waitForIdle()
+        assertEquals(gone, reads)
+    }
+
+    @Test
     fun `a number is written plain`() {
         assertEquals("1234", plainNumber(1_234))
         assertEquals("-5", plainNumber(-5))
+    }
+
+    /** As StringsParityTest locks Android's %d: the locale's own digits, never grouped, and an ASCII minus. */
+    @Test
+    fun `a number is written as Android writes it in English and Arabic and Swedish`() {
+        val written = listOf("en_US", "ar_EG", "sv_SE").associateWith { id -> listOf(1_234L, -5L).map { plainNumber(it, NSLocale(localeIdentifier = id)) } }
+        val expected = mapOf("en_US" to listOf("1234", "-5"), "ar_EG" to listOf("\u0661\u0662\u0663\u0664", "-\u0665"), "sv_SE" to listOf("1234", "-5"))
+        assertEquals(expected, written, written.mapValues { (_, numbers) -> numbers.map { number -> number.map { it.code.toString(16) } } }.toString())
+    }
+
+    private companion object {
+        val WEIGHTS = listOf(400, 500, 600, 650, 700)
+
+        /** What the theme listens for: Reduce Motion, Reduce Transparency, Increase Contrast and Low Power Mode. */
+        val CHANGES = arrayOf(
+            UIAccessibilityReduceMotionStatusDidChangeNotification,
+            UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+            UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
+            NSProcessInfoPowerStateDidChangeNotification,
+        )
     }
 }

@@ -27,9 +27,12 @@ internal expect fun reducedMotion(): Boolean
 @Composable
 internal expect fun glassBlur(): Boolean
 
-/** A setting of the phone's, as [read] gives it: read again each time the app comes back. */
+/**
+ * A setting of the phone's, as [read] gives it: read again each time the app comes back, and whenever [changes] says the
+ * phone changed it while KJB stayed open (it is handed the re-read and gives back how to stop listening).
+ */
 @Composable
-internal fun phoneSetting(read: () -> Boolean): Boolean {
+internal fun phoneSetting(changes: (changed: () -> Unit) -> () -> Unit = { { } }, read: () -> Boolean): Boolean {
     var on by remember { mutableStateOf(read()) }
     LifecycleResumeEffect(read) {
         on = read()
