@@ -93,6 +93,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SortSongs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -967,6 +968,7 @@ class IndexStripLayoutTest {
         val field = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }
         val log = field.get(huddle) as HuddleLog
         val held = CountDownLatch(1)
+        val parked = CountDownLatch(1)
         // The pages and the index are worked out on Dispatchers.Default: every thread of it is taken while the next page is
         // put after the first, so the page lands and its index waits.
         val threads = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
@@ -989,6 +991,7 @@ class IndexStripLayoutTest {
                                 }
                             }
                             others.await(5, TimeUnit.SECONDS)
+                            parked.await(5, TimeUnit.SECONDS)
                         }
                         return page[index]
                     }
@@ -1000,9 +1003,13 @@ class IndexStripLayoutTest {
             awaitRow("Made-up note 001")
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() }
             jump(0.5f)
-            compose.waitUntil(10_000) { all.count == 0L }
+            compose.waitUntil(10_000) { others.count == 0L }
+            // The main thread stops here, so the page cannot reach the list, until every thread of Default is held: its index
+            // waits until they are let go.
+            parked.countDown()
+            assertTrue("Default held", all.await(10, TimeUnit.SECONDS))
             compose.waitForIdle()
-            assertSaysTheTopRow("Made-up note", 0.5f) { cardMonth(it) }
+            assertSaysTheTopRow("Made-up note", 0.5f, exact = true) { cardMonth(it) }
             // The page is in, its index still waiting.
             jump(1f)
             compose.onRoot().performTouchInput { swipeUp() }
@@ -1147,6 +1154,54 @@ class IndexStripLayoutTest {
         } finally {
             held.countDown()
         }
+    }
+
+    @Test
+    fun theStripJumpsToALetterWhileTheIndexOfSongsAddedAfterTheLastIsWorkedOutAndAnOldSongsLengthIsFilledIn() {
+        // Council r2 (Grok): a scan fills in a song's length as it adds songs after the last one. Rows compared by value
+        // counted every song added as above the list, and M went to the end.
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        var shown by mutableStateOf(songs.filter { it.title < "N" }.map { if (it.title == "C made-up song 3") it.copy(durationMs = 0) else it })
+        val state = LazyListState()
+        compose.setContent {
+            Shell {
+                val now = shown
+                SongListFrame(ui, now, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = rememberSongIndex(now, SortSongs.TITLE, ui.settings.library)) { list -> songRows(list) }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().isNotEmpty() }
+        // Every thread of Dispatchers.Default held before the list grows, so its new index waits until they are let go.
+        val threads = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+        val all = CountDownLatch(threads)
+        val held = CountDownLatch(1)
+        repeat(threads) {
+            CoroutineScope(Dispatchers.Default).launch {
+                all.countDown()
+                held.await()
+            }
+        }
+        fun tap(stop: Int) {
+            compose.onNodeWithContentDescription(stripWords).performSemanticsAction(SemanticsActions.SetProgress) { it(stop.toFloat()) }
+            compose.waitForIdle()
+        }
+        try {
+            assertTrue("Default held", all.await(5, TimeUnit.SECONDS))
+            shown = songs
+            compose.waitForIdle()
+            assertEquals(songs.size, state.layoutInfo.totalItemsCount)
+            // "#" is the first stop, so M is the fourteenth.
+            tap(13)
+            assertEquals(songRowKeys(listOf(made("M made-up song 1"))), listOf(state.layoutInfo.visibleItemsInfo.first().key))
+        } finally {
+            held.countDown()
+        }
+        // Its index in, the strip reaches the songs just added.
+        compose.waitUntil(5_000) {
+            tap(20)
+            state.layoutInfo.visibleItemsInfo.first().key == songRowKeys(listOf(made("T made-up song 1"))).single()
+        }
+        tap(13)
+        assertEquals(songRowKeys(listOf(made("M made-up song 1"))), listOf(state.layoutInfo.visibleItemsInfo.first().key))
     }
 
     @Test
