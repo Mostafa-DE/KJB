@@ -1,6 +1,6 @@
 # KJB's iPhone tests (lyrify-bench handoff/ios/design.md 10.1, test job): no secrets, no environment, and no
-# pull_request, pull_request_target or workflow_run trigger, so a fork's code never runs here. :shared's simulator tests
-# (I-gate a), then the app's launch test (T-I1-1).
+# pull_request, pull_request_target or workflow_run trigger, so a fork's code never runs here. :shared's and
+# :shared-ui's simulator tests (I-gate a), then the app's launch test (T-I1-1).
 name: iOS tests
 
 on:
@@ -58,7 +58,7 @@ jobs:
           udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in d.items() if r.endswith("iOS-26-5") for x in l if x["name"]=="iPhone 17"))')
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: Simulator tests
-        run: ./gradlew :shared:iosSimulatorArm64Test --device "$SIMULATOR"
+        run: ./gradlew :shared:iosSimulatorArm64Test --device "$SIMULATOR" :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR"
       - name: Launch test (T-I1-1)
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
