@@ -513,8 +513,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             fun at(path: String) = new + path.removePrefix(old)
             entry.copy(id = at(entry.id), parts = entry.parts.map(::at), partPath = entry.partPath?.let(::at), carried = entry.carried.mapTo(LinkedHashSet(), ::at))
         }.distinct().singleOrNull()?.takeIf { it.id !in taken && (it.parts + listOfNotNull(it.partPath)).none(phonePaths::contains) }
-        // The ids and sizes of its parts were the other phone's.
-        return (gone ?: entry).copy(partIds = emptyList(), partSizes = emptyList())
+        // The ids of its parts were the other phone's; their sizes are the files' own, so a copy here is its twin (M14).
+        return (gone ?: entry).copy(partIds = emptyList())
     }
 
     /**
