@@ -83,7 +83,7 @@ class HuddleSocketIosTest {
         }
         ended.getOrThrow()
         assertKept(frames, read, peer.session, 1000)
-        assertOwnClose(1000, events.next(link))
+        assertOwnClose(1000, events, link)
     }
 
     @Test
@@ -95,7 +95,7 @@ class HuddleSocketIosTest {
         assertFalse(link.send("a".repeat(16 * 1024 * 1024 + 1)))
         // D11: the close may never reach the peer.
         assertTrue(closeOf(peer.session) in setOf(1001, null))
-        assertOwnClose(1001, events.next(link))
+        assertOwnClose(1001, events, link)
     }
 
     @Test
@@ -115,7 +115,7 @@ class HuddleSocketIosTest {
         val read = mutableListOf<Frame>()
         withTimeout(30_000) { framesTo(peer.session, read) }
         assertKept(List(taken, frame), read, peer.session, 1001)
-        assertOwnClose(1001, events.next(link))
+        assertOwnClose(1001, events, link)
     }
 
     @Test
@@ -285,8 +285,15 @@ class HuddleSocketIosTest {
         assertTrue(late.none { it is Frame.Text }, "${late.size} frames after the close")
     }
 
-    /** [event] tells the port's own close of [code], or failed when the connection dropped before NSURLSession told the close, as OkHttp tells it. */
-    private fun assertOwnClose(code: Int, event: String) = assertContains(setOf("closing $code ", "failed null null"), event)
+    /**
+     * [link]'s next event tells the port's own close of [code], or failed when the connection dropped before NSURLSession told
+     * the close, as OkHttp tells it; then nothing more for 500 ms, and no second socket.
+     */
+    private suspend fun assertOwnClose(code: Int, events: Events, link: SocketLink) {
+        assertContains(setOf("closing $code ", "failed null null"), events.next(link))
+        assertNull(withTimeoutOrNull(500) { events.next(link) })
+        assertNull(peers.tryReceive().getOrNull())
+    }
 
     /** The close code [session]'s client sent, the frames before it passed over. */
     private suspend fun closeOf(session: WebSocketServerSession): Int? = withTimeout(5_000) {
