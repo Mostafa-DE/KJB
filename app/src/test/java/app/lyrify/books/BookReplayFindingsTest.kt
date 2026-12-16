@@ -1308,10 +1308,10 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(1.25f, readAt(changed, both, VOLUME).speed.speed)
     }
 
-    // An entry found in two listed books joins neither, its kept file found or not; nor does one whose kept file is found
-    // nowhere, the book having a file not its own.
+    // An entry found in two listed books joins neither, its kept file found or not. One file found in one book is enough: the
+    // kept one gone, it goes on at the first file not passed (rule B), not its own, never 01 again.
     @Test
-    fun `M14 an entry whose files are in two books, or whose kept file is not in one with a file not its own, is a piece of none`() {
+    fun `M14 an entry whose files are in two books is a piece of none, one with a file in one book is a piece of it`() {
         fun on(root: String, files: List<Song> = harbour) = files.map { it.copy(ref = SongRef(it.path.replace(VOLUME, root), null)) }
         val other = "/storage/BBBB-2222/"
         val card = lib(on(CARD))
@@ -1320,8 +1320,11 @@ class BookReplayFindingsTest : BookMergeRows() {
         for (root in listOf(VOLUME, other)) assertEquals(null, readAt(written, two, root).playedAt)
         val split = Library.of(harbour.take(2) + on(other, harbour.drop(2)), Settings(), volumes = setOf("/storage/emulated/0", "/storage/BBBB-2222"))
         for (root in listOf(VOLUME, other)) assertEquals(null, readAt(written, split, root).playedAt)
+        // A carried path was no file of the book at its write, so the book it is in now says nothing.
+        val aside = written.copy(books = written.books.mapValues { (_, entry) -> entry.copy(carried = setOf(entry.parts.last())) })
+        assertRead(readAt(aside, split, VOLUME), BookPlace(1, 90_000), kind = PlaceKind.DIRECT)
         val part = Library.of(listOf(harbour[0], song("Audiobooks/Harbour Steps/04.mp3", album = "Harbour Steps", track = 4, durationMs = 18_000_000)), Settings(), volumes = setOf("/storage/emulated/0"))
-        assertEquals(null, written.readOf(part.only(), part).playedAt)
+        assertPlays(BookPlace(1, 0), written to part)
     }
 
     // A file deleted or renamed, then the whole book moved before anything was written: the stored list names a file found
@@ -1372,6 +1375,9 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertPlays(BookPlace(3, 144_000), trips(four, *stops, on = disk))
         val (state, library) = trips(four, *stops, Triple(CARD, 3, null), on = disk)
         assertEquals(PlaceKind.END_SHOWN, state.read(library).kind)
+        // As when the kept file is the one left out: one file found is enough to join.
+        val first = { n: Int, all: List<Song> -> if (n == 0 || n == 3) all.take(3) else listOf(all[0], all[3], all[1], all[2]) }
+        assertPlays(null, trips(four, Triple(VOLUME, 3, BookPlace(1, 82_000)), Triple(CARD, 2, BookPlace(1, 144_000)), Triple(CARD, 4, null), Triple(CARD, 3, null), on = first))
     }
 
     private val threeDiscs = (1..3).flatMap { d -> (1..2).map { song("Audiobooks/Tin Roof/CD$d/0$it.mp3", title = "Tin Roof $d.$it", album = "Tin Roof", track = it, disc = d, id = 10L * d + it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + 10 * d + it) } }
@@ -1449,6 +1455,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertPlays(BookPlace(501, 23_000), moved.first.withSpeed(moved.second.only(), Speed(1.5f), NOW + 9, moved.second) to moved.second)
         // That file deleted as well: on at the next one's start, never a place Play does nothing at.
         assertPlays(BookPlace(501, 0), trips(long, Triple(VOLUME, 503, BookPlace(501, 23_000)), Triple(CARD, 502, null), on = { n, all -> if (n == 1) all - all[501] else all }))
+        // With a noted file gone, its path alone is not enough: on at the next one's start too.
+        assertPlays(BookPlace(501, 0), trips(long, Triple(VOLUME, 503, BookPlace(501, 23_000)), Triple(CARD, 502, null), on = { n, all -> if (n == 1) all.drop(1) else all }))
     }
 
     // Settle brings the entry home once its files are gone from the card, so the card's id keeps no older place for the next
