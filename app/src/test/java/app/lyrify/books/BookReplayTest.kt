@@ -483,6 +483,7 @@ class BookReplayTest : BookMergeRows() {
             val mine = disks.values.filter { !it.deleted && owner[it.uid] == i && it.root == d.root }
             val top = topOf(d)
             var then: Seen? = null
+            var full: Seen? = null
             var limit: String? = null
             val what = when (r.nextInt(3)) {
                 0 -> {
@@ -504,7 +505,18 @@ class BookReplayTest : BookMergeRows() {
                 }
                 else -> {
                     val root = if (d.root == CARD) VOLUME else CARD
-                    bookOf(i)?.takeIf { known[i].acted && whole(i, it) }?.let { book -> then = seenOf(book).also { limit = limit(book, it) } }
+                    bookOf(i)?.takeIf { known[i].acted && whole(i, it) }?.let { book ->
+                        // An entry with no size noted for its kept file, or for any file when it stores that one no more, may not follow it there (M7): the others' read moves at least.
+                        val here = book.parts.mapTo(HashSet()) { SongMatcher.relativeToRoot(it.path) }
+                        val sized = state.copy(
+                            books = state.books.filterValues { entry ->
+                                val path = entry.partPath ?: entry.parts.getOrNull(entry.place.partIndex)
+                                entry.parts.none { SongMatcher.relativeToRoot(it) in here } || entry.parts.indices.any { k -> (entry.parts[k] == path || path !in entry.parts) && entry.partSizes.getOrNull(k) != null }
+                            },
+                        )
+                        full = seenOf(book)
+                        then = seenOf(book, sized).also { limit = limit(book, it, sized) }
+                    }
                     mine.filter { it.rel.startsWith("$top/") }.forEach { disks[it.uid] = it.copy(root = root, id = nextId++) }
                     known[i].heard = null
                     "Move folder $top to $root"
@@ -515,7 +527,7 @@ class BookReplayTest : BookMergeRows() {
             // M11, M14: the kept file is found by its path below the other volume's root, so nothing of the book's read is lost.
             val now = bookOf(i)?.takeIf { whole(i, it) }?.let(::seenOf)
             limit?.takeIf { now != null }?.let { limits += it }
-            then?.takeIf { limit == null && now != null && !sameRead(it, now) }?.let { pending = Failure("M14 a book moved to another volume reads otherwise (M11, M14)", "was ${show(it)}, now ${show(checkNotNull(now))}") }
+            then?.takeIf { limit == null && now != null && !sameRead(it, now) && !sameRead(checkNotNull(full), now) }?.let { pending = Failure("M14 a book moved to another volume reads otherwise (M11, M14)", "was ${show(it)}, now ${show(checkNotNull(now))}") }
             return what
         }
 
@@ -556,15 +568,14 @@ class BookReplayTest : BookMergeRows() {
         private fun whole(i: Int, book: Book): Boolean = disks.values.filter { !it.deleted && owner[it.uid] == i }.let { all -> all.all { it.path in byPath } && filesOf(book).keys == all.mapTo(HashSet()) { it.uid } }
 
         /**
-         * The written limits on [book], read as [then], before it moves to another volume; null for none. Never sized: an entry
-         * of the book with no size noted for its kept file, or for any of its files when it no longer stores that one (M7). The
+         * The written limits on [book], read as [then] from the entries of [from], before it moves to another volume; null for none. The
          * kept file renamed with a new id: the place is read on rule N's stand-in, which no write stores (E3, W1), by no id noted.
          * The kept file found by its id in another folder, or where it sorts elsewhere among its entry's files: settle leaves its
          * old path stored, or it could go back to heard files (M14).
          */
-        private fun limit(book: Book, then: Seen): String? {
+        private fun limit(book: Book, then: Seen, from: BookState): String? {
             val here = book.parts.mapTo(HashSet()) { SongMatcher.relativeToRoot(it.path) }
-            val kept = state.books.values.filter { entry -> entry.parts.any { SongMatcher.relativeToRoot(it) in here } }.associateWith { it.partPath ?: it.parts.getOrNull(it.place.partIndex) }
+            val kept = from.books.values.filter { entry -> entry.parts.any { SongMatcher.relativeToRoot(it) in here } }.associateWith { it.partPath ?: it.parts.getOrNull(it.place.partIndex) }
             val file = disks.getValue(then.uid)
             fun elsewhere(entry: BookEntry): Boolean {
                 val i = entry.partIds.indexOf(file.id)
@@ -572,14 +583,13 @@ class BookReplayTest : BookMergeRows() {
                 return i >= 0 && (entry.parts[i].substringBeforeLast('/') != file.path.substringBeforeLast('/') || at.take(i).any { it > at[i] } || at.drop(i + 1).any { it in 0 until at[i] })
             }
             return when {
-                kept.any { (entry, path) -> entry.parts.indices.none { i -> (entry.parts[i] == path || path !in entry.parts) && entry.partSizes.getOrNull(i) != null } } -> "never sized (M7)"
                 then.kind == PlaceKind.DIRECT && kept.none { (entry, path) -> path != null && SongMatcher.relativeToRoot(path) == file.rel || file.id in entry.partIds } -> "the kept file renamed with a new id (E3)"
                 then.kind == PlaceKind.DIRECT && kept.none { (_, path) -> path != null && SongMatcher.relativeToRoot(path) == file.rel } && kept.keys.any(::elsewhere) -> "the kept file moved or renamed out of its order (M14)"
                 else -> null
             }
         }
 
-        private fun seenOf(book: Book): Seen = state.readOf(book, library).let { read ->
+        private fun seenOf(book: Book, from: BookState = state): Seen = from.readOf(book, library).let { read ->
             Seen(uid(book.parts[read.place.partIndex]), read.place.positionMs, read.kind, read.finished, read.speed, read.playedAt)
         }
 
