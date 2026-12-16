@@ -277,9 +277,10 @@ fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boo
         value = rows to withContext(Dispatchers.Default) { listIndex(rows, headed, key) }
     }
     // Until a page just read is in the index, its rows are known to be at the end: counted as above, they moved the thumb's words.
+    // Every old row in its place, as a playlist may hold its last song twice; the last one first, as any other change moves it.
     return remember(indexed, rows) {
         indexed?.let { (had, index) ->
-            if (had.isNotEmpty() && rows.size > had.size && rows[had.lastIndex] == had.last()) index.withAdded((had.size until rows.size).sumOf { if (headed(it)) 2 else 1 }) else index
+            if (had.isNotEmpty() && rows.size > had.size && rows[had.lastIndex] == had.last() && rows.subList(0, had.size) == had) index.withAdded((had.size until rows.size).sumOf { if (headed(it)) 2 else 1 }) else index
         }
     }
 }
