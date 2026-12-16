@@ -1331,17 +1331,20 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(true, state.readOf(tales, library).finished)
     }
 
-    // 100k seed 43944: 4.6.0's entry over loose files on the card, played; the folder moved to the phone, one book marked
-    // finished there, then the folder renamed with the same ids, so both entries hold its file. Mark finished is the later act.
+    // 100k seed 43944: 4.6.0's entry over two loose files on the card, played; one moved to the phone and marked finished
+    // there, then the other moved to a folder of its own with its id, so the phone's file is the twin of the first (M14).
+    // Both entries hold it, and Mark finished is the later act.
     @Test
-    fun `M14 R6 a loose book marked finished beside 4_6_0's played entry stays Finished once a rename makes them copies`() {
+    fun `M14 R6 a loose book marked finished beside 4_6_0's played entry stays Finished once a move makes them copies`() {
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
-        fun files(folder: String, root: String, id: Long) = listOf("", " Tales").mapIndexed { i, it ->
-            song("$folder/Glass Tide$it.mp3", genre = "Audiobook", id = id + i, durationMs = 3_600_000).copy(sizeBytes = 6_000L + i).let { song -> song.copy(ref = SongRef(song.path.replace(VOLUME, root), id + i)) }
+        val card = listOf("Audiobooks/Glass Tide", "Audiobooks/Glass Tide Tales", "Audiobooks m0/Glass Tide Tales").mapIndexed { i, it ->
+            song("$it.mp3", genre = "Audiobook", id = 3L + minOf(i, 1), durationMs = 3_600_000).copy(sizeBytes = 6_000L + minOf(i, 1)).let { song -> song.copy(ref = SongRef(song.path.replace(VOLUME, CARD), 3L + minOf(i, 1))) }
         }
-        val (home, renamed) = listOf("Audiobooks", "Audiobooks m0").map { Library.of(files(it, VOLUME, 5), Settings(), volumes = volumes, onDisk = { path -> !path.startsWith(CARD) }) }
-        val state = state(piece(files("Audiobooks", CARD, 3), played = NOW - 10, speed = 1.5f)).markFinished(checkNotNull(home.bookOf(home.all[0].path)), NOW, home)
-        assertEquals(listOf(true, true), listOf(home, renamed).map { state.readOf(checkNotNull(it.bookOf(it.all[0].path)), it).finished })
+        val phone = song("Audiobooks/Glass Tide.mp3", genre = "Audiobook", id = 5, durationMs = 3_600_000).copy(sizeBytes = 6_000L)
+        val (home, moved) = listOf(card[1], card[2]).map { Library.of(listOf(phone, it), Settings(), volumes = volumes, onDisk = { path -> path != card[0].path }) }
+        val glassTide = checkNotNull(home.bookOf(phone.path))
+        val state = state(piece(card.take(2), played = NOW - 10, speed = 1.5f)).settled(home).markFinished(glassTide, NOW, home)
+        assertEquals(listOf(true, true), listOf(state to home, state.settled(moved) to moved).map { (it, library) -> it.readOf(checkNotNull(library.bookOf(phone.path)), library).finished })
     }
 
     // 100k seeds 6008, 8164, 47793: the card part's entry supersedes the phone part's, which superseded the folder's. The folder's
