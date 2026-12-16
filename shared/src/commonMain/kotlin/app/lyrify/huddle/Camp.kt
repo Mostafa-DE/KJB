@@ -1839,8 +1839,9 @@ class Camp(
 
     /**
      * A host's files on their way to members, by friend ([sendFile]): the End's stamp and [stop] stop those not started; one
-     * started runs to its end, which that member's ended state waits for, at most [FILE_STOP_MS]. Its card, held by
-     * Huddle.send, may still come after that state: the member drops it, its Camp not live ([received]).
+     * started runs to its end, which that member's ended state waits for, at most [FILE_STOP_MS]. That wait buys an [end]
+     * that returns only once a started send is safe, its upload queued, at up to 15 s per End; not order: its card, held
+     * by Huddle.send at least UNDO_MS, still comes after that state, and the member drops it, its Camp not live ([received]).
      */
     private val fileSends = ArrayList<Pair<String, Job>>()
     private val mine = HashMap<String, SongRef>()
@@ -5182,8 +5183,11 @@ class Camp(
         const val DEFER_MS: Long = 30_000
 
         /**
-         * A member's ended state waits this long at most for that member's file send under way: an iPhone's longest state post,
-         * its read timeout, which bounds its connect too (HuddleClient.ios.kt); with that post, 30 s, under [WAITING_MS].
+         * A member's ended state waits this long at most for that member's file send under way. The member's clocks run from
+         * the last state it heard, up to [HEARTBEAT_MS] older than the stamp, so the worst is that age, this cap and the state
+         * post: on Android 15 s connect plus 15 s read, and a 502 or bare 503 tries once more after [HuddleClient.RETRY_MS];
+         * on an iPhone 15 s is an idle timeout (HuddleClient.ios.kt), not a cap on the whole post. Past [WAITING_MS] that
+         * member shows a short "Waiting"; past [HAND_OVER_MS] it may take over, and the host's END then ends that Camp too.
          */
         const val FILE_STOP_MS: Long = 15_000
 
