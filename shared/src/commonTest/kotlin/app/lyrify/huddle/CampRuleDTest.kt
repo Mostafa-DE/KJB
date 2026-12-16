@@ -972,6 +972,49 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `an Android host's End whose ended state reaches a member after it took over ends that member all the same`() = runTest {
+        // The same race on an Android host (build-plan 4.5, state table 2c): its taker obeys the ended state in the window too.
+        val sim = camped(listOf("kit", "auk"))
+        wait(5_000)
+        sim["wren"].link.slowTo["f-kit"] = 70_000
+        launch { sim["wren"].camp.end() }
+        wait(65_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "kit took over, wren's ended state still on its way")
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
+        wait(10_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "the ended state ends the taker too")
+    }
+
+    @Test
+    fun `a taker hosts on when its old host's ended state comes past the window from its take-over`() = runTest {
+        // G5's shape on an Android host, with no gate: the ended state lands 9 minutes after kit took over (state table :177).
+        val sim = camped(listOf("kit"))
+        sim["wren"].link.slowTo["f-kit"] = 5_000
+        backgroundScope.launch { sim["wren"].camp.end() }
+        runCurrent()
+        sim.net.freeze("wren")
+        wait(10 * 60_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "kit took over")
+        sim.net.thaw("wren", awakeMs = 0)
+        wait(1_000)
+        assertTrue(sim.net.states("kit").last().ended)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "past the window, kit hosts on")
+    }
+
+    @Test
+    fun `a taker drops an ended state of its Camp from a member other than its old host in the window`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim.net.freeze("wren")
+        wait(Camp.HAND_OVER_MS + 10_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "kit took over")
+        val ended = sim.net.states("kit").last().copy(ended = true)
+        sim["kit"].camp.received(sim["kit"].state.friends.first { it.id == "f-auk" }, ended)
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "only its old host's ended state ends it")
+    }
+
+    @Test
     fun `an End goes through to every friend after one whose KJB went back and whose post throws`() = runTest {
         val sim = camped(listOf("kit", "auk", "rook"))
         sim.net.relevel("auk", Messages.LYRICS_LEVEL)
