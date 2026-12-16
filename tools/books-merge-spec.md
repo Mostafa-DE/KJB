@@ -78,7 +78,7 @@ Why the default is safe:
 - **Set-aside entries:** a set-aside entry covers no file. An unfinished one keeps the book unfinished (O2, G1) unless superseded; a finished one does not block. They are in the order of pieces only to pick the place piece. R1, the speed (step 7, H1) and the played time (step 8, H2) skip them, except the place piece.
 - **Disc order:** the book order of the disc folders (the book folder's loose files first).
 - **Order of pieces (J37):** over all the book's entries, set-aside ones included:
-  1. latest activity, latest first; on an equal latest activity, a merged entry comes before every entry it supersedes; a piece with neither `writtenAt` nor a played time after every one that has one. So a merged entry written by Mark finished, which sets no played time (BookStore.kt:147), still sorts first for its own book and owns its files (W11);
+  1. latest activity, latest first; on an equal latest activity, a merged entry comes before every entry it supersedes; a piece with neither `writtenAt` nor a played time after every one that has one. So a merged entry written by Mark finished, which sets no played time (BookStore.kt:147), still sorts first for its own book and owns its files (W11). Except: of entries whose files today are the same, neither superseding the other (copies a move joined, M14), the one played last comes first, then the latest activity (R6): the place and speed are the latest played's, so a later speed change on the other copy does not win;
   2. then a piece with a place before one at its start;
   3. then disc order of the kept file's disc;
   4. then the place further into book order: the later kept file, then the later second;

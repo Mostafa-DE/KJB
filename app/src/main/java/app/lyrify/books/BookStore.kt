@@ -295,12 +295,21 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             further.takeIf { it != 0 } ?: compareValues(x, y).takeIf { it != 0 } ?: a.id.compareTo(b.id)
         }
 
-        /** The order of pieces (J37): the latest activity first, a merged entry before those it supersedes, a place before a start, then [byPlace]. */
-        val ordered: List<BookEntry> = entries.sortedWith(
-            Comparator<BookEntry> { a, b -> compareValues(latest(b), latest(a)) }
-                .then { a, b -> if (a.id == book.id && b.id in a.supersedes) -1 else if (b.id == book.id && a.id in b.supersedes) 1 else 0 }
-                .thenBy { atStart(it) }.then(byPlace),
-        )
+        /**
+         * The order of pieces (J37): the latest activity first, a merged entry before those it supersedes, a place before a start,
+         * then [byPlace]. Of entries holding the same files that neither supersedes (copies a move joined), the one played last (R6).
+         */
+        val ordered: List<BookEntry> = run {
+            val holding = entries.associateWith { entry -> entry.parts.mapNotNullTo(HashSet(), ::today) }
+            val rank = entries.associateWith { entry ->
+                entry.lastPlayedAt?.takeIf { holding.getValue(entry).isNotEmpty() && entries.any { it !== entry && holding[it] == holding[entry] && it.id !in entry.supersedes && entry.id !in it.supersedes } } ?: latest(entry)
+            }
+            entries.sortedWith(
+                Comparator<BookEntry> { a, b -> compareValues(rank[b], rank[a]) }.then { a, b -> compareValues(latest(b), latest(a)) }
+                    .then { a, b -> if (a.id == book.id && b.id in a.supersedes) -1 else if (b.id == book.id && a.id in b.supersedes) 1 else 0 }
+                    .thenBy { atStart(it) }.then(byPlace),
+            )
+        }
 
         /** Step 1: each entry's files today, in the order of pieces: a file an earlier one holds is no later one's (D5). */
         private val held: Map<BookEntry, Set<Int>> = HashSet<Int>().let { taken -> ordered.associateWith { entry -> entry.parts.mapNotNull(::today).filterTo(LinkedHashSet()) { taken.add(it) } } }
