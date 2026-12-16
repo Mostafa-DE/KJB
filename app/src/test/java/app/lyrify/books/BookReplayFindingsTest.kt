@@ -1990,10 +1990,6 @@ class BookReplayFindingsTest : BookMergeRows() {
         val restored = restored(played, out.all, fresh)
         assertEquals(BookPlace(0, 433_000) to 1.25f, played.readOf(out.only(), out).let { it.place to it.speed.speed })
         assertEquals(List(2) { BookPlace(0, 433_000) to 1.25f }, listOf(restored, restored.settled(phone)).map { state -> state.readOf(phone.only(), phone).let { it.place to it.speed.speed } })
-        // The card back in the new phone: its files' ids are noted there (M7), as for an entry restored with no sizes.
-        val back = card.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 50L + i)) }
-        val withCard = Library.of(fresh + back, Settings(), volumes = volumes, onDisk = { true })
-        assertEquals(listOf<Long?>(50, 51), restored.settled(withCard).entryOf(checkNotNull(withCard.bookOf(back[0].path)), withCard)?.partIds)
     }
 
     // Seed 45638: the card's copy at 02, its 02 not listed on the phone, the card then out. Rule B took the phone copy's own

@@ -188,7 +188,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             away.filterTo(HashSet()) { id ->
                 val entry = books.getValue(id)
                 val rest = entry.parts.filter { it !in entry.carried }.map { it.removePrefix(bookDirOf(entry) + "/") }
-                entry.partIds.isEmpty() && library.books.count { other ->
+                entry.partIds.isEmpty() && entry.partSizes.isEmpty() && library.books.count { other ->
                     other.title.take(MAX_TITLE) == entry.title && other.author?.take(MAX_TITLE) == entry.author && other.parts.map { it.path }.containsAll(rest.map { "${rootOf(other)}/$it" })
                 } == 1
             }
@@ -579,7 +579,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         fun songsOf(entry: BookEntry, by: Set<FindBy>) =
             entry.parts.mapIndexed { i, path -> library.resolver.find(SongClue(path, entry.partIds.getOrNull(i), sizeBytes = entry.partSizes.getOrNull(i)), by) }
         val noted = books.mapValues { (_, entry) ->
-            val there = songsOf(entry, setOf(FindBy.PATH)).filterNotNull().takeIf { it.size == entry.parts.size && entry.partIds.isEmpty() }
+            val there = songsOf(entry, setOf(FindBy.PATH)).filterNotNull().takeIf { it.size == entry.parts.size && entry.partIds.isEmpty() && entry.partSizes.isEmpty() }
             there?.let { songs -> entry.copy(partIds = songs.map { it.ref.mediaStoreId }.takeIf { ids -> ids.any { it != null } }.orEmpty(), partSizes = songs.map { it.sizeBytes }) } ?: entry
         }
         // An entry and the book it goes to, its files there by its own list.
@@ -604,7 +604,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val names = entry.parts.map { it.substringAfterLast('/') }
             val book = when {
                 there.isNotEmpty() -> there.map { library.bookOf(it.path) }.distinct().singleOrNull()?.takeIf { book -> there.map(Song::path).containsAll(book.parts.map(Song::path)) }
-                entry.partIds.isEmpty() && folderOf(entry.id) == null && entry.parts.map { it.substringBeforeLast('/') }.distinct().size == 1 && names.distinct() == names ->
+                entry.partIds.isEmpty() && entry.partSizes.isEmpty() && folderOf(entry.id) == null && entry.parts.map { it.substringBeforeLast('/') }.distinct().size == 1 && names.distinct() == names ->
                     library.books.singleOrNull { book ->
                         book.title.take(MAX_TITLE) == entry.title && book.author?.take(MAX_TITLE) == entry.author && book.parts.map(Song::fileName).sorted() == names.sorted()
                     }
