@@ -158,15 +158,20 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             }
         }
 
-        /** By book id, the entries none of whose files is listed and all of whose files, carried ones aside, are found in that one book on another volume (M14). */
+        /**
+         * By book id, the entries none of whose files is listed that join the one book their files are found in on another
+         * volume (M14): all of them, carried ones aside, or the kept one found there, or all that book's files found so.
+         */
         val twinned: Map<String, List<BookEntry>> by lazy {
             val gone = books.values.filter { entry -> entry.partSizes.isNotEmpty() && entry.parts.none(library.paths::contains) }
-            val below = if (gone.isEmpty()) emptyMap() else library.books.flatMap { book -> book.parts.map { (SongMatcher.relativeToRoot(it.path) to it.sizeBytes) to book.id } }.groupBy({ it.first }, { it.second })
+            val below = if (gone.isEmpty()) emptyMap() else library.books.flatMap { book -> book.parts.map { (SongMatcher.relativeToRoot(it.path) to it.sizeBytes) to (it.path to book) } }.groupBy({ it.first }, { it.second })
             gone.mapNotNull { entry ->
-                val found = entry.parts.indices.filter { entry.parts[it] !in entry.carried }.map { i ->
-                    entry.partSizes.getOrNull(i)?.takeIf { it > 0 }?.let { size -> SongMatcher.relativeToRoot(entry.parts[i])?.let { below[it to size] } }.orEmpty()
+                val found = entry.parts.indices.filter { entry.parts[it] !in entry.carried }.associate { i ->
+                    entry.parts[i] to entry.partSizes.getOrNull(i)?.takeIf { it > 0 }?.let { size -> SongMatcher.relativeToRoot(entry.parts[i])?.let { below[it to size] } }.orEmpty()
                 }
-                found.takeIf { files -> files.none { it.isEmpty() } }?.flatten()?.distinct()?.singleOrNull()?.let { it to entry }
+                val book = found.values.flatten().distinctBy { (_, book) -> book.id }.singleOrNull()?.second ?: return@mapNotNull null
+                val kept = entry.partPath ?: entry.parts.getOrNull(entry.place.partIndex)
+                (book.id to entry).takeIf { found.values.none { it.isEmpty() } || !found[kept].isNullOrEmpty() || found.values.flatMapTo(HashSet()) { songs -> songs.map { it.first } }.size == book.parts.size }
             }.groupBy({ it.first }, { it.second })
         }
     }
@@ -198,14 +203,18 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         private val twinned: List<BookEntry> = library?.let { readsOf(it).twinned[book.id] }.orEmpty() - near.toSet()
 
-        /** Gone stored files of this book's entries that its one file at the same path below another storage root is, of the size noted (M14). */
-        val twins: Map<String, Int> = (near + twinned).flatMap { entry ->
-            entry.parts.mapIndexedNotNull { i, path ->
-                val size = entry.partSizes.getOrNull(i)?.takeIf { it > 0 && path !in listed } ?: return@mapIndexedNotNull null
-                val below = SongMatcher.relativeToRoot(path) ?: return@mapIndexedNotNull null
-                parts.indices.filter { parts[it].sizeBytes == size && SongMatcher.relativeToRoot(parts[it].path) == below }.singleOrNull()?.let { path to it }
+        /**
+         * Gone stored files of this book's entries that its one file at the same path below another storage root is, of the
+         * size noted (M14); a kept file past the stored list (M8), its size not noted, when every file noted is found so.
+         */
+        val twins: Map<String, Int> = run {
+            val below by lazy { parts.indices.groupBy { SongMatcher.relativeToRoot(parts[it].path) } }
+            fun twin(path: String, size: Long?) = SongMatcher.relativeToRoot(path)?.let { below[it] }.orEmpty().filter { size == null || parts[it].sizeBytes == size }.singleOrNull()?.let { path to it }
+            val noted = (near + twinned).flatMap { entry -> entry.parts.mapIndexedNotNull { i, path -> entry.partSizes.getOrNull(i)?.takeIf { it > 0 && path !in listed }?.let { twin(path, it) } } }.toMap()
+            noted + (near + twinned).mapNotNull { entry ->
+                entry.partPath?.takeIf { it !in listed && it !in entry.parts && entry.parts.all { path -> path in noted || path in entry.carried } }?.let { twin(it, null) }
             }
-        }.toMap()
+        }
 
         /** Gone stored files found among the files no entry holds: by id, or by name and size onto the one such file when it is in the book folder (M2, M4); a file two would take by name and size, neither. */
         private val moved: Map<String, Int> = run {
@@ -554,9 +563,11 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val entries = reading.ordered.filter { it === reading.merged || it.parts.any(reading.twins::containsKey) }
             val files = today(entries.first()).toSet()
             val left = entries.flatMap { it.parts }.filter(reading.twins::containsKey)
+            // A file of theirs found nowhere may be one this scan did not list yet: then all stay.
+            val whole = entries.all { entry -> entry.parts.all { it in entry.carried || it in library.paths || it in reading.twins } }
             fun covers(latest: BookEntry, other: BookEntry) = ((other.speed ?: Speed()) == Speed() || latest.speed != null) && (other.lastPlayedAt == null || latest.lastPlayedAt != null) && (!other.finished || latest.finished)
             entries.takeIf { all ->
-                files.containsAll(book.parts.map { it.path }) && all.all { files.containsAll(today(it)) && covers(all.first(), it) && gone(it, left) } && left.all { SongResolver.volumeOf(it) in library.mounted } && (alone + sets).none { it.entry in all }
+                whole && files.containsAll(book.parts.map { it.path }) && all.all { files.containsAll(today(it)) && covers(all.first(), it) && gone(it, left) } && left.all { SongResolver.volumeOf(it) in library.mounted } && (alone + sets).none { it.entry in all }
             }?.let { all ->
                 val entry = all.first()
                 val kept = today(entry).withIndex().distinctBy { it.value }
@@ -568,7 +579,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                     partIds = kept.mapIndexed { i, (at, _) -> songs[i]?.ref?.mediaStoreId ?: entry.partIds.getOrNull(at) },
                     partSizes = kept.mapIndexed { i, (at, _) -> songs[i]?.sizeBytes ?: entry.partSizes.getOrNull(at) },
                     partPath = entry.partPath?.let { path -> reading.twins[path]?.let(book.parts::get)?.path ?: path },
-                    carried = entry.carried - book.parts.mapTo(HashSet()) { it.path },
+                    carried = entry.carried.mapTo(HashSet()) { path -> reading.twins[path]?.let(book.parts::get)?.path ?: path },
                     supersedes = all.flatMapTo(HashSet()) { it.supersedes } - all.mapTo(HashSet()) { it.id } - book.id,
                     chapters = chapters.chapters, chaptersStamp = chapters.chaptersStamp, chaptersLeftOut = chapters.chaptersLeftOut,
                 )
@@ -582,6 +593,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 partIds = songs.mapIndexed { i, song -> song?.ref?.mediaStoreId ?: entry.partIds.getOrNull(i) }.takeIf { ids -> ids.any { it != null } }.orEmpty(),
                 partSizes = songs.mapIndexed { i, song -> song?.sizeBytes ?: entry.partSizes.getOrNull(i) }.takeIf { sizes -> sizes.any { it != null } }.orEmpty(),
                 partPath = entry.partPath?.let { parts.getOrNull(entry.parts.indexOf(it)) ?: it },
+                // Each stays on top of the stored 500 (W14) under its path here, or a book past them loses files when read back.
+                carried = entry.carried.mapTo(HashSet()) { parts.getOrNull(entry.parts.indexOf(it)) ?: it },
             )
         }
         val named = marks.songs + marks.notSongs + marks.folders + marks.notFolders
