@@ -1918,6 +1918,24 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(BookPlace(0, 1_669_000), state.settled(after).settled(partial).playPlaceOf(partial.only(), partial))
     }
 
+    // Seed 67140: the phone's entry keeps a carried path that is listed as a book of its own. With the phone's copy deleted,
+    // that listed carried path kept the entry from its twin on the card, and the card's earlier place was read.
+    @Test
+    fun `M14 a carried path listed elsewhere never keeps the entry played last from its twin, before and after settle`() {
+        val salt = song("Audiobooks/Salt Archive.mp3", genre = "Audiobook", id = 1, durationMs = 1_200_000).copy(sizeBytes = 1_000_000)
+        val tales = song("Audiobooks/Salt Archive Tales.mp3", genre = "Audiobook", id = 2, durationMs = 1_200_000).copy(sizeBytes = 1_007_919)
+        val notes = song("Audiobooks/Salt Archive Notes.mp3", genre = "Audiobook", id = 3, durationMs = 1_200_000).copy(sizeBytes = 1_015_838)
+        val card = salt.copy(ref = SongRef(salt.path.replace(VOLUME, CARD), 8))
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val deleted = Library.of(listOf(tales, notes, card), Settings(), volumes = volumes, onDisk = { it != salt.path })
+        // As the app wrote them (seed 67140): the speed set while Tales was not listed carried it on the phone's entry.
+        val loose = BookEntry("${VOLUME}Audiobooks?", "", parts = listOf(salt, tales, notes).map { it.path }, place = BookPlace(1, 298_880), partPath = tales.path, lastPlayedAt = NOW - 20, partIds = listOf(1, 2, 3), partSizes = listOf(1_000_000, 1_007_919, 1_015_838))
+        val phone = BookEntry(salt.path, "Salt Archive", parts = listOf(tales.path, salt.path), place = BookPlace(1, 892_000), partPath = salt.path, speed = Speed(2f), lastPlayedAt = NOW + 1, partIds = listOf(2, 1), partSizes = listOf(1_007_919, 1_000_000), carried = setOf(tales.path), supersedes = setOf(loose.id), speedSetAt = NOW - 10)
+        val onCard = BookEntry(card.path, "Salt Archive", parts = listOf(card.path), place = BookPlace(0, 150_000), partPath = card.path, lastPlayedAt = NOW, partIds = listOf(8), partSizes = listOf(1_000_000))
+        val state = BookState(books = listOf(loose, phone, onCard).associateBy { it.id })
+        assertEquals(List(2) { BookPlace(0, 892_000) }, listOf(state, state.settled(deleted)).map { it.playPlaceOf(checkNotNull(deleted.bookOf(card.path)), deleted) })
+    }
+
     // Seed 18961: chapters read for the card's 02 after its 01 was deleted marked 01 carried, so with the card out its entry
     // no longer joined the phone's copy of 01 by its twin, and the phone's earlier place was read.
     @Test
