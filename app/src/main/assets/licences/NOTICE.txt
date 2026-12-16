@@ -65,9 +65,9 @@ Third-party software and assets built into the app (player, screens and storage)
 
 - AndroidX, Jetpack Compose, Media3 1.11.1 and Glance 1.2.0 (androidx.*, https://developer.android.com/jetpack/androidx,
   https://github.com/androidx/media), Apache License 2.0, Copyright The Android Open Source Project.
-- Compose Multiplatform 1.12.0 (org.jetbrains.compose, org.jetbrains.androidx;
+- Compose Multiplatform 1.13.0 (org.jetbrains.compose, org.jetbrains.androidx;
   https://github.com/JetBrains/compose-multiplatform), Apache License 2.0, Copyright JetBrains s.r.o. and respective
-  authors and developers. Brought in by Coil.
+  authors and developers. Brought in by KJB's shared screens (shared-ui/) and Coil.
 - The Kotlin standard library 2.4.21, kotlinx.coroutines 1.11.0, kotlinx.serialization 1.12.0, kotlinx-datetime 0.8.0
   and atomicfu 0.33.0 (https://github.com/JetBrains/kotlin, https://github.com/Kotlin), Apache License 2.0, Copyright
   JetBrains s.r.o.

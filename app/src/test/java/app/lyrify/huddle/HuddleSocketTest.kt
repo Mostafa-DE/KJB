@@ -78,8 +78,8 @@ class HuddleSocketTest {
     ): HuddleSocket =
         HuddleSocket(url, "KJB/test", scope, sockets, clock = clock, ticks = { ticks.addAndGet(1_000_000) }, log = { logged += it }, jitter = { 1.0 }, times = times)
 
-    /** huddle-server's side of one socket: the frames the phone sent, in order, and what it says back. */
-    private class Peer : WebSocketListener() {
+    /** huddle-server's side of one socket: the frames the phone sent, in order, and what it says back; with [drops], a close from the phone gets no answer but a dropped connection. */
+    private class Peer(private val drops: Boolean = false) : WebSocketListener() {
         val frames = LinkedBlockingQueue<JsonObject>()
         val closes = LinkedBlockingQueue<Int>()
         val failures = LinkedBlockingQueue<Throwable>()
@@ -99,7 +99,7 @@ class HuddleSocketTest {
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             closes += code
-            webSocket.close(code, null)
+            if (drops) webSocket.cancel() else webSocket.close(code, null)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -146,7 +146,7 @@ class HuddleSocketTest {
     }
 
     /** The next socket the server takes. */
-    private fun peer(): Peer = Peer().also { server.enqueue(MockResponse.Builder().webSocketUpgrade(it).build()) }
+    private fun peer(drops: Boolean = false): Peer = Peer(drops).also { server.enqueue(MockResponse.Builder().webSocketUpgrade(it).build()) }
 
     private fun refuse(code: Int) = server.enqueue(MockResponse.Builder().code(code).build())
 
@@ -377,6 +377,27 @@ class HuddleSocketTest {
         at = System.nanoTime()
         fourth.next()
         assertTrue("open a while: at once again, ${elapsedMs(at)}", elapsedMs(at) < 400)
+    }
+
+    @Test
+    fun `a socket that closed itself past 16 MiB comes back once, at once when the server answered the close and after its step when the connection dropped`() = runBlocking {
+        // Why a port may tell its own close as failed: all HuddleSocket does differently is wait a first drop's step.
+        for (drops in listOf(false, true)) {
+            val first = peer(drops)
+            val second = peer()
+            val before = server.requestCount
+            val socket = socket(times.copy(stepMs = 800, maxStepMs = 30_000))
+            opened(socket, first)
+            assertEquals(PostAnswer.NO_ANSWER, socket.send(box, Kind.CARD, "a".repeat(16 * 1024 * 1024), null))
+            assertEquals(1001, first.closes.poll(5, TimeUnit.SECONDS))
+            val at = System.nanoTime()
+            assertEquals("hello", second.next().text("t"))
+            val waited = elapsedMs(at)
+            assertTrue("dropped $drops: $waited", if (drops) waited >= 700 else waited < 600)
+            second.say(ready)
+            delay(1_000)
+            assertEquals("dropped $drops", before + 2, server.requestCount)
+        }
     }
 
     @Test
@@ -947,6 +968,22 @@ class HuddleSocketTest {
         assertEquals("opened", events.next(link))
         // One frame past the bound: the queue cannot drain in between, as a burst of smaller frames might.
         assertFalse(link.send("a".repeat(16 * 1024 * 1024 + 1)))
+    }
+
+    @Test
+    fun `the socket port tells failed when the connection drops after its own close`() {
+        // As the iPhone's (HuddleSocketIosTest): OkHttp tells closing only once the server's close came.
+        ServerSocket(0).use { raw ->
+            val events = Events()
+            val link = OkHttpSockets(0).open("ws://127.0.0.1:${raw.localPort}/ws", emptyMap(), "kjb.huddle.v1", events)
+            upgraded(raw.accept()).use { peer ->
+                assertEquals("opened", events.next(link))
+                assertFalse(link.send("a".repeat(16 * 1024 * 1024 + 1)))
+                // The close is all that went: 2 bytes of header, 4 of mask and 2 of code.
+                assertEquals(8, peer.getInputStream().readNBytes(8).size)
+            }
+            assertEquals("failed null null", events.next(link))
+        }
     }
 
     @Test

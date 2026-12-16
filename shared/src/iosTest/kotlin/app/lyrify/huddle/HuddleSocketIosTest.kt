@@ -18,6 +18,7 @@ import io.ktor.websocket.readText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -82,7 +83,7 @@ class HuddleSocketIosTest {
         }
         ended.getOrThrow()
         assertKept(frames, read, peer.session, 1000)
-        assertEquals("closing 1000 ", events.next(link))
+        assertOwnClose(1000, events.next(link))
     }
 
     @Test
@@ -92,9 +93,9 @@ class HuddleSocketIosTest {
         val peer = withTimeout(5_000) { peers.receive() }
         assertEquals("opened", events.next(link))
         assertFalse(link.send("a".repeat(16 * 1024 * 1024 + 1)))
-        // D11: the close may never reach the peer, so the port's own close is what pins the 1001.
+        // D11: the close may never reach the peer.
         assertTrue(closeOf(peer.session) in setOf(1001, null))
-        assertEquals("closing 1001 ", events.next(link))
+        assertOwnClose(1001, events.next(link))
     }
 
     @Test
@@ -114,7 +115,27 @@ class HuddleSocketIosTest {
         val read = mutableListOf<Frame>()
         withTimeout(30_000) { framesTo(peer.session, read) }
         assertKept(List(taken, frame), read, peer.session, 1001)
-        assertEquals("closing 1001 ", events.next(link))
+        assertOwnClose(1001, events.next(link))
+    }
+
+    @Test
+    fun `the socket port tells failed once when its own 1001 waits behind what is queued and the peer drops the connection`() = standIn { port ->
+        val events = Events()
+        // KJB's own 20 s ping, whose send timer is 40 s: only the drop can end the socket here.
+        val link = KtorSockets().open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
+        var taken = 0
+        while (taken < 512 && link.send(frame)) {
+            taken++
+            delay(5)
+        }
+        assertTrue(taken < 512, "64 MiB taken by a peer that reads nothing")
+        peer.session.cancel()
+        // As OkHttp tells it (HuddleSocketTest).
+        assertEquals("failed null null", events.next(link, waitMs = 10_000))
+        assertNull(withTimeoutOrNull(500) { events.next(link) })
     }
 
     @Test
@@ -263,6 +284,9 @@ class HuddleSocketIosTest {
         val late = generateSequence { session.incoming.tryReceive().getOrNull() }.toList()
         assertTrue(late.none { it is Frame.Text }, "${late.size} frames after the close")
     }
+
+    /** [event] tells the port's own close of [code], or failed when the connection dropped before NSURLSession told the close, as OkHttp tells it. */
+    private fun assertOwnClose(code: Int, event: String) = assertContains(setOf("closing $code ", "failed null null"), event)
 
     /** The close code [session]'s client sent, the frames before it passed over. */
     private suspend fun closeOf(session: WebSocketServerSession): Int? = withTimeout(5_000) {

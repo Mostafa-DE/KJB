@@ -1,0 +1,66 @@
+// The screens KJB on Android and on iPhone share (lyrify-bench handoff/ios/u-plan.md): Compose Multiplatform, in the
+// packages they had in :app, on top of :shared. The plugins are :shared's, with Compose's two.
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.android.kotlin.multiplatform.library)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.jetbrains.compose)
+    // Android lint, as :shared.
+    id("com.android.lint")
+}
+
+kotlin {
+    android {
+        namespace = "app.lyrify.sharedui"
+        // 37.1, as :app: Compose 1.13.0 asks what uses it to compile against 37.1 or later.
+        compileSdk {
+            version = release(37) {
+                minorApiLevel = 1
+            }
+        }
+        minSdk = 30
+
+        // As :app's unit tests: Robolectric reads the Android resources of the screens it draws.
+        withHostTest {
+            isIncludeAndroidResources = true
+        }
+    }
+    // Phones, and the simulator for CI's tests only. Each links the static framework the iPhone app embeds through
+    // embedAndSignAppleFrameworkForXcode (iosApp/project.yml; the direct integration, design.md F-K14), with :shared's
+    // API in its header.
+    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.binaries.framework {
+            baseName = "Shared"
+            isStatic = true
+            export(project(":shared"))
+        }
+    }
+
+    sourceSets {
+        commonMain.dependencies {
+            api(project(":shared"))
+            implementation(libs.jetbrains.compose.foundation)
+            implementation(libs.jetbrains.compose.ui)
+        }
+        getByName("androidHostTest").dependencies {
+            implementation(libs.junit)
+            implementation(libs.robolectric)
+            implementation(project.dependencies.platform(libs.androidx.compose.bom))
+            implementation(libs.androidx.compose.ui.test.junit4)
+            implementation(libs.androidx.compose.ui.test.manifest)
+        }
+    }
+}
+
+// :shared's model classes stay stable for the screens here, as for :app's: one file for both (compose-stability.conf).
+composeCompiler {
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
+}
+
+// As :app: test classes spread over a quarter of the cores.
+tasks.withType<Test>().configureEach {
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
+    // As :shared: a test outside Robolectric, which brings its own en_US, would take the build machine's language.
+    systemProperty("user.language", "en")
+    systemProperty("user.country", "US")
+}

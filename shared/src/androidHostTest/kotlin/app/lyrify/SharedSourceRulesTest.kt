@@ -1,30 +1,38 @@
 package app.lyrify
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * The rules for :shared's commonMain and commonTest, which the iPhone runs too (lyrify-bench handoff/ios/design.md 3.1,
+ * The rules for the source sets of :shared the iPhone runs too, common and Apple's (lyrify-bench handoff/ios/design.md 3.1,
  * rules 1 and 2): no JDK, JUnit or Android imports (the iOS compile refuses them too, but this runs wherever the JVM tests
  * do), save androidx.sqlite (not its Android-only db and framework packages) and DataStore core, which are multiplatform
  * and back the iPhone's stores (I2a, G1), and no `@Synchronized` or JVM `@Volatile`, which compile in common code but do
  * nothing on Kotlin/Native (atomicfu's `synchronized` and `kotlin.concurrent.Volatile` instead). Read as text, comments
- * left out, as ProfileKeysTest reads the profile journeys. And no public name in commonMain or iosMain that the iPhone's
+ * left out, as ProfileKeysTest reads the profile journeys. And no public name in their main sets that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
- * header, ios/spike CI cb3a1095).
+ * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
+ * may not. The sets are listed from the folders on disk, so a new one is read too.
  */
 class SharedSourceRulesTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
     @Test
     fun `common code imports nothing from the JDK or Android and has no JVM-only lock or volatile`() {
-        val found = sources("src/commonMain", "src/commonTest").flatMap { source -> broken(source.readText()).map { "${source.name}: $it" } }
+        val found = iosSources(File("src")).flatMap { source -> broken(source.readText()).map { "${source.name}: $it" } } +
+            iosSources(File("../shared-ui/src")).flatMap { source -> broken(source.readText(), UI_IMPORTS).map { "${source.name}: $it" } }
         assertEquals(emptyList<String>(), found)
     }
 
     @Test
     fun `no name the iPhone's header exports is a Darwin or POSIX macro`() {
-        val found = sources("src/commonMain", "src/iosMain").flatMap { source -> macroNames(source.readText()).map { "${source.name}: $it" } }
+        val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main")).flatMap { source -> macroNames(source.readText()).map { "${source.name}: $it" } }
         assertEquals(emptyList<String>(), found)
     }
 
@@ -69,20 +77,33 @@ class SharedSourceRulesTest {
         // androidx.sqlite's Android-only parts.
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.sqlite.db.SupportSQLiteDatabase"))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.sqlite.framework.FrameworkSQLiteOpenHelperFactory"))
+        // Compose is :shared-ui's alone, and AndroidX's Android-only libraries are no one's.
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.compose.ui.Modifier"))
+        assertEquals(emptyList<String>(), broken("import androidx.compose.ui.Modifier", UI_IMPORTS))
+        assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.activity.compose.BackHandler", UI_IMPORTS))
+        assertEquals(listOf(UI_IMPORTS.pattern), broken("import java.io.File", UI_IMPORTS))
     }
 
-    private fun sources(vararg roots: String): List<File> {
-        return roots.map(::File).flatMap { dir ->
-            assertTrue("run from the shared module: ${dir.absolutePath}", dir.isDirectory)
-            dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
-        }
+    @Test
+    fun `every source set the iPhone compiles is read, Android's are not`() {
+        listOf("commonMain", "commonTest", "appleMain", "iosArm64Main", "iosTest", "androidMain", "androidHostTest").forEach { folder.newFolder(it).resolve("$it.kt").createNewFile() }
+        assertEquals(listOf("appleMain.kt", "commonMain.kt", "commonTest.kt", "iosArm64Main.kt", "iosTest.kt"), iosSources(folder.root).map { it.name })
+        assertEquals(listOf("appleMain.kt", "commonMain.kt", "iosArm64Main.kt"), iosSources(folder.root, "Main").map { it.name })
+        assertThrows(AssertionError::class.java) { iosSources(folder.root.resolve("missing")) }
+    }
+
+    /** The Kotlin files of [src]'s source sets the iPhone compiles, main and test ones, or those whose names end in [kind]. */
+    private fun iosSources(src: File, kind: String = ""): List<File> {
+        val sets = src.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("android") && it.name.endsWith(kind) }.sorted()
+        assertTrue("run from the shared module: no source set in ${src.absolutePath}", sets.isNotEmpty())
+        return sets.flatMap { set -> set.walkTopDown().filter { it.isFile && it.extension == "kt" } }
     }
 
     /** The patterns [text] breaks; a bare `@Volatile` is the JVM's unless the file imports Kotlin's common one. */
-    private fun broken(text: String): List<String> {
+    private fun broken(text: String, imports: Regex = IMPORTS): List<String> {
         val code = codeOf(text)
         val bare = BARE_VOLATILE.takeUnless { COMMON_VOLATILE.containsMatchIn(code) }
-        return listOfNotNull(IMPORTS, SYNCHRONIZED, JVM_VOLATILE, bare).filter { it.containsMatchIn(code) }.map { it.pattern }
+        return listOfNotNull(imports, SYNCHRONIZED, JVM_VOLATILE, bare).filter { it.containsMatchIn(code) }.map { it.pattern }
     }
 
     /** The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are macros. */
@@ -96,6 +117,7 @@ class SharedSourceRulesTest {
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")

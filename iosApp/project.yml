@@ -28,7 +28,7 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           cd "$SRCROOT/.."
-          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+          ./gradlew :shared-ui:embedAndSignAppleFrameworkForXcode
     info:
       path: Info.plist
       properties:
@@ -56,7 +56,7 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         # The committed file, set here: XcodeGen's `entitlements:` key would write its own over it.
         CODE_SIGN_ENTITLEMENTS: KJB.entitlements
-        FRAMEWORK_SEARCH_PATHS: $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+        FRAMEWORK_SEARCH_PATHS: $(SRCROOT)/../shared-ui/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
         OTHER_LDFLAGS: [$(inherited), -framework, Shared]
   KJBUITests:
     type: bundle.ui-testing

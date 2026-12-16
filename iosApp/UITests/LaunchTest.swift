@@ -1,6 +1,6 @@
 import XCTest
 
-// T-I1-1 (lyrify-bench handoff/ios/design.md 13): the app starts and shows the placeholder screen from :shared's
+// T-I1-1 (lyrify-bench handoff/ios/design.md 13): the app starts and shows the placeholder screen from :shared-ui's
 // framework. Compose Multiplatform gives a testTag to iOS as the accessibility identifier.
 final class LaunchTest: XCTestCase {
     func testTheAppStartsAndShowsThePlaceholder() {

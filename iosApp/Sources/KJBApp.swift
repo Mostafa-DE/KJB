@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 // Swift only where Kotlin cannot be (lyrify-bench handoff/ios/design.md 6.3): the app entry and the push callbacks.
-// The screen is :shared's MainViewController.
+// The screen is :shared-ui's MainViewController.
 @main
 struct KJBApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate

@@ -77,7 +77,10 @@ interface SocketEvents {
     /** The server closes with [code] and [reason]. */
     fun closing(link: SocketLink, code: Int, reason: String)
 
-    /** The socket failed, or its upgrade was answered [status] (with its Retry-After header, [retryAfter]); null without an answer. */
+    /**
+     * The socket failed, also when the connection dropped after this side's own close, or its upgrade was answered [status]
+     * (with its Retry-After header, [retryAfter]); null without an answer.
+     */
     fun failed(link: SocketLink, status: Int?, retryAfter: String?)
 }
 

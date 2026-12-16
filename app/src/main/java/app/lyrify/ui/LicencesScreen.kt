@@ -89,7 +89,7 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped("Glance", "androidx.glance 1.2.0: glance, glance-appwidget", APACHE, AOSP, listOf(APACHE_TEXT)),
     Shipped(
         "Compose Multiplatform",
-        "org.jetbrains.compose 1.12.0 and org.jetbrains.androidx (lifecycle, savedstate), brought in by Coil",
+        "org.jetbrains.compose 1.13.0 and org.jetbrains.androidx (lifecycle, savedstate), brought in by :shared-ui and Coil",
         APACHE, JETBRAINS, listOf(APACHE_TEXT),
     ),
     Shipped("Kotlin", "org.jetbrains.kotlin: kotlin-stdlib 2.4.21", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
