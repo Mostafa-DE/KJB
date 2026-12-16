@@ -51,11 +51,14 @@ jobs:
               :shared:compileCommonMainKotlinMetadata --rerun :shared:compileKotlinIosSimulatorArm64 --rerun
               :shared:compileKotlinIosArm64 --rerun :shared:compileTestKotlinIosSimulatorArm64
             # Lint also reads the unit-test and androidTest classpaths (run 49281456072: a 429 on debugUnitTestRuntimeClasspath).
+            # The add-ons' are for main's saved cache alone, which part modules reads (run 49336260013: a 429 on dl-addon's).
             resolve: >-
               :app:debugRuntimeClasspath :app:debugUnitTestRuntimeClasspath :app:debugAndroidTestRuntimeClasspath
               :app:androidLintTool :shared:androidRuntimeClasspath :shared:androidHostTestRuntimeClasspath
               :shared:androidLintTool :shared:iosArm64CompileKlibraries :shared:iosSimulatorArm64CompileKlibraries
-              :shared:iosSimulatorArm64TestCompileKlibraries
+              :shared:iosSimulatorArm64TestCompileKlibraries :ai-shared:debugUnitTestRuntimeClasspath
+              :ai-addon:debugUnitTestRuntimeClasspath :addon-shared:debugUnitTestRuntimeClasspath
+              :dl-addon:debugUnitTestRuntimeClasspath
     env:
       # legion's zone, where every gate-v2 result so far was made: CI must give the same answer.
       TZ: Asia/Amman
