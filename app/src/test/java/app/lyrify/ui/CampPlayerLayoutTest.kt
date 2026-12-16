@@ -3495,21 +3495,49 @@ class CampPlayerLayoutTest {
 
     @Test
     fun theEndSheetsPassTheMicWhileTheAppsCampIsEndingSaysNothing() {
-        // Its End on its way: nothing is handed, and no toast says Auk left or the Camp stays yours.
+        // Auk in the Camp and its End on its way: leave() refuses for the End, so nothing is handed and no toast says a word.
         val activity = compose.activity
         val camp = HuddleGraph.camp(activity)
         inTheAppsCamp(listOf(friend)) {
+            camp(hosting)
+            joins(friend)
             camp(hosting.copy(state = hosting.state!!.copy(ended = true)))
-            compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
-            compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
-            compose.onNode(hasText(activity.getString(R.string.camp_pass_to, "Auk")) and hasClickAction()).performScrollTo().performClick()
-            // The IO thread's moment given its time to come.
-            repeat(100) {
-                Thread.sleep(5)
-                shadowOf(Looper.getMainLooper()).idle()
-                assertNotEquals(activity.getString(R.string.camp_not_handed, "Auk"), toasts.current?.toast?.text)
-            }
+            passTheMicSaysNothing()
             assertEquals(CampPhase.HOSTING, camp.view.value.phase)
+        }
+    }
+
+    @Test
+    fun theEndSheetsPassTheMicOnceTheAppsCampHasEndedSaysNothing() {
+        // The sheet still open as the Camp ended with its ENDs alone, no ended state made: nothing is handed, nothing said.
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        inTheAppsCamp(listOf(friend)) {
+            camp(hosting)
+            joins(friend)
+            camp(hosting.copy(phase = CampPhase.ENDED))
+            passTheMicSaysNothing()
+            assertEquals(CampPhase.ENDED, camp.view.value.phase)
+        }
+    }
+
+    /** [who] joins the app's Camp, as invited. */
+    private fun joins(who: Friend) {
+        val camp = HuddleGraph.camp(compose.activity)
+        Camp::class.java.getDeclaredField("invited").apply { isAccessible = true }.set(camp, setOf(who.id))
+        runBlocking { camp.received(who, Message.CampSignal("m-join", 0, "camp-1", CampSignalType.JOIN)) }
+    }
+
+    /** The End sheet's Pass the mic to Auk: no toast, neither handed nor kept, once the IO thread had its moment. */
+    private fun passTheMicSaysNothing() {
+        val activity = compose.activity
+        compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
+        compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
+        compose.onNode(hasText(activity.getString(R.string.camp_pass_to, "Auk")) and hasClickAction()).performScrollTo().performClick()
+        repeat(100) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(toasts.current?.toast?.text)
         }
     }
 

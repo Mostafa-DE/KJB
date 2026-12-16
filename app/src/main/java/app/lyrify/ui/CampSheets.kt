@@ -328,11 +328,11 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 close()
                 lifecycle.launch {
                     // One who left a moment ago is handed nothing: the Camp stays yours, and the toast says so, with the info icon (fx17).
-                    // Nothing said while the Camp's End is on its way: it ends a moment later.
+                    // Nothing said while the Camp's End is on its way, or once it ended: nothing was handed, nor kept.
                     if (camp.leave(friend.id, bye)) {
                         toasts.show(Toast(resources.getString(R.string.camp_handed, friend.shownName), R.drawable.ic_logout))
                     } else {
-                        if (camp.view.value.state?.ended != true) toasts.show(Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info))
+                        if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.state?.ended != true }) toasts.show(Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info))
                     }
                 }
             },
