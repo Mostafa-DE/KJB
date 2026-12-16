@@ -677,11 +677,16 @@ class BookReplayTest : BookMergeRows() {
          * (not finished, not END_SHOWN) never lands on a file before the last real place in book order as the last write stored it, nor on that
          * file before its second. Not a jump: a DIRECT read at that very second on a file at another path than then (a
          * guess the rows allow: M4, rule N's stand-in, E3, E13), and any read on a file at another path than then that
-         * M2 does not find (its id kept with its name or its folder): M3 reads it as a deletion, V5 as a new book.
+         * M2 does not find (its id kept with its name or its folder): M3 reads it as a deletion, V5 as a new book. Not on
+         * a copy on another volume while a file of the book is listed in Folders to skip on the volume of that place: the
+         * listener's skip keeps that copy's entry home and filtered (X1, M14: only entries none of whose files is listed
+         * have twins), so the copy read is a book of its own, as if the skipped one were gone.
          */
         private fun heardFloor(k: Known, book: Book, read: BookRead): Failure? {
             val heard = k.heard ?: return null
             if (read.finished || read.kind == PlaceKind.END_SHOWN) return null
+            val home = disks.getValue(heard.uid).root
+            if (book.parts.none { it.path.startsWith(home) } && disks.values.any { d -> !d.deleted && d.root == home && d.root !in pulled && d.uid !in unlisted && owner[d.uid] == logicalOf(book) && skip.any { d.rel.startsWith("$it/") } }) return null
             val on = book.parts[read.place.partIndex]
             val at = canon(uid(on))
             val back = at in heard.before || at == canon(heard.uid) && read.place.positionMs < heard.ms
