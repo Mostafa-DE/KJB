@@ -149,8 +149,8 @@ class ListIndex internal constructor(
     /** The row the [item] of the rows' items is or heads, from 0; the first above them, the last below. */
     fun row(item: Int): Int = if (size == 0) 0 else rowOf[item.coerceIn(0, size - 1)]
 
-    /** The stop of the [item] of the rows' items (a row without one keeps the stop before it); -1 above the rows or before any stop, and below them but among the [added], which keep the last. */
-    fun stop(item: Int): Int = stopOf.getOrElse(if (added > 0) item.coerceAtMost(size - 1) else item) { -1 }
+    /** The stop of the [item] of the rows' items (a row without one keeps the stop before it); -1 above the rows or before any stop, the last below, among the [added] say. */
+    fun stop(item: Int): Int = stopOf.getOrElse(item.coerceAtMost(size - 1)) { -1 }
 
     /** The key [row] was sorted by (null: none, its own order), for the thumb's bubble. */
     fun key(row: Int): IndexKey? = keyOf.getOrNull(row)
