@@ -731,8 +731,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun withSpeed(book: Book, speed: Speed, now: Long, library: Library): BookState = change(book, now, library) { entry, stamp -> entry.copy(speed = speed.normalised(), speedSetAt = stamp) }
 
     /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]), no act of the user, so no write time: those past [MAX_CHAPTERS] only counted, with the [leftOut] its reader never read; a count past [MAX_CHAPTERS_LEFT_OUT] none. */
-    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, library: Library, leftOut: Int = 0): BookState =
-        change(book, null, library) { entry, _ -> entry.copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = (leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0)).takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0) }
+    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, library: Library, leftOut: Int = 0): BookState {
+        fun BookEntry.read() = copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = (leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0)).takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0)
+        // No act of the listener's: on the book's own entry, when a read takes them from it, it changes no path, mark or id that joins or places it (18961).
+        return books[book.id]?.let { copy(books = books + (book.id to it.read())).keeping(this) }?.takeIf { it.entryOf(book, library)?.chaptersStamp == stamp }
+            ?: change(book, null, library) { entry, _ -> entry.read() }
+    }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
     fun markSongs(paths: Collection<String>, on: Boolean): BookState = copy(
