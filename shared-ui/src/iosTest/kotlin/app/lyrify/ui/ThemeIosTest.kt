@@ -16,9 +16,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.platform.FontLoadResult
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.ThemeChoice
-import org.jetbrains.skia.Typeface
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -54,7 +54,7 @@ class ThemeIosTest {
             LyrifyTheme {
                 listOf(BodyFont, displayFont(28), FontFamily.Default).forEach { family ->
                     // The value as it is in the first composition: a font still loading would give the phone's.
-                    val face = resolver.resolve(family, FontWeight(600)).value as Typeface
+                    val face = (resolver.resolve(family, FontWeight(600)).value as FontLoadResult).typeface!!
                     found += "${face.familyName} ${face.variations?.firstOrNull { it.tag == "wght" }?.value}"
                     Text("Hamburgefonstiv", fontFamily = family, fontWeight = FontWeight(600), onTextLayout = { widths.getOrPut(family) { mutableSetOf() } += it.size.width })
                 }
