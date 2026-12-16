@@ -1156,6 +1156,21 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `an End waits no longer than its cap for a file it can no longer stop`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim["wren"].files.sendMs = 60_000
+        sim["wren"].files.stops = false
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
+        runCurrent()
+        backgroundScope.launch { sim["wren"].camp.end() }
+        runCurrent()
+        wait(Camp.FILE_STOP_MS + 1_000)
+        assertTrue(sim["wren"].files.sent.isEmpty(), "the file is still on its way")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "kit's ended state waited past the cap")
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+    }
+
+    @Test
     fun `a file on its way to a member stops when the host hands the Camp over`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         sim["wren"].files.sendMs = 5_000

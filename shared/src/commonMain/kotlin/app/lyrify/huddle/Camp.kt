@@ -4526,8 +4526,9 @@ class Camp(
                 Triple(state, joined.associate { it.friendId to posting.getOrPut(it.friendId) { Mutex() } }, riding)
             }
         }
-        // The files stopped by the End's stamp, done before its state goes, so none follows it (b2 council r4, G2).
-        stopped.joinAll()
+        // The files stopped by the End's stamp, done before its state goes, so none follows it (b2 council r4, G2); one that
+        // cannot stop holds it no longer than [FILE_STOP_MS].
+        withTimeoutOrNull(FILE_STOP_MS) { stopped.joinAll() }
         // Reactions only to a member at level 3: a 4.2 phone gets the same state without them. Each member's is made once,
         // so one that got no answer goes again as it was, its timeline's anchor and all (rt1).
         val made = to.keys.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty(), k = answers[friend], cues = cues, suggestAnswer = suggested[friend]) } }
@@ -5170,6 +5171,12 @@ class Camp(
          * stepped out, behind the listening ones (Q14).
          */
         const val DEFER_MS: Long = 30_000
+
+        /**
+         * The End's state waits this long at most for the files its stamp stopped: a state post's own longest, its connect
+         * and its read ([HuddleClient]).
+         */
+        const val FILE_STOP_MS: Long = 30_000
 
         /** A member takes its Camp over only with a clock sample from the server this recent (fx3 item 6). */
         private const val SERVER_HEARD_MS: Long = 10_000
