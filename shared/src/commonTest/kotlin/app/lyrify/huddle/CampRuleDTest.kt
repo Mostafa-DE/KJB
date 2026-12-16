@@ -439,12 +439,13 @@ class CampRuleDTest {
         sim.stirred.getValue("wren").value++
         runCurrent()
         assertFalse(wren.held, "the cap")
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        assertEquals(sends, sim.net.sent.count { it.from == "wren" }, "nor before the cap's turn")
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase, "kept, and handed to kit at once (state table 2c, step 2)")
+        assertEquals(listOf(CampSignalType.HAND_OVER), sim.net.sent.filter { it.from == "wren" }.drop(sends).map { (it.message as? Message.CampSignal)?.type }, "nor any state before the cap's turn")
         assertTrue(state === sim["wren"].view.state)
+        // Kept, it is handed to kit, which hosts on (state table 2c, step 2).
         wait(10_000)
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
     }
 
     @Test
@@ -565,10 +566,10 @@ class CampRuleDTest {
         turn(sim)
         assertNull(sim["wren"].link.atHuddle)
         assertFalse(wren.held, "the cap")
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase, "kept, and handed to kit at once (state table 2c, step 2)")
         wait(10_000)
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
         assertTrue(sim.net.sent.filter { it.from == "wren" }.drop(sends).none { (it.message as? Message.CampState)?.ended == true || (it.message as? Message.CampSignal)?.type == CampSignalType.END }, "no end sent")
     }
 
@@ -601,11 +602,14 @@ class CampRuleDTest {
         assertNull(sim["wren"].link.atHuddle)
         assertFalse(wren.held, "the cap")
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertTrue(sim.net.sent.filter { it.from == "wren" }.drop(sends).none { (it.message as? Message.CampState)?.ended == true || (it.message as? Message.CampSignal)?.type == CampSignalType.END }, "no end at the cap")
         sim.net.thaw("kit", awakeMs = 0)
         wait(10_000)
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
-        assertTrue(sim.net.sent.filter { it.from == "wren" }.drop(sends).none { (it.message as? Message.CampState)?.ended == true || (it.message as? Message.CampSignal)?.type == CampSignalType.END }, "no end sent")
+        // Kept, it is handed to kit, its HERE the newest; kit, back from 90 s frozen, does not answer within ACK_WAIT_MS, so
+        // the Camp ends by its state at S + 1000 (state table 2c, steps 1 and 4).
+        assertEquals(1, sim.net.signals(CampSignalType.HAND_OVER, "kit").size)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
     }
 
     @Test
@@ -662,10 +666,10 @@ class CampRuleDTest {
         sim["kit"].camp.rejoin()
         runCurrent()
         assertTrue(stamp.isCompleted)
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase, "kept, and handed to kit at once (state table 2c, step 2)")
         wait(10_000)
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
     }
 
     @Test
