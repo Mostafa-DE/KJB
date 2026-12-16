@@ -3494,6 +3494,26 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun theEndSheetsPassTheMicWhileTheAppsCampIsEndingSaysNothing() {
+        // Its End on its way: nothing is handed, and no toast says Auk left or the Camp stays yours.
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        inTheAppsCamp(listOf(friend)) {
+            camp(hosting.copy(state = hosting.state!!.copy(ended = true)))
+            compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
+            compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
+            compose.onNode(hasText(activity.getString(R.string.camp_pass_to, "Auk")) and hasClickAction()).performScrollTo().performClick()
+            // The IO thread's moment given its time to come.
+            repeat(100) {
+                Thread.sleep(5)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertNotEquals(activity.getString(R.string.camp_not_handed, "Auk"), toasts.current?.toast?.text)
+            }
+            assertEquals(CampPhase.HOSTING, camp.view.value.phase)
+        }
+    }
+
+    @Test
     fun aMembersLeaveFromCampSettingsAndTheirLeaveSheetLeaveTheAppsCampWithTheirGoodbye() {
         // 4.5 (design 3.7): in a Camp with its social side, Leave the Camp opens the Leave sheet; its Leave goes with Cheers.
         // Kit's made-up keys cannot seal a LEAVE: Kit is no friend by then, so it goes nowhere.
