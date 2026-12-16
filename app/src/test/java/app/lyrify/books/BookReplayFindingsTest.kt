@@ -1937,6 +1937,27 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(2, read.entryOf(cards, deleted)?.chapters?.size)
     }
 
+    // Seed 13917: restore leaves the card's entry with no ids or sizes, so M9 reads it by title, author and relative paths;
+    // the follow matched the relative paths alone, so another book with files of those names read its place too.
+    @Test
+    fun `M9 an entry read by its title and relative paths is read by its own book only, after a restore onto a new phone`() {
+        val tin = (1..2).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", track = it, id = it.toLong(), durationMs = 1_200_000).copy(sizeBytes = 7_000L + it) }
+        val orchard = (1..2).map { song("Audiobooks/Quiet Orchard/0$it.mp3", album = "Quiet Orchard", track = it, id = 4L + it, durationMs = 1_200_000).copy(sizeBytes = 8_000L + it) }
+        val card = tin.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 11L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(card + tin + orchard, Settings(), volumes = volumes, onDisk = { true })
+        val out = Library.of(tin + orchard, Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { !it.startsWith(CARD) })
+        val played = BookState().withPlace(checkNotNull(both.bookOf(card[1].path)), BookPlace(1, 277_000), NOW, both)
+        val spoken = (tin + orchard).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, VOLUME + "Spoken/"), 40L + i)) }
+        val phone = Library.of(spoken, Settings(), volumes = volumes, onDisk = { path -> spoken.any { it.path == path } })
+        val restored = restored(played, out.all, spoken)
+        val reads = listOf(restored, restored.settled(phone)).flatMap { state -> listOf(spoken[0], spoken[2]).map { state.readOf(checkNotNull(phone.bookOf(it.path)), phone).let { read -> read.place to read.started } } }
+        assertEquals(listOf(out.only(tin), out.only(orchard)).map { played.readOf(it, out).let { read -> read.place to read.started } }, listOf(BookPlace(1, 277_000) to true, BookPlace() to false))
+        assertEquals(List(2) { listOf(BookPlace(1, 277_000) to true, BookPlace() to false) }.flatten(), reads)
+    }
+
+    private fun Library.only(songs: List<Song>): Book = checkNotNull(bookOf(songs[0].path))
+
     // Seed 45638: the card's copy at 02, its 02 not listed on the phone, the card then out. Rule B took the phone copy's own
     // place, 01, which the card's copy had passed: a speed set there, never played, or a play there before the card's.
     @Test
