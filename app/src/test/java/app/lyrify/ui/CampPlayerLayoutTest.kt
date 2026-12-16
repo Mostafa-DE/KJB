@@ -824,6 +824,8 @@ class CampPlayerLayoutTest {
         for (rtl in listOf(false, true)) {
             direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
             compose.waitForIdle()
+            // The face moves to its new side on the next frame: a tap before it would have the face leave the finger.
+            compose.mainClock.advanceTimeByFrame()
             face.performClick()
             compose.mainClock.advanceTimeBy(100)
             val tail = compose.onNodeWithTag(CAMP_BUBBLE_TAIL_TAG, useUnmergedTree = true).getBoundsInRoot()

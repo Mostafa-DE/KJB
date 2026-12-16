@@ -72,6 +72,7 @@ import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.media.CurrentTrack
 import app.lyrify.media.NowPlayingListener
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -409,7 +410,9 @@ private fun BarRow(
                                 velocity.addPointerInputChange(change)
                                 change.consume()
                             }
-                            if (lifted && (travel < -swipe || velocity.calculateVelocity().y < -fling)) open()
+                            val speed = velocity.calculateVelocity()
+                            // Short of SWIPE_UP, a quick swipe opens it only when it goes more up than sideways.
+                            if (lifted && (travel < -swipe || speed.y < -fling && -speed.y > abs(speed.x))) open()
                         }
                     }
                     .padding(end = 8.dp),

@@ -78,7 +78,7 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped(
         "Jetpack Compose",
         "androidx.compose.animation, androidx.compose.foundation, androidx.compose.material3, androidx.compose.material " +
-            "(ripple), androidx.compose.runtime and androidx.compose.ui, from the Compose BOM 2026.09.00",
+            "(ripple), androidx.compose.runtime and androidx.compose.ui, from the Compose BOM 2026.11.01",
         APACHE, AOSP, listOf(APACHE_TEXT),
     ),
     Shipped(

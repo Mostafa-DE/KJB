@@ -244,6 +244,13 @@ class PlayerViewTest {
         // Council u2, round 2 (Grok): the touch slop counts, so a slow drag opens at 36 dp, not at about 44.
         swipe(40, 400)
         assertEquals("slow, just past the distance", 3, opened)
+        // Council U0, round 1: sideways is either way, and a short flick about 30 degrees off straight up is still one.
+        bar.performTouchInput { swipe(center, center + Offset(-200.dp.toPx(), -30.dp.toPx()), durationMillis = 30) }
+        compose.waitForIdle()
+        assertEquals("quick, sideways to the left", 3, opened)
+        bar.performTouchInput { swipe(center, center + Offset(17.dp.toPx(), -30.dp.toPx()), durationMillis = 25) }
+        compose.waitForIdle()
+        assertEquals("a quick flick, off to one side", 4, opened)
     }
 
     @Test
