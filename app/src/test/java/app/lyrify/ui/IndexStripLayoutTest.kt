@@ -1110,6 +1110,42 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun theStripJumpsToALetterWhileTheIndexOfASongAddedAboveCopiesOfTheLastOneIsWorkedOut() {
+        // A playlist may hold a song twice: the old last row's place still has that song, though B came in above it.
+        val state = LazyListState()
+        val copies = List(40) { "M made-up song" }
+        val before = List(100) { "A made-up song $it" } + copies
+        var names by mutableStateOf(before)
+        val held = CountDownLatch(1)
+        compose.setContent {
+            Shell {
+                val shown = names
+                val index = rememberListIndex(shown) {
+                    if (shown.size > before.size) held.await()
+                    IndexKey.Name(it)
+                }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(shown) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        try {
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().isNotEmpty() }
+            names = before.take(100) + "B made-up song" + copies
+            compose.waitForIdle()
+            assertEquals(141, state.layoutInfo.totalItemsCount)
+            // "#" is the first stop, so M is the fourteenth.
+            compose.onNodeWithContentDescription(stripWords).performSemanticsAction(SemanticsActions.SetProgress) { it(13f) }
+            compose.waitForIdle()
+            assertEquals("M made-up song", names[state.firstVisibleItemIndex])
+        } finally {
+            held.countDown()
+        }
+    }
+
+    @Test
     fun whatAFriendPlayedHasTheDateThumbFromTheTopAndItsWordsFollowTheTopPlay() {
         // A play every 6 days for a year, each under its day's heading.
         val now = System.currentTimeMillis()
