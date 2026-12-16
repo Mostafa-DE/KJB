@@ -275,6 +275,50 @@ abstract class CheckAppProfile @Inject constructor(private val exec: ExecOperati
 }
 
 /**
+ * Fails unless a release APK's compose resources are exactly :shared-ui's (shared-ui/src/commonMain/composeResources),
+ * each values file as Compose compiles it (<name>.commonMain.cvr). Compose copies them into the assets without removing
+ * what an earlier build copied, so a deleted source, or a probe's file, would still ship. [report] lists them.
+ */
+abstract class CheckComposeResources : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val apk: DirectoryProperty
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: DirectoryProperty
+
+    @get:OutputFile
+    abstract val report: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        val file = apk.get().asFile.listFiles { it: File -> it.extension == "apk" }?.singleOrNull()
+            ?: throw GradleException("compose resources: no single APK in ${apk.get().asFile}")
+        val root = sources.get().asFile
+        val expected = root.walk().filter { it.isFile }.map { source ->
+            val path = source.relativeTo(root).invariantSeparatorsPath
+            ASSETS + if (source.parentFile.name.startsWith("values") && source.extension == "xml") path.removeSuffix(".xml") + ".commonMain.cvr" else path
+        }.toSortedSet()
+        val shipped = ZipFile(file).use { zip -> zip.entries().asSequence().map { it.name }.filter { it.startsWith("assets/composeResources/") }.toSortedSet() }
+        val stale = shipped - expected
+        val missing = expected - shipped
+        if (stale.isNotEmpty() || missing.isNotEmpty()) {
+            throw GradleException(
+                "compose resources: ${file.name} ships $stale, which no source has, and lacks $missing. A file left in " +
+                    "shared-ui/build from an earlier build: rm -rf shared-ui/build and build again.",
+            )
+        }
+        report.get().asFile.writeText(shipped.joinToString("") { "$it\n" })
+    }
+
+    private companion object {
+        /** Where the APK holds them: Res's package (packageOfResClass in shared-ui/build.gradle.kts). */
+        const val ASSETS = "assets/composeResources/app.lyrify.sharedui/"
+    }
+}
+
+/**
  * Fails unless a variant's BuildConfig.TEST_FOLDER_ONLY is what its build type must have: false only in release, the one
  * build that may change the user's files anywhere, true in every other (data/SharedWrites.kt). [report] keeps the value.
  */
@@ -428,6 +472,13 @@ androidComponents {
             report.set(layout.buildDirectory.file("reports/app-profile-${variant.name}.txt"))
         }
         tasks.matching { it.name == "assemble$name" }.configureEach { dependsOn(profile) }
+        // It ships :shared-ui's compose resources and nothing an earlier build left (CheckComposeResources).
+        val composeResources = tasks.register<CheckComposeResources>("check${name}ComposeResources") {
+            apk.set(variant.artifacts.get(SingleArtifact.APK))
+            sources.set(rootProject.layout.projectDirectory.dir("shared-ui/src/commonMain/composeResources"))
+            report.set(layout.buildDirectory.file("reports/compose-resources-${variant.name}.txt"))
+        }
+        tasks.matching { it.name == "assemble$name" }.configureEach { dependsOn(composeResources) }
     }
 }
 
