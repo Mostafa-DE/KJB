@@ -299,16 +299,19 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /**
          * The order of pieces (J37): the latest activity first, a merged entry before those it supersedes, a place before a start,
-         * then [byPlace]. Of entries holding the same files that no entry supersedes (copies a move joined), the one played last (R6).
+         * then [byPlace]. Entries holding the same files that no entry supersedes (copies a move joined) stand by the latest
+         * activity of any of them, the one played last first (R6).
          */
         val ordered: List<BookEntry> = run {
             val holding = entries.associateWith { entry -> entry.parts.mapNotNullTo(HashSet(), ::today) }
             val superseded = entries.flatMapTo(HashSet()) { it.supersedes }
+            val copies = entries.filter { entry -> entry.id !in superseded && holding.getValue(entry).isNotEmpty() && entries.any { it !== entry && it.id !in superseded && holding[it] == holding[entry] } }.mapTo(HashSet()) { it.id }
             val rank = entries.associateWith { entry ->
-                entry.lastPlayedAt?.takeIf { entry.id !in superseded && holding.getValue(entry).isNotEmpty() && entries.any { it !== entry && it.id !in superseded && holding[it] == holding[entry] } } ?: latest(entry)
+                if (entry.id in copies) entries.filter { it.id in copies && holding[it] == holding[entry] }.mapNotNull { latest(it) }.maxOrNull() else latest(entry)
             }
             entries.sortedWith(
-                Comparator<BookEntry> { a, b -> compareValues(rank[b], rank[a]) }.then { a, b -> compareValues(latest(b), latest(a)) }
+                Comparator<BookEntry> { a, b -> compareValues(rank[b], rank[a]) }.then { a, b -> compareValues(b.lastPlayedAt?.takeIf { b.id in copies }, a.lastPlayedAt?.takeIf { a.id in copies }) }
+                    .then { a, b -> compareValues(latest(b), latest(a)) }
                     .then { a, b -> if (a.id == book.id && b.id in a.supersedes) -1 else if (b.id == book.id && a.id in b.supersedes) 1 else 0 }
                     .thenBy { atStart(it) }.then(byPlace),
             )
@@ -383,8 +386,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         // Steps 7 and 8: a set-aside piece gives no speed or played time unless it is the place piece.
         private val voiced: List<BookEntry> by lazy { live.filter { files(it).isNotEmpty() || it == placePiece } }
 
-        /** Of the entries not superseded with a file in the book today, the one whose speed the user set last: the book's, wherever the place comes from (R6). */
-        private val speedPiece: BookEntry? by lazy { ordered.filter { it.speedSetAt != null && !superseded(it) && (it.parts.any { path -> today(path) != null } || it == placePiece) }.maxByOrNull { checkNotNull(it.speedSetAt) } }
+        /** Of the entries not superseded with a file in the book today or set aside, the one whose speed the user set last: the book's, wherever the place comes from (R6). */
+        private val speedPiece: BookEntry? by lazy { ordered.filter { it.speedSetAt != null && !superseded(it) && (it.parts.any { path -> today(path) != null } || it in live) }.maxByOrNull { checkNotNull(it.speedSetAt) } }
 
         val read: BookRead by lazy {
             val fresh = live.none { it.finished || it.lastPlayedAt != null || !atStart(it) }
