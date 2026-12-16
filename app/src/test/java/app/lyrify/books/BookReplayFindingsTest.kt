@@ -1443,6 +1443,55 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(setOf(home.only().id), after.books.getValue(retagged.id).supersedes)
     }
 
+    private fun tinRoof(ext: String, count: Int): List<Song> = (1..count).map {
+        val name = if (ext == "mp3") "0$it" else if (count == 1) "Tin Roof" else "Tin Roof Part $it"
+        song("Audiobooks/Tin Roof/$name.$ext", title = if (ext == "mp3") "Tin Roof $it" else name, album = "Tin Roof", track = it.takeIf { ext == "mp3" }, id = 10L + it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + it)
+    }
+
+    /** [files] played to [place] (null: marked finished), those [renamed] picks renamed with their ids, then all moved to the card with new ids, the library read after each. */
+    private fun TestScope.renamedThenMoved(files: List<Song>, place: BookPlace?, renamed: (Int) -> Boolean): Pair<BookState, Library> = trips(
+        files, Triple(VOLUME, files.size, place ?: BookPlace()), Triple(VOLUME, files.size, null), Triple(CARD, files.size, null), sameIds = true,
+        on = { n, all ->
+            all.mapIndexed { i, file ->
+                val path = if (n > 0 && renamed(i)) file.path.substringBeforeLast('.') + " r0." + file.path.substringAfterLast('.') else file.path
+                file.copy(ref = SongRef(path, if (n == 2) 900L + i else file.ref.mediaStoreId))
+            }
+        },
+        act = { book, at, now, library -> if (place == null) finished(book, now, library) else withPlace(book, at, now, library) },
+    )
+
+    // A renamed file was found by its id only, which another volume gives anew: the move lost what its entry kept.
+    @Test
+    fun `M14 a finished book stays Finished when renamed, then moved to the other volume`() = runTest {
+        assertFinished(renamedThenMoved(tinRoof("m4b", 1), null) { true })
+        assertFinished(renamedThenMoved(tinRoof("m4b", 3), null) { it == 1 })
+        assertFinished(renamedThenMoved(tinRoof("m4b", 3), null) { true })
+        assertFinished(renamedThenMoved(tinRoof("mp3", 3), null) { true })
+    }
+
+    @Test
+    fun `M14 a book keeps its place when its kept file is renamed, then moved to the other volume`() = runTest {
+        assertPlays(BookPlace(0, 5_000), renamedThenMoved(tinRoof("m4b", 1), BookPlace(0, 5_000)) { true })
+        assertPlays(BookPlace(1, 5_000), renamedThenMoved(tinRoof("mp3", 3), BookPlace(1, 5_000)) { it == 1 })
+        assertPlays(BookPlace(1, 5_000), renamedThenMoved(tinRoof("mp3", 3), BookPlace(1, 5_000)) { true })
+    }
+
+    @Test
+    fun `M14 settle stores no file's new path while its old one is on the disk, nor one stored already, carried or two files' own`() {
+        val files = tinRoof("mp3", 3)
+        val renamed = files[1].copy(ref = SongRef("${VOLUME}Audiobooks/Tin Roof/02 r0.mp3", 12))
+        val entry = BookState().withPlace(lib(files).only(), BookPlace(1, 5_000), NOW, lib(files)).books.values.single()
+        fun settled(vararg entries: BookEntry, onDisk: Boolean = false): List<List<String>> =
+            BookState(entries.associateBy { it.id }).settled(Library.of(listOf(files[0], renamed, files[2]), Settings()) { onDisk && it == files[1].path }).books.values.map { it.parts }
+        assertEquals(listOf(listOf(files[0].path, renamed.path, files[2].path)), settled(entry))
+        assertEquals(listOf(entry.parts), settled(entry, onDisk = true))
+        assertEquals(listOf(entry.parts), settled(entry.copy(carried = setOf(files[1].path))))
+        val stores = BookEntry("$VOLUME?Other", "Other", parts = listOf(renamed.path), partIds = listOf(12), partSizes = listOf(3_002))
+        assertEquals(listOf(entry.parts, stores.parts), settled(entry, stores))
+        val twice = entry.copy(parts = entry.parts + "${VOLUME}Audiobooks/Tin Roof/04.mp3", partIds = entry.partIds + 12L, partSizes = entry.partSizes + 3_002L)
+        assertEquals(listOf(twice.parts), settled(twice))
+    }
+
     private val long = (1..503).map { song("Audiobooks/Glass Tide/${"%03d".format(it)}.mp3", album = "Glass Tide", track = it, durationMs = 60_000).copy(sizeBytes = 5_000L + it) }
 
     // Written while a scan left out its first 250 files, the book's entry has them carried on top of the other 253. Moved,
