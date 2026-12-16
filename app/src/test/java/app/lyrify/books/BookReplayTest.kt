@@ -311,7 +311,7 @@ class BookReplayTest : BookMergeRows() {
                 val leftOut = Math.floorMod(stamp.hashCode() / 4, 3)
                 val before = logicalOf(book)?.let { known[it].acted } == true
                 state = state.withChapters(book, stamp, chapters, library, leftOut)
-                acted(book, finished = null, place = false, act = false)?.let { k -> if (before) k.chapters = KeptChapters(book.id, file.path, BookState.capped(chapters), leftOut) }
+                acted(book, finished = null, place = false, act = false)?.let { k -> if (before) k.chapters = KeptChapters(book.id, file.path, uid(file), BookState.capped(chapters), leftOut) }
                 "Chapters read for ${short(file.path)}: $count, $leftOut left out"
             } ?: "Chapters: no single file"
             Kind.BOOKMARK -> anyBook(r)?.let { book ->
@@ -716,10 +716,12 @@ class BookReplayTest : BookMergeRows() {
         /**
          * I3 for a single file's chapters (default (b): no stored data is lost; W1 keeps the book's state): read after a
          * write of the user's, they read back, and their count left out, while that file is the book, whatever is carried.
+         * Not on another file at that path, as a copy put there: they are the file's own, read again from it when asked
+         * (BookChapters.ensure, by their stamp), never another copy's entry's (M14).
          */
         private fun chaptersHold(k: Known, book: Book): Failure? {
             val kept = k.chapters ?: return null
-            if (book.id != kept.bookId || book.kind != BookKind.SINGLE || book.parts.single().path != kept.path) return null
+            if (book.id != kept.bookId || book.kind != BookKind.SINGLE || book.parts.single().path != kept.path || uid(book.parts.single()) != kept.uid) return null
             val chapters = bookChapters(book, state, library)
             val leftOut = state.entryOf(book, library)?.chaptersLeftOut ?: 0
             if (chapters == kept.chapters && leftOut == kept.leftOut) return null
@@ -836,7 +838,7 @@ class BookReplayTest : BookMergeRows() {
     /** What the listener heard by their last real place (I1): its file and second, the files before it in book order then, and each file's path and id then. */
     private data class Heard(val uid: Int, val ms: Long, val before: Set<Int>, val files: Map<Int, Pair<String, Long?>>)
 
-    private data class KeptChapters(val bookId: String, val path: String, val chapters: List<Chapter>, val leftOut: Int)
+    private data class KeptChapters(val bookId: String, val path: String, val uid: Int, val chapters: List<Chapter>, val leftOut: Int)
 
     private data class Marked(val id: Long, val uid: Int, val path: String, val fileId: Long?, val disc: Int?, val track: Int?)
 
