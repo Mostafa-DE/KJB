@@ -1315,6 +1315,38 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(true, state.readOf(tales, library).finished)
     }
 
+    // 100k seeds 6008, 8164, 47793: the card part's entry supersedes the phone part's, which superseded the folder's. The folder's
+    // is no copy of the card part's, or the phone part's, written between, came first and the write on the card was lost.
+    @Test
+    fun `M14 R6 a speed, Mark finished or chapters written on a part moved to the card are read beside the entries it supersedes`() {
+        val parts = tinRoof("m4b", 3)
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val all = Library.of(parts, Settings(), volumes = volumes, onDisk = { true })
+        val phone = Library.of(listOf(parts[1]), Settings(), volumes = volumes, onDisk = { it != parts[0].path })
+        val card = Library.of(listOf(parts[1].copy(ref = SongRef(parts[1].path.replace(VOLUME, CARD), 31))), Settings(), volumes = volumes, onDisk = { it.startsWith(CARD) })
+        val book = card.only()
+        val moved = BookState().withPlace(all.only(), BookPlace(0, 256_000), NOW, all).withSpeed(phone.only(), Speed(2f), NOW + 1, phone)
+        val chapters = listOf(Chapter(0, 1_000, "One"))
+        val read = Triple(
+            moved.withSpeed(book, Speed(0.75f), NOW + 2, card).readOf(book, card).speed.speed,
+            moved.markFinished(book, NOW + 2, card).readOf(book, card).finished,
+            bookChapters(book, moved.withChapters(book, chaptersStamp(book.parts.single()), chapters, card), card),
+        )
+        assertEquals(Triple(0.75f, true, chapters), read)
+    }
+
+    // 100k seed 47793: a played folder entry started over, then two parts each read alone in a partial scan, each written.
+    @Test
+    fun `M14 R6 a part's chapters written after Start over are read beside the entries it supersedes`() {
+        val parts = tinRoof("m4b", 3)
+        val all = lib(parts)
+        val (second, first) = lib(listOf(parts[1])) to lib(listOf(parts[0]))
+        val chapters = listOf(Chapter(0, 1_000, "One"))
+        val state = BookState().withPlace(all.only(), BookPlace(0, 60_000), NOW, all).startOver(all.only(), NOW + 1, all).withSpeed(second.only(), Speed(1.5f), NOW + 2, second)
+            .startOver(first.only(), NOW + 3, first).withChapters(first.only(), chaptersStamp(parts[0]), chapters, first)
+        assertEquals(chapters, bookChapters(first.only(), state, first))
+    }
+
     private fun readAt(state: BookState, library: Library, root: String) = state.readOf(library.books.single { it.parts[0].path.startsWith(root) }, library)
 
     // X4 and M14: two copies are two books while both are listed. The card out, the phone's copy goes on from the later place,
