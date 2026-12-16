@@ -47,7 +47,7 @@ internal var glassOn: () -> Boolean = {
 }
 
 @Composable
-internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAccessibilityReduceMotionStatusDidChangeNotification)) { reduceMotionOn() || true }
+internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAccessibilityReduceMotionStatusDidChangeNotification)) { reduceMotionOn() }
 
 @Composable
 internal actual fun glassBlur(): Boolean = phoneSetting(
