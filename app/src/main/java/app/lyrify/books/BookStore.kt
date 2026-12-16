@@ -66,7 +66,8 @@ import java.util.concurrent.ConcurrentHashMap
  * One book as `books.json` keeps it. [title], [author] and [parts] (the part paths) are as the book last had them, for a
  * backup and for a book whose files moved, with each part's MediaStore id ([partIds], empty when none had one) and size
  * ([partSizes], the same, null for a size not known); 4.6.0 kept neither. The place is part [place] at its position, the part known by its path ([partPath])
- * first. [speed] is the book's own (null: 1×, a new book never takes the music's speed). [chapters] are a single file's
+ * first. [speed] is the book's own (null: 1×, a new book never takes the music's speed), set by the user at [speedSetAt]
+ * (null: before it was kept, older than any). [chapters] are a single file's
  * as read, kept while [chaptersStamp] (the reader's version, its size and change time) holds, and [chaptersLeftOut] how
  * many more it has past [BookState.MAX_CHAPTERS].
  */
@@ -88,6 +89,7 @@ data class BookEntry(
     val carried: Set<String> = emptySet(),
     val supersedes: Set<String> = emptySet(),
     val chaptersLeftOut: Int = 0,
+    val speedSetAt: Long? = null,
 )
 
 /** How a read found [BookRead.place]: a piece's own place, a fallback, or an end that is shown only (Play there plays nothing). */
@@ -147,7 +149,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     private fun keeping(was: BookState): BookState = apply {
         fun joined(entry: BookEntry) = entry.copy(
             place = BookPlace(), partPath = entry.partPath.takeIf { it !in entry.parts }, speed = null, lastPlayedAt = null, finished = false,
-            chapters = null, chaptersStamp = null, writtenAt = null, chaptersLeftOut = 0,
+            chapters = null, chaptersStamp = null, writtenAt = null, chaptersLeftOut = 0, speedSetAt = null,
         )
         val pairs = books.values.zip(was.books.values).filter { (now, then) -> now !== then }
         if (books.size != was.books.size || pairs.any { (now, then) -> joined(now) != joined(then) }) return@apply
@@ -378,22 +380,26 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /** The place piece: the live unfinished piece played or with a place, set aside or not, played last; on a tie or none, the first. */
         val placePiece: BookEntry? by lazy { live.filter { !it.finished && (it.lastPlayedAt != null || !atStart(it)) }.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } }
 
+        // Steps 7 and 8: a set-aside piece gives no speed or played time unless it is the place piece.
+        private val voiced: List<BookEntry> by lazy { live.filter { files(it).isNotEmpty() || it == placePiece } }
+
+        /** Of the entries not superseded with a file in the book today, the one whose speed the user set last: the book's, wherever the place comes from (R6). */
+        private val speedPiece: BookEntry? by lazy { ordered.filter { it.speedSetAt != null && !superseded(it) && (it.parts.any { path -> today(path) != null } || it == placePiece) }.maxByOrNull { checkNotNull(it.speedSetAt) } }
+
         val read: BookRead by lazy {
             val fresh = live.none { it.finished || it.lastPlayedAt != null || !atStart(it) }
             val (place, kind) = when {
                 finished || fresh -> BookPlace() to PlaceKind.FALLBACK
                 else -> placePiece?.let { piece -> ownPlace(piece)?.takeIf { files(piece).isNotEmpty() } ?: ruleB(piece) } ?: unheard()
             }
-            // Steps 7 and 8: a set-aside piece gives no speed or played time unless it is the place piece.
-            val voiced = live.filter { files(it).isNotEmpty() || it == placePiece }
-            val speed = if (voiced.any { latest(it) != null }) voiced.first().speed else voiced.sortedWith(byPlace).firstNotNullOfOrNull { entry -> entry.speed?.takeIf { it != Speed() } }
+            val speed = speedPiece?.speed ?: if (voiced.any { latest(it) != null }) voiced.first().speed else voiced.sortedWith(byPlace).firstNotNullOfOrNull { entry -> entry.speed?.takeIf { it != Speed() } }
             BookRead(place, parts[place.partIndex].path.takeUnless { finished || fresh }, kind, finished, speed ?: Speed(), voiced.mapNotNull { it.lastPlayedAt }.maxOrNull(), !fresh)
         }
 
         /** The read as one entry, the first live piece's with the read's state; null with no live piece. */
         val entry: BookEntry? by lazy {
             live.firstOrNull()?.let { lead ->
-                val read = lead.copy(place = read.place, partPath = read.partPath, speed = read.speed, lastPlayedAt = read.playedAt, finished = read.finished)
+                val read = lead.copy(place = read.place, partPath = read.partPath, speed = read.speed, lastPlayedAt = read.playedAt, finished = read.finished, speedSetAt = speedPiece?.speedSetAt)
                 // A single file's: the first entry's read from it, its own, or kept beside other paths while its stamp holds;
                 // a live piece's first, then one a piece before it claims the file of (D5), as a chapters write has no time.
                 val from = (live + ordered).firstOrNull { it.parts == listOf(parts[0].path) || parts[0].path in it.parts && it.chaptersStamp == chaptersStamp(parts[0]) }
@@ -615,7 +621,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val left = entries.flatMap { it.parts }.filter(reading.twins::containsKey)
             // A file of theirs found nowhere may be one this scan did not list yet: then all stay.
             val whole = entries.all { entry -> entry.parts.all { it in entry.carried || it in library.paths || it in reading.twins } }
-            fun covers(latest: BookEntry, other: BookEntry) = ((other.speed ?: Speed()) == Speed() || latest.speed != null) && (other.lastPlayedAt == null || latest.lastPlayedAt != null) && (!other.finished || latest.finished)
+            fun covers(latest: BookEntry, other: BookEntry) = ((other.speed ?: Speed()) == Speed() || latest.speed != null) && (other.speedSetAt ?: Long.MIN_VALUE) <= (latest.speedSetAt ?: Long.MIN_VALUE) && (other.lastPlayedAt == null || latest.lastPlayedAt != null) && (!other.finished || latest.finished)
             entries.takeIf { all ->
                 whole && files.containsAll(book.parts.map { it.path }) && all.all { files.containsAll(today(it)) && covers(all.first(), it) && gone(it, left) } && left.all { SongResolver.volumeOf(it) in library.mounted } && (alone + sets).none { it.entry in all }
             }?.let { all ->
@@ -708,7 +714,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     /** "Mark finished" on the card [now]: finished, at the start. */
     fun markFinished(book: Book, now: Long, library: Library): BookState = change(book, now, library) { it.copy(place = BookPlace(), partPath = null, finished = true) }
 
-    fun withSpeed(book: Book, speed: Speed, now: Long, library: Library): BookState = change(book, now, library) { it.copy(speed = speed.normalised()) }
+    fun withSpeed(book: Book, speed: Speed, now: Long, library: Library): BookState = change(book, now, library) { it.copy(speed = speed.normalised(), speedSetAt = now) }
 
     /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]), no act of the user, so no write time: those past [MAX_CHAPTERS] only counted, with the [leftOut] its reader never read; a count past [MAX_CHAPTERS_LEFT_OUT] none. */
     fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, library: Library, leftOut: Int = 0): BookState =
@@ -953,6 +959,7 @@ object BooksJson {
             entry.chapters?.let { chapters -> put(CHAPTERS_KEY, JsonArray(chapters.map(::chapter))) }
             entry.chaptersStamp?.let { put(CHAPTERS_STAMP_KEY, JsonPrimitive(it)) }
             entry.writtenAt?.let { put(WRITTEN_AT_KEY, JsonPrimitive(it)) }
+            entry.speedSetAt?.let { put(SPEED_SET_AT_KEY, JsonPrimitive(it)) }
             if (entry.carried.isNotEmpty()) put(CARRIED_KEY, strings(entry.carried))
             if (entry.supersedes.isNotEmpty()) put(SUPERSEDES_KEY, strings(entry.supersedes))
             entry.chaptersLeftOut.takeIf { it > 0 }?.let { put(CHAPTERS_LEFT_OUT_KEY, JsonPrimitive(it)) }
@@ -993,6 +1000,7 @@ object BooksJson {
             carried = carried,
             supersedes = texts(SUPERSEDES_KEY).toSet(),
             chaptersLeftOut = stored[CHAPTERS_LEFT_OUT_KEY]?.number()?.intOrNull?.coerceAtLeast(0) ?: 0,
+            speedSetAt = stored[SPEED_SET_AT_KEY]?.number()?.longOrNull,
         )
     }
 
@@ -1074,6 +1082,7 @@ object BooksJson {
     private const val CARRIED_KEY: String = "carried"
     private const val SUPERSEDES_KEY: String = "supersedes"
     private const val CHAPTERS_LEFT_OUT_KEY: String = "chaptersLeftOut"
+    private const val SPEED_SET_AT_KEY: String = "speedSetAt"
     private const val START_KEY: String = "startMs"
     private const val END_KEY: String = "endMs"
 }

@@ -392,8 +392,8 @@ class BookReplayTest : BookMergeRows() {
         /**
          * The model after a write to [book]: [finished] when the act sets it, unless a file of the book is in Folders to
          * skip then (X9: the write never supersedes that filtered entry, which keeps the book unfinished once it is a
-         * piece again or absent, X1, X4); a known finished flag or speed the write may have rewritten from a read over
-         * other files than those it was set with is no longer known.
+         * piece again or absent, X1, X4); a known finished flag the write may have rewritten from a read over other files
+         * than those it was set with is no longer known. A known speed stays: the one set last is read (R6, `speedSetAt`).
          */
         private fun acted(book: Book, finished: Boolean?, place: Boolean, act: Boolean = true): Known? {
             val i = logicalOf(book) ?: return null
@@ -406,7 +406,6 @@ class BookReplayTest : BookMergeRows() {
             } else if (!(book.id == k.finishedId && k.finishedWith.entries.containsAll(files.entries))) {
                 k.finished = null
             }
-            if (!(book.id == k.speedId && k.speedWith.entries.containsAll(files.entries))) k.speed = null
             if (place) k.heard = null
             // A write stores today's book order, and "passed" is read by that stored list (rule N, rule B): a file stays
             // heard only while it is before the kept file both as played and as stored, when the app still knows that file

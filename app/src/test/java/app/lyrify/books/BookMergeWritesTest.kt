@@ -1479,7 +1479,7 @@ class BookMergeWritesTest : BookMergeRows() {
             "partIndex":3,"positionMs":60000,"partPath":"${parts[3]}","lastPlayedAt":40,"finished":false,"writtenAt":100,"carried":["${parts[2]}"],
             "supersedes":["${old.replace("\u0000", "\\u0000")}"]},
             {"id":"$keeper","title":"Lantern Keeper","author":"Ada Quill","parts":["$keeper"],"partIndex":0,"positionMs":7800000,"partPath":"$keeper",
-            "speed":{"speed":1.5,"keepPitch":true,"semitones":0},"lastPlayedAt":60,"finished":false}],
+            "speed":{"speed":1.5,"keepPitch":true,"semitones":0},"lastPlayedAt":60,"finished":false,"speedSetAt":70}],
             "marks":{"songs":[],"folders":[],"notSongs":[],"notFolders":[]}}
         """.trimIndent()
         val keeperRead = V460Entry(keeper, "Lantern Keeper", "Ada Quill", listOf(keeper), V460Place(0, 7_800_000), keeper, Speed(1.5f), 60, false)
@@ -1495,11 +1495,26 @@ class BookMergeWritesTest : BookMergeRows() {
             id, "Lantern Road", "Kit Calloway", parts, BookPlace(3, 60_000), parts[3], lastPlayedAt = 40,
             partIds = files.map { it.ref.mediaStoreId }, partSizes = files.map { it.sizeBytes }, writtenAt = 100, carried = setOf(parts[2]), supersedes = setOf(old),
         )
-        val own = BookEntry(keeper, "Lantern Keeper", "Ada Quill", listOf(keeper), BookPlace(0, 7_800_000), keeper, Speed(1.5f), 60)
+        val own = BookEntry(keeper, "Lantern Keeper", "Ada Quill", listOf(keeper), BookPlace(0, 7_800_000), keeper, Speed(1.5f), 60, speedSetAt = 70)
         val today = V460Json.decode(BooksJson.encode(BookState(mapOf(merged.id to merged, own.id to own))))!!
         assertEquals(keeperRead, today.books.getValue(keeper))
         assertEquals(V460Place(3, 60_000), today.books.getValue(id).place)
         assertEquals(parts, today.books.getValue(id).parts)
+    }
+
+    @Test
+    fun `W1 a speed keeps the time it was set in books json and a backup, and a record from before has none`() {
+        val library = lib(disc(1, tracks = 2))
+        val book = library.only()
+        val state = BookState().withPlace(book, BookPlace(0, 60_000), 40, library).withSpeed(book, Speed(1.5f), 50, library).withPlace(book, BookPlace(1, 0), 60, library)
+        assertEquals(50L, state.books.getValue(book.id).speedSetAt)
+        assertEquals(state, BooksJson.decode(BooksJson.encode(state)))
+        val stores = MemoryStores()
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = state), library.all)), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        assertEquals(Speed(1.5f) to 50L, stores.books.books.values.single().let { it.speed to it.speedSetAt })
+        val old = BooksJson.encode(BookState(mapOf(book.id to state.books.getValue(book.id).copy(speedSetAt = null))))
+        assertFalse("speedSetAt" in old)
+        assertEquals(Speed(1.5f) to null, BooksJson.decode(old)!!.books.getValue(book.id).let { it.speed to it.speedSetAt })
     }
 
     @Test
