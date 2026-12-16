@@ -67,7 +67,7 @@ import java.util.concurrent.ConcurrentHashMap
  * backup and for a book whose files moved, with each part's MediaStore id ([partIds], empty when none had one) and size
  * ([partSizes], the same, null for a size not known); 4.6.0 kept neither. The place is part [place] at its position, the part known by its path ([partPath])
  * first. [speed] is the book's own (null: 1×, a new book never takes the music's speed), set by the user at [speedSetAt]
- * (null: before it was kept, older than any). [chapters] are a single file's
+ * (null: before it was kept, older than any), and [markedAt] when it was last marked finished or started over (the same). [chapters] are a single file's
  * as read, kept while [chaptersStamp] (the reader's version, its size and change time) holds, and [chaptersLeftOut] how
  * many more it has past [BookState.MAX_CHAPTERS].
  */
@@ -150,7 +150,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     private fun keeping(was: BookState): BookState = apply {
         fun joined(entry: BookEntry) = entry.copy(
             place = BookPlace(), partPath = entry.partPath.takeIf { it !in entry.parts }, speed = null, lastPlayedAt = null, finished = false,
-            chapters = null, chaptersStamp = null, writtenAt = null, chaptersLeftOut = 0, speedSetAt = null,
+            chapters = null, chaptersStamp = null, writtenAt = null, chaptersLeftOut = 0, speedSetAt = null, markedAt = null,
         )
         val pairs = books.values.zip(was.books.values).filter { (now, then) -> now !== then }
         if (books.size != was.books.size || pairs.any { (now, then) -> joined(now) != joined(then) }) return@apply
@@ -301,18 +301,19 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /**
          * The order of pieces (J37): the latest activity first, a merged entry before those it supersedes, a place before a start,
          * then [byPlace]. Entries holding the same files that no entry supersedes (copies a move joined) stand by the latest
-         * activity of any of them, the one played last first, one never played by its latest activity (R6).
+         * activity of any of them, the one the listener last played, marked finished or started over first (R6, R12).
          */
         val ordered: List<BookEntry> = run {
             val holding = entries.associateWith { entry -> entry.parts.mapNotNullTo(HashSet(), ::today) }
-            val superseded = entries.flatMapTo(HashSet()) { it.supersedes }
-            val copies = entries.filter { entry -> entry.id !in superseded && holding.getValue(entry).isNotEmpty() && entries.any { it !== entry && it.id !in superseded && holding[it] == holding[entry] } }.mapTo(HashSet()) { it.id }
+            val supersededIds = entries.flatMapTo(HashSet()) { it.supersedes }
+            val copies = entries.filter { entry -> entry.id !in supersededIds && holding.getValue(entry).isNotEmpty() && entries.any { it !== entry && it.id !in supersededIds && holding[it] == holding[entry] } }.mapTo(HashSet()) { it.id }
             val rank = entries.associateWith { entry ->
                 if (entry.id in copies) entries.filter { it.id in copies && holding[it] == holding[entry] }.mapNotNull { latest(it) }.maxOrNull() else latest(entry)
             }
             entries.sortedWith(
-                Comparator<BookEntry> { a, b -> compareValues(rank[b], rank[a]) }.then { a, b -> compareValues(b.takeIf { it.id in copies }?.let { it.lastPlayedAt ?: latest(it) }, a.takeIf { it.id in copies }?.let { it.lastPlayedAt ?: latest(it) }) }
-                    .then { a, b -> compareValues(latest(b), latest(a)) }
+                compareByDescending<BookEntry> { rank[it] }
+                    .thenByDescending { entry -> entry.takeIf { it.id in copies }?.let { listOfNotNull(it.lastPlayedAt, it.markedAt).maxOrNull() } }
+                    .thenByDescending { latest(it) }
                     .then { a, b -> if (a.id == book.id && b.id in a.supersedes) -1 else if (b.id == book.id && a.id in b.supersedes) 1 else 0 }
                     .thenBy { atStart(it) }.then(byPlace),
             )
@@ -403,7 +404,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /** The read as one entry, the first live piece's with the read's state; null with no live piece. */
         val entry: BookEntry? by lazy {
             live.firstOrNull()?.let { lead ->
-                val read = lead.copy(place = read.place, partPath = read.partPath, speed = read.speed, lastPlayedAt = read.playedAt, finished = read.finished, speedSetAt = speedPiece?.speedSetAt)
+                val read = lead.copy(place = read.place, partPath = read.partPath, speed = read.speed, lastPlayedAt = read.playedAt, finished = read.finished, speedSetAt = speedPiece?.speedSetAt, markedAt = voiced.mapNotNull { it.markedAt }.maxOrNull())
                 // A single file's: the first entry's read from it, its own, or kept beside other paths while its stamp holds;
                 // a live piece's first, then one a piece before it claims the file of (D5), as a chapters write has no time.
                 val from = (live + ordered).firstOrNull { it.parts == listOf(parts[0].path) || parts[0].path in it.parts && it.chaptersStamp == chaptersStamp(parts[0]) }
@@ -713,10 +714,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         change(book, now, library) { entry, stamp -> entry.copy(place = BookPlace(), partPath = null, lastPlayedAt = stamp, finished = true) }
 
     /** "Start over" [now]: at the start, not finished. */
-    fun startOver(book: Book, now: Long, library: Library): BookState = change(book, now, library) { entry, _ -> entry.copy(place = BookPlace(), partPath = null, finished = false) }
+    fun startOver(book: Book, now: Long, library: Library): BookState = change(book, now, library) { entry, stamp -> entry.copy(place = BookPlace(), partPath = null, finished = false, markedAt = stamp) }
 
     /** "Mark finished" on the card [now]: finished, at the start. */
-    fun markFinished(book: Book, now: Long, library: Library): BookState = change(book, now, library) { entry, _ -> entry.copy(place = BookPlace(), partPath = null, finished = true) }
+    fun markFinished(book: Book, now: Long, library: Library): BookState = change(book, now, library) { entry, stamp -> entry.copy(place = BookPlace(), partPath = null, finished = true, markedAt = stamp) }
 
     fun withSpeed(book: Book, speed: Speed, now: Long, library: Library): BookState = change(book, now, library) { entry, stamp -> entry.copy(speed = speed.normalised(), speedSetAt = stamp) }
 
@@ -968,6 +969,7 @@ object BooksJson {
             entry.chaptersStamp?.let { put(CHAPTERS_STAMP_KEY, JsonPrimitive(it)) }
             entry.writtenAt?.let { put(WRITTEN_AT_KEY, JsonPrimitive(it)) }
             entry.speedSetAt?.let { put(SPEED_SET_AT_KEY, JsonPrimitive(it)) }
+            entry.markedAt?.let { put(MARKED_AT_KEY, JsonPrimitive(it)) }
             if (entry.carried.isNotEmpty()) put(CARRIED_KEY, strings(entry.carried))
             if (entry.supersedes.isNotEmpty()) put(SUPERSEDES_KEY, strings(entry.supersedes))
             entry.chaptersLeftOut.takeIf { it > 0 }?.let { put(CHAPTERS_LEFT_OUT_KEY, JsonPrimitive(it)) }
@@ -1009,6 +1011,7 @@ object BooksJson {
             supersedes = texts(SUPERSEDES_KEY).toSet(),
             chaptersLeftOut = stored[CHAPTERS_LEFT_OUT_KEY]?.number()?.intOrNull?.coerceAtLeast(0) ?: 0,
             speedSetAt = stored[SPEED_SET_AT_KEY]?.number()?.longOrNull,
+            markedAt = stored[MARKED_AT_KEY]?.number()?.longOrNull,
         )
     }
 
@@ -1091,6 +1094,7 @@ object BooksJson {
     private const val SUPERSEDES_KEY: String = "supersedes"
     private const val CHAPTERS_LEFT_OUT_KEY: String = "chaptersLeftOut"
     private const val SPEED_SET_AT_KEY: String = "speedSetAt"
+    private const val MARKED_AT_KEY: String = "markedAt"
     private const val START_KEY: String = "startMs"
     private const val END_KEY: String = "endMs"
 }
