@@ -792,7 +792,7 @@ class SongFiles(
             val key = ByteArray(KEY_BYTES).also(random::nextBytes)
             val tokens = left.associate { it.id to newId() }
             // From the server's file made to its upload queued, never cut short (b2 council r5, K1; r6, N3): a file with no book row,
-            // or in the book with nothing uploading it, stalls the next friend's song. The client's timeouts bound each step.
+            // or one with nothing uploading it, stalls the next friend's song. The client's timeouts bound each idle gap, not DNS.
             withContext(NonCancellable) {
                 when (val made = server.createFile(owner, size, left.map { FileRecipient(it.outBox, tokens.getValue(it.id)) })) {
                     FileMade.NoAnswer -> SendAnswer.NO_ANSWER
