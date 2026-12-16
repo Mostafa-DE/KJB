@@ -266,8 +266,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                         else -> {
                             close()
                             lifecycle.launch {
-                                camp.leave()
-                                toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
+                                if (camp.leave()) toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
                             }
                         }
                     }
@@ -309,8 +308,8 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             onLeave = { bye ->
                 close()
                 lifecycle.launch {
-                    camp.leave(bye = bye)
-                    toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
+                    // Nothing left (its Camp ended meanwhile): its ended state told them.
+                    if (camp.leave(bye = bye)) toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
                 }
             },
             onDismiss = close,

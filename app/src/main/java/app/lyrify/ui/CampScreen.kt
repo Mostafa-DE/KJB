@@ -982,8 +982,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
             // On the activity's scope: leaving takes this row away before the host is told (Camp.leave).
             RoundButton(R.drawable.ic_logout, stringResource(R.string.camp_leave)) {
                 if (campSocial(view, huddle)) onEnd() else lifecycle.launch {
-                    camp.leave()
-                    toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
+                    if (camp.leave()) toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
                 }
             }
         }

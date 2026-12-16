@@ -493,12 +493,15 @@ class CampPlayerLayoutTest {
         compose.onAllNodes(hasContentDescription(wait))[1].performClick()
         compose.runOnIdle { assertNull(more) }
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
-        // Leave asks nothing first: one tap leaves, and says so.
-        compose.onNodeWithContentDescription(activity.getString(R.string.camp_leave)).performClick()
-        compose.waitUntil(5_000) {
-            // Leave runs on the activity's scope, handed back through the main looper (as player() waits).
-            shadowOf(Looper.getMainLooper()).idle()
-            toasts.current?.toast?.text == activity.getString(R.string.camp_left)
+        // Leave asks nothing first: one tap leaves the app's Camp, and says so (only a Camp left says so, K7).
+        inTheAppsCamp {
+            camp(member)
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_leave)).performClick()
+            compose.waitUntil(5_000) {
+                // Leave runs on the activity's scope, handed back through the main looper (as player() waits).
+                shadowOf(Looper.getMainLooper()).idle()
+                toasts.current?.toast?.text == activity.getString(R.string.camp_left)
+            }
         }
     }
 
@@ -3535,11 +3538,14 @@ class CampPlayerLayoutTest {
         compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
         compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
         compose.onNode(hasText(activity.getString(R.string.camp_pass_to, "Auk")) and hasClickAction()).performScrollTo().performClick()
-        repeat(100) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertNull(toasts.current?.toast?.text)
-        }
+        saysNothing()
+    }
+
+    /** No toast, once the IO thread had its moment. */
+    private fun saysNothing() = repeat(100) {
+        Thread.sleep(5)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(toasts.current?.toast?.text)
     }
 
     @Test
@@ -3565,6 +3571,41 @@ class CampPlayerLayoutTest {
             }
             assertEquals(CampPhase.LEFT, camp.view.value.phase)
             assertEquals(listOf(CampMoment.Left("camp-1", "s-wren", "cheers")), moments)
+        }
+    }
+
+    @Test
+    fun aMembersLeaveSheetSaysNothingOnceTheirCampHasEnded() {
+        // Nothing was left (Camp.leave is false): the ended state told them already (b2 council r5, K7).
+        val activity = compose.activity
+        inTheAppsCamp {
+            camp(member.copy(phase = CampPhase.ENDED))
+            compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Leave) {} } }
+            compose.onNode(hasText(activity.getString(R.string.camp_leave)) and hasClickAction()).performScrollTo().performClick()
+            saysNothing()
+        }
+    }
+
+    @Test
+    fun aMembersLeaveInCampSettingsSaysNothingOnceTheirCampHasEnded() {
+        val activity = compose.activity
+        inTheAppsCamp {
+            camp(member.copy(phase = CampPhase.ENDED))
+            compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Settings) {} } }
+            compose.onNode(hasText(activity.getString(R.string.camp_leave_camp)) and hasClickAction()).performScrollTo().performClick()
+            saysNothing()
+        }
+    }
+
+    @Test
+    fun aMembersLeaveOnThePlayersCampRowSaysNothingOnceTheirCampHasEnded() {
+        // The row drawn from the Camp a moment before it ended.
+        val activity = compose.activity
+        inTheAppsCamp {
+            camp(member.copy(phase = CampPhase.ENDED))
+            compose.setContent { Shell(1f) { CampRow(member, ui(own), onQueue = {}, onLibrary = {}, onMore = {}, onEnd = { error("a member has no End") }) } }
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_leave)).performClick()
+            saysNothing()
         }
     }
 
