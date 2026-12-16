@@ -5,6 +5,7 @@ import app.lyrify.backup.BackupSnapshot
 import app.lyrify.backup.MemoryStores
 import app.lyrify.backup.RestorePlan
 import app.lyrify.backup.Section
+import app.lyrify.backup.SongMatcher
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -21,6 +22,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.fail
 import org.junit.Test
 import java.util.Random
+import java.util.TreeMap
+import java.util.TreeSet
 
 /**
  * Seeded random sequences of what a listener and their phone do to books (play, seek, speed, Mark finished, Start over,
@@ -39,13 +42,17 @@ class BookReplayTest : BookMergeRows() {
         val first = System.getenv("KJB_BOOKS_REPLAY_SEED")?.toLongOrNull() ?: 1L
         val found = LinkedHashMap<String, Long>()
         val seeds = HashMap<String, MutableList<Long>>()
+        val limits = TreeMap<String, Int>()
         val started = System.nanoTime()
         for (seed in first until first + runs) {
-            val failure = Replay(seed).run(null).failure ?: continue
+            val replay = Replay(seed)
+            val failure = replay.run(null).failure
+            replay.limits.forEach { limits.merge(it, 1, Int::plus) }
+            failure ?: continue
             seeds.getOrPut(failure.sig) { ArrayList() } += seed
             found.putIfAbsent(failure.sig, seed)
         }
-        val ran = "$runs sequences of $STEPS steps from seed $first in ${(System.nanoTime() - started) / 1_000_000} ms"
+        val ran = "$runs sequences of $STEPS steps from seed $first in ${(System.nanoTime() - started) / 1_000_000} ms, sequences with a move left out by a written limit: $limits"
         println("BookReplayTest: $ran")
         if (found.isEmpty()) return
         val report = found.entries.take(MAX_SHOWN).joinToString("\n\n") { (sig, seed) -> shrunk(seed, sig, seeds.getValue(sig), runs) }
@@ -101,6 +108,9 @@ class BookReplayTest : BookMergeRows() {
         private val marks = ArrayList<Marked>()
         private var anchors = HashMap<Any, Map<Int, Pair<String, Seen>?>>()
         private var pending: Failure? = null
+
+        /** The written limits a move of this sequence was left out of the check by. */
+        val limits = TreeSet<String>()
         private val lines = ArrayList<String>()
 
         init {
@@ -473,6 +483,7 @@ class BookReplayTest : BookMergeRows() {
             val mine = disks.values.filter { !it.deleted && owner[it.uid] == i && it.root == d.root }
             val top = topOf(d)
             var then: Seen? = null
+            var limit: String? = null
             val what = when (r.nextInt(3)) {
                 0 -> {
                     val to = "$top m${fresh++}"
@@ -493,7 +504,7 @@ class BookReplayTest : BookMergeRows() {
                 }
                 else -> {
                     val root = if (d.root == CARD) VOLUME else CARD
-                    then = bookOf(i)?.takeIf { known[i].acted && whole(i, it) && keptHere(it) }?.let(::seenOf)
+                    bookOf(i)?.takeIf { known[i].acted && whole(i, it) }?.let { book -> then = seenOf(book).also { limit = limit(book, it) } }
                     mine.filter { it.rel.startsWith("$top/") }.forEach { disks[it.uid] = it.copy(root = root, id = nextId++) }
                     known[i].heard = null
                     "Move folder $top to $root"
@@ -503,7 +514,8 @@ class BookReplayTest : BookMergeRows() {
             reread()
             // M11, M14: the kept file is found by its path below the other volume's root, so nothing of the book's read is lost.
             val now = bookOf(i)?.takeIf { whole(i, it) }?.let(::seenOf)
-            then?.takeIf { now != null && !sameRead(it, now) }?.let { pending = Failure("M14 a book moved to another volume reads otherwise (M11, M14)", "was ${show(it)}, now ${show(checkNotNull(now))}") }
+            limit?.takeIf { now != null }?.let { limits += it }
+            then?.takeIf { limit == null && now != null && !sameRead(it, now) }?.let { pending = Failure("M14 a book moved to another volume reads otherwise (M11, M14)", "was ${show(it)}, now ${show(checkNotNull(now))}") }
             return what
         }
 
@@ -544,11 +556,19 @@ class BookReplayTest : BookMergeRows() {
         private fun whole(i: Int, book: Book): Boolean = disks.values.filter { !it.deleted && owner[it.uid] == i }.let { all -> all.all { it.path in byPath } && filesOf(book).keys == all.mapTo(HashSet()) { it.uid } }
 
         /**
-         * Whether entries store [book]'s files and the kept file of each is listed, its size noted unless past the stored list
-         * (M8): M14's written limits are one renamed since it was stored, then moved, and a size not known (M7, after a restore).
+         * M14's two written limits on [book], read as [then], before it moves to another volume; null for neither. The kept file
+         * renamed: the place is read on a file that is no entry's kept path (M2's id, rule N's stand-in). Never sized: an entry
+         * of the book with no size noted for its kept file, or for any of its files when it no longer stores that one (M7).
          */
-        private fun keptHere(book: Book): Boolean = state.books.values.filter { entry -> entry.parts.any { path -> book.parts.any { it.path == path } } }
-            .let { entries -> entries.isNotEmpty() && entries.all { entry -> (entry.partPath ?: entry.parts.getOrNull(entry.place.partIndex)).let { it in byPath && (it !in entry.parts || entry.partSizes.getOrNull(entry.parts.indexOf(it)) != null) } } }
+        private fun limit(book: Book, then: Seen): String? {
+            val here = book.parts.mapTo(HashSet()) { SongMatcher.relativeToRoot(it.path) }
+            val kept = state.books.values.filter { entry -> entry.parts.any { SongMatcher.relativeToRoot(it) in here } }.associateWith { it.partPath ?: it.parts.getOrNull(it.place.partIndex) }
+            return when {
+                kept.any { (entry, path) -> entry.parts.indices.none { i -> (entry.parts[i] == path || path !in entry.parts) && entry.partSizes.getOrNull(i) != null } } -> "never sized (M7)"
+                then.kind == PlaceKind.DIRECT && kept.values.none { it != null && SongMatcher.relativeToRoot(it) == disks.getValue(then.uid).rel } -> "the kept file renamed (M14)"
+                else -> null
+            }
+        }
 
         private fun seenOf(book: Book): Seen = state.readOf(book, library).let { read ->
             Seen(uid(book.parts[read.place.partIndex]), read.place.positionMs, read.kind, read.finished, read.speed, read.playedAt)
