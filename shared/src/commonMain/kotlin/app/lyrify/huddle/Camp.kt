@@ -1172,7 +1172,8 @@ sealed interface CampMoment {
  * ([micTo], 4.5), till its next Camp or no invite is left. The host's members' asks to invite a friend ([brings], F1);
  * a member's own asks its host acked, by the friend's [HuddleState.self] ([brought]), till it leaves. A member's friend
  * requests from other members ([meets], F2), one each, in memory only, for this stay; and the members whose request it is
- * making now ([adding]), so their rows read Requested from the tap.
+ * making now ([adding]), so their rows read Requested from the tap. The host is [handing] its Camp over while Rule D waits
+ * for the answer ([Camp.handOver], S-19): End, Leave and Hand the Camp to are off.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -1205,6 +1206,7 @@ data class CampView(
     val brought: Set<String> = emptySet(),
     val meets: List<CampMeet> = emptyList(),
     val adding: Set<String> = emptySet(),
+    val handing: Boolean = false,
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -2310,6 +2312,9 @@ class Camp(
         return joined.filter { it.state == CampMemberState.LISTENING && it.heardAt?.let { at -> now - at >= QUIET_HERES * period } != true }
             .sortedByDescending { it.heardAt ?: Long.MIN_VALUE }.map { it.friendId }
     }
+
+    /** Rule D's hand-over, an iPhone host's (state table 2c): not built yet. */
+    suspend fun handOver(to: String): Boolean = false
 
     /** Whether the Camp plays for nobody now (Rule D): silent for everyone, or no member listening. Under [lock]. */
     private fun idle(): Boolean = silentForAll() || listeningNow().isEmpty()
@@ -5130,6 +5135,9 @@ class Camp(
 
         /** A host's state goes at least this often while live. */
         const val HEARTBEAT_MS: Long = 15_000
+
+        /** How long Rule D's hand-over waits for its target's answer, on the clock since boot (state table 2c; draft). */
+        const val ACK_WAIT_MS: Long = 8_000
 
         /** A member asking to skip shows the host this long. */
         const val ASK_MS: Long = 10_000
