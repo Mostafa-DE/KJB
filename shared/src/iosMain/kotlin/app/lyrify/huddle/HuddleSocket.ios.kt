@@ -31,7 +31,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 5.4, F-K19). Named deviations (design 5.4): the task's cancel sends a close with no code (D6); Darwin's failed upgrade
  * carries no status, so [SocketEvents.failed] never has one (D3); a socket whose pongs stop is failed 2 x [pingMs] after
  * its ping (D7); a server close that comes while frames wait in Ktor is told without its code (D10); NSURLSession may drop
- * the last frames it reported sent, and the close, when the close follows them (D11).
+ * the last frames it reported sent, and the close, when the close follows them (D11). Its own close is told as failed
+ * when the connection drops before NSURLSession told the close, as OkHttp's is (D13).
  */
 internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
     private val client = HttpClient(Darwin) {
