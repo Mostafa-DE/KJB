@@ -411,7 +411,7 @@ private fun BarRow(
                                 change.consume()
                             }
                             val speed = velocity.calculateVelocity()
-                            // A quick swipe mostly sideways is not a flick up, whatever its drift.
+                            // Short of SWIPE_UP, a quick swipe opens it only when it goes more up than sideways.
                             if (lifted && (travel < -swipe || speed.y < -fling && -speed.y > abs(speed.x))) open()
                         }
                     }
