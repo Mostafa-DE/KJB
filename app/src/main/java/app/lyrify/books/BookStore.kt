@@ -591,7 +591,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                     path !in library.paths && path !in entry.carried && song.sizeBytes == entry.partSizes.getOrNull(i) && song.path !in held && song.path.substringBeforeLast('/') == path.substringBeforeLast('/') &&
                         library.bookOf(song.path)?.let { reading(it, library) }?.takeIf { entry in it.ordered }?.let { read ->
                             val at = read.today(path) ?: return@let false
-                            entry.parts.take(i).all { (read.today(it) ?: -1) < at } && entry.parts.drop(i + 1).all { (read.today(it) ?: Int.MAX_VALUE) > at }
+                            entry.parts.withIndex().all { (k, other) -> k == i || (read.today(other)?.let { it != at && (it < at) == (k < i) } ?: !library.onDisk(other)) }
                         } == true && !library.onDisk(path)
                 }
             }
