@@ -529,7 +529,7 @@ class BookReplayTest : BookMergeRows() {
                             },
                         )
                         full = seenOf(book)
-                        then = seenOf(book, sized).also { limit = limit(book, it, sized) }
+                        then = seenOf(book, sized).also { limit = limit(book, it, sized, root) }
                     }
                     mine.filter { it.rel.startsWith("$top/") }.forEach { disks[it.uid] = it.copy(root = root, id = nextId++) }
                     known[i].heard = null
@@ -604,12 +604,15 @@ class BookReplayTest : BookMergeRows() {
         private fun whole(i: Int, book: Book): Boolean = disks.values.filter { !it.deleted && owner[it.uid] == i }.let { all -> all.all { it.path in byPath } && filesOf(book).keys == all.mapTo(HashSet()) { it.uid } }
 
         /**
-         * The written limits on [book], read as [then] from the entries of [from], before it moves to another volume; null for none. The
+         * The written limits on [book], read as [then] from the entries of [from], before it moves to volume [to]; null for none. The
          * kept file renamed with a new id: the place is read on rule N's stand-in, which no write stores (E3, W1), by no id noted.
          * The kept file found by its id in another folder, or where it sorts elsewhere among its entry's files: settle leaves its
-         * old path stored, or it could go back to heard files (M14).
+         * old path stored, or it could go back to heard files (M14). A place past the stored 500 with a stored file gone, and an
+         * entry with every stored file gone (M14's known limits). A copy made before its original was renamed: not its twin, a
+         * book of its own while away (M14). An entry restored with its card out notes nothing, and is read once its files are at
+         * its own paths again (the restore row).
          */
-        private fun limit(book: Book, then: Seen, from: BookState): String? {
+        private fun limit(book: Book, then: Seen, from: BookState, to: String): String? {
             val here = book.parts.mapTo(HashSet()) { SongMatcher.relativeToRoot(it.path) }
             val kept = from.books.values.filter { entry -> entry.parts.any { SongMatcher.relativeToRoot(it) in here } }.associateWith { it.partPath ?: it.parts.getOrNull(it.place.partIndex) }
             val file = disks.getValue(then.uid)
@@ -621,6 +624,10 @@ class BookReplayTest : BookMergeRows() {
             return when {
                 then.kind == PlaceKind.DIRECT && kept.none { (entry, path) -> path != null && SongMatcher.relativeToRoot(path) == file.rel || file.id in entry.partIds } -> "the kept file renamed with a new id (E3)"
                 then.kind == PlaceKind.DIRECT && kept.none { (_, path) -> path != null && SongMatcher.relativeToRoot(path) == file.rel } && kept.keys.any(::elsewhere) -> "the kept file moved or renamed out of its order (M14)"
+                then.kind == PlaceKind.DIRECT && kept.any { (entry, path) -> entry.parts.size == BookState.MAX_PARTS && path != null && path !in entry.parts && entry.parts.any { it !in library.paths } } -> "a place past the stored 500, a stored file renamed or deleted (M14)"
+                from.entryOf(book, library)?.let { entry -> entry.parts.filterNot { it in entry.carried }.none { p -> disks.values.any { !it.deleted && it.path == p } } } == true -> "every stored file deleted or renamed (M14)"
+                book.parts.any { s -> twin[uid(s)]?.let { disks.getValue(it).rel != disks.getValue(uid(s)).rel } == true } -> "a copy made before its original was renamed (M14)"
+                state.books.values.any { entry -> entry.partSizes.isEmpty() && entry.parts.all { it.startsWith(to) } && (entry.id == to + book.id.removePrefix(file.root) || entry.parts.any { SongMatcher.relativeToRoot(it) in here }) } -> "an entry restored with its card out, at its own paths again (restore)"
                 else -> null
             }
         }
@@ -681,15 +688,17 @@ class BookReplayTest : BookMergeRows() {
          * file before its second. Not a jump: a DIRECT read at that very second on a file at another path than then (a
          * guess the rows allow: M4, rule N's stand-in, E3, E13), and any read on a file at another path than then that
          * M2 does not find (its id kept with its name or its folder): M3 reads it as a deletion, V5 as a new book. Not on
-         * a copy on another volume while a file of the book is listed in Folders to skip on the volume of that place: the
-         * listener's skip keeps that copy's entry home and filtered (X1, M14: only entries none of whose files is listed
-         * have twins), so the copy read is a book of its own, as if the skipped one were gone.
+         * a copy on another volume while the folder of that place is in Folders to skip and a file of the book is listed
+         * there: the skip keeps that copy's entry home and filtered (X1, M14: only entries none of whose files is listed
+         * have twins), so the copy read is a book of its own, as if the skipped one were gone. Not on a copy on a volume that
+         * is out, none of whose files has a twin listed at its path (M14, under limit 2): it is found nowhere.
          */
         private fun heardFloor(k: Known, book: Book, read: BookRead): Failure? {
             val heard = k.heard ?: return null
             if (read.finished || read.kind == PlaceKind.END_SHOWN) return null
-            val home = disks.getValue(heard.uid).root
-            if (book.parts.none { it.path.startsWith(home) } && disks.values.any { d -> !d.deleted && d.root == home && d.root !in pulled && d.uid !in unlisted && owner[d.uid] == logicalOf(book) && skip.any { d.rel.startsWith("$it/") } }) return null
+            val (home, folder) = disks.getValue(heard.uid).let { it.root to it.rel.substringBeforeLast('/') }
+            if (book.parts.none { it.path.startsWith(home) } && skip.any { "$folder/".startsWith("$it/") } && disks.values.any { d -> !d.deleted && d.root == home && d.root !in pulled && d.uid !in unlisted && owner[d.uid] == logicalOf(book) && skip.any { d.rel.startsWith("$it/") } }) return null
+            if (home in pulled && book.parts.none { it.path.startsWith(home) } && disks.values.filter { it.root == home && owner[it.uid] == logicalOf(book) }.none { c -> disks.values.any { d -> !d.deleted && d.root != home && d.rel == c.rel && d.uid !in unlisted } }) return null
             val on = book.parts[read.place.partIndex]
             val at = canon(uid(on))
             val back = at in heard.before || at == canon(heard.uid) && read.place.positionMs < heard.ms
