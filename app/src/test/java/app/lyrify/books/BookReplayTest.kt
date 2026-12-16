@@ -104,6 +104,9 @@ class BookReplayTest : BookMergeRows() {
 
         /** Each file's book as the phone first grouped it: the model's books, by index into [known]. */
         private val owner = HashMap<Int, Int>()
+
+        /** A copied file's original (R14): the same audio to the model while both sit at one path below their roots (M14), so a place heard on either copy is heard on both. */
+        private val twin = HashMap<Int, Int>()
         private val known = ArrayList<Known>()
         private val marks = ArrayList<Marked>()
         private var anchors = HashMap<Any, Map<Int, Pair<String, Seen>?>>()
@@ -225,6 +228,8 @@ class BookReplayTest : BookMergeRows() {
         }
 
         private fun uid(song: Song): Int = byPath.getValue(song.path).uid
+
+        private fun canon(uid: Int): Int = twin[uid]?.takeIf { disks.getValue(it).rel == disks.getValue(uid).rel } ?: uid
 
         private fun filesOf(book: Book): Map<Int, String> = book.parts.associate { uid(it) to it.path }
 
@@ -359,6 +364,12 @@ class BookReplayTest : BookMergeRows() {
             Kind.RENAME -> rename(r)
             Kind.MOVE -> move(r)
             Kind.RESTORE -> restore(r)
+            Kind.COPY -> copy(r)
+            Kind.CLOCK -> {
+                // The phone's clock set back (R11); each step moves it on again.
+                clock -= 60_000L * (1 + r.nextInt(10))
+                "Clock back to ${clock - T0}"
+            }
         }
 
         /** Play from where Play starts ([playPlaceOf]) for a while, as BookDriver writes it: each part played to its end, then the place; past the last part, finished. */
@@ -386,7 +397,7 @@ class BookReplayTest : BookMergeRows() {
         /** A real place written on [book]: what the listener heard by it (I1), unfinished once past the start (V3). */
         private fun placed(book: Book, place: BookPlace) {
             val k = acted(book, finished = if (place == BookPlace()) null else false, place = false) ?: return
-            k.heard = Heard(uid(book.parts[place.partIndex]), place.positionMs, book.parts.take(place.partIndex).mapTo(HashSet(), ::uid), byPath.values.associate { it.uid to (it.path to it.id) })
+            k.heard = Heard(uid(book.parts[place.partIndex]), place.positionMs, book.parts.take(place.partIndex).mapTo(HashSet()) { canon(uid(it)) }, byPath.values.associate { it.uid to (it.path to it.id) })
         }
 
         /**
@@ -411,11 +422,11 @@ class BookReplayTest : BookMergeRows() {
             // heard only while it is before the kept file both as played and as stored, when the app still knows that file
             // (M2, or M4's move up out of its disc); the paths it stores are what the app knows next.
             k.heard?.let { heard ->
-                val at = book.parts.indexOfFirst { uid(it) == heard.uid }
+                val at = book.parts.indexOfFirst { canon(uid(it)) == canon(heard.uid) }
                 val then = heard.files[heard.uid]?.first
                 val movedUp = then != null && then.substringAfterLast('/') == book.parts.getOrNull(at)?.fileName && then.substringBeforeLast('/').substringBeforeLast('/') == book.parts[at].path.substringBeforeLast('/')
                 if (at >= 0 && (movedUp || !unknown(heard, book.parts[at]))) k.heard = heard.copy(
-                    before = heard.before intersect book.parts.take(at).mapTo(HashSet(), ::uid),
+                    before = heard.before intersect book.parts.take(at).mapTo(HashSet()) { canon(uid(it)) },
                     files = heard.files + book.parts.associate { uid(it) to (it.path to it.ref.mediaStoreId) },
                 )
                 // A kept file not here sits where its stored path sorts among today's (Words: "A gone file sits where its
@@ -424,7 +435,7 @@ class BookReplayTest : BookMergeRows() {
                 if (at < 0 && then != null && then.startsWith(gone.root)) {
                     val sorted = Library.of(book.parts + gone.copy(rel = then.removePrefix(gone.root)).song(), Settings(library = LibrarySettings(foldersToSkip = skip)), state.marks).bookOf(then)?.parts
                     if (sorted != null && sorted.size == book.parts.size + 1) {
-                        k.heard = heard.copy(before = heard.before intersect sorted.takeWhile { it.path != then }.mapTo(HashSet(), ::uid))
+                        k.heard = heard.copy(before = heard.before intersect sorted.takeWhile { it.path != then }.mapTo(HashSet()) { canon(uid(it)) })
                     }
                 }
             }
@@ -504,6 +515,7 @@ class BookReplayTest : BookMergeRows() {
                 }
                 else -> {
                     val root = if (d.root == CARD) VOLUME else CARD
+                    if (mine.any { m -> disks.values.any { !it.deleted && it.root == root && it.rel == m.rel } }) return "Move folder $top to $root: a copy is there"
                     bookOf(i)?.takeIf { known[i].acted && whole(i, it) }?.let { book ->
                         // An entry with no size noted for its kept file, or for any file when it stores that one no more, may not follow it there (M7): the others' read moves at least.
                         val here = book.parts.mapTo(HashSet()) { SongMatcher.relativeToRoot(it.path) }
@@ -534,7 +546,8 @@ class BookReplayTest : BookMergeRows() {
         private fun restore(r: Random): String {
             val before = known.indices.mapNotNull { i -> bookOf(i)?.takeIf { known[i].pristine && whole(i, it) }?.let { Triple(i, it.title, seenOf(it)) } }
             val bytes = BackupFixtures.zip(BackupSnapshot(books = state), library.all)
-            val way = r.nextInt(3)
+            // Copies on two volumes keep their volumes, as one volume cannot hold both at one path.
+            val way = if (listed().groupBy { it.rel }.any { it.value.size > 1 }) 1 else r.nextInt(3)
             val root = if (way == 1) null else if (disks.values.any { !it.deleted && it.root == OTHER_CARD }) VOLUME else OTHER_CARD
             val folder = if (way == 0) "" else "Spoken/"
             val copied = listed().mapTo(HashSet()) { it.uid }
@@ -562,6 +575,27 @@ class BookReplayTest : BookMergeRows() {
                 k.chapters = null
             }
             return "Restore onto a new phone: ${root ?: "same volume"}, ${folder.ifEmpty { "same folders" }}"
+        }
+
+        /**
+         * A book's files copied to the other volume, all or all but one (R14: copies whose files overlap, M14, X4): one book
+         * to the model, two to the phone while both are listed, so the user's acts on either are the book's.
+         */
+        private fun copy(r: Random): String {
+            val book = anyBook(r)?.takeIf { it.parts.size <= 30 } ?: return "Copy: no book"
+            val i = logicalOf(book) ?: return "Copy ${book.title}: not one book"
+            val files = book.parts.map { byPath.getValue(it.path) }
+            val root = if (files[0].root == CARD) VOLUME else CARD
+            val taken = if (files.size > 1 && r.nextBoolean()) files - files[r.nextInt(files.size)] else files
+            if (root in pulled || taken.any { d -> disks.values.any { !it.deleted && it.root == root && it.rel == d.rel } }) return "Copy ${book.title}: not there"
+            taken.forEach { d ->
+                val uid = nextUid++
+                disks[uid] = d.copy(uid = uid, root = root, id = nextId++)
+                owner[uid] = i
+                twin[uid] = canon(d.uid)
+            }
+            reread()
+            return "Copy ${book.title} to $root${if (taken.size < files.size) ", all but ${short((files - taken.toSet()).single().path)}" else ""}"
         }
 
         private fun whole(i: Int, book: Book): Boolean = disks.values.filter { !it.deleted && owner[it.uid] == i }.let { all -> all.all { it.path in byPath } && filesOf(book).keys == all.mapTo(HashSet()) { it.uid } }
@@ -649,9 +683,9 @@ class BookReplayTest : BookMergeRows() {
             val heard = k.heard ?: return null
             if (read.finished || read.kind == PlaceKind.END_SHOWN) return null
             val on = book.parts[read.place.partIndex]
-            val at = uid(on)
-            val back = at in heard.before || at == heard.uid && read.place.positionMs < heard.ms
-            val guess = read.kind == PlaceKind.DIRECT && read.place.positionMs == heard.ms && heard.files[at]?.first != on.path
+            val at = canon(uid(on))
+            val back = at in heard.before || at == canon(heard.uid) && read.place.positionMs < heard.ms
+            val guess = read.kind == PlaceKind.DIRECT && read.place.positionMs == heard.ms && heard.files[uid(on)]?.first != on.path
             if (!back || guess || unknown(heard, on)) return null
             return Failure("I1 heard floor: a read lands on heard audio, ${read.kind}", "book ${book.title} reads ${where(book, read.place)} ${read.kind}; last place ${short(disks.getValue(heard.uid).path)} at ${heard.ms / 1000}s")
         }
@@ -781,7 +815,7 @@ class BookReplayTest : BookMergeRows() {
 
     private enum class Kind(val weight: Int) {
         PLAY(14), SEEK(8), SPEED(5), FINISH(4), START_OVER(2), CHAPTERS(9), BOOKMARK(6), STALE(2),
-        HIDE(5), UNHIDE(4), PULL(3), RETURN(3), PARTIAL(8), RESCAN(4), EMPTY(2), DELETE(9), RENAME(5), MOVE(4), RESTORE(3),
+        HIDE(5), UNHIDE(4), PULL(3), RETURN(3), PARTIAL(8), RESCAN(4), EMPTY(2), DELETE(9), RENAME(5), MOVE(4), RESTORE(3), COPY(4), CLOCK(3),
     }
 
     /** One step, its targets drawn from [seed] against the phone as it is then, so a shorter list still replays. */
