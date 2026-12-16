@@ -1900,6 +1900,24 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { BookPlace(0, 60_000) to 1.5f }, listOf(state, state.settled(left)).map { it.playPlaceOf(left.only(), left) to it.readOf(left.only(), left).speed.speed })
     }
 
+    // Seed 12: the card's copy renamed with its id kept. Its twin on the phone placed the entry there and settle took it
+    // home, so the renamed file read Not started once the phone's copy was not listed. The id comes first (M2 before M14).
+    @Test
+    fun `M14 a copy renamed with its id is read on its renamed file, never on the other copy by its twin, before and after settle`() {
+        val notes = song("Audiobooks/Tin Roof Notes.mp3", album = "Tin Roof Notes", id = 5, durationMs = 3_600_000).copy(sizeBytes = 8_000)
+        val card = notes.copy(ref = SongRef(notes.path.replace(VOLUME, CARD), 526))
+        val renamed = card.copy(ref = SongRef(card.path.replace("Notes.mp3", "Notes r0.mp3"), 526))
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        fun at(songs: List<Song>) = Library.of(songs, Settings(), volumes = volumes, onDisk = { path -> path.startsWith(VOLUME) || songs.any { it.path == path } })
+        val (both, after, partial) = listOf(at(listOf(notes, card)), at(listOf(notes, renamed)), at(listOf(renamed)))
+        val state = BookState().withPlace(checkNotNull(both.bookOf(card.path)), BookPlace(0, 1_669_000), NOW, both)
+        val reads = listOf(state, state.settled(after)).flatMap { now ->
+            listOf(after to renamed, after to notes, partial to renamed).map { (library, song) -> now.playPlaceOf(checkNotNull(library.bookOf(song.path)), library) }
+        }
+        assertEquals(List(2) { listOf(BookPlace(0, 1_669_000), BookPlace(), BookPlace(0, 1_669_000)) }.flatten(), reads)
+        assertEquals(BookPlace(0, 1_669_000), state.settled(after).settled(partial).playPlaceOf(partial.only(), partial))
+    }
+
     // Seed 45638: the card's copy at 02, its 02 not listed on the phone, the card then out. Rule B took the phone copy's own
     // place, 01, which the card's copy had passed: a speed set there, never played, or a play there before the card's.
     @Test
