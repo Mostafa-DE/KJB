@@ -94,6 +94,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -117,6 +118,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The index strip as a phone with gesture navigation lays it out and touches reach it (fx1 and fx2, the owner's 4.2 r1
@@ -954,6 +956,62 @@ class IndexStripLayoutTest {
             compose.onAllNodesWithText("Made-up note 060", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) }
+    }
+
+    @Test
+    fun sentToYousThumbSaysTheTopCardsMonthWhileTheIndexOfItsNextPageIsWorkedOut() {
+        // As CI run 49622384097 had it: 57 cards of the first page shown, then 60.
+        val cards = (1..60).map { card(it, if (it % 2 == 0) juniper.id else rook.id) }
+        history(cards = cards + (55..60).map { Received("az1-gone-$it", "az1-gone", monthAt(it) + 1_000, Card(CardKind.SONG, listOf(made), note = "Gone made-up note $it")) })
+        val huddle = HuddleGraph.huddle(compose.activity)
+        val field = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }
+        val log = field.get(huddle) as HuddleLog
+        val held = CountDownLatch(1)
+        // The pages and the index are worked out on Dispatchers.Default: every thread of it is taken while the next page is
+        // put after the first, so the page lands and its index waits.
+        val threads = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+        val others = CountDownLatch(threads - 1)
+        val all = CountDownLatch(threads)
+        field.set(huddle, object : HuddleLog by log {
+            override suspend fun received(from: Int, limit: Int): List<Received>? {
+                val page = log.received(from, limit)
+                if (from == 0 || page == null) return page
+                return object : AbstractList<Received>() {
+                    override val size = page.size
+
+                    override fun get(index: Int): Received {
+                        if (index == 0 && all.count == threads.toLong()) {
+                            repeat(threads) {
+                                CoroutineScope(Dispatchers.Default).launch {
+                                    others.countDown()
+                                    all.countDown()
+                                    held.await()
+                                }
+                            }
+                            others.await(5, TimeUnit.SECONDS)
+                        }
+                        return page[index]
+                    }
+                }
+            }
+        })
+        try {
+            compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+            awaitRow("Made-up note 001")
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() }
+            jump(0.5f)
+            compose.waitUntil(10_000) { all.count == 0L }
+            compose.waitForIdle()
+            assertSaysTheTopRow("Made-up note", 0.5f) { cardMonth(it) }
+            // The page is in, its index still waiting.
+            jump(1f)
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            compose.onNodeWithText("Made-up note 060", substring = true).assertExists()
+        } finally {
+            held.countDown()
+            field.set(huddle, log)
+        }
     }
 
     @Test
