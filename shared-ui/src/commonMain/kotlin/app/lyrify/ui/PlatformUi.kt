@@ -4,9 +4,11 @@ package app.lyrify.ui
 // and iPhone actuals in PlatformUi.android.kt and PlatformUi.ios.kt.
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
@@ -33,10 +35,15 @@ internal expect fun glassBlur(): Boolean
  */
 @Composable
 internal fun phoneSetting(changes: (changed: () -> Unit) -> () -> Unit = { { } }, read: () -> Boolean): Boolean {
+    val reading by rememberUpdatedState(read)
     var on by remember { mutableStateOf(read()) }
-    LifecycleResumeEffect(read) {
-        on = read()
+    LifecycleResumeEffect(Unit) {
+        on = reading()
         onPauseOrDispose { }
+    }
+    DisposableEffect(Unit) {
+        val stop = changes { on = reading() }
+        onDispose { }
     }
     return on
 }
