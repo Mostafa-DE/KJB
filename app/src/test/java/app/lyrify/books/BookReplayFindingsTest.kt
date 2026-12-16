@@ -1363,6 +1363,29 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(chapters, bookChapters(first.only(), state, first))
     }
 
+    // 100k seed 33285: a finished folder book's first part started over alone in a partial scan, then moved to the card.
+    @Test
+    fun `M14 R6 a part's chapters written on the card are read after an older entry its copy supersedes`() {
+        val parts = tinRoof("m4b", 2)
+        val (all, first) = lib(parts) to lib(listOf(parts[0]))
+        val card = Library.of(listOf(parts[0].copy(ref = SongRef(parts[0].path.replace(VOLUME, CARD), 14))), Settings(), volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111"), onDisk = { it.startsWith(CARD) })
+        val book = card.only()
+        val chapters = listOf(Chapter(0, 1_000, "One"))
+        val state = BookState().withPlace(all.only(), BookPlace(0, 231_000), NOW, all).markFinished(all.only(), NOW + 1, all).startOver(first.only(), NOW + 2, first)
+            .withChapters(book, chaptersStamp(book.parts.single()), chapters, card)
+        assertEquals(chapters, bookChapters(book, state, card))
+    }
+
+    // 100k seed 41467: a part's speed set while a partial scan left it alone, then its folder book marked finished without it.
+    @Test
+    fun `R6 a speed set on a part a partial scan left out is the book's once it is back`() {
+        val parts = tinRoof("m4b", 3)
+        val (all, third, two) = Triple(lib(parts), lib(listOf(parts[2])), lib(parts.take(2)))
+        val state = BookState().withSpeed(third.only(), Speed(1.5f), NOW, third).markFinished(two.only(), NOW + 1, two)
+        val played = state.withPlace(all.only(), BookPlace(0, 658_000), NOW + 2, all)
+        assertEquals(List(3) { 1.5f }, listOf(state, played, played.settled(all)).map { it.readOf(all.only(), all).speed.speed })
+    }
+
     private fun readAt(state: BookState, library: Library, root: String) = state.readOf(library.books.single { it.parts[0].path.startsWith(root) }, library)
 
     // X4 and M14: two copies are two books while both are listed. The card out, the phone's copy goes on from the later place,
