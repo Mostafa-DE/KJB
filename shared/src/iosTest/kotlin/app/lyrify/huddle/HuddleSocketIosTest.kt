@@ -132,8 +132,8 @@ class HuddleSocketIosTest {
         }
         assertTrue(taken < 512, "64 MiB taken by a peer that reads nothing")
         peer.session.cancel()
-        // As OkHttp tells it (HuddleSocketTest), and well before the send timer's 10 s.
-        assertEquals("failed null null", events.next(link))
+        // As OkHttp tells it (HuddleSocketTest). Within 3 s, so it is the drop and not the send timer's 10 s, some 5 s of them gone.
+        assertEquals("failed null null", events.next(link, waitMs = 3_000))
         assertNull(withTimeoutOrNull(500) { events.next(link) })
     }
 
