@@ -21,23 +21,27 @@ import platform.Foundation.NSRelativeDateTimeFormatterStyleNumeric
 import platform.Foundation.NSRelativeDateTimeFormatterUnitsStyleFull
 import platform.Foundation.NSRelativeDateTimeFormatterUnitsStyleShort
 import platform.Foundation.NSTimeZone
+import platform.Foundation.autoupdatingCurrentLocale
 import platform.Foundation.countryCode
-import platform.Foundation.currentLocale
 import platform.Foundation.dateWithTimeIntervalSince1970
-import platform.Foundation.defaultTimeZone
 import platform.Foundation.languageCode
+import platform.Foundation.localTimeZone
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlin.native.HiddenFromObjC
 
 /**
- * Set by FormatsTest: NSLocale.currentLocale cannot be changed in a running app, and the public functions take no locale.
- * The zone needs no such field, for NSTimeZone.setDefaultTimeZone changes the zone read here.
+ * Set by FormatsTest. Like Android, every call reads the phone's settings as they are now: the auto-updating locale
+ * follows a 24-Hour Time or region change, and localTimeZone a zone change, while KJB runs. A test can set neither
+ * (localTimeZone ignores setDefaultTimeZone since iOS 11).
  */
 internal var formatsLocaleOverride: NSLocale? = null
+internal var formatsZoneOverride: NSTimeZone? = null
 
-private fun locale(): NSLocale = formatsLocaleOverride ?: NSLocale.currentLocale
+private fun locale(): NSLocale = formatsLocaleOverride ?: NSLocale.autoupdatingCurrentLocale
+
+private fun zone(): NSTimeZone = formatsZoneOverride ?: NSTimeZone.localTimeZone
 
 private fun nsDate(millis: Long): NSDate = NSDate.dateWithTimeIntervalSince1970(millis.toDouble() / 1000.0)
 
@@ -81,7 +85,7 @@ private fun relativeSpan(timeMillis: Long, nowMillis: Long, minResolutionMillis:
     val duration = abs(nowMillis - timeMillis)
     val past = nowMillis >= timeMillis
     val loc = locale()
-    val z = NSTimeZone.defaultTimeZone
+    val z = zone()
     if (duration < MINUTE_MILLIS && minResolutionMillis < MINUTE_MILLIS) {
         return countPhrase((duration / SECOND_MILLIS).toInt(), UnitKind.SECOND, past, short, loc)
     }
@@ -178,7 +182,7 @@ actual fun clockTime(timeMillis: Long): String {
     val hour24 = NSDateFormatter.dateFormatFromTemplate("j", 0u, locale)?.contains('H') == true
     val formatter = NSDateFormatter()
     formatter.locale = locale
-    formatter.timeZone = NSTimeZone.defaultTimeZone
+    formatter.timeZone = zone()
     // Foundation puts a narrow no-break space before AM and PM in en-US; Android a plain one.
     if (unitedStates(locale)) formatter.dateFormat = if (hour24) "HH:mm" else "h:mm a"
     else formatter.setLocalizedDateFormatFromTemplate(if (hour24) "Hm" else "hm")
@@ -269,7 +273,7 @@ actual fun signedNumber(number: Int): String {
 actual fun monthYear(timeMillis: Long): String {
     val formatter = NSDateFormatter()
     formatter.locale = locale()
-    formatter.timeZone = NSTimeZone.defaultTimeZone
+    formatter.timeZone = zone()
     formatter.setLocalizedDateFormatFromTemplate("yMMM")
     return formatter.stringFromDate(nsDate(timeMillis))
 }
