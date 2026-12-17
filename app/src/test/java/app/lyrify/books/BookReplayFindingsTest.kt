@@ -1889,6 +1889,42 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    // Council r5 (Grok B1): the card's Start over or Mark finished came first in the copy group, yet the phone's copy kept a
+    // file of its own and stayed live, so Play went on at its earlier place and Mark finished read unfinished (R16).
+    @Test
+    fun `R16 a mark in a copy group overrules a copy acted on before it that still holds a file of its own, before and after settle`() {
+        val (both, out, books) = harbourSteps()
+        val (onCard, onPhone) = books
+        val played = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
+        val acts: List<Pair<BookState, Boolean>> = listOf(
+            played.startOver(onCard, NOW + 7, both) to false,
+            played.markFinished(onCard, NOW + 7, both) to true,
+            played.markFinished(onPhone, NOW + 6, both).startOver(onCard, NOW + 7, both) to false,
+        )
+        // With the card pulled, before and after settle; with it in, the card's own book.
+        val reads = acts.map { (state, _) -> listOf(state.readOf(out.only(), out), state.settled(out).readOf(out.only(), out), state.readOf(onCard, both)).map { it.place to it.finished } }
+        assertEquals(acts.map { (_, finished) -> List(3) { BookPlace() to finished } }, reads)
+    }
+
+    // R16's guard: a play after the mark is the listener's last act, so that copy's place is read.
+    @Test
+    fun `R16 a copy played after another's mark is not overruled, before and after settle`() {
+        val (both, out, books) = harbourSteps()
+        val (onCard, onPhone) = books
+        val state = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).startOver(onCard, NOW + 7, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 9, both)
+        assertEquals(List(2) { BookPlace(2, 60_000) }, listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) })
+    }
+
+    /** Harbour Steps: 01 to 03 on the phone, 01 and 02 on the card at the same paths below the root, and the books on the card and the phone. */
+    private fun harbourSteps(): Triple<Library, Library, Pair<Book, Book>> {
+        val steps = (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = "Harbour Steps", track = it, id = it.toLong(), durationMs = 1_200_000).copy(sizeBytes = 5_000L + it) }
+        val card = steps.take(2).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 30L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(steps + card, Settings(), volumes = volumes, onDisk = { true })
+        val out = Library.of(steps, Settings(), volumes = volumes, onDisk = { it.startsWith(VOLUME) })
+        return Triple(both, out, checkNotNull(both.bookOf(card[0].path)) to checkNotNull(both.bookOf(steps[0].path)))
+    }
+
     // 20k seeds 884, 328: a copy never played or marked, only sped up later, came first and read 0:00 (R12).
     @Test
     fun `R12 a speed on a copy never played keeps the other copy's place once that copy is out`() {
