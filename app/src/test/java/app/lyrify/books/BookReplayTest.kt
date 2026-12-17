@@ -624,7 +624,7 @@ class BookReplayTest : BookMergeRows() {
             return when {
                 then.kind == PlaceKind.DIRECT && kept.none { (entry, path) -> path != null && SongMatcher.relativeToRoot(path) == file.rel || file.id in entry.partIds } -> "the kept file renamed with a new id (E3)"
                 then.kind == PlaceKind.DIRECT && kept.none { (_, path) -> path != null && SongMatcher.relativeToRoot(path) == file.rel } && kept.keys.any(::elsewhere) -> "the kept file moved or renamed out of its order (M14)"
-                then.kind == PlaceKind.DIRECT && kept.any { (entry, path) -> entry.parts.size == BookState.MAX_PARTS && path != null && path !in entry.parts && entry.parts.any { it !in library.paths } } -> "a place past the stored 500, a stored file renamed or deleted (M14)"
+                then.kind == PlaceKind.DIRECT && book.parts.indexOfFirst { uid(it) == then.uid } >= BookState.MAX_PARTS && kept.keys.any { entry -> entry.parts.any { it !in library.paths } } -> "a place past the stored 500, a stored file renamed or deleted (M14)"
                 from.entryOf(book, library)?.let { entry -> entry.parts.filterNot { it in entry.carried }.none { p -> disks.values.any { !it.deleted && it.path == p } } } == true -> "every stored file deleted or renamed (M14)"
                 book.parts.any { s -> twin[uid(s)]?.let { disks.getValue(it).rel != disks.getValue(uid(s)).rel } == true } -> "a copy made before its original was renamed (M14)"
                 state.books.values.any { entry -> entry.partSizes.isEmpty() && entry.parts.all { it.startsWith(to) } && (entry.id == to + book.id.removePrefix(file.root) || entry.parts.any { SongMatcher.relativeToRoot(it) in here }) } -> "an entry restored with its card out, at its own paths again (restore)"
