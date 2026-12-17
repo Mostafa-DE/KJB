@@ -2985,12 +2985,17 @@ class CampRuleDTest {
     private val dryMs = 6 * 60_000L
 
     /**
-     * T-A11-18, over a run's ticks. Two phones that were already hosting do not both send a state in one tick.
-     * Nobody hosting while a member is listening lasts at most [Camp.HAND_OVER_MS].
+     * T-A11-18, over a run's ticks. Two phones hosting at once have not both sent a state since the later of them began
+     * to host. Nobody hosting while a member is listening lasts at most [Camp.HAND_OVER_MS].
      */
     private fun holds(steps: List<CampTick>) {
+        val since = HashMap<String, Long>()
+        val sent = HashMap<String, Long>()
         steps.forEach { step ->
-            val both = step.began.intersect(step.stated)
+            since.keys.retainAll(step.hosting)
+            step.hosting.forEach { since.getOrPut(it) { step.at } }
+            step.stated.forEach { sent[it] = step.at }
+            val both = step.hosting.filter { (sent[it] ?: Long.MIN_VALUE) >= step.hosting.maxOf { host -> since.getValue(host) } }
             assertTrue(both.size < 2, "two hosts sent at ${step.at}: $both")
         }
         var from: Long? = null
@@ -3033,7 +3038,7 @@ class CampRuleDTest {
         assertFalse(sim.drivers.getValue("auk").held, "in front")
         assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        assertTrue(steps.none { "auk" in it.began })
+        assertTrue(steps.none { "auk" in it.hosting })
     }
 
     @Test
@@ -3169,6 +3174,7 @@ class CampRuleDTest {
         assertEquals(listOf("kit"), sim.net.signals(CampSignalType.LEAVE).map { it.from })
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
+        assertEquals(listOf("auk"), sim.net.states("auk").last().members.map { it.name }, "auk first now")
     }
 
     @Test

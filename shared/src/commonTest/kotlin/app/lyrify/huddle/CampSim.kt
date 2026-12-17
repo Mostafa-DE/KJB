@@ -140,10 +140,9 @@ internal class FakeFollow(
     }
 }
 
-/** One tick of [CampSim.moments]: hosts running as the tick began, hosts running at its end, listeners still running, and who sent a state. */
+/** One tick of [CampSim.moments], ending [at]: who was hosting and running then, who was listening, and who sent a state in it. */
 internal class CampTick(
     val at: Long,
-    val began: Set<String>,
     val hosting: Set<String>,
     val listening: Set<String>,
     val stated: Set<String>,
@@ -191,39 +190,31 @@ internal class CampSim(
     operator fun get(name: String): Phone = net[name]
 
     /**
-     * [ms] of the run, one tick at a time: who was already hosting and running, who is hosting and who is listening at its end, and who sent a state
-     * during that tick. A frozen or offline phone is not running, so a host that stopped without a word holds nothing.
-     * A frozen phone is not listening either: a suspended iPhone plays no audio.
+     * [ms] of the run, one tick at a time: who is hosting and who is listening at its end, and who sent a state during it.
+     * A frozen or offline phone is not running, so a host that stopped without a word holds nothing.
      */
     fun moments(ms: Long): List<CampTick> {
         val out = ArrayList<CampTick>()
         var seen = net.sent.size
         var left = ms
         while (left > 0) {
-            val began = runningHosts()
             val slice = minOf(TICK_MS, left)
             scope.advanceTimeBy(slice)
             scope.runCurrent()
             left -= slice
-            val stated = net.sent.drop(seen).mapNotNull { sent -> (sent.message as? Message.CampState)?.let { sent.from } }.toSet()
+            out += CampTick(
+                at = scope.currentTime,
+                hosting = net.phones.filter { (_, phone) -> phone.view.phase == CampPhase.HOSTING && phone.link.online && !phone.link.frozen.value }.keys,
+                listening = net.phones.filter { (_, phone) -> phone.view.phase == CampPhase.LISTENING }.keys,
+                stated = net.sent.drop(seen).mapNotNull { sent -> (sent.message as? Message.CampState)?.let { sent.from } }.toSet(),
+            )
             seen = net.sent.size
-            out += CampTick(scope.currentTime, began, runningHosts(), listening(), stated)
         }
         return out
     }
 
-    /** Hosting, and its process is running: online, not frozen. */
-    private fun runningHosts(): Set<String> = net.phones.mapNotNull { (name, phone) ->
-        name.takeIf { phone.view.phase == CampPhase.HOSTING && phone.link.online && !phone.link.frozen.value }
-    }.toSet()
-
-    /** Listening, and its process is running: not frozen, the same frozen test as [runningHosts]. */
-    private fun listening(): Set<String> = net.phones.mapNotNull { (name, phone) ->
-        name.takeIf { phone.view.phase == CampPhase.LISTENING && !phone.link.frozen.value }
-    }.toSet()
-
     companion object {
-        private const val TICK_MS: Long = 1_000
+        const val TICK_MS: Long = 1_000
         val refs = listOf("Paper Lantern", "Brass Bell", "Copper Kettle", "Tin Whistle").map { SongRef("/Music/$it.mp3") }
         val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
         val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
