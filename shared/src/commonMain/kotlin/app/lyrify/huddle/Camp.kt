@@ -2527,7 +2527,8 @@ class Camp(
      * it: one [whenIdle] leaves it to that, any other (End tapped again) ends at once, with the stamped state's closing line,
      * none if it has none. The call that sets ENDED waits for the started file sends; one that finds the Camp no longer
      * hosting returns at once. [local]: here alone, nothing sent (a hand-over that finds the gate holding). [race]: a
-     * taker's in its old host's End race ([tookOverFrom]): its gate opens while its last send is under [HAND_OVER_MS] old.
+     * taker's in its old host's End race ([tookOverFrom]): while its last send is under [HAND_OVER_MS] old, its own ended
+     * state and ENDs go past its gate, which still holds every other send.
      */
     suspend fun end(closing: String? = null, whenIdle: Boolean = false, local: Boolean = false, race: Boolean = false): Unit = withContext(NonCancellable) {
         gapCheck()
@@ -2541,13 +2542,14 @@ class Camp(
             handed(local = true)
             return@withContext
         }
+        var past: Gate? = null
         var tell = !local && (resumeGapMs == null || lock.withLock {
-            // Under HAND_OVER_MS since its last send, no member took over from it yet (2c, b3 council r2).
-            if (race && bootMs() - lastSentBoot < HAND_OVER_MS) gate = null
-            gate?.holds != true
+            // Under HAND_OVER_MS since its last send, no member took over from it yet (2c, b3 council r2 and r3).
+            past = gate?.takeIf { race && it.holds && bootMs() - lastSentBoot < HAND_OVER_MS }
+            gate?.holds != true || past != null
         })
         var line = closing?.takeIf { it in Messages.CAMP_CLOSERS }
-        val stamped = tell && sendState(ending = ending.campId, closing = line, whenIdle = whenIdle)
+        val stamped = tell && sendState(ending = ending.campId, closing = line, whenIdle = whenIdle, past = past)
         // Frozen in those posts, a gate that holds now keeps the ENDs in too.
         gapCheck()
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
@@ -2558,7 +2560,7 @@ class Camp(
             if (v.phase != CampPhase.HOSTING || v.campId != ending.campId || handing != null) return@withContext
             if (whenIdle && !stamped && (v.state?.ended == true || !idle())) return@withContext
             if (v.state?.ended == true) line = v.state.closing
-            if (gate?.holds == true) tell = false
+            if (gate?.holds == true && gate !== past) tell = false
             rest = playsOn()
             keepIn = v.takeIf { it.away == StepOut.OWN }
             sends = fileSends.toList()
@@ -4585,14 +4587,14 @@ class Camp(
      * moved, sends a [change]; any other state (a heartbeat, a reaction's) leaves a change waiting its [COALESCE_MS] to go
      * as itself. One at a time from its read of the player ([sending]), so the newest read has the highest seq. A member
      * whose KJB reads as before 4.4 (an older one installed over it) cannot stay (ss1): it is out, and told the Camp is over.
-     * [ending], the Camp's last state, `ended`, of the Camp of that id only; [whenIdle], only while it is [idle]. Whether
-     * this call made that last state.
+     * [ending], the Camp's last state, `ended`, of the Camp of that id only; [whenIdle], only while it is [idle]; [past],
+     * [end]'s race: this state's posts go past that gate. Whether this call made that last state.
      */
-    private suspend fun sendState(ending: String? = null, change: Boolean = false, closing: String? = null, whenIdle: Boolean = false): Boolean {
+    private suspend fun sendState(ending: String? = null, change: Boolean = false, closing: String? = null, whenIdle: Boolean = false, past: Gate? = null): Boolean {
         val ended = ending != null
         gapCheck()
         // Handing over (S-19), only its exit's ended state goes.
-        if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return false
+        if (resumeGapMs != null && lock.withLock { gate?.holds == true && gate !== past }) return false
         val huddle = link.huddle()
         val levels = huddle.friends.associate { it.id to it.level }
         var out = emptyList<String>()
@@ -4743,7 +4745,7 @@ class Camp(
                 val (sent, answer) = posting.withLock {
                     // Queued behind a post that froze, it goes only past the gap check, as the resend does (F-26).
                     gapCheck()
-                    if (lock.withLock { generation != gen || _view.value.state?.seq != state.seq || gate?.holds == true }) return@launch
+                    if (lock.withLock { generation != gen || _view.value.state?.seq != state.seq || gate?.holds == true && gate !== past }) return@launch
                     bootMs() to postOrGone(friend, made.getValue(friend))
                 }
                 lock.withLock {
