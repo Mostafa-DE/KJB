@@ -1264,30 +1264,79 @@ class CampRuleDTest {
         assertFalse(sim["kit"].view.handing, "no hand-over")
         assertTrue(sim.net.signals(CampSignalType.HAND_OVER).none { it.from == "kit" }, "no HAND_OVER")
         read.complete(Unit)
+        wait(5_000)
+        // b3 council r4 carry 2, open for I5 (build-plan 4.5): the hand-over ends kit here alone, so the race's ended state never goes.
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertTrue(sim.net.sent.none { it.from == "kit" && ((it.message as? Message.CampState)?.ended == true || (it.message as? Message.CampSignal)?.type == CampSignalType.END) }, "no ended state, no END")
     }
 
-    @Test
-    fun `a taker's old host's ended state that comes twice in the window ends it once with its ENDs after its ended state`() = runTest {
-        // Opus b3 r3 nit 2: the live socket and the thaw sync both carry it; kit's ended state takes 20 s to rook.
+    /** Wren froze, kit took its Camp over with auk and rook following it, and kit's posts to rook take 20 s. */
+    private suspend fun TestScope.tookOverSlow(): CampSim {
         val sim = camped(listOf("kit", "auk", "rook"))
         sim.net.freeze("wren")
         repeat(1_200) { if (sim["kit"].view.phase != CampPhase.HOSTING || listOf("auk", "rook").any { sim[it].view.hostId != "f-kit" }) wait(100) }
         assertTrue(listOf("auk", "rook").all { sim[it].view.hostId == "f-kit" }, "kit took over, auk and rook follow it")
-        val ended = sim.net.states("kit").last().copy(ended = true)
-        val wren = sim["kit"].state.friends.first { it.id == "f-wren" }
         sim["kit"].link.slowTo["f-rook"] = 20_000
-        sim["kit"].camp.received(wren, ended)
-        wait(1_000)
-        sim["kit"].camp.received(wren, ended)
-        wait(60_000)
-        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
-        val state = sim.net.sent.indexOfFirst { it.from == "kit" && it.to == "rook" && (it.message as? Message.CampState)?.ended == true }
+        return sim
+    }
+
+    /** Wren's [state] comes to kit. */
+    private suspend fun CampSim.fromWren(state: Message.CampState) = this["kit"].camp.received(this["kit"].state.friends.first { it.id == "f-wren" }, state)
+
+    /** Kit ended once: its ended state went to rook, and one END each to auk and rook, all after that state. */
+    private fun CampSim.endedOnce() {
+        assertEquals(CampPhase.ENDED, this["kit"].view.phase)
+        val state = net.sent.indexOfFirst { it.from == "kit" && it.to == "rook" && (it.message as? Message.CampState)?.ended == true }
         assertTrue(state >= 0, "kit's ended state went to rook")
-        val ends = sim.net.sent.withIndex().filter { (_, it) -> it.from == "kit" && (it.message as? Message.CampSignal)?.type == CampSignalType.END }
+        val ends = net.sent.withIndex().filter { (_, it) -> it.from == "kit" && (it.message as? Message.CampSignal)?.type == CampSignalType.END }
         val to = ends.map { it.value.to }
         assertTrue(to.containsAll(listOf("auk", "rook")))
         assertEquals(to.distinct(), to, "one END each")
         assertTrue(ends.all { it.index > state }, "one end: its ENDs after its ended state")
+    }
+
+    @Test
+    fun `a taker's old host's ended state that comes twice in the window ends it once with its ENDs after its ended state`() = runTest {
+        // Opus b3 r3 nit 2: the live socket and the thaw sync both carry it.
+        val sim = tookOverSlow()
+        val ended = sim.net.states("kit").last().copy(ended = true)
+        sim.fromWren(ended)
+        wait(1_000)
+        sim.fromWren(ended)
+        wait(60_000)
+        sim.endedOnce()
+    }
+
+    @Test
+    fun `a taker's old host's ended state that comes again above its own ended state ends it once`() = runTest {
+        // b3 council r4 carry 1: the second copy's seq is above kit's stamp, so it must not take kit back to listening.
+        val sim = tookOverSlow()
+        val ended = sim.net.states("kit").last().copy(ended = true)
+        sim.fromWren(ended)
+        wait(1_000)
+        assertTrue(sim.net.states("auk").last().ended, "kit's ended state made")
+        sim.fromWren(ended.copy(seq = sim.seq("kit") + 1))
+        wait(60_000)
+        sim.endedOnce()
+    }
+
+    @Test
+    fun `a taker's old host's ended state that comes twice before its own ended state is made ends it once`() = runTest {
+        // b3 council r4 carry 1: the first race waits in its state read when the second copy comes.
+        val sim = tookOverSlow()
+        val read = CompletableDeferred<Unit>()
+        // heard()'s own read first, then the race's.
+        sim["kit"].link.atHuddle = { sim["kit"].link.atHuddle = { read.await() } }
+        val ended = sim.net.states("kit").last().copy(ended = true)
+        sim.fromWren(ended)
+        runCurrent()
+        assertNull(sim["kit"].link.atHuddle)
+        assertTrue(sim["kit"].view.state?.ended != true, "its ended state not made yet")
+        sim.fromWren(ended)
+        wait(1_000)
+        read.complete(Unit)
+        wait(60_000)
+        sim.endedOnce()
     }
 
     @Test
