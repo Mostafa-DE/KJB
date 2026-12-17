@@ -43,16 +43,18 @@ class BookReplayTest : BookMergeRows() {
         val found = LinkedHashMap<String, Long>()
         val seeds = HashMap<String, MutableList<Long>>()
         val limits = TreeMap<String, Int>()
+        var afterLabel = 0 to 0
         val started = System.nanoTime()
         for (seed in first until first + runs) {
             val replay = Replay(seed)
             val failure = replay.run(null).failure
             replay.limits.forEach { limits.merge(it, 1, Int::plus) }
+            afterLabel = afterLabel.first + replay.afterLabel.first to afterLabel.second + replay.afterLabel.second
             failure ?: continue
             seeds.getOrPut(failure.sig) { ArrayList() } += seed
             found.putIfAbsent(failure.sig, seed)
         }
-        val ran = "$runs sequences of $STEPS steps from seed $first in ${(System.nanoTime() - started) / 1_000_000} ms, sequences with a move left out by a written limit: $limits"
+        val ran = "$runs sequences of $STEPS steps from seed $first in ${(System.nanoTime() - started) / 1_000_000} ms, sequences with a move left out by a written limit: $limits, after the label '$ADDS': ${afterLabel.first} I1 checks, ${afterLabel.second} I4 restores"
         println("BookReplayTest: $ran")
         if (found.isEmpty()) return
         val report = found.entries.take(MAX_SHOWN).joinToString("\n\n") { (sig, seed) -> shrunk(seed, sig, seeds.getValue(sig), runs) }
@@ -114,6 +116,9 @@ class BookReplayTest : BookMergeRows() {
 
         /** The written limits a move of this sequence was left out of the check by. */
         val limits = TreeSet<String>()
+
+        /** I1 checks on a heard place, and I4 restores, run after a move was labeled [ADDS]: the label skips only the move's check. */
+        var afterLabel = 0 to 0
         private val lines = ArrayList<String>()
 
         init {
@@ -540,12 +545,22 @@ class BookReplayTest : BookMergeRows() {
             reread()
             // M11, M14: the kept file is found by its path below the other volume's root, so nothing of the book's read is lost.
             val now = bookOf(i)?.takeIf { whole(i, it) }?.let(::seenOf)
-            // A fallback read the move only adds to (further on, a speed or a played time it lacked) loses nothing (M14).
+            // A fallback read the move only adds to (further on, a speed or a played time it lacked) loses nothing (M14); then H1 and G1 as written.
             val order = bookOf(i)?.parts?.map(::uid).orEmpty()
-            limit = limit ?: then?.takeIf { t ->
-                now != null && t.kind == PlaceKind.FALLBACK && t.finished == now.finished && (t.speed == now.speed || t.speed == Speed()) && (t.playedAt == null || t.playedAt == now.playedAt) &&
-                    order.indexOf(t.uid) >= 0 && compareValues(order.indexOf(t.uid), order.indexOf(now.uid)).let { it < 0 || it == 0 && t.ms <= now.ms }
-            }?.let { "a fallback read the move only adds to (M14)" }
+            fun setAt(speed: Speed) = state.books.values.filter { it.speed == speed }.maxOfOrNull { it.speedSetAt ?: Long.MIN_VALUE }
+            limit = limit ?: then?.let { t ->
+                when {
+                    now == null -> null
+                    t.kind == PlaceKind.FALLBACK && t.finished == now.finished && (t.speed == now.speed || t.speed == Speed()) && (t.playedAt == null || t.playedAt == now.playedAt) &&
+                        order.indexOf(t.uid) >= 0 && compareValues(order.indexOf(t.uid), order.indexOf(now.uid)).let { it < 0 || it == 0 && t.ms <= now.ms } -> ADDS
+                    t.speed != now.speed && sameRead(t, now.copy(speed = t.speed)) && (setAt(now.speed) ?: Long.MIN_VALUE) > (setAt(t.speed) ?: Long.MIN_VALUE) -> "the speed set last on a copy the move joins (H1)"
+                    t.speed != now.speed && sameRead(t, now.copy(speed = t.speed)) && t.speed != Speed() && state.books.values.filter { it.speed == t.speed }.all { it.speedSetAt == null } -> "a 4.6.0 speed under a copy played later (H1)"
+                    t.finished && !now.finished && bookOf(i)?.let { b ->
+                        b.parts.any { s -> state.books.values.any { e -> e.id != b.id && !e.finished && s.path in e.carried && e.parts.any { p -> b.parts.none { it.path == p } } } }
+                    } == true -> "a 4.6.0 loose entry's place carried by another book's entry (G1)"
+                    else -> null
+                }
+            }
             limit?.takeIf { now != null }?.let { limits += it }
             then?.takeIf { limit == null && now != null && !sameRead(it, now) && !sameRead(checkNotNull(full), now) }?.let { pending = Failure("M14 a book moved to another volume reads otherwise (M11, M14)", "was ${show(it)}, now ${show(checkNotNull(now))}") }
             return what
@@ -571,6 +586,7 @@ class BookReplayTest : BookMergeRows() {
             songs = SongState()
             marks.clear()
             reread()
+            if (ADDS in limits) afterLabel = afterLabel.first to afterLabel.second + 1
             before.forEach { (i, title, then) ->
                 val now = bookOf(i)?.let(::seenOf)
                 if (pending == null && !sameRead(then, now)) {
@@ -666,6 +682,7 @@ class BookReplayTest : BookMergeRows() {
             known.forEachIndexed { i, k ->
                 val book = bookOf(i) ?: return@forEachIndexed
                 val read = state.readOf(book, library)
+                if (ADDS in limits && k.heard != null) afterLabel = afterLabel.first + 1 to afterLabel.second
                 (heardFloor(k, book, read) ?: finishedHolds(k, book, read) ?: speedHolds(k, book, read) ?: chaptersHold(k, book))?.let { return it }
             }
             marks.toList().forEach { mark -> bookmarkHolds(mark)?.let { return it } }
@@ -700,7 +717,8 @@ class BookReplayTest : BookMergeRows() {
          * there: the skip keeps that copy's entry home and filtered (X1, M14: only entries none of whose files is listed
          * have twins), so the copy read is a book of its own, as if the skipped one were gone. Not on a copy on a volume that
          * is out, none of whose files has a twin listed at its path (M14, under limit 2): it is found nowhere. Not on a copy
-         * while the volume of that place is out and a file of the book was renamed from its twin there (M14's known limit).
+         * while the volume of that place is out and a file of the book was renamed from its twin there (M14's known limit). Not
+         * when the file of that place was renamed since and its entry went home onto a twin on a volume now out (M14's known limit).
          */
         private fun heardFloor(k: Known, book: Book, read: BookRead): Failure? {
             val heard = k.heard ?: return null
@@ -709,6 +727,7 @@ class BookReplayTest : BookMergeRows() {
             if (book.parts.none { it.path.startsWith(home) } && skip.any { "$folder/".startsWith("$it/") } && disks.values.any { d -> !d.deleted && d.root == home && d.root !in pulled && d.uid !in unlisted && owner[d.uid] == logicalOf(book) && skip.any { d.rel.startsWith("$it/") } }) return null
             if (home in pulled && book.parts.none { it.path.startsWith(home) } && disks.values.filter { it.root == home && owner[it.uid] == logicalOf(book) }.none { c -> disks.values.any { d -> !d.deleted && d.root != home && d.rel == c.rel && d.uid !in unlisted } }) return null
             if (home in pulled && book.parts.any { s -> disks.values.any { c -> c.root == home && (twin[c.uid] == uid(s) || twin[uid(s)] == c.uid) && c.rel != disks.getValue(uid(s)).rel } }) return null
+            if (disks.getValue(heard.uid).let { d -> d.path != heard.files[d.uid]?.first && disks.values.any { c -> c.root in pulled && twin[c.uid] == d.uid && state.books.values.any { c.path in it.parts } } }) return null
             val on = book.parts[read.place.partIndex]
             val at = canon(uid(on))
             val back = at in heard.before || at == canon(heard.uid) && read.place.positionMs < heard.ms
@@ -826,6 +845,7 @@ class BookReplayTest : BookMergeRows() {
         val TRACE: Boolean = System.getenv("KJB_BOOKS_REPLAY_TRACE") != null
         const val STEPS: Int = 30
         const val MAX_SHOWN: Int = 12
+        const val ADDS: String = "a fallback read the move only adds to (M14)"
         const val MAX_SEEDS: Int = 20
         const val T0: Long = 1_800_000_100_000L
         const val CARD: String = "/storage/AAAA-1111/"
