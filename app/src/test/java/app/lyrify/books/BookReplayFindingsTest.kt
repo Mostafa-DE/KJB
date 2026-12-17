@@ -1969,6 +1969,25 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    // Council r6 (Opus 3, Grok nit): only the latest mark over a copy covers its files, and only a Mark finished. Card A's Start
+    // over overrules the phone's copy, though card B, played to its end later, takes every file A holds; 03 stays uncovered.
+    // With A's Mark finished and B's Start over at one time (Opus 6), the unfinished mark is the latest, in either order.
+    @Test
+    fun `R16 only the latest mark over a copy covers its files, a Start over none, three copies and equal marks`() {
+        val steps = (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000).copy(sizeBytes = 5_000L + it) }
+        val (a, b) = listOf(CARD, "/storage/BBBB-2222/").mapIndexed { n, root -> steps.take(2).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, root), 30L + 10 * n + i)) } }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111", "/storage/BBBB-2222")
+        val all = Library.of(steps + a + b, Settings(), volumes = volumes, onDisk = { true })
+        val out = Library.of(steps, Settings(), volumes = volumes, onDisk = { it.startsWith(VOLUME) })
+        val (onA, onB) = listOf(a, b).map { checkNotNull(all.bookOf(it[0].path)) }
+        val played = BookState().withPlace(out.only(), BookPlace(2, 60_000), NOW + 5, all).startOver(onA, NOW + 7, all).finished(onB, NOW + 10, all)
+        val phone = piece(steps, at = steps[2], ms = 60_000, played = NOW + 5, writtenAt = NOW + 5, id = out.only().id)
+        val marked = piece(a, finished = true, writtenAt = NOW + 7, id = onA.id).let { (id, entry) -> id to entry.copy(markedAt = NOW + 7) }
+        val over = piece(b, writtenAt = NOW + 7, id = onB.id).let { (id, entry) -> id to entry.copy(markedAt = NOW + 7) }
+        val states = listOf(played, state(phone, marked, over), state(over, marked, phone))
+        assertEquals(List(6) { BookPlace(2) to false }, states.flatMap { listOf(it, it.settled(out)) }.map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished })
+    }
+
     // Council r6 (Opus 1): an overruled copy's played time still counts, so a Start over on a copy never played leaves the
     // book Listening (H3) with its played time (H2), and a write with the card out keeps it in books.json.
     @Test
