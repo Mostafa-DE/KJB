@@ -593,6 +593,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         // A book's entries brought home as one, under the id of the one kept.
         data class Home(val ids: Set<String>, val was: String, val entry: BookEntry)
         val used = library.books.flatMapTo(HashSet()) { book -> listOf(book.id) + listOfNotNull(oldFolderBookId(book.id)) + book.parts.map { it.path } }
+        // An entry another supersedes never holds a file back from it here, nor takes one renamed (M6); it follows its set (M10).
+        val superseded = noted.values.flatMapTo(HashSet()) { it.supersedes }
         val orphans = noted.values.filter { entry -> entry.id !in used && entry.parts.none(used::contains) && entry.parts.all { SongResolver.volumeOf(it) in library.mounted } }
         // Read from the disk only for an entry about to move, on the volumes its [left] paths leave: a partial scan proves nothing, the disk does (Words, MOUNTED).
         fun gone(entry: BookEntry, left: Collection<String>) = left.mapTo(HashSet(), SongResolver::volumeOf).let { volumes -> entry.parts.none { SongResolver.volumeOf(it) in volumes && library.onDisk(it) } }
@@ -604,7 +606,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val wanted = alike.groupingBy { it }.eachCount()
             sure.zip(alike) { own, song -> own ?: song.takeIf { wanted[it] == 1 } }
         }
-        val claimed = now.flatMap { (entry, songs) -> songs.filterNotNull().map { it.path to entry } }.groupBy({ it.first }, { it.second })
+        val claimed = now.filterKeys { it.id !in superseded }.flatMap { (entry, songs) -> songs.filterNotNull().map { it.path to entry } }.groupBy({ it.first }, { it.second })
         val moves = orphans.mapNotNull { entry ->
             val there = now.getValue(entry).filterNotNull()
             val names = entry.parts.map { it.substringAfterLast('/') }
@@ -666,7 +668,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         // A file renamed in its folder is stored where it is, or a later move, which gives new ids, loses it (M14). Never one that sorts elsewhere among its entry's files now: deleted, heard ones would come after it. Never onto a path an entry stores, nor one two files would take (W15).
         val held = noted.values.flatMapTo(HashSet()) { it.parts }
         val busy = (alone + sets).mapTo(HashSet()) { it.entry.id } + home.flatMap { it.ids }
-        val renamed = noted.values.filter { it.id !in busy }.associateWith { entry ->
+        val renamed = noted.values.filter { it.id !in busy && it.id !in superseded }.associateWith { entry ->
             entry.parts.mapIndexed { i, path ->
                 library.resolver.find(SongClue(path, entry.partIds.getOrNull(i)), setOf(FindBy.ID_HINT))?.takeIf { song ->
                     path !in library.paths && path !in entry.carried && song.sizeBytes == entry.partSizes.getOrNull(i) && song.path !in held && song.path.substringBeforeLast('/') == path.substringBeforeLast('/') &&
