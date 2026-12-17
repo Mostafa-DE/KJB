@@ -3483,8 +3483,9 @@ class Camp(
         val floats = lock.withLock {
             val v = _view.value
             val taker = tookOver && v.phase == CampPhase.HOSTING && state.campId == v.campId
-            // Every copy of it stops here (the live socket and the thaw sync, or a resend); only the first starts the end.
-            if (taker && state.ended && friend.id == tookOverFrom && bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS) {
+            // Every copy of it stops here (the live socket and the thaw sync, or a resend), past the window too once the race
+            // started; only the first starts the end.
+            if (taker && state.ended && friend.id == tookOverFrom && (raced || bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS)) {
                 if (!raced && v.state?.ended != true) {
                     raced = true
                     scope.launch { end(closing = state.closing, race = true) }

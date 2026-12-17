@@ -1349,7 +1349,7 @@ class CampRuleDTest {
         wait(Camp.HAND_OVER_MS + HuddleClient.TIMEOUT_MS + 5_000)
         assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "its end still posting")
         sim.fromWren(ended.copy(seq = sim.seq("kit") + 1))
-        wait(120_000)
+        wait(300_000)
         sim.endedOnce()
     }
 
