@@ -2329,7 +2329,7 @@ class Camp(
      * Under [lock].
      */
     internal fun silentForAll(): Boolean =
-        pausedAll || adds.none { nowMs() - it.at < ADD_ORDER_MS } && serverNow()?.let { now -> _view.value.state?.let { campPlace(it, now) } == null } == true
+        adds.none { nowMs() - it.at < ADD_ORDER_MS } && (pausedAll || serverNow()?.let { now -> _view.value.state?.let { campPlace(it, now) } == null } == true)
 
     /**
      * The host's members listening now (state table 2c, Rule D), by friend id: listed LISTENING and not quiet for
