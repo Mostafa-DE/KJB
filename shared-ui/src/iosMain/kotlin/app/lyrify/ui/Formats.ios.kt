@@ -31,15 +31,13 @@ import kotlin.math.abs
 import kotlin.math.round
 import kotlin.native.HiddenFromObjC
 
-/** Set by FormatsTest. NSLocale.currentLocale cannot be changed, and the tests pin en-US. */
+/**
+ * Set by FormatsTest: NSLocale.currentLocale cannot be changed in a running app, and the public functions take no locale.
+ * The zone needs no such field, for NSTimeZone.setDefaultTimeZone changes the zone read here.
+ */
 internal var formatsLocaleOverride: NSLocale? = null
 
-/** Set by FormatsTest, with the zone the English strings were taken in. */
-internal var formatsZoneOverride: NSTimeZone? = null
-
 private fun locale(): NSLocale = formatsLocaleOverride ?: NSLocale.currentLocale
-
-private fun zone(): NSTimeZone = formatsZoneOverride ?: NSTimeZone.defaultTimeZone
 
 private fun nsDate(millis: Long): NSDate = NSDate.dateWithTimeIntervalSince1970(millis.toDouble() / 1000.0)
 
@@ -83,7 +81,7 @@ private fun relativeSpan(timeMillis: Long, nowMillis: Long, minResolutionMillis:
     val duration = abs(nowMillis - timeMillis)
     val past = nowMillis >= timeMillis
     val loc = locale()
-    val z = zone()
+    val z = NSTimeZone.defaultTimeZone
     if (duration < MINUTE_MILLIS && minResolutionMillis < MINUTE_MILLIS) {
         return countPhrase((duration / SECOND_MILLIS).toInt(), UnitKind.SECOND, past, short, loc)
     }
@@ -162,22 +160,14 @@ private fun absoluteDate(millis: Long, locale: NSLocale, zone: NSTimeZone, abbre
     val formatter = NSDateFormatter()
     formatter.locale = locale
     formatter.timeZone = zone
-    if (unitedStates(locale)) {
-        formatter.dateFormat = when {
-            abbreviated && showYear -> "MMM d, y"
-            abbreviated -> "MMM d"
-            showYear -> "MMMM d, y"
-            else -> "MMMM d"
-        }
-    } else {
-        val skeleton = when {
+    formatter.setLocalizedDateFormatFromTemplate(
+        when {
             abbreviated && showYear -> "yMMMd"
             abbreviated -> "MMMd"
             showYear -> "yMMMMd"
             else -> "MMMMd"
-        }
-        formatter.setLocalizedDateFormatFromTemplate(skeleton)
-    }
+        },
+    )
     return formatter.stringFromDate(nsDate(millis))
 }
 
@@ -188,7 +178,7 @@ actual fun clockTime(timeMillis: Long): String {
     val hour24 = NSDateFormatter.dateFormatFromTemplate("j", 0u, locale)?.contains('H') == true
     val formatter = NSDateFormatter()
     formatter.locale = locale
-    formatter.timeZone = zone()
+    formatter.timeZone = NSTimeZone.defaultTimeZone
     // Foundation puts a narrow no-break space before AM and PM in en-US; Android a plain one.
     if (unitedStates(locale)) formatter.dateFormat = if (hour24) "HH:mm" else "h:mm a"
     else formatter.setLocalizedDateFormatFromTemplate(if (hour24) "Hm" else "hm")
@@ -196,10 +186,8 @@ actual fun clockTime(timeMillis: Long): String {
 }
 
 @HiddenFromObjC
-actual fun shortFileSize(bytes: Long): String = shortFileSize(bytes, locale())
-
 /** Android's formatShortFileSize: SI units, shorter fractions, "B" for bytes. */
-internal fun shortFileSize(bytes: Long, locale: NSLocale): String {
+actual fun shortFileSize(bytes: Long): String {
     val negative = bytes < 0
     var result = (if (negative) -bytes else bytes).toFloat()
     var unit = 0
@@ -215,7 +203,7 @@ internal fun shortFileSize(bytes: Long, locale: NSLocale): String {
         else -> 0
     }
     if (negative) result = -result
-    val number = localizeDecimal(asciiDecimal(result, digits), locale)
+    val number = localizeDecimal(asciiDecimal(result, digits), locale())
     return number + " " + UNITS[unit]
 }
 
@@ -261,17 +249,7 @@ private fun localizeDecimal(ascii: String, locale: NSLocale): String {
 }
 
 @HiddenFromObjC
-actual fun nameList(names: List<String>): String = nameList(names, locale())
-
-internal fun nameList(names: List<String>, locale: NSLocale): String {
-    if (unitedStates(locale)) return when (names.size) {
-        0 -> ""
-        1 -> names[0]
-        2 -> "${names[0]} and ${names[1]}"
-        else -> names.dropLast(1).joinToString(", ") + ", and " + names.last()
-    }
-    return NSListFormatter().apply { this.locale = locale }.stringFromItems(names) ?: ""
-}
+actual fun nameList(names: List<String>): String = NSListFormatter().apply { locale = locale() }.stringFromItems(names) ?: ""
 
 @HiddenFromObjC
 actual fun formatCount(count: Int): String = NSNumberFormatter().apply {
@@ -287,12 +265,10 @@ actual fun signedNumber(number: Int): String {
 }
 
 @HiddenFromObjC
-actual fun monthYear(timeMillis: Long): String = monthYear(timeMillis, locale(), zone())
-
-internal fun monthYear(timeMillis: Long, locale: NSLocale, zone: NSTimeZone): String {
+actual fun monthYear(timeMillis: Long): String {
     val formatter = NSDateFormatter()
-    formatter.locale = locale
-    formatter.timeZone = zone
-    if (unitedStates(locale)) formatter.dateFormat = "MMM y" else formatter.setLocalizedDateFormatFromTemplate("yMMM")
+    formatter.locale = locale()
+    formatter.timeZone = NSTimeZone.defaultTimeZone
+    formatter.setLocalizedDateFormatFromTemplate("yMMM")
     return formatter.stringFromDate(nsDate(timeMillis))
 }
