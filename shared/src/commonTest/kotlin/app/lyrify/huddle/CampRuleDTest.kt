@@ -1340,6 +1340,31 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `a taker whose old host's ended state ended its Camp ends by it again after a later take-over`() = runTest {
+        // b3 council r4 carry 1: the race's once-flag belongs to one take-over.
+        val sim = tookOverSlow()
+        sim.fromWren(sim.net.states("kit").last().copy(ended = true))
+        wait(60_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        // Wren's End, the one that came late to kit, ends its own phone too.
+        sim.net.thaw("wren", awakeMs = 0)
+        sim["wren"].camp.end()
+        wait(5_000)
+        assertTrue(sim["wren"].camp.start(listOf("f-kit", "f-auk", "f-rook"), CampSettings()))
+        runCurrent()
+        listOf("kit", "auk", "rook").forEach { member ->
+            assertTrue(sim[member].camp.join(sim["wren"].view.campId!!))
+            wait(2_000)
+        }
+        sim.net.freeze("wren")
+        repeat(1_200) { if (sim["kit"].view.phase != CampPhase.HOSTING) wait(100) }
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "kit took the second Camp over")
+        sim.fromWren(sim.net.states("kit").last().copy(ended = true))
+        wait(60_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+    }
+
+    @Test
     fun `T-A11-17 a hand-over's exit with slow posts sends its END to every friend invited`() = runTest {
         // Opus b3 r2 nit 1: kit never answers; the state at S + 1000 to kit takes 25 s and the END to auk 50 s, then rook's goes.
         val sim = held(listOf("kit"), heres = setOf("kit"), idle = listOf("auk", "rook"))
