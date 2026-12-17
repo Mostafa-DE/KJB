@@ -2444,16 +2444,35 @@ class Camp(
         }
         playOn(rest, keepIn)
         log(if (posted) "camp: handed over, ended" else "camp: handed over, ended here")
+        val beat = resumeGapMs?.takeIf { told.isNotEmpty() }?.let { beat(it) }
         try {
             for (friend in told) {
                 if (lock.withLock { resumeGapMs?.let { frozen(it) } == true && bootMs() - lastSentBoot >= WAITING_MS }) break
                 postOrGone(friend) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.END) }
             }
         } finally {
+            beat?.cancel()
             withTimeoutOrNull(FILE_STOP_MS) { sends.joinAll() }
         }
         h.aside?.let { (friend, signal) -> invited(friend, signal) }
         return true
+    }
+
+    /**
+     * Out of the live loop ([end], [handed]), the ENDs' own beat keeps the gap check's baseline while no gap shows: a post
+     * frozen till a member could have taken over stops the rest, as an END would end that member's Camp, and slow posts do
+     * not (F-26).
+     */
+    private fun beat(gap: Long): Job = scope.launch {
+        while (true) {
+            delay(TICK_MS)
+            lock.withLock {
+                if (!frozen(gap)) {
+                    checkedTicks = nowMs()
+                    checkedBoot = bootMs()
+                }
+            }
+        }
     }
 
     /** Whether the Camp plays for nobody now (Rule D): silent for everyone, or no member listening. Under [lock]. */
@@ -2546,21 +2565,7 @@ class Camp(
         playOn(rest, keepIn)
         log(if (tell) "camp: ended, ${told.size} told" else "camp: ended here")
         line?.let { _moments.tryEmit(CampMoment.Closed(campId, it)) }
-        // Out of the live loop, its own beat keeps the gap check's baseline while no gap shows: a post frozen till a member could
-        // have taken over stops the rest, as an END would end that member's Camp, and slow posts do not (F-26).
-        val beat = resumeGapMs?.takeIf { tell }?.let { gap ->
-            scope.launch {
-                while (true) {
-                    delay(TICK_MS)
-                    lock.withLock {
-                        if (!frozen(gap)) {
-                            checkedTicks = nowMs()
-                            checkedBoot = bootMs()
-                        }
-                    }
-                }
-            }
-        }
+        val beat = resumeGapMs?.takeIf { tell }?.let { beat(it) }
         try {
             if (tell) told.forEach { friend ->
                 if (resumeGapMs != null && lock.withLock { frozen(resumeGapMs) && bootMs() - lastSentBoot >= WAITING_MS }) return@withContext
