@@ -3090,6 +3090,7 @@ class CampRuleDTest {
     private fun TestScope.wrenStopsAfterState(sim: CampSim): Long {
         val n = sim.net.states("kit").size
         repeat(200) { if (sim.net.states("kit").size == n) wait(100) }
+        assertTrue(sim.net.states("kit").size > n, "a new state of wren's")
         val heard = currentTime
         wait(2_000)
         sim.net.freeze("wren")
@@ -3251,7 +3252,7 @@ class CampRuleDTest {
         val over = sim.moments(Camp.HAND_OVER_MS + 15_000)
         holds(held + over)
         assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
-        assertTrue(kit.held, "a take-over starts a new hold")
+        assertTrue(kit.held)
         assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
     }
 
@@ -3369,7 +3370,8 @@ class CampRuleDTest {
         val sent = sim.net.sent.size
         sim.net.thaw("kit", awakeMs = 0)
         sim["kit"].camp.resumed()
-        sim.moments(10_000)
+        val back = sim.moments(10_000)
+        assertTrue(back.none { "kit" in it.hosting }, "kit never hosts back")
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
         assertTrue(sim.net.sent.drop(sent).none { it.from == "kit" && it.message is Message.CampState }, "kit posts no state")
     }
