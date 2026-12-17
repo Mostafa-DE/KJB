@@ -47,6 +47,9 @@ kotlin {
             implementation(libs.jetbrains.compose.components.resources)
             implementation(libs.jetbrains.lifecycle.runtime.compose)
         }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
         iosTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.jetbrains.compose.ui.test)

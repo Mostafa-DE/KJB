@@ -1,0 +1,172 @@
+package app.lyrify.ui
+
+import kotlin.test.assertEquals
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+
+/** Pins the locale and zone the English strings were taken from Android in. */
+internal expect fun pinFormats(language: String, country: String, zoneId: String)
+
+/** The checks live as functions here. Each phone's test class calls them, because an expect class carries no @Test. */
+expect class FormatsTest()
+
+private val newYork = TimeZone.of("America/New_York")
+
+private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int, zone: TimeZone = newYork): Long =
+    LocalDateTime(year, month, day, hour, minute).toInstant(zone).toEpochMilliseconds()
+
+/** 2026-06-15 15:04 in New York, the instant the Android strings were read against. */
+private val now = at(2026, 6, 15, 15, 4)
+
+private fun pin() = pinFormats("en", "US", "America/New_York")
+
+internal fun relativeMinutesMatchAndroid() {
+    pin()
+    fun past(ms: Long) = relativeTime(now - ms, now, MINUTE_MILLIS)
+    fun future(ms: Long) = relativeTime(now + ms, now, MINUTE_MILLIS)
+    assertEquals("0 minutes ago", past(0), "equal")
+    assertEquals("0 minutes ago", future(0), "equal ahead")
+    assertEquals("0 minutes ago", past(30_000), "30 seconds")
+    assertEquals("In 0 minutes", future(30_000), "30 seconds ahead")
+    assertEquals("1 minute ago", past(60_000), "1 minute")
+    assertEquals("In 1 minute", future(60_000), "1 minute ahead")
+    assertEquals("5 minutes ago", past(5 * 60_000), "5 minutes")
+    assertEquals("In 5 minutes", future(5 * 60_000), "5 minutes ahead")
+    assertEquals("59 minutes ago", past(59 * 60_000), "59 minutes")
+    assertEquals("1 hour ago", past(60 * 60_000), "1 hour")
+    assertEquals("In 1 hour", future(60 * 60_000), "1 hour ahead")
+    assertEquals("3 hours ago", past(3 * 60 * 60_000), "3 hours")
+    assertEquals("In 3 hours", future(3 * 60 * 60_000), "3 hours ahead")
+    assertEquals("23 hours ago", past(23 * 60 * 60_000), "23 hours")
+    assertEquals("Yesterday", past(26 * 60 * 60_000), "26 hours")
+    assertEquals("Tomorrow", future(26 * 60 * 60_000), "26 hours ahead")
+    assertEquals("2 days ago", past(2 * DAY_MILLIS), "2 days")
+    assertEquals("In 2 days", future(2 * DAY_MILLIS), "2 days ahead")
+    assertEquals("3 days ago", past(3 * DAY_MILLIS), "3 days")
+    assertEquals("In 3 days", future(3 * DAY_MILLIS), "3 days ahead")
+    assertEquals("6 days ago", past(6 * DAY_MILLIS), "6 days")
+    assertEquals("Jun 7, 2026", past(8 * DAY_MILLIS), "8 days")
+    assertEquals("Jun 23, 2026", future(8 * DAY_MILLIS), "8 days ahead")
+    assertEquals("May 11, 2025", past(400 * DAY_MILLIS), "400 days")
+    assertEquals("Jul 20, 2027", future(400 * DAY_MILLIS), "400 days ahead")
+    val late = at(2026, 6, 15, 1, 30)
+    val previous = at(2026, 6, 14, 23, 30)
+    assertEquals("2 hours ago", relativeTime(previous, late, MINUTE_MILLIS), "across midnight")
+}
+
+internal fun relativeDaysMatchAndroid() {
+    pin()
+    fun past(ms: Long) = relativeTime(now - ms, now, DAY_MILLIS)
+    assertEquals("Today", past(0), "equal")
+    assertEquals("Today", past(30_000), "30 seconds")
+    assertEquals("Today", past(5 * 60_000), "5 minutes")
+    assertEquals("Today", past(3 * 60 * 60_000), "3 hours")
+    assertEquals("Yesterday", past(23 * 60 * 60_000), "23 hours")
+    assertEquals("Yesterday", past(26 * 60 * 60_000), "26 hours")
+    assertEquals("2 days ago", past(2 * DAY_MILLIS), "2 days")
+    assertEquals("6 days ago", past(6 * DAY_MILLIS), "6 days")
+    assertEquals("Jun 7, 2026", past(8 * DAY_MILLIS), "8 days")
+    assertEquals("May 11, 2025", past(400 * DAY_MILLIS), "400 days")
+    val late = at(2026, 6, 15, 1, 30)
+    val previous = at(2026, 6, 14, 23, 30)
+    assertEquals("Yesterday", relativeTime(previous, late, DAY_MILLIS), "across midnight")
+}
+
+internal fun shortRelativeTimesMatchAndroid() {
+    pin()
+    fun past(ms: Long) = relativeTimeShort(now - ms, now)
+    fun future(ms: Long) = relativeTimeShort(now + ms, now)
+    assertEquals("0 min. ago", past(0), "equal")
+    assertEquals("0 min. ago", past(30_000), "30 seconds")
+    assertEquals("In 0 min.", future(30_000), "30 seconds ahead")
+    assertEquals("1 min. ago", past(60_000), "1 minute")
+    assertEquals("In 1 min.", future(60_000), "1 minute ahead")
+    assertEquals("5 min. ago", past(5 * 60_000), "5 minutes")
+    assertEquals("In 5 min.", future(5 * 60_000), "5 minutes ahead")
+    assertEquals("1 hr. ago", past(60 * 60_000), "1 hour")
+    assertEquals("In 1 hr.", future(60 * 60_000), "1 hour ahead")
+    assertEquals("3 hr. ago", past(3 * 60 * 60_000), "3 hours")
+    assertEquals("23 hr. ago", past(23 * 60 * 60_000), "23 hours")
+    assertEquals("Yesterday", past(26 * 60 * 60_000), "26 hours")
+    assertEquals("Tomorrow", future(26 * 60 * 60_000), "26 hours ahead")
+    assertEquals("2 days ago", past(2 * DAY_MILLIS), "2 days")
+    assertEquals("In 2 days", future(2 * DAY_MILLIS), "2 days ahead")
+    assertEquals("June 7", past(8 * DAY_MILLIS), "8 days")
+    assertEquals("June 23", future(8 * DAY_MILLIS), "8 days ahead")
+    assertEquals("May 11, 2025", past(400 * DAY_MILLIS), "400 days")
+    assertEquals("July 20, 2027", future(400 * DAY_MILLIS), "400 days ahead")
+}
+
+internal fun a12HourClockMatchesAndroid() {
+    pin()
+    assertEquals("12:00 AM", clockTime(at(2026, 6, 15, 0, 0), hour24 = false), "midnight")
+    assertEquals("9:05 AM", clockTime(at(2026, 6, 15, 9, 5), hour24 = false), "morning")
+    assertEquals("12:00 PM", clockTime(at(2026, 6, 15, 12, 0), hour24 = false), "noon")
+    assertEquals("3:04 PM", clockTime(at(2026, 6, 15, 15, 4), hour24 = false), "afternoon")
+}
+
+internal fun a24HourClockMatchesAndroid() {
+    pin()
+    assertEquals("00:00", clockTime(at(2026, 6, 15, 0, 0), hour24 = true), "midnight")
+    assertEquals("09:05", clockTime(at(2026, 6, 15, 9, 5), hour24 = true), "morning")
+    assertEquals("12:00", clockTime(at(2026, 6, 15, 12, 0), hour24 = true), "noon")
+    assertEquals("15:04", clockTime(at(2026, 6, 15, 15, 4), hour24 = true), "afternoon")
+}
+
+internal fun fileSizesMatchAndroid() {
+    pin()
+    val sizes = listOf(
+        0L to "0 B",
+        1L to "1 B",
+        512L to "512 B",
+        899L to "899 B",
+        900L to "900 B",
+        901L to "0.90 kB",
+        999L to "1.00 kB",
+        1_000L to "1.0 kB",
+        1_500L to "1.5 kB",
+        9_999L to "10.0 kB",
+        10_000L to "10 kB",
+        999_000L to "1.00 MB",
+        1_000_000L to "1.0 MB",
+        1_500_000L to "1.5 MB",
+        999_000_000L to "1.00 GB",
+        1_000_000_000L to "1.0 GB",
+        1_500_000_000_000L to "1.5 TB",
+    )
+    for ((bytes, words) in sizes) assertEquals(words, shortFileSize(bytes), bytes.toString())
+}
+
+internal fun oneTwoAndThreeNamesMatchAndroid() {
+    pin()
+    assertEquals("Wren", nameList(listOf("Wren")), "one")
+    assertEquals("Wren and Auk", nameList(listOf("Wren", "Auk")), "two")
+    assertEquals("Wren, Auk, and Kit", nameList(listOf("Wren", "Auk", "Kit")), "three")
+}
+
+internal fun groupedNumbersMatchAndroid() {
+    pin()
+    assertEquals("0", groupedNumber(0), "zero")
+    assertEquals("12", groupedNumber(12), "small")
+    assertEquals("1,234", groupedNumber(1_234), "thousands")
+    assertEquals("1,234,567", groupedNumber(1_234_567), "millions")
+    assertEquals("-5", groupedNumber(-5), "minus")
+    assertEquals("-1,234", groupedNumber(-1_234), "grouped minus")
+}
+
+internal fun aSignedNumberMatchesAndroid() {
+    pin()
+    assertEquals("-6", signedNumber(-6), "low")
+    assertEquals("-1", signedNumber(-1), "minus one")
+    assertEquals("+0", signedNumber(0), "zero")
+    assertEquals("+1", signedNumber(1), "one")
+    assertEquals("+6", signedNumber(6), "high")
+}
+
+internal fun aMonthAndYearMatchesAndroid() {
+    pin()
+    assertEquals("Nov 2026", monthYear(at(2026, 11, 15, 12, 0)), "november")
+    assertEquals("Mar 2025", monthYear(at(2025, 3, 15, 12, 0)), "march")
+    assertEquals("Nov 2026", monthYear(at(2026, 11, 15, 12, 0, TimeZone.UTC)), "noon utc")
+}
