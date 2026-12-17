@@ -50,6 +50,7 @@ internal fun relativeMinutesMatchAndroid() {
     val late = at(2026, 6, 15, 1, 30)
     val previous = at(2026, 6, 14, 23, 30)
     assertEquals("2 hours ago", relativeTime(previous, late, MINUTE_MILLIS), "across midnight")
+    assertEquals("2 days ago", relativeTime(at(2026, 3, 7, 23, 30), at(2026, 3, 9, 1, 30), MINUTE_MILLIS), "across the clocks going forward")
 }
 
 internal fun relativeDaysMatchAndroid() {
@@ -68,6 +69,7 @@ internal fun relativeDaysMatchAndroid() {
     val late = at(2026, 6, 15, 1, 30)
     val previous = at(2026, 6, 14, 23, 30)
     assertEquals("Yesterday", relativeTime(previous, late, DAY_MILLIS), "across midnight")
+    assertEquals("2 days ago", relativeTime(at(2026, 3, 7, 23, 30), at(2026, 3, 9, 0, 15), DAY_MILLIS), "across the clocks going forward")
 }
 
 internal fun shortRelativeTimesMatchAndroid() {
@@ -175,5 +177,5 @@ internal fun aMonthAndYearMatchesAndroid() {
     pin()
     assertEquals("Nov 2026", monthYear(at(2026, 11, 15, 12, 0)), "november")
     assertEquals("Mar 2025", monthYear(at(2025, 3, 15, 12, 0)), "march")
-    assertEquals("Nov 2026", monthYear(at(2026, 11, 15, 12, 0, TimeZone.UTC)), "noon utc")
+    assertEquals("Nov 2026", monthYear(at(2026, 12, 1, 2, 0, TimeZone.UTC)), "still november in new york")
 }
