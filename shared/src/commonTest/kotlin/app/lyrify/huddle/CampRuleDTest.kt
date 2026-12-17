@@ -1209,6 +1209,85 @@ class CampRuleDTest {
         assertEquals(CampPhase.HOSTING, sim["auk"].view.phase)
     }
 
+    /**
+     * Kit, an iPhone that took over from wren, frozen 13 s past a state and back 48 s past it, its gate held and its next
+     * heartbeat due 2 s on; wren's ended state comes then, and kit's End race hangs in its state read till the deferred
+     * completes.
+     */
+    private suspend fun TestScope.raceRead(): Pair<CampSim, CompletableDeferred<Unit>> {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("kit"))
+        sim.net.freeze("wren")
+        repeat(1_200) { if (sim["kit"].view.phase != CampPhase.HOSTING || sim["auk"].view.hostId != "f-kit") wait(100) }
+        assertEquals("f-kit", sim["auk"].view.hostId, "kit took over, auk follows it")
+        val ended = sim.net.states("kit").last().copy(ended = true)
+        val n = sim.net.states("auk").size
+        repeat(200) { if (sim.net.states("auk").size == n) wait(100) }
+        wait(Camp.HEARTBEAT_MS - 2_000)
+        sim.net.freeze("kit")
+        wait(35_000)
+        sim.net.thaw("kit", awakeMs = 0)
+        sim["kit"].camp.resumed()
+        runCurrent()
+        val read = CompletableDeferred<Unit>()
+        // heard()'s own read first, then the race's.
+        sim["kit"].link.atHuddle = { sim["kit"].link.atHuddle = { read.await() } }
+        sim["kit"].camp.received(sim["kit"].state.friends.first { it.id == "f-wren" }, ended)
+        runCurrent()
+        assertNull(sim["kit"].link.atHuddle)
+        assertTrue(sim["kit"].view.phase == CampPhase.HOSTING && sim["kit"].view.state?.ended != true, "its ended state not made yet")
+        return sim to read
+    }
+
+    @Test
+    fun `an iPhone taker's End race lets only its own ended state and ENDs past its held gate`() = runTest {
+        // Grok b3 r3 nit 1: while the race's ended state is being made, a tick's heartbeat finds the gate holding.
+        val (sim, read) = raceRead()
+        val sent = sim.net.sent.size
+        wait(5_000)
+        assertTrue(sim.net.sent.drop(sent).none { it.from == "kit" }, "no heartbeat while its gate holds")
+        read.complete(Unit)
+        wait(5_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertTrue(sim.net.sent.any { it.from == "kit" && it.to == "auk" && (it.message as? Message.CampState)?.ended == true }, "kit's ended state went to auk")
+        assertEquals(1, sim.net.signals(CampSignalType.END, to = "auk").count { it.from == "kit" }, "kit's END went to auk")
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
+    }
+
+    @Test
+    fun `an iPhone taker's hand-over asked for while its End race's ended state is being made finds its gate held`() = runTest {
+        // Opus b3 r3 nit 3: the race keeps the gate, so no HAND_OVER goes out of that gap.
+        val (sim, read) = raceRead()
+        backgroundScope.launch { sim["kit"].camp.handOver() }
+        wait(1_000)
+        assertFalse(sim["kit"].view.handing, "no hand-over")
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).none { it.from == "kit" }, "no HAND_OVER")
+        read.complete(Unit)
+    }
+
+    @Test
+    fun `a taker's old host's ended state that comes twice in the window ends it once with its ENDs after its ended state`() = runTest {
+        // Opus b3 r3 nit 2: the live socket and the thaw sync both carry it; kit's ended state takes 20 s to rook.
+        val sim = camped(listOf("kit", "auk", "rook"))
+        sim.net.freeze("wren")
+        repeat(1_200) { if (sim["kit"].view.phase != CampPhase.HOSTING || listOf("auk", "rook").any { sim[it].view.hostId != "f-kit" }) wait(100) }
+        assertTrue(listOf("auk", "rook").all { sim[it].view.hostId == "f-kit" }, "kit took over, auk and rook follow it")
+        val ended = sim.net.states("kit").last().copy(ended = true)
+        val wren = sim["kit"].state.friends.first { it.id == "f-wren" }
+        sim["kit"].link.slowTo["f-rook"] = 20_000
+        sim["kit"].camp.received(wren, ended)
+        wait(1_000)
+        sim["kit"].camp.received(wren, ended)
+        wait(60_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        val state = sim.net.sent.indexOfFirst { it.from == "kit" && it.to == "rook" && (it.message as? Message.CampState)?.ended == true }
+        assertTrue(state >= 0, "kit's ended state went to rook")
+        val ends = sim.net.sent.withIndex().filter { (_, it) -> it.from == "kit" && (it.message as? Message.CampSignal)?.type == CampSignalType.END }
+        val to = ends.map { it.value.to }
+        assertTrue(to.containsAll(listOf("auk", "rook")))
+        assertEquals(to.distinct(), to, "one END each")
+        assertTrue(ends.all { it.index > state }, "one end: its ENDs after its ended state")
+    }
+
     @Test
     fun `T-A11-17 a hand-over's exit with slow posts sends its END to every friend invited`() = runTest {
         // Opus b3 r2 nit 1: kit never answers; the state at S + 1000 to kit takes 25 s and the END to auk 50 s, then rook's goes.
@@ -2762,6 +2841,33 @@ class CampRuleDTest {
         wait(45_000)
         assertEquals(listOf("kit"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
         assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+    }
+
+    @Test
+    fun `T-A11-17 M4 a member's add whose file never comes keeps a run-out Camp from silent for ADD_ORDER_MS only so its host's cap ends it`() = runTest {
+        // Grok b3 r3 nit 2: placeAdds keeps an add with no copy past ADD_ORDER_MS, so only its age lets the Camp be silent.
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(next = emptyList(), queue = playing.queue.take(1)))
+        assertTrue(sim["wren"].camp.changeRules(CampSettings(membersAdd = true)))
+        wait(3 * 60_000)
+        assertTrue(sim["wren"].camp.ranOutAt())
+        hold(sim)
+        val gale = SongRef("/storage/emulated/0/Music/Gale.mp3")
+        sim["kit"].player.songs = mapOf(gale.path to CampSong(bell, "h-gale"))
+        assertTrue(sim["kit"].camp.add(listOf(gale)))
+        runCurrent()
+        assertEquals(listOf("h-gale"), sim.net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
+        wait(Camp.ADD_ORDER_MS - 1_000)
+        assertFalse(sim["wren"].camp.silentForAll(), "its add still waits")
+        wait(2_000)
+        assertTrue(sim["wren"].camp.silentForAll(), "its file never came, the add's wait is over")
+        wait(CampDriver.HOLD_CAP_MS - Camp.ADD_ORDER_MS - 1_001)
+        assertTrue(sim.drivers.getValue("wren").held)
+        advanceTimeBy(1)
+        turn(sim)
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        wait(10_000 + 2 * Camp.HEARTBEAT_MS)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
     }
 
     @Test
