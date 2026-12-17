@@ -2015,6 +2015,28 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(listOf(1.5f, 1.5f, 1.5f, 1.5f), listOf(state.readOf(out.only(), out), state.settled(out).readOf(out.only(), out), back.readOf(out.only(), out), back.readOf(onPhone, both)).map { it.speed.speed })
     }
 
+    // Seed 55613: the phone's entry holds b01 at its path before a folder move. With the card out, a Start over on the phone
+    // supersedes the card copy's entry (M14), which heard b03 to 1:05. A partial scan then left out m0/b01 and m0/b02, and the
+    // read went on at b03's 1:05, heard before the Start over. A mark resets what was heard (R16); with a speed write in place
+    // of the Start over, 1:05 stays the heard floor.
+    @Test
+    fun `R16 a Start over resets what a copy it supersedes heard, the place's file left out by a partial scan, before and after settle`() {
+        val old = song("Audiobooks/Salt Archive/b01.mp3", album = "Salt Archive", track = 1, id = 5, durationMs = 1_200_000).copy(sizeBytes = 6_001)
+        val moved = (1..3).map { song("Audiobooks/Salt Archive m0/b0$it.mp3", album = "Salt Archive", track = it, id = 13L + it, durationMs = 1_200_000).copy(sizeBytes = 6_000L + it) }
+        val card = moved[2].copy(ref = SongRef(moved[2].path.replace(VOLUME, CARD), 16))
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(moved.drop(1) + card, Settings(), volumes = volumes, onDisk = { it != old.path })
+        val (out, partial) = listOf(moved.drop(1), moved.drop(2)).map { Library.of(it, Settings(), volumes = volumes, onDisk = { path -> path.startsWith(VOLUME) && path != old.path }) }
+        val heard = state(
+            piece(listOf(old, moved[1], moved[2]), at = moved[1], ms = 465_000, played = NOW - 5, writtenAt = NOW - 5, id = out.only().id),
+            piece(listOf(card), at = card, ms = 65_000, played = NOW, writtenAt = NOW, id = checkNotNull(both.bookOf(card.path)).id),
+        )
+        val reads = listOf(heard.startOver(out.only(), NOW + 5, out), heard.withSpeed(out.only(), Speed(1.5f), NOW + 5, out)).map { state ->
+            listOf(state, state.settled(partial)).map { it.playPlaceOf(partial.only(), partial) }
+        }
+        assertEquals(listOf(List(2) { BookPlace() }, List(2) { BookPlace(0, 65_000) }), reads)
+    }
+
     /** Harbour Steps: 01 to 03 on the phone, 01 and 02 on the card at the same paths below the root, and the books on the card and the phone. */
     private fun harbourSteps(
         files: List<Song> = (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = "Harbour Steps", track = it, id = it.toLong(), durationMs = 1_200_000) },
