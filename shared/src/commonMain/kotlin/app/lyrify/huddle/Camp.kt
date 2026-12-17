@@ -1674,6 +1674,7 @@ class Camp(
      * ([tookOverAt], on the clock since boot), ends its Camp as a host does, so the members that follow it end too: an End
      * posted before the take-over, slower than it (b2 council r7, b3 council r1, state table 2c). Its gate held after a
      * freeze, it still posts while its own last send is under [HAND_OVER_MS] old, as no member took over from it yet (r2).
+     * Only the first copy of that ended state starts the end ([raced], set before the end reads its state; b3 council r4).
      * Kept till the next take-over, though keeping it retries nothing today: an end that comes while it hands the Camp
      * over leaves the Camp to that hand-over's exit, which lets go on an INVITE above S. That case is open for I3/I5
      * (build-plan 4.5, b3 council r3).
@@ -1681,6 +1682,7 @@ class Camp(
     private var tookOver = false
     private var tookOverFrom: String? = null
     private var tookOverAt = 0L
+    private var raced = false
 
     /**
      * The Timeline this phone writes while it hosts off its own queue (tl2a, 18.27 item 2: handed over, taken over, or its own
@@ -3481,9 +3483,12 @@ class Camp(
         val floats = lock.withLock {
             val v = _view.value
             val taker = tookOver && v.phase == CampPhase.HOSTING && state.campId == v.campId
-            // Once: a second delivery of it (the live socket and the thaw sync, or a resend) finds its ended state made.
-            if (taker && state.ended && v.state?.ended != true && friend.id == tookOverFrom && bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS) {
-                scope.launch { end(closing = state.closing, race = true) }
+            // Every copy of it stops here (the live socket and the thaw sync, or a resend); only the first starts the end.
+            if (taker && state.ended && friend.id == tookOverFrom && bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS) {
+                if (!raced && v.state?.ended != true) {
+                    raced = true
+                    scope.launch { end(closing = state.closing, race = true) }
+                }
                 return
             }
             // A Camp this phone took over whose host played on, its state newer than this phone's own (its host only out of
@@ -4565,6 +4570,7 @@ class Camp(
             tookOver = true
             tookOverFrom = v.hostId
             tookOverAt = bootMs()
+            raced = false
             // Its own songs added that the old host still waited for go on its timeline (cf2).
             told = base.song
             // A plain one of a song also dedicated goes in once, dedicated, as a member's would fold.
