@@ -1674,7 +1674,8 @@ class Camp(
      * ([tookOverAt], on the clock since boot), ends its Camp as a host does, so the members that follow it end too: an End
      * posted before the take-over, slower than it (b2 council r7, b3 council r1, state table 2c). Its gate held after a
      * freeze, it still posts while its own last send is under [HAND_OVER_MS] old, as no member took over from it yet (r2).
-     * Only the first copy of that ended state starts the end ([raced], set before the end reads its state; b3 council r4).
+     * Only the first copy of that ended state starts the end ([raced], set before the end reads its state; b3 council r4),
+     * and once the race started every later copy stops there, past the window too (b4 council r1 and r2).
      * Kept till the next take-over, though keeping it retries nothing today: an end that comes while it hands the Camp
      * over leaves the Camp to that hand-over's exit, which lets go on an INVITE above S. That case is open for I3/I5
      * (build-plan 4.5, b3 council r3).
@@ -3486,9 +3487,10 @@ class Camp(
             // Every copy of it stops here (the live socket and the thaw sync, or a resend), past the window too once the race
             // started; only the first starts the end.
             if (taker && state.ended && friend.id == tookOverFrom && (raced || bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS)) {
-                if (!raced && v.state?.ended != true) {
+                // Marked even when its own End was stamped first, so a later copy past the window stops here too.
+                if (!raced) {
                     raced = true
-                    scope.launch { end(closing = state.closing, race = true) }
+                    if (v.state?.ended != true) scope.launch { end(closing = state.closing, race = true) }
                 }
                 return
             }
