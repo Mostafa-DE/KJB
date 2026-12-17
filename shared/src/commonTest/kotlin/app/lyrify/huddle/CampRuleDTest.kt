@@ -2694,11 +2694,17 @@ class CampRuleDTest {
         listOf("kit", "auk").forEach { assertEquals(CampPhase.LISTENING, sim[it].view.phase, it) }
         wait(5_000)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "GONE_MS from the cap with no post answered")
-        // TEST CHANGED (state table, the cap row, b3 council r2 Q1): "No post answered GONE_MS (180 s) from the cap: it ends
-        // its Camp here alone" (F-26: a member may host it by then), so its members take over by F-12.
+        // TEST CHANGED (state table, the cap row, b3 council r2 Q1, r3 Opus nit 5): "No post answered GONE_MS (180 s) from the
+        // start of that read (the cap, or the last read that kept the Camp, the later and safer start; ...): it ends its Camp
+        // here alone, nothing posted (`end(local = true)`)" and "Members that heard it all along (its posts arriving with their
+        // answers lost) take over by F-12 once it is quiet".
         assertTrue(sim["wren"].view.state?.ended != true, "no ended state made to post")
         wait(Camp.HAND_OVER_MS + 30_000)
         assertEquals(1, listOf("kit", "auk").count { sim[it].view.phase == CampPhase.HOSTING }, "a member hosts on")
+        val host = listOf("kit", "auk").single { sim[it].view.phase == CampPhase.HOSTING }
+        val other = if (host == "kit") "auk" else "kit"
+        assertEquals(CampPhase.LISTENING, sim[other].view.phase, "$other listens on")
+        assertEquals("f-$host", sim[other].view.hostId, "$other listens to $host, no split")
     }
 
     @Test
