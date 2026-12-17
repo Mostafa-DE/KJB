@@ -190,7 +190,7 @@ internal class CampSim(
     operator fun get(name: String): Phone = net[name]
 
     /**
-     * [ms] of the run, one tick at a time: who is hosting and who is listening at its end, and who sent a state during it.
+     * [ms] of the run, one second-long tick at a time: who is hosting and who is listening at its end, and who sent a state during it.
      * A frozen or offline phone is not running, so a host that stopped without a word holds nothing.
      */
     fun moments(ms: Long): List<CampTick> {
@@ -198,7 +198,7 @@ internal class CampSim(
         var seen = net.sent.size
         var left = ms
         while (left > 0) {
-            val slice = minOf(TICK_MS, left)
+            val slice = minOf(1_000L, left)
             scope.advanceTimeBy(slice)
             scope.runCurrent()
             left -= slice
@@ -214,7 +214,6 @@ internal class CampSim(
     }
 
     companion object {
-        const val TICK_MS: Long = 1_000
         val refs = listOf("Paper Lantern", "Brass Bell", "Copper Kettle", "Tin Whistle").map { SongRef("/Music/$it.mp3") }
         val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
         val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)

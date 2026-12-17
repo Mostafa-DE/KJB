@@ -1340,6 +1340,20 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `a taker's old host's ended state that comes again just past the window while the race's posts are out ends it once`() = runTest {
+        // b4 council r1 nit 1: kit's ended state takes 120 s to rook, so its end still runs when a copy above its stamp comes.
+        val sim = tookOverSlow()
+        sim["kit"].link.slowTo["f-rook"] = 120_000
+        val ended = sim.net.states("kit").last().copy(ended = true)
+        sim.fromWren(ended)
+        wait(Camp.HAND_OVER_MS + HuddleClient.TIMEOUT_MS + 5_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "its end still posting")
+        sim.fromWren(ended.copy(seq = sim.seq("kit") + 1))
+        wait(120_000)
+        sim.endedOnce()
+    }
+
+    @Test
     fun `a taker whose old host's ended state ended its Camp ends by it again after a later take-over`() = runTest {
         // b3 council r4 carry 1: the race's once-flag belongs to one take-over.
         val sim = tookOverSlow()
@@ -3055,12 +3069,24 @@ class CampRuleDTest {
         assertFalse(handOver.isActive, "back once kit's file send was done")
     }
 
+    /** Wren stops without a word 2 s after a state of its that kit heard; when kit heard it. */
+    private fun TestScope.wrenStopsAfterState(sim: CampSim): Long {
+        val n = sim.net.states("kit").size
+        repeat(200) { if (sim.net.states("kit").size == n) wait(100) }
+        val heard = currentTime
+        wait(2_000)
+        sim.net.freeze("wren")
+        return heard
+    }
+
     /** Long enough for Wren's Timeline to run dry, so a locked phone is held. */
     private val dryMs = 6 * 60_000L
 
     /**
      * T-A11-18, over a run's ticks. Two phones hosting at once have not both sent a state since the later of them began
-     * to host. Nobody hosting while a member is listening lasts at most [Camp.HAND_OVER_MS].
+     * to host; two that both send and split again inside one tick are not seen (heartbeats are 15 s apart). Nobody hosting
+     * while a member is listening lasts at most [Camp.HAND_OVER_MS]: measured from the first tick that ends with nobody
+     * hosting to the first that ends with a host, up to one tick short of the gap, so the span must stay under it.
      */
     private fun holds(steps: List<CampTick>) {
         val since = HashMap<String, Long>()
@@ -3077,7 +3103,7 @@ class CampRuleDTest {
         fun close(at: Long) {
             val start = from ?: return
             val span = at - start
-            assertTrue(span <= Camp.HAND_OVER_MS, "nobody hosting for $span ms from $start while $who listens")
+            assertTrue(span < Camp.HAND_OVER_MS, "nobody hosting for $span ms from $start while $who listens")
             from = null
         }
         steps.forEach { step ->
@@ -3119,9 +3145,10 @@ class CampRuleDTest {
     fun `T-A11-18 Kit in front takes the Camp over once Wren stops without a word`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("kit"))
         assertFalse(sim.drivers.getValue("kit").held, "in front")
-        sim.net.freeze("wren")
+        val heard = wrenStopsAfterState(sim)
         val steps = sim.moments(Camp.HAND_OVER_MS + 15_000)
         holds(steps)
+        assertTrue(steps.first { "kit" in it.hosting }.at > heard + Camp.HAND_OVER_MS - 1_000, "no take-over before HAND_OVER_MS of quiet")
         assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
         assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
     }
@@ -3160,9 +3187,10 @@ class CampRuleDTest {
         kit.front(false)
         assertTrue(sim.follows.getValue("kit").playing)
         assertFalse(kit.held)
-        sim.net.freeze("wren")
+        val heard = wrenStopsAfterState(sim)
         val steps = sim.moments(Camp.HAND_OVER_MS + 15_000)
         holds(steps)
+        assertTrue(steps.first { "kit" in it.hosting }.at > heard + Camp.HAND_OVER_MS - 1_000, "no take-over before HAND_OVER_MS of quiet")
         assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
         assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
     }
@@ -3234,6 +3262,7 @@ class CampRuleDTest {
         assertEquals(listOf("auk"), sim.net.signals(CampSignalType.LEAVE).map { it.from })
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        assertEquals(listOf("kit"), sim.net.states("kit").last().members.map { it.name }, "auk gone from wren's list")
     }
 
     @Test
@@ -3252,7 +3281,8 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `T-A11-18 Wren suspended without a word is hosting again for no one until Kit takes over`() = runTest(timeout = 180.seconds) {
+    fun `T-A11-18 Wren suspended without a word is hosting again for no one until Kit's invite`() = runTest(timeout = 180.seconds) {
+        // Back past GONE_MS it ends locally instead: CampTest's T-A11-14 and the T-A11-17 host-back tests pin that branch.
         val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"))
         sim.net.freeze("wren")
         val steps = sim.moments(Camp.HAND_OVER_MS + 15_000)
@@ -3267,7 +3297,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `T-A11-18 Auk suspended without a word leaves Wren hosting and ends locally once the gap is GONE_MS`() = runTest(timeout = 240.seconds) {
+    fun `T-A11-18 Auk suspended without a word follows Wren again and back past GONE_MS ends on the stale state it finds`() = runTest(timeout = 240.seconds) {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("auk"))
         sim.net.freeze("auk")
         val held = sim.moments(30_000)
@@ -3278,12 +3308,13 @@ class CampRuleDTest {
         sim["auk"].camp.resumed()
         val followed = sim.moments(10_000)
         holds(followed)
-        assertEquals(CampPhase.LISTENING, sim["auk"].view.phase, "no take-over before its own sync, the host's states are fresh")
+        assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        // The host's last state, then the host out of reach, so that state is GONE_MS old when Auk syncs (F-26).
+        // The host's last state waits in Auk's mailbox, then the host is out of reach and kit's states never reach Auk: F-26
+        // dates that state by the server's clock, GONE_MS old, where a plain read would take it as news and listen on.
         sim.net.freeze("auk")
         sim["wren"].camp.changed(player = false)
-        wait(2_000)
+        val last = sim.moments(2_000)
         sim["kit"].link.failStates["f-auk"] = 1_000
         sim["wren"].link.online = false
         val aged = sim.moments(Camp.GONE_MS + 15_000)
@@ -3292,7 +3323,7 @@ class CampRuleDTest {
         sim.net.thaw("auk", awakeMs = 0)
         sim["auk"].camp.resumed()
         val back = sim.moments(10_000)
-        holds(held + followed + aged + back)
+        holds(held + followed + last + aged + back)
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase, "past GONE_MS, here alone")
         assertTrue(sim.net.sent.drop(sent).none { it.from == "auk" && it.message is Message.CampState }, "no take-over")
     }
@@ -3317,41 +3348,48 @@ class CampRuleDTest {
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase, "then Auk ended")
         assertTrue(sim["kit"].link.frozen.value)
         assertTrue(sim["kit"].view.phase != CampPhase.HOSTING, "Kit never hosting while frozen")
+        // Back, F-26 never revives the Camp.
+        val sent = sim.net.sent.size
+        sim.net.thaw("kit", awakeMs = 0)
+        sim["kit"].camp.resumed()
+        sim.moments(10_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertTrue(sim.net.sent.drop(sent).none { it.from == "kit" && it.message is Message.CampState }, "kit posts no state")
     }
 
     @Test
-    fun `T-A11-18 Wren's long hold runs Rule D before the phone is suspended`() = runTest {
+    fun `T-A11-18 callee half Wren's long hold on a live Camp hands it over through handOver while the phone runs`() = runTest {
         val sim = held(listOf("kit", "auk"))
-        // H-d runs Rule D at the long hold's start, with no step 0, while the phone still runs (state table 2b E26, before F-20).
+        // H-d's caller (I3) runs Rule D at the long hold's start, with no step 0, before F-20 (state table 2b E26); this pins
+        // only what handOver does then (build-plan 4.5, I3).
         val hand = launch { assertTrue(sim["wren"].camp.handOver()) }
         val steps = sim.moments(20_000)
         holds(steps)
         assertTrue(hand.isCompleted, "Rule D finished before any suspension")
-        assertFalse(sim["wren"].link.frozen.value)
         assertEquals(listOf("kit"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
         assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
         assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
     }
 
     @Test
-    fun `T-A11-18 Auk's long hold sends no step-out and Wren keeps the Camp`() = runTest {
-        val sim = camped(listOf("kit", "auk"), iphones = setOf("auk"))
-        sim.drivers.getValue("auk").front(false)
-        // A long hold does not step out: the member goes quiet as a phone that lost its network (state table 2b E26).
-        sim.net.freeze("auk")
-        val steps = sim.moments(30_000)
-        holds(steps)
-        assertTrue(sim.net.signals(CampSignalType.STEP_OUT).none { it.from == "auk" })
-        assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+    fun `T-A11-18 callee half Wren's long hold on a silent Camp ends it through end whenIdle and hands nothing`() = runTest(timeout = 180.seconds) {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"))
+        val dry = sim.moments(dryMs)
+        // The caller's read (I3): silent for everyone, so end(whenIdle = true) and no handOver (state table 2c, Rule D).
+        assertTrue(sim["wren"].camp.silentForAll())
+        sim["wren"].camp.end(whenIdle = true)
+        val steps = sim.moments(10_000)
+        holds(dry + steps)
+        listOf("wren", "kit", "auk").forEach { assertEquals(CampPhase.ENDED, sim[it].view.phase, it) }
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty(), "nothing handed")
     }
 
     @Test
-    fun `T-A11-18 E19 in S8 Wren runs Rule D`() = runTest {
+    fun `T-A11-18 callee half E19 in S8 Wren hands the Camp over through handOver`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"))
         sim.drivers.getValue("wren").front(false)
         assertTrue(sim.follows.getValue("wren").playing, "the call caught the Camp playing")
-        // E19's call, the same hand-over H-d uses, with no step 0 (state table 2c).
+        // E19's caller (I3, I5) makes the call, the same hand-over H-d uses, with no step 0 (state table 2c); this pins the callee.
         val hand = launch { assertTrue(sim["wren"].camp.handOver()) }
         val steps = sim.moments(20_000)
         holds(steps)
@@ -3363,13 +3401,12 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `T-A11-18 Kit took the Camp over while held and caps 15 minutes after that and not at once`() = runTest(timeout = 240.seconds) {
-        val sim = camped(listOf("kit"), iphones = setOf("kit"))
-        wait(dryMs)
+    fun `T-A11-18 Kit took the Camp over while held and runs Rule D 15 minutes after that and not at once`() = runTest(timeout = 240.seconds) {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("kit"))
+        val dry = sim.moments(dryMs)
         val kit = sim.drivers.getValue("kit")
         kit.front(false)
         assertTrue(kit.held, "held, the song run dry")
-        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
         // Five seconds of the old hold are left once the take-over's minute has passed.
         val almost = sim.moments(CampDriver.HOLD_CAP_MS - Camp.HAND_OVER_MS - 5_000)
         assertTrue(kit.held)
@@ -3378,11 +3415,19 @@ class CampRuleDTest {
         val over = sim.moments(Camp.HAND_OVER_MS + 10_000)
         assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
         assertTrue(kit.held, "not at once: a take-over starts a new hold")
-        val rest = sim.moments(CampDriver.HOLD_CAP_MS - 60_000)
+        val took = over.first { "kit" in it.hosting }.at
+        val rest = sim.moments(took + CampDriver.HOLD_CAP_MS - 1_000 - currentTime)
         assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
+        assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
         assertTrue(kit.held)
-        val cap = sim.moments(90_000)
-        holds(almost + over + rest + cap)
-        assertFalse(kit.held, "the cap, 15 minutes after the take-over")
+        assertTrue(sim.net.sent.none { it.from == "kit" && ((it.message as? Message.CampState)?.ended == true || (it.message as? Message.CampSignal)?.type == CampSignalType.END) }, "no Rule D before the new hold's cap")
+        // At its cap the dry Camp is silent for everyone: Rule D reads again once a state post since the cap was answered,
+        // then ends it (state table 2c, cap row); a held taker is silent only in such a Camp, so this is its hand-over-free arm.
+        val cap = sim.moments(60_000)
+        holds(dry + almost + over + rest + cap)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "Rule D at the cap, 15 minutes after the take-over")
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
+        assertTrue(sim.net.sent.any { it.from == "kit" && it.to == "auk" && (it.message as? Message.CampState)?.ended == true }, "by kit's ended state")
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
     }
 }
