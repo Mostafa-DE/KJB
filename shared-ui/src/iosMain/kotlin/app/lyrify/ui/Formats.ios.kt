@@ -4,7 +4,6 @@ package app.lyrify.ui
 
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.offsetAt
 import kotlinx.datetime.toLocalDateTime
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateComponents
@@ -78,7 +77,8 @@ actual fun relativeTimeShort(timeMillis: Long, nowMillis: Long): String =
 
 /**
  * Android's [android.text.format.RelativeDateTimeFormatter] chooses the unit, then ICU words it.
- * en-US is spelled as those ICU strings: Foundation's relative formatter says "now" and a lower-case "in" for several of them.
+ * en-US spells every phrase, and Today, Yesterday and Tomorrow, as those ICU strings, so it reads the same on every iOS
+ * version: Foundation's relative formatter says "now" and a lower-case "in" for several of them.
  * [dated]: the three-argument DateUtils call, which always writes an abbreviated month and a year past a week.
  */
 private fun relativeSpan(timeMillis: Long, nowMillis: Long, minResolutionMillis: Long, short: Boolean, dated: Boolean): String {
@@ -96,7 +96,7 @@ private fun relativeSpan(timeMillis: Long, nowMillis: Long, minResolutionMillis:
         return countPhrase((duration / HOUR_MILLIS).toInt(), UnitKind.HOUR, past, short, loc)
     }
     if (duration < WEEK_MILLIS && minResolutionMillis < WEEK_MILLIS) {
-        val days = abs(dayDistance(kotlinZone(z), timeMillis, nowMillis))
+        val days = abs(dayDistance(z, timeMillis, nowMillis))
         if (days == 0 || days == 1) return namedDay(days, past, loc)
         return countPhrase(days, UnitKind.DAY, past, short, loc)
     }
@@ -107,27 +107,21 @@ private fun relativeSpan(timeMillis: Long, nowMillis: Long, minResolutionMillis:
     return absoluteDate(timeMillis, loc, z, abbreviated = dated, showYear = showYear)
 }
 
-private fun kotlinZone(zone: NSTimeZone): TimeZone =
-    zone.name.let { name -> if (name in TimeZone.availableZoneIds) TimeZone.of(name) else TimeZone.UTC }
+/** [time] as the wall clock in [zone] reads it, at that instant's own offset. */
+private fun localMillis(zone: NSTimeZone, time: Long): Long = time + zone.secondsFromGMTForDate(nsDate(time)) * SECOND_MILLIS
 
 /** Android's julian-day distance: the offset at each instant, so a daylight-saving fold counts as it does there. */
-private fun dayDistance(zone: TimeZone, start: Long, end: Long): Int = julianDay(zone, end) - julianDay(zone, start)
-
-private fun julianDay(zone: TimeZone, time: Long): Int {
-    val offsetMillis = zone.offsetAt(Instant.fromEpochMilliseconds(time)).totalSeconds * SECOND_MILLIS
-    return ((time + offsetMillis) / DAY_MILLIS).toInt()
-}
+private fun dayDistance(zone: NSTimeZone, start: Long, end: Long): Int =
+    ((localMillis(zone, end) / DAY_MILLIS) - (localMillis(zone, start) / DAY_MILLIS)).toInt()
 
 private fun differentYear(timeMillis: Long, nowMillis: Long, zone: NSTimeZone): Boolean {
-    val kZone = kotlinZone(zone)
-    val timeYear = Instant.fromEpochMilliseconds(timeMillis).toLocalDateTime(kZone).year
-    val nowYear = Instant.fromEpochMilliseconds(nowMillis).toLocalDateTime(kZone).year
-    return timeYear != nowYear
+    fun year(time: Long) = Instant.fromEpochMilliseconds(localMillis(zone, time)).toLocalDateTime(TimeZone.UTC).year
+    return year(timeMillis) != year(nowMillis)
 }
 
 private fun namedDay(days: Int, past: Boolean, locale: NSLocale): String {
     if (unitedStates(locale)) return if (days == 0) "Today" else if (past) "Yesterday" else "Tomorrow"
-    return foundationPhrase(if (days == 0) 0 else days, UnitKind.DAY, past, short = false, locale, named = true)
+    return foundationPhrase(days, UnitKind.DAY, past, short = false, locale, named = true)
 }
 
 private fun countPhrase(count: Int, unit: UnitKind, past: Boolean, short: Boolean, locale: NSLocale): String {
@@ -178,8 +172,8 @@ private fun absoluteDate(millis: Long, locale: NSLocale, zone: NSTimeZone, abbre
 @HiddenFromObjC
 actual fun clockTime(timeMillis: Long): String {
     val locale = locale()
-    // The 24-Hour Time switch is in the locale (@hours=h23), so its own hour ("j") says which clock the phone keeps.
-    val hour24 = NSDateFormatter.dateFormatFromTemplate("j", 0u, locale)?.contains('H') == true
+    // The 24-Hour Time switch is in the locale (@hours=h23), so its own hour ("j") has an AM/PM mark only on a 12-hour clock.
+    val hour24 = NSDateFormatter.dateFormatFromTemplate("j", 0u, locale)?.contains('a') == false
     val formatter = NSDateFormatter()
     formatter.locale = locale
     formatter.timeZone = zone()
@@ -189,8 +183,8 @@ actual fun clockTime(timeMillis: Long): String {
     return formatter.stringFromDate(nsDate(timeMillis))
 }
 
-@HiddenFromObjC
 /** Android's formatShortFileSize: SI units, shorter fractions, "B" for bytes. */
+@HiddenFromObjC
 actual fun shortFileSize(bytes: Long): String {
     val negative = bytes < 0
     var result = (if (negative) -bytes else bytes).toFloat()
@@ -231,6 +225,7 @@ private fun asciiDecimal(magnitude: Float, digits: Int, negative: Boolean): Stri
     return if (negative) "-$body" else body
 }
 
+/** Outside English, the locale's digits and separator with the Latin units: neither phone's wording (U1c matches en-US only). */
 private fun localizeDecimal(ascii: String, locale: NSLocale): String {
     if (locale.languageCode == "en") return ascii
     val formatter = NSNumberFormatter().apply {
