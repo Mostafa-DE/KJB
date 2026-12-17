@@ -110,6 +110,9 @@ class BookReplayTest : BookMergeRows() {
 
         /** A copied file's original (R14): the same audio to the model while both sit at one path below their roots (M14), so a place heard on either copy is heard on both. */
         private val twin = HashMap<Int, Int>()
+
+        /** Files a write of the user's was made on, so an entry of theirs holds them (R16's copies). */
+        private val touched = HashSet<Int>()
         private val known = ArrayList<Known>()
         private val marks = ArrayList<Marked>()
         private var anchors = HashMap<Any, Map<Int, Pair<String, Seen>?>>()
@@ -302,12 +305,19 @@ class BookReplayTest : BookMergeRows() {
             } ?: "Speed: no book"
             Kind.FINISH -> anyBook(r)?.let { book ->
                 state = state.markFinished(book, clock, library)
-                acted(book, finished = true, place = true)
+                acted(book, finished = true, place = true)?.let { k ->
+                    k.marked = copied(book)
+                    k.markedOn = byPath.getValue(book.parts[0].path).root
+                }
                 "Mark finished ${book.title}"
             } ?: "Mark finished: no book"
             Kind.START_OVER -> anyBook(r)?.let { book ->
                 state = state.startOver(book, clock, library)
-                acted(book, finished = false, place = true)
+                acted(book, finished = false, place = true)?.let { k ->
+                    k.marked = copied(book)
+                    k.markedOn = byPath.getValue(book.parts[0].path).root
+                    k.reset = k.marked
+                }
                 "Start over ${book.title}"
             } ?: "Start over: no book"
             Kind.CHAPTERS -> library.books.filter { it.kind == BookKind.SINGLE }.pick(r)?.let { book ->
@@ -393,7 +403,7 @@ class BookReplayTest : BookMergeRows() {
             }
             if (at >= book.parts[part].durationMs) {
                 state = state.finished(book, clock, library)
-                acted(book, finished = true, place = true)
+                acted(book, finished = true, place = true)?.reset = false
                 return "Play ${book.title} from ${where(book, from)} to its end: finished"
             }
             val place = BookPlace(part, at)
@@ -405,6 +415,7 @@ class BookReplayTest : BookMergeRows() {
         /** A real place written on [book]: what the listener heard by it (I1), unfinished once past the start (V3). */
         private fun placed(book: Book, place: BookPlace) {
             val k = acted(book, finished = if (place == BookPlace()) null else false, place = false) ?: return
+            k.reset = false
             k.heard = Heard(uid(book.parts[place.partIndex]), place.positionMs, book.parts.take(place.partIndex).mapTo(HashSet()) { canon(uid(it)) }, byPath.values.associate { it.uid to (it.path to it.id) })
         }
 
@@ -418,10 +429,13 @@ class BookReplayTest : BookMergeRows() {
             val i = logicalOf(book) ?: return null
             val k = known[i]
             val files = filesOf(book)
+            touched += files.keys
             if (finished != null) {
                 k.finished = finished.takeIf { disks.values.none { d -> !d.deleted && owner[d.uid] == i && skip.any { d.rel.startsWith("$it/") } } }
                 k.finishedWith = files
                 k.finishedId = book.id
+                k.marked = false
+                k.finishedAll = files + byPath.values.filter { it.uid in touched && owner[it.uid] == i }.associate { it.uid to it.path }
             } else if (!(book.id == k.finishedId && k.finishedWith.entries.containsAll(files.entries))) {
                 k.finished = null
             }
@@ -599,6 +613,7 @@ class BookReplayTest : BookMergeRows() {
             }
             known.forEach { k ->
                 k.heard = null
+                k.reset = false
                 k.finished = null
                 k.speed = null
                 k.chapters = null
@@ -626,6 +641,9 @@ class BookReplayTest : BookMergeRows() {
             reread()
             return "Copy ${book.title} to $root${if (taken.size < files.size) ", all but ${short((files - taken.toSet()).single().path)}" else ""}"
         }
+
+        /** Whether a file of [book] has a copy on another volume at the same path below its root (R14, M14). */
+        private fun copied(book: Book): Boolean = book.parts.map { byPath.getValue(it.path) }.any { d -> disks.values.any { c -> !c.deleted && c.uid != d.uid && owner[c.uid] == owner[d.uid] && c.rel == d.rel && c.root != d.root } }
 
         private fun whole(i: Int, book: Book): Boolean = disks.values.filter { !it.deleted && owner[it.uid] == i }.let { all -> all.all { it.path in byPath } && filesOf(book).keys == all.mapTo(HashSet()) { it.uid } }
 
@@ -687,7 +705,7 @@ class BookReplayTest : BookMergeRows() {
                 val book = bookOf(i) ?: return@forEachIndexed
                 val read = state.readOf(book, library)
                 if (ADDS in limits && k.heard != null) afterLabel = afterLabel.first + 1 to afterLabel.second
-                (heardFloor(k, book, read) ?: finishedHolds(k, book, read) ?: speedHolds(k, book, read) ?: chaptersHold(k, book))?.let { return it }
+                (heardFloor(k, book, read) ?: resetHolds(k, book, read) ?: finishedHolds(k, book, read) ?: speedHolds(k, book, read) ?: chaptersHold(k, book))?.let { return it }
             }
             marks.toList().forEach { mark -> bookmarkHolds(mark)?.let { return it } }
             return returnsAsBefore(kind, written)
@@ -730,8 +748,8 @@ class BookReplayTest : BookMergeRows() {
             if (read.finished || read.kind == PlaceKind.END_SHOWN) return null
             val (home, folder) = disks.getValue(heard.uid).let { it.root to it.rel.substringBeforeLast('/') }
             if (book.parts.none { it.path.startsWith(home) } && skip.any { "$folder/".startsWith("$it/") } && disks.values.any { d -> !d.deleted && d.root == home && d.root !in pulled && d.uid !in unlisted && owner[d.uid] == logicalOf(book) && skip.any { d.rel.startsWith("$it/") } }) return null
-            if (home in pulled && book.parts.none { it.path.startsWith(home) } && disks.values.filter { it.root == home && owner[it.uid] == logicalOf(book) }.none { c -> disks.values.any { d -> !d.deleted && d.root != home && d.rel == c.rel && d.uid !in unlisted } }) return null
-            if (home in pulled && book.parts.any { s -> disks.values.any { c -> c.root == home && (twin[c.uid] == uid(s) || twin[uid(s)] == c.uid) && c.rel != disks.getValue(uid(s)).rel } }) return null
+            if (book.parts.none { it.path.startsWith(home) } && nowhere(home, logicalOf(book))) return null
+            if (renamedFromTwin(home, book)) return null
             if (disks.getValue(heard.uid).let { d -> d.path != heard.files[d.uid]?.first && d.uid in unlistedAtSettle && disks.values.any { c -> c.root in pulled && twin[c.uid] == d.uid && state.books.values.any { c.path in it.parts } } }) return null
             val on = book.parts[read.place.partIndex]
             val at = canon(uid(on))
@@ -742,14 +760,33 @@ class BookReplayTest : BookMergeRows() {
         }
 
         /**
+         * I7 (R16): after a Start over on a copy of the book (a file of it at the same path on another volume), and no play
+         * since, a read that plays is at the start of a file, never at a second heard before the Start over.
+         */
+        private fun resetHolds(k: Known, book: Book, read: BookRead): Failure? {
+            if (!k.reset || read.finished || read.kind == PlaceKind.END_SHOWN || read.place.positionMs == 0L || nowhere(k.markedOn, logicalOf(book)) || renamedFromTwin(k.markedOn, book)) return null
+            return Failure("I7 a read after a Start over goes on at an older place (R16)", "book ${book.title} reads ${where(book, read.place)} ${read.kind}")
+        }
+
+        /**
          * I2 (G1, W9, default (b)): finished as the user's last act left it (Mark finished or the end reached; Start over or
-         * a play past the start), while the book holds no file it did not hold then, each at the same path.
+         * a play past the start), while the book holds no file it did not hold then, each at the same path. After a Mark
+         * finished or Start over on a copy (as in I7), also on the book its copies make, while it holds no file but those of that copy and
+         * those a write of the user's was made on then (R16: a mark is on the whole book).
          */
         private fun finishedHolds(k: Known, book: Book, read: BookRead): Failure? {
             val finished = k.finished ?: return null
-            if (book.id != k.finishedId || !k.finishedWith.entries.containsAll(filesOf(book).entries) || read.finished == finished) return null
+            val files = filesOf(book).entries
+            val held = book.id == k.finishedId && k.finishedWith.entries.containsAll(files) || k.marked && !nowhere(k.markedOn, logicalOf(book)) && !renamedFromTwin(k.markedOn, book) && k.finishedAll.entries.containsAll(files)
+            if (!held || read.finished == finished) return null
             return Failure(if (finished) "I2 Finished flips to unfinished with no act of the user" else "I2 a read sets Finished", "book ${book.title} reads finished ${read.finished}")
         }
+
+        /** Volume [home] is out and no file of book [i] there has a live, listed file at its path on another volume: a copy there is found nowhere (M14, under limit 2, seed 2480). */
+        private fun nowhere(home: String, i: Int?): Boolean = home in pulled && disks.values.filter { it.root == home && owner[it.uid] == i }.none { c -> disks.values.any { d -> !d.deleted && d.root != home && d.rel == c.rel && d.uid !in unlisted } }
+
+        /** Volume [home] is out and a file of [book] was renamed from its twin there: not its twin, so the copy there is a book of its own (M14's known limit, seeds 47860, 61220). */
+        private fun renamedFromTwin(home: String, book: Book): Boolean = home in pulled && book.parts.any { s -> disks.values.any { c -> c.root == home && (twin[c.uid] == uid(s) || twin[uid(s)] == c.uid) && c.rel != disks.getValue(uid(s)).rel } }
 
         /** Whether [file] is not the file the app knew at the last place: another path that M2 does not find (its id kept with its name or its folder). */
         private fun unknown(heard: Heard, file: Song): Boolean {
@@ -903,6 +940,14 @@ class BookReplayTest : BookMergeRows() {
         var finished: Boolean? = null
         var finishedWith: Map<Int, String> = emptyMap()
         var finishedId: String? = null
+
+        /** [finished] set by Mark finished or Start over, a mark on the whole book (R16), and the files it then spoke for. */
+        var marked = false
+        var finishedAll: Map<Int, String> = emptyMap()
+        var markedOn = VOLUME
+
+        /** A Start over since the last play (I7). */
+        var reset = false
         var speed: Speed? = null
         var speedWith: Map<Int, String> = emptyMap()
         var speedId: String? = null
