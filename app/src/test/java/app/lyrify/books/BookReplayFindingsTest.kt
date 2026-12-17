@@ -1936,6 +1936,20 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { BookPlace(0, 892_000) }, listOf(state, state.settled(deleted)).map { it.playPlaceOf(checkNotNull(deleted.bookOf(card.path)), deleted) })
     }
 
+    // Seed 98546: a disc in Folders to skip that holds none of the place kept the phone's entry home, so with its file of the place
+    // deleted it never joined the card's copy by its twin, and the card's earlier place was read.
+    @Test
+    fun `M14 a listed file in Folders to skip that holds none of the place never keeps the entry played last from its twin`() {
+        val tide = (1..2).map { cd -> song("Audiobooks/Glass Tide/CD$cd/01.mp3", album = "Glass Tide", disc = cd, id = 20L + cd, durationMs = 1_200_000).copy(sizeBytes = 7_000L + cd) }
+        val card = tide.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 30L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(card + tide, Settings(), volumes = volumes, onDisk = { true })
+        val played = BookState().withPlace(checkNotNull(both.bookOf(card[1].path)), BookPlace(1, 389_000), NOW, both).withPlace(checkNotNull(both.bookOf(tide[1].path)), BookPlace(1, 411_000), NOW + 1, both)
+        val skipped = Library.of(card + tide[0], Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Glass Tide/CD1"))), volumes = volumes, onDisk = { it != tide[1].path })
+        val cards = checkNotNull(skipped.bookOf(card[1].path))
+        assertEquals(List(2) { card[1].path to 411_000L }, listOf(played, played.settled(skipped)).map { state -> checkNotNull(state.playPlaceOf(cards, skipped)).let { cards.parts[it.partIndex].path to it.positionMs } })
+    }
+
     // Seed 18961: chapters read for the card's 02 after its 01 was deleted marked 01 carried, so with the card out its entry
     // no longer joined the phone's copy of 01 by its twin, and the phone's earlier place was read.
     @Test
