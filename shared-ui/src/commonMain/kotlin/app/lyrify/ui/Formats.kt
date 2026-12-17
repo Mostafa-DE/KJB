@@ -16,15 +16,15 @@ expect fun plainNumber(number: Long): String
 
 /** A minute, the resolution the relative lines ask for (`DateUtils.MINUTE_IN_MILLIS`). */
 @HiddenFromObjC
-const val MINUTE_MILLIS: Long = 60_000
+const val MINUTE_MS: Long = 60_000
 
 /** A day, the resolution a card's day asks for (`DateUtils.DAY_IN_MILLIS`). */
 @HiddenFromObjC
-const val DAY_MILLIS: Long = 86_400_000
+const val DAY_MS: Long = 86_400_000
 
 /**
  * [timeMillis] against [nowMillis], in steps no finer than [minResolutionMillis]: "5 minutes ago", "Yesterday",
- * "Jun 7, 2026". The screens pass [MINUTE_MILLIS] or [DAY_MILLIS].
+ * "Jun 7, 2026". The screens pass [MINUTE_MS] or [DAY_MS].
  */
 @HiddenFromObjC
 expect fun relativeTime(timeMillis: Long, nowMillis: Long, minResolutionMillis: Long): String

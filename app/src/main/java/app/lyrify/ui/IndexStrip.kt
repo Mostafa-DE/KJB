@@ -730,7 +730,6 @@ private fun stopWords(stop: IndexStop): Pair<String, String?> = when (val mark =
     is StopMark.Script -> mark.script.glyph to stringResource(mark.script.words)
 }
 
-
 /** The strip's lane, a stop's label (its size and the height it takes, [stopStep]) and the disc under the marked one, at most. */
 private val STRIP_WIDTH = 26.dp
 private val STRIP_PAD = 8.dp

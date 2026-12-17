@@ -61,9 +61,9 @@ internal fun plainNumber(number: Long, locale: NSLocale): String = NSNumberForma
     negativePrefix = "-"
 }.stringFromNumber(NSNumber(longLong = number)) ?: number.toString()
 
-private const val SECOND_MILLIS = 1_000L
-private const val HOUR_MILLIS = MINUTE_MILLIS * 60
-private const val WEEK_MILLIS = DAY_MILLIS * 7
+private const val SECOND_MS = 1_000L
+private const val HOUR_MS = MINUTE_MS * 60
+private const val WEEK_MS = DAY_MS * 7
 
 private enum class UnitKind { SECOND, MINUTE, HOUR, DAY, WEEK }
 
@@ -73,7 +73,7 @@ actual fun relativeTime(timeMillis: Long, nowMillis: Long, minResolutionMillis: 
 
 @HiddenFromObjC
 actual fun relativeTimeShort(timeMillis: Long, nowMillis: Long): String =
-    relativeSpan(timeMillis, nowMillis, MINUTE_MILLIS, short = true, dated = false)
+    relativeSpan(timeMillis, nowMillis, MINUTE_MS, short = true, dated = false)
 
 /**
  * Android's [android.text.format.RelativeDateTimeFormatter] chooses the unit, then ICU words it.
@@ -86,33 +86,33 @@ private fun relativeSpan(timeMillis: Long, nowMillis: Long, minResolutionMillis:
     val past = nowMillis >= timeMillis
     val loc = locale()
     val z = zone()
-    if (duration < MINUTE_MILLIS && minResolutionMillis < MINUTE_MILLIS) {
-        return countPhrase((duration / SECOND_MILLIS).toInt(), UnitKind.SECOND, past, short, loc)
+    if (duration < MINUTE_MS && minResolutionMillis < MINUTE_MS) {
+        return countPhrase((duration / SECOND_MS).toInt(), UnitKind.SECOND, past, short, loc)
     }
-    if (duration < HOUR_MILLIS && minResolutionMillis < HOUR_MILLIS) {
-        return countPhrase((duration / MINUTE_MILLIS).toInt(), UnitKind.MINUTE, past, short, loc)
+    if (duration < HOUR_MS && minResolutionMillis < HOUR_MS) {
+        return countPhrase((duration / MINUTE_MS).toInt(), UnitKind.MINUTE, past, short, loc)
     }
-    if (duration < DAY_MILLIS && minResolutionMillis < DAY_MILLIS) {
-        return countPhrase((duration / HOUR_MILLIS).toInt(), UnitKind.HOUR, past, short, loc)
+    if (duration < DAY_MS && minResolutionMillis < DAY_MS) {
+        return countPhrase((duration / HOUR_MS).toInt(), UnitKind.HOUR, past, short, loc)
     }
-    if (duration < WEEK_MILLIS && minResolutionMillis < WEEK_MILLIS) {
+    if (duration < WEEK_MS && minResolutionMillis < WEEK_MS) {
         val days = abs(dayDistance(z, timeMillis, nowMillis))
         if (days == 0 || days == 1) return namedDay(days, past, loc)
         return countPhrase(days, UnitKind.DAY, past, short, loc)
     }
-    if (minResolutionMillis == WEEK_MILLIS) {
-        return countPhrase((duration / WEEK_MILLIS).toInt(), UnitKind.WEEK, past, short, loc)
+    if (minResolutionMillis == WEEK_MS) {
+        return countPhrase((duration / WEEK_MS).toInt(), UnitKind.WEEK, past, short, loc)
     }
     val showYear = dated || differentYear(timeMillis, nowMillis, z)
     return absoluteDate(timeMillis, loc, z, abbreviated = dated, showYear = showYear)
 }
 
 /** [time] as the wall clock in [zone] reads it, at that instant's own offset. */
-private fun localMillis(zone: NSTimeZone, time: Long): Long = time + zone.secondsFromGMTForDate(nsDate(time)) * SECOND_MILLIS
+private fun localMillis(zone: NSTimeZone, time: Long): Long = time + zone.secondsFromGMTForDate(nsDate(time)) * SECOND_MS
 
 /** Android's julian-day distance: the offset at each instant, so a daylight-saving fold counts as it does there. */
 private fun dayDistance(zone: NSTimeZone, start: Long, end: Long): Int =
-    ((localMillis(zone, end) / DAY_MILLIS) - (localMillis(zone, start) / DAY_MILLIS)).toInt()
+    ((localMillis(zone, end) / DAY_MS) - (localMillis(zone, start) / DAY_MS)).toInt()
 
 private fun differentYear(timeMillis: Long, nowMillis: Long, zone: NSTimeZone): Boolean {
     fun year(time: Long) = Instant.fromEpochMilliseconds(localMillis(zone, time)).toLocalDateTime(TimeZone.UTC).year
