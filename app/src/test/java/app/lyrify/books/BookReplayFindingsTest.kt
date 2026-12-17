@@ -1915,6 +1915,22 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { BookPlace(2, 60_000) }, listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) })
     }
 
+    // R16: a mark speaks for its own copy group only. Disc 1 has a copy on one card, disc 2 on another; a Start over on
+    // disc 2's copy never overrules disc 1's copy played before it.
+    @Test
+    fun `R16 a mark overrules only the copies of its own group, before and after settle`() {
+        val discs = (1..2).flatMap { disc(it, 3, "Glass Tide") }.map { it.copy(sizeBytes = 4_000L + checkNotNull(it.ref.mediaStoreId)) }
+        val (one, two) = discs.take(3) to discs.drop(3)
+        val other = one.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/BBBB-2222/"), checkNotNull(it.ref.mediaStoreId) + 90)) }
+        val card = two.map { it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), checkNotNull(it.ref.mediaStoreId) + 50)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111", "/storage/BBBB-2222")
+        val all = Library.of(discs + other + card, Settings(), volumes = volumes, onDisk = { true })
+        val home = Library.of(discs, Settings(), volumes = volumes, onDisk = { it.startsWith(VOLUME) })
+        val state = state(piece(one, one[2], 60_000, played = NOW + 3), piece(two, two[1], 60_000, played = NOW + 1))
+            .withPlace(checkNotNull(all.bookOf(other[0].path)), BookPlace(1, 300_000), NOW + 5, all).startOver(checkNotNull(all.bookOf(card[0].path)), NOW + 7, all)
+        assertEquals(List(2) { on(home.only(), one[1], 300_000) }, listOf(state, state.settled(home)).map { it.playPlaceOf(home.only(), home) })
+    }
+
     /** Harbour Steps: 01 to 03 on the phone, 01 and 02 on the card at the same paths below the root, and the books on the card and the phone. */
     private fun harbourSteps(): Triple<Library, Library, Pair<Book, Book>> {
         val steps = (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = "Harbour Steps", track = it, id = it.toLong(), durationMs = 1_200_000).copy(sizeBytes = 5_000L + it) }
