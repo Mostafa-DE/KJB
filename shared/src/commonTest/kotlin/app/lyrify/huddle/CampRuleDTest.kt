@@ -1176,6 +1176,7 @@ class CampRuleDTest {
         sim["kit"].camp.resumed()
         wait(5_000)
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertTrue(sim.net.sent.any { it.from == "kit" && it.to == "auk" && (it.message as? Message.CampState)?.ended == true }, "kit's ended state went to auk")
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase, "kit's own end reaches auk")
         wait(3 * 60_000)
         assertTrue(listOf("wren", "kit", "auk").none { sim[it].view.phase == CampPhase.HOSTING }, "nobody hosts on")
@@ -1193,6 +1194,8 @@ class CampRuleDTest {
         repeat(1_200) { if (sim["kit"].view.phase != CampPhase.HOSTING || sim["auk"].view.hostId != "f-kit") wait(100) }
         assertEquals("f-kit", sim["auk"].view.hostId, "kit took over, auk follows it")
         sim.net.freeze("kit")
+        // Auk's INVITE to kit lost, so only the window keeps kit's end in.
+        sim["auk"].link.nullAnswers["f-kit"] = 100
         wait(5_000)
         sim.net.thaw("wren", awakeMs = 0)
         sim["wren"].camp.resumed()
