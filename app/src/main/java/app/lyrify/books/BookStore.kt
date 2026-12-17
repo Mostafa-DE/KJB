@@ -309,19 +309,23 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             further.takeIf { it != 0 } ?: compareValues(x, y).takeIf { it != 0 } ?: a.id.compareTo(b.id)
         }
 
-        /**
-         * The order of pieces (J37): the latest activity first, a merged entry before those it supersedes, a place before a start,
-         * then [byPlace]. Entries whose files today overlap that no entry supersedes (copies a move joined, R13) stand by the latest
-         * activity of any of them, the one the listener last played, marked finished or started over first (R6, R12).
-         */
-        val ordered: List<BookEntry> = run {
+        /** Entries whose files today overlap that no entry supersedes (copies a move joined, R13), each by its group's files. */
+        private val copies: Map<BookEntry, Set<Int>> = run {
             val holding = entries.associateWith { entry -> entry.parts.mapNotNullTo(HashSet(), ::today) }
             val supersededIds = entries.flatMapTo(HashSet()) { it.supersedes }
             // Each entry no entry supersedes, by the files of every such entry its files today overlap, through any chain (R13).
             val spans = generateSequence(entries.filter { it.id !in supersededIds && holding.getValue(it).isNotEmpty() }.associateWith(holding::getValue)) { span ->
                 span.mapValues { (_, files) -> span.values.filter { it.any(files::contains) }.flatMapTo(HashSet()) { it } }.takeIf { it != span }
             }.last()
-            val copies = spans.filter { (entry, span) -> spans.any { (other, files) -> other !== entry && files == span } }
+            spans.filter { (entry, span) -> spans.any { (other, files) -> other !== entry && files == span } }
+        }
+
+        /**
+         * The order of pieces (J37): the latest activity first, a merged entry before those it supersedes, a place before a start,
+         * then [byPlace]. Entries whose files today overlap that no entry supersedes (copies a move joined, R13) stand by the latest
+         * activity of any of them, the one the listener last played, marked finished or started over first (R6, R12).
+         */
+        val ordered: List<BookEntry> = run {
             val rank = entries.associateWith { entry -> copies[entry]?.let { span -> copies.filterValues(span::equals).keys.mapNotNull { latest(it) }.maxOrNull() } ?: latest(entry) }
             entries.sortedWith(
                 compareByDescending<BookEntry> { rank[it] }
@@ -331,6 +335,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                     .thenBy { atStart(it) }.then(byPlace),
             )
         }
+
+        /** R16: in a copy group, an entry whose last act is before another's Mark finished, Mark not finished or Start over, a mark on the whole book. */
+        private val overruled: Set<BookEntry> = copies.filterTo(HashMap()) { (entry, span) -> copies.any { (other, files) -> files == span && (other.markedAt ?: Long.MIN_VALUE) > (acted(entry) ?: Long.MIN_VALUE) } }.keys
 
         /** Step 1: each entry's files today, in the order of pieces: a file an earlier one holds is no later one's (D5). */
         private val held: Map<BookEntry, Set<Int>> = HashSet<Int>().let { taken -> ordered.associateWith { entry -> entry.parts.mapNotNull(::today).filterTo(LinkedHashSet()) { taken.add(it) } } }
@@ -363,7 +370,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /** Step 3: the pieces in order, those with a file today and those set aside (D1); a filtered entry (X1), never [merged], or a claimed duplicate (D5) is none. */
         val pieces: List<BookEntry> = ordered.filter { entry -> files(entry).isNotEmpty() || entry in keyed && entry.parts.none { today(it) != null || filtered(it) && entry != merged } }
-        private val live: List<BookEntry> = pieces.filterNot(::superseded)
+        private val live: List<BookEntry> = pieces.filterNot { superseded(it) || it in overruled }
 
         /** G1: a finished piece's files today (a), those of their 4.6.0 book (b), as many book-folder files as its gone files nothing matched (c), and a finished merged entry's superseded pieces' files (d). */
         private val covered: Set<Int> by lazy {
