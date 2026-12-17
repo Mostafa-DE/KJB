@@ -120,19 +120,29 @@ internal fun fileSizesMatchAndroid() {
         899L to "899 B",
         900L to "900 B",
         901L to "0.90 kB",
+        925L to "0.93 kB",
         999L to "1.00 kB",
         1_000L to "1.0 kB",
+        1_050L to "1.0 kB",
+        1_150L to "1.1 kB",
+        1_250L to "1.3 kB",
+        -1_250L to "-1.3 kB",
         1_500L to "1.5 kB",
+        2_250L to "2.3 kB",
         9_999L to "10.0 kB",
         10_000L to "10 kB",
+        10_500L to "11 kB",
+        12_500L to "13 kB",
+        100_500L to "101 kB",
         999_000L to "1.00 MB",
         1_000_000L to "1.0 MB",
+        1_250_000L to "1.3 MB",
         1_500_000L to "1.5 MB",
         999_000_000L to "1.00 GB",
         1_000_000_000L to "1.0 GB",
         1_500_000_000_000L to "1.5 TB",
     )
-    for ((bytes, words) in sizes) assertEquals(words, shortFileSize(bytes), bytes.toString())
+    assertEquals(sizes.toMap(), sizes.associate { (bytes, _) -> bytes to shortFileSize(bytes) })
 }
 
 internal fun oneTwoAndThreeNamesMatchAndroid() {
