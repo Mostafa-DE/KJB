@@ -1157,6 +1157,129 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `an iPhone taker frozen 50 s past its take-over in its old host's End race ends as a host so the member following it ends too`() = runTest {
+        // Grok's b3 r2 case: kit's gate holds as it thaws, its last send under HAND_OVER_MS old; wren's ended state is in its sync.
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren", "kit"))
+        wait(5_000)
+        listOf("f-kit", "f-auk").forEach { sim["wren"].link.slowTo[it] = 5_000 }
+        backgroundScope.launch { sim["wren"].camp.end() }
+        runCurrent()
+        sim.net.freeze("wren")
+        repeat(1_200) { if (sim["kit"].view.phase != CampPhase.HOSTING || sim["auk"].view.hostId != "f-kit") wait(100) }
+        assertEquals("f-kit", sim["auk"].view.hostId, "kit took over, auk follows it")
+        sim.net.freeze("kit")
+        wait(5_000)
+        sim.net.thaw("wren", awakeMs = 0)
+        sim["wren"].camp.resumed()
+        wait(45_000)
+        sim.net.thaw("kit", awakeMs = 0)
+        sim["kit"].camp.resumed()
+        wait(5_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase, "kit's own end reaches auk")
+        wait(3 * 60_000)
+        assertTrue(listOf("wren", "kit", "auk").none { sim[it].view.phase == CampPhase.HOSTING }, "nobody hosts on")
+    }
+
+    @Test
+    fun `an iPhone taker frozen 65 s past its take-over in its old host's End race ends there alone and the member that took over from it hosts on`() = runTest {
+        // The residual (state table 2c): its last send HAND_OVER_MS old as it thaws, auk may host already, so nothing goes.
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren", "kit"))
+        wait(5_000)
+        listOf("f-kit", "f-auk").forEach { sim["wren"].link.slowTo[it] = 5_000 }
+        backgroundScope.launch { sim["wren"].camp.end() }
+        runCurrent()
+        sim.net.freeze("wren")
+        repeat(1_200) { if (sim["kit"].view.phase != CampPhase.HOSTING || sim["auk"].view.hostId != "f-kit") wait(100) }
+        assertEquals("f-kit", sim["auk"].view.hostId, "kit took over, auk follows it")
+        sim.net.freeze("kit")
+        wait(5_000)
+        sim.net.thaw("wren", awakeMs = 0)
+        sim["wren"].camp.resumed()
+        wait(60_000)
+        assertEquals(CampPhase.HOSTING, sim["auk"].view.phase, "auk took over from kit")
+        val sent = sim.net.sent.size
+        sim.net.thaw("kit", awakeMs = 0)
+        sim["kit"].camp.resumed()
+        wait(5_000)
+        assertTrue(sim.net.sent.drop(sent).none { it.from == "kit" && (it.message is Message.CampState || (it.message as? Message.CampSignal)?.type == CampSignalType.END) }, "kit sends no end")
+        assertEquals(CampPhase.HOSTING, sim["auk"].view.phase)
+    }
+
+    @Test
+    fun `T-A11-17 a hand-over's exit with slow posts sends its END to every friend invited`() = runTest {
+        // Opus b3 r2 nit 1: kit never answers; the state at S + 1000 to kit takes 25 s and the END to auk 50 s, then rook's goes.
+        val sim = held(listOf("kit"), heres = setOf("kit"), idle = listOf("auk", "rook"))
+        listOf("f-auk", "f-rook").forEach { assertTrue(sim["wren"].camp.invite(it)) }
+        runCurrent()
+        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        sim.net.freeze("kit")
+        handing(sim)
+        sim["wren"].link.slowTo["f-kit"] = 25_000
+        sim["wren"].link.slowTo["f-auk"] = 50_000
+        wait(Camp.ACK_WAIT_MS + 90_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(1, sim.net.signals(CampSignalType.END, to = "rook").size, "slow posts are no freeze")
+    }
+
+    @Test
+    fun `T-A11-17 an End whose state read comes as a hand-over starts leaves the Camp to that hand-over's exit`() = runTest {
+        // Opus b3 r2 nit 2: the hand-over starts in End's huddle read, after End's own look at it; auk never answers.
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), heres = setOf("auk"))
+        sim.net.freeze("auk")
+        sim["wren"].link.atHuddle = {
+            backgroundScope.launch { sim["wren"].camp.handOver() }
+            delay(1)
+        }
+        backgroundScope.launch { sim["wren"].camp.end() }
+        wait(1_000)
+        assertTrue(sim["wren"].view.handing, "its hand-over under way")
+        assertTrue(sim.net.signals(CampSignalType.END).none { it.from == "wren" }, "no END while it runs")
+    }
+
+    @Test
+    fun `T-A11-17 a heartbeat whose state read comes as a hand-over starts never goes`() = runTest {
+        // Opus b3 r2 nit 2: the hand-over starts in the next state's huddle read; auk never answers.
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), heres = setOf("auk"))
+        sim.net.freeze("auk")
+        val n = sim.net.states("kit").size
+        repeat(200) { if (sim.net.states("kit").size == n) wait(100) }
+        wait(Camp.HEARTBEAT_MS - 1_000)
+        var s = -1L
+        // The tick's own read first, then its heartbeat's.
+        sim["wren"].link.atHuddle = {
+            sim["wren"].link.atHuddle = {
+                s = sim["wren"].view.state!!.seq
+                backgroundScope.launch { sim["wren"].camp.handOver() }
+                delay(1)
+            }
+        }
+        wait(3_000)
+        assertTrue(s >= 0, "a heartbeat's read")
+        assertTrue(sim["wren"].view.handing, "its hand-over under way")
+        assertTrue(sim.net.states("kit").none { it.seq in (s + 1)..(s + 999) }, "no state after S but its exit's")
+    }
+
+    @Test
+    fun `a taker whose old host's ended state comes in its own hand-over's wait ends the Camp for its member once that wait is out`() = runTest {
+        // Grok b3 r2 nit 2: kit, an iPhone that took over, hands the Camp to auk, which does not answer; wren then ends it.
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren", "kit"))
+        sim["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 5_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "kit took over")
+        sim.net.freeze("auk")
+        backgroundScope.launch { sim["kit"].camp.handOver() }
+        runCurrent()
+        assertTrue(sim["kit"].view.handing)
+        sim["wren"].link.online = true
+        sim["wren"].link.stateAnswersLost["f-kit"] = 1
+        backgroundScope.launch { sim["wren"].camp.end() }
+        wait(Camp.ACK_WAIT_MS + 5_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertTrue(sim.net.states("auk").any { it.ended && it.seq > 1_000 }, "kit's ended state went to auk")
+    }
+
+    @Test
     fun `a taker whose old host's newer state comes in its own hand-over's wait listens to it and that wait's timer never ends it`() = runTest {
         // Opus b3 r1 nit 5: kit, an iPhone that took over, hands the Camp to auk, which does not answer; wren plays on.
         val sim = camped(listOf("kit", "auk"), iphones = setOf("wren", "kit"))
@@ -2632,6 +2755,51 @@ class CampRuleDTest {
         wait(45_000)
         assertEquals(listOf("kit"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
         assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+    }
+
+    @Test
+    fun `T-A11-17 a host back online just before GONE_MS ends there alone and the Camp kit took over plays on with its seq above kit's`() = runTest {
+        // Opus b3 r2 B1: wren offline from 100 s before its cap; kit takes over and auk follows it.
+        val sim = held(listOf("kit", "auk"), heres = setOf("kit", "auk"))
+        wait(CampDriver.HOLD_CAP_MS - 100_000)
+        sim["wren"].link.online = false
+        wait(100_000 + Camp.GONE_MS - 500)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "kit took over")
+        assertEquals("f-kit", sim["auk"].view.hostId)
+        assertTrue(sim["wren"].view.state!!.seq > sim["kit"].view.state!!.seq, "wren's seq above kit's")
+        val sent = sim.net.sent.size
+        sim["wren"].link.online = true
+        wait(30_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "GONE_MS with no post answered")
+        assertTrue(sim.net.sent.drop(sent).none { it.from == "wren" && (it.message is Message.CampState || (it.message as? Message.CampSignal)?.type == CampSignalType.END) }, "nothing from a host that may have been replaced")
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
+        assertEquals("f-kit", sim["auk"].view.hostId)
+        assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
+    }
+
+    @Test
+    fun `T-A11-17 a host back online just before GONE_MS ends there alone and the Camp kit took over plays on with its seq below kit's`() = runTest {
+        // Opus b3 r2 B1, kit's changes taking its seq past wren's.
+        val sim = held(listOf("kit", "auk"), heres = setOf("kit", "auk"))
+        wait(CampDriver.HOLD_CAP_MS - 100_000)
+        sim["wren"].link.online = false
+        wait(70_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "kit took over")
+        repeat(30) {
+            assertTrue(sim["kit"].camp.changeRules(CampSettings(membersAdd = it % 2 == 0)))
+            wait(Camp.COALESCE_MS + 100)
+        }
+        wait(30_000 + Camp.GONE_MS - 500 - 30 * (Camp.COALESCE_MS + 100))
+        assertEquals("f-kit", sim["auk"].view.hostId)
+        assertTrue(sim["wren"].view.state!!.seq < sim["kit"].view.state!!.seq, "wren's seq below kit's")
+        val sent = sim.net.sent.size
+        sim["wren"].link.online = true
+        wait(30_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "GONE_MS with no post answered")
+        assertTrue(sim.net.sent.drop(sent).none { it.from == "wren" && (it.message is Message.CampState || (it.message as? Message.CampSignal)?.type == CampSignalType.END) }, "nothing from a host that may have been replaced")
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
+        assertEquals("f-kit", sim["auk"].view.hostId)
+        assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
     }
 
     @Test
