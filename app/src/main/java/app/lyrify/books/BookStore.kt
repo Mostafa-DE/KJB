@@ -336,8 +336,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             )
         }
 
-        /** R16: in a copy group, an entry whose last act is before another's Mark finished, Mark not finished or Start over, a mark on the whole book. */
-        private val overruled: Set<BookEntry> = copies.filterTo(HashMap()) { (entry, span) -> copies.any { (other, files) -> files == span && (other.markedAt ?: Long.MIN_VALUE) > (acted(entry) ?: Long.MIN_VALUE) } }.keys
+        /** R16: in a copy group, an entry whose last act is before another's Mark finished, Mark not finished or Start over, a mark on the whole book; to the entry of the latest such mark. */
+        private val overruled: Map<BookEntry, BookEntry> = copies.mapNotNull { (entry, span) ->
+            copies.keys.filter { other -> copies[other] == span && (other.markedAt ?: Long.MIN_VALUE) > (acted(entry) ?: Long.MIN_VALUE) }.maxByOrNull { it.markedAt ?: Long.MIN_VALUE }?.let { entry to it }
+        }.toMap()
 
         /** Step 1: each entry's files today, in the order of pieces: a file an earlier one holds is no later one's (D5). */
         private val held: Map<BookEntry, Set<Int>> = HashSet<Int>().let { taken -> ordered.associateWith { entry -> entry.parts.mapNotNull(::today).filterTo(LinkedHashSet()) { taken.add(it) } } }
@@ -372,7 +374,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val pieces: List<BookEntry> = ordered.filter { entry -> files(entry).isNotEmpty() || entry in keyed && entry.parts.none { today(it) != null || filtered(it) && entry != merged } }
         private val live: List<BookEntry> = pieces.filterNot { superseded(it) || it in overruled }
 
-        /** G1: a finished piece's files today (a), those of their 4.6.0 book (b), as many book-folder files as its gone files nothing matched (c), and a finished merged entry's superseded pieces' files (d). */
+        /** G1: a finished piece's files today (a), those of their 4.6.0 book (b), as many book-folder files as its gone files nothing matched (c), a finished merged entry's superseded pieces' files (d), and those of a copy a Mark finished overrules (e, R16). */
         private val covered: Set<Int> by lazy {
             val done = pieces.filter { it.finished }
             val own = done.flatMapTo(HashSet(), ::files)
@@ -382,7 +384,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             // A set-aside finished entry covers nothing (G1), so its gone files stand in for none (D7).
             val lost = done.filter { files(it).isNotEmpty() }.sumOf { entry -> entry.parts.count { it !in listed && today(it) == null } }
             val ended = heads.filter { it.finished && it in pieces }.flatMap { head -> pieces.filter { it.id in head.supersedes } }.flatMap(::files)
-            own + parts.indices.filter { !alone(it) && bookOf(it) in kin } + parts.indices.filter { it !in own && parts[it].path.substringBeforeLast('/') == root }.take(lost) + ended
+            own + parts.indices.filter { !alone(it) && bookOf(it) in kin } + parts.indices.filter { it !in own && parts[it].path.substringBeforeLast('/') == root }.take(lost) + ended +
+                overruled.filterValues { it.finished }.keys.flatMap(::files)
         }
 
         /** What superseded entries have heard (Words), claimed duplicates too, never a filtered one: their files before the kept one wholly, the kept one up to its second. */
