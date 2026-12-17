@@ -1936,6 +1936,36 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { BookPlace(0, 892_000) }, listOf(state, state.settled(deleted)).map { it.playPlaceOf(checkNotNull(deleted.bookOf(card.path)), deleted) })
     }
 
+    // Seed 24995: the folder entry the single file's entry supersedes held id 10 too, so settle moved neither to the folder
+    // the file was moved into, and the file read at its start.
+    @Test
+    fun `M6 an entry another supersedes never holds a moved file back from it in settle`() {
+        val part = song("Audiobooks/Salt Archive/Part 1.m4b", album = "Salt Archive", id = 9, durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val six = song("Audiobooks/Salt Archive/06 r1.m4b", album = "Salt Archive", id = 10, durationMs = 3_600_000).copy(sizeBytes = 10_000)
+        val moved = six.copy(ref = SongRef(six.path.replace("/Salt Archive/", "/Salt Archive m0/"), 10))
+        val folder = BookEntry(folderBookId("${VOLUME}Audiobooks/Salt Archive", "Salt Archive"), "Salt Archive", parts = listOf(part.path, six.path), place = BookPlace(0, 241_000), partPath = part.path, lastPlayedAt = NOW, partIds = listOf(9, 10), partSizes = listOf(9_000, 10_000))
+        val single = BookEntry(six.path, "06 r1", parts = listOf(six.path), place = BookPlace(0, 1_213_000), partPath = six.path, lastPlayedAt = NOW + 1, partIds = listOf(10), partSizes = listOf(10_000), supersedes = setOf(folder.id))
+        val library = Library.of(listOf(moved), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { it == moved.path })
+        val settled = BookState(books = listOf(folder, single).associateBy { it.id }).settled(library)
+        assertEquals(BookPlace(0, 1_213_000), settled.playPlaceOf(checkNotNull(library.bookOf(moved.path)), library))
+    }
+
+    // Seed 27277: the disc entry the merged one supersedes found the renamed file by its id too, so settle stored it for
+    // neither, and the move to the card lost the place on it.
+    @Test
+    fun `M6 an entry another supersedes never holds a renamed file back from it in settle, so a move keeps the place`() {
+        val moon = (1..2).flatMap { d -> (1..3).map { song("Audiobooks/Paper Moon/CD$d/0$it.mp3", album = "Paper Moon", track = it, disc = d, id = 10L * d + it, durationMs = 1_800_000).copy(sizeBytes = 6_000L + 10 * d + it) } }
+        val (one, three, disc2) = Triple(moon[0], moon[2], moon[3])
+        val renamed = disc2.copy(ref = SongRef(disc2.path.replace("/01.mp3", "/10 r0.mp3"), disc2.ref.mediaStoreId))
+        val cd2 = BookEntry(folderBookId("${VOLUME}Audiobooks/Paper Moon/CD2", "Paper Moon"), "Paper Moon", parts = listOf(disc2.path, moon[4].path), lastPlayedAt = NOW - 10, partIds = listOf(21, 22), partSizes = listOf(6_021, 6_022))
+        val merged = BookEntry(folderBookId("${VOLUME}Audiobooks/Paper Moon", "Paper Moon"), "Paper Moon", parts = listOf(one.path, three.path, disc2.path), place = BookPlace(2, 17_000), partPath = disc2.path, lastPlayedAt = NOW, partIds = listOf(11, 13, 21), partSizes = listOf(6_011, 6_013, 6_021), supersedes = setOf(cd2.id))
+        val here = Library.of(listOf(one, three, renamed), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { it in setOf(one.path, three.path, renamed.path) })
+        val settled = BookState(books = listOf(cd2, merged).associateBy { it.id }).settled(here)
+        val card = listOf(one, three, renamed).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 90L + i)) }
+        val there = Library.of(card, Settings(), volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111"), onDisk = { it in card.map(Song::path) })
+        assertEquals(List(2) { BookPlace(2, 17_000) }, listOf(settled, settled.settled(there)).map { it.playPlaceOf(checkNotNull(there.bookOf(card[2].path)), there) })
+    }
+
     // Seeds 90411, 95610: a speed set while the card's file of the place was not listed marked it carried, and a carried path
     // never twinned, so with the card out the phone's earlier place was read.
     @Test
