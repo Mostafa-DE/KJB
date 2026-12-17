@@ -874,7 +874,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         internal fun mergeBooks(now: BookState, restored: BookState): BookState {
             val newer = restored.books.values.mapNotNull { entry ->
                 val mine = now.books[entry.id] ?: return@mapNotNull entry
-                val (won, lost) = if ((listOfNotNull(entry.lastPlayedAt, entry.markedAt).maxOrNull() ?: Long.MIN_VALUE) > (listOfNotNull(mine.lastPlayedAt, mine.markedAt).maxOrNull() ?: Long.MIN_VALUE)) entry to mine else mine to entry
+                val (won, lost) = if ((BookState.acted(entry) ?: Long.MIN_VALUE) > (BookState.acted(mine) ?: Long.MIN_VALUE)) entry to mine else mine to entry
                 // A speed set last, else the other's when the winner was written by this version and never given one (H1).
                 val speed = lost.takeIf { (it.speedSetAt ?: Long.MIN_VALUE) > (won.speedSetAt ?: Long.MIN_VALUE) || won.speed == null && won.writtenAt != null } ?: won
                 won.copy(speed = speed.speed, speedSetAt = speed.speedSetAt, chapters = mine.chapters, chaptersStamp = mine.chaptersStamp, chaptersLeftOut = mine.chaptersLeftOut).takeIf { it != mine }

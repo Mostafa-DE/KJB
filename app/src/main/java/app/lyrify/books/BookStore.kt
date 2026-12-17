@@ -325,7 +325,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val rank = entries.associateWith { entry -> copies[entry]?.let { span -> copies.filterValues(span::equals).keys.mapNotNull { latest(it) }.maxOrNull() } ?: latest(entry) }
             entries.sortedWith(
                 compareByDescending<BookEntry> { rank[it] }
-                    .thenByDescending { entry -> entry.takeIf { it in copies }?.let { listOfNotNull(it.lastPlayedAt, it.markedAt).maxOrNull() } }
+                    .thenByDescending { entry -> entry.takeIf { it in copies }?.let(::acted) }
                     .thenByDescending { latest(it) }
                     .then { a, b -> if (a.id == book.id && b.id in a.supersedes) -1 else if (b.id == book.id && a.id in b.supersedes) 1 else 0 }
                     .thenBy { atStart(it) }.then(byPlace),
@@ -649,8 +649,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val left = entries.flatMap { it.parts }.filter(reading.twins::containsKey)
             // A file of theirs found nowhere may be one this scan did not list yet: then all stay.
             val whole = entries.all { entry -> entry.parts.all { it in entry.carried || it in library.paths || it in reading.twins } }
-            fun covers(latest: BookEntry, other: BookEntry) = ((other.speed ?: Speed()) == Speed() || latest.speed != null) && (other.speedSetAt ?: Long.MIN_VALUE) <= (latest.speedSetAt ?: Long.MIN_VALUE) &&
-                (other.lastPlayedAt ?: Long.MIN_VALUE) <= (latest.lastPlayedAt ?: Long.MIN_VALUE) && (other.markedAt ?: Long.MIN_VALUE) <= (latest.markedAt ?: Long.MIN_VALUE) && (!other.finished || latest.finished)
+            fun covers(latest: BookEntry, other: BookEntry): Boolean {
+                val speed = ((other.speed ?: Speed()) == Speed() || latest.speed != null) && (other.speedSetAt ?: Long.MIN_VALUE) <= (latest.speedSetAt ?: Long.MIN_VALUE)
+                val played = (other.lastPlayedAt ?: Long.MIN_VALUE) <= (latest.lastPlayedAt ?: Long.MIN_VALUE)
+                val marked = (other.markedAt ?: Long.MIN_VALUE) <= (latest.markedAt ?: Long.MIN_VALUE)
+                return speed && played && marked && (!other.finished || latest.finished)
+            }
             entries.takeIf { all ->
                 whole && files.containsAll(book.parts.map { it.path }) && all.all { files.containsAll(today(it)) && covers(all.first(), it) && gone(it, left) } && left.all { SongResolver.volumeOf(it) in library.mounted } && (alone + sets).none { it.entry in all }
             }?.let { all ->
@@ -908,6 +912,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /** An entry's latest activity: played, or a write of the user's. */
         private fun latest(entry: BookEntry): Long? = listOfNotNull(entry.lastPlayedAt, entry.writtenAt).maxOrNull()
+
+        /** The listener's last act on an entry's place: a play, a Mark finished or a Start over (R12). */
+        internal fun acted(entry: BookEntry): Long? = listOfNotNull(entry.lastPlayedAt, entry.markedAt).maxOrNull()
 
         /** In time order ([chapterAt] searches them so), at most [MAX_CHAPTERS], each title at most [MAX_TITLE] long. */
         internal fun capped(chapters: List<Chapter>): List<Chapter> = chapters.sortedBy { it.startMs }.take(MAX_CHAPTERS).map { it.copy(title = it.title?.take(MAX_TITLE)) }
