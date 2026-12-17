@@ -3014,7 +3014,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Wren in front holds the Camp (T-A11-18)`() = runTest {
+    fun `T-A11-18 Wren in front holds the Camp`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"))
         val steps = sim.moments(45_000)
         holds(steps)
@@ -3026,7 +3026,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Auk in front listens while Wren holds the Camp (T-A11-18)`() = runTest {
+    fun `T-A11-18 Auk in front listens while Wren holds the Camp`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("auk"))
         val steps = sim.moments(45_000)
         holds(steps)
@@ -3037,7 +3037,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Kit in front takes the Camp over once Wren stops without a word (T-A11-18)`() = runTest {
+    fun `T-A11-18 Kit in front takes the Camp over once Wren stops without a word`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("kit"))
         assertFalse(sim.drivers.getValue("kit").held, "in front")
         sim.net.freeze("wren")
@@ -3048,7 +3048,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Wren playing in the background keeps hosting (T-A11-18)`() = runTest {
+    fun `T-A11-18 Wren playing in the background keeps hosting`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"))
         sim.drivers.getValue("wren").front(false)
         assertTrue(sim.follows.getValue("wren").playing)
@@ -3061,7 +3061,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Auk playing in the background stays listening (T-A11-18)`() = runTest {
+    fun `T-A11-18 Auk playing in the background stays listening`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("auk"))
         val auk = sim.drivers.getValue("auk")
         auk.front(false)
@@ -3075,7 +3075,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Kit playing in the background takes the Camp over once Wren stops without a word (T-A11-18)`() = runTest {
+    fun `T-A11-18 Kit playing in the background takes the Camp over once Wren stops without a word`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("kit"))
         val kit = sim.drivers.getValue("kit")
         kit.front(false)
@@ -3089,7 +3089,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Wren held in the background keeps hosting up to the cap (T-A11-18)`() = runTest {
+    fun `T-A11-18 Wren held in the background keeps hosting up to the cap`() = runTest {
         val sim = held(listOf("kit", "auk"))
         assertTrue(sim.drivers.getValue("wren").held)
         val steps = sim.moments(2 * 60_000)
@@ -3100,7 +3100,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Auk held in the background leaves Wren hosting (T-A11-18)`() = runTest(timeout = 180.seconds) {
+    fun `T-A11-18 Auk held in the background leaves Wren hosting`() = runTest(timeout = 180.seconds) {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("auk"))
         wait(dryMs)
         sim.drivers.getValue("auk").front(false)
@@ -3114,7 +3114,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Kit held in the background takes the Camp over once Wren stops without a word (T-A11-18)`() = runTest(timeout = 180.seconds) {
+    fun `T-A11-18 Kit held in the background takes the Camp over once Wren stops without a word`() = runTest(timeout = 180.seconds) {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("kit"))
         wait(dryMs)
         val kit = sim.drivers.getValue("kit")
@@ -3132,7 +3132,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Wren at the cap hands the Camp to Kit who is listening (T-A11-18)`() = runTest(timeout = 240.seconds) {
+    fun `T-A11-18 Wren at the cap hands the Camp to Kit who is listening`() = runTest(timeout = 240.seconds) {
         val sim = held(listOf("kit", "auk"))
         val steps = sim.moments(CampDriver.HOLD_CAP_MS + 30_000)
         holds(steps)
@@ -3144,7 +3144,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Auk at the cap leaves and Wren keeps hosting (T-A11-18)`() = runTest(timeout = 240.seconds) {
+    fun `T-A11-18 Auk at the cap leaves and Wren keeps hosting`() = runTest(timeout = 240.seconds) {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("auk"))
         wait(dryMs)
         sim.drivers.getValue("auk").front(false)
@@ -3158,7 +3158,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Kit at the cap leaves and the next member is first while Wren keeps hosting (T-A11-18)`() = runTest(timeout = 240.seconds) {
+    fun `T-A11-18 Kit at the cap leaves and the next member is first while Wren keeps hosting`() = runTest(timeout = 240.seconds) {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("kit"))
         wait(dryMs)
         sim.drivers.getValue("kit").front(false)
@@ -3172,7 +3172,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Wren suspended without a word is hosting again for no one until Kit takes over (T-A11-18)`() = runTest(timeout = 180.seconds) {
+    fun `T-A11-18 Wren suspended without a word is hosting again for no one until Kit takes over`() = runTest(timeout = 180.seconds) {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"))
         sim.net.freeze("wren")
         val steps = sim.moments(Camp.HAND_OVER_MS + 15_000)
@@ -3187,7 +3187,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Auk suspended without a word leaves Wren hosting and ends locally once the gap is GONE_MS (T-A11-18)`() = runTest(timeout = 240.seconds) {
+    fun `T-A11-18 Auk suspended without a word leaves Wren hosting and ends locally once the gap is GONE_MS`() = runTest(timeout = 240.seconds) {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("auk"))
         sim.net.freeze("auk")
         val held = sim.moments(30_000)
@@ -3218,7 +3218,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Kit suspended without a word and Wren stopped too leaves Auk listening with nobody hosting (T-A11-18)`() = runTest(timeout = 180.seconds) {
+    fun `T-A11-18 Kit suspended without a word and Wren stopped too leaves Auk listening with nobody hosting`() = runTest(timeout = 180.seconds) {
         // State table 2c, suspended, the first member: if the host stops too, R20, as on Android.
         val sim = camped(listOf("kit", "auk"), iphones = setOf("kit"))
         assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
@@ -3230,7 +3230,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Wren's long hold runs Rule D before the phone is suspended (T-A11-18)`() = runTest {
+    fun `T-A11-18 Wren's long hold runs Rule D before the phone is suspended`() = runTest {
         val sim = held(listOf("kit", "auk"))
         // H-d runs Rule D at the long hold's start, with no step 0, while the phone still runs (state table 2b E26, before F-20).
         val hand = launch { assertTrue(sim["wren"].camp.handOver()) }
@@ -3244,7 +3244,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Auk's long hold sends no step-out and Wren keeps the Camp (T-A11-18)`() = runTest {
+    fun `T-A11-18 Auk's long hold sends no step-out and Wren keeps the Camp`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("auk"))
         sim.drivers.getValue("auk").front(false)
         // A long hold does not step out: the member goes quiet as a phone that lost its network (state table 2b E26).
@@ -3257,7 +3257,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `E19 in S8 Wren runs Rule D (T-A11-18)`() = runTest {
+    fun `T-A11-18 E19 in S8 Wren runs Rule D`() = runTest {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"))
         sim.drivers.getValue("wren").front(false)
         assertTrue(sim.follows.getValue("wren").playing, "the call caught the Camp playing")
@@ -3273,7 +3273,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Kit took the Camp over while held and caps 15 minutes after that and not at once (T-A11-18)`() = runTest(timeout = 240.seconds) {
+    fun `T-A11-18 Kit took the Camp over while held and caps 15 minutes after that and not at once`() = runTest(timeout = 240.seconds) {
         val sim = camped(listOf("kit"), iphones = setOf("kit"))
         wait(dryMs)
         val kit = sim.drivers.getValue("kit")
