@@ -28,7 +28,7 @@ import platform.Foundation.defaultTimeZone
 import platform.Foundation.languageCode
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
-import kotlin.math.round
+import kotlin.math.roundToLong
 import kotlin.native.HiddenFromObjC
 
 /**
@@ -202,25 +202,26 @@ actual fun shortFileSize(bytes: Long): String {
         result < 10f -> 1
         else -> 0
     }
-    if (negative) result = -result
-    val number = localizeDecimal(asciiDecimal(result, digits), locale())
+    val number = localizeDecimal(asciiDecimal(result, digits, negative), locale())
     return number + " " + UNITS[unit]
 }
 
 private val UNITS = arrayOf("B", "kB", "MB", "GB", "TB", "PB")
 
-private fun asciiDecimal(value: Float, digits: Int): String {
+/**
+ * Android's ICU number format rounds the widened float half up, away from zero. A float times 10 or 100 is exact in
+ * Double, so ties stay ties; in Float, 1.05f * 10f would round up to 10.5f.
+ */
+private fun asciiDecimal(magnitude: Float, digits: Int, negative: Boolean): String {
     val scale = when (digits) {
         0 -> 1
         1 -> 10
         else -> 100
     }
-    val scaled = round(value * scale).toLong()
-    val negative = scaled < 0
-    val absScaled = if (negative) -scaled else scaled
-    val body = if (digits == 0) absScaled.toString() else {
-        val whole = absScaled / scale
-        val frac = (absScaled % scale).toString().padStart(digits, '0')
+    val scaled = (magnitude.toDouble() * scale).roundToLong()
+    val body = if (digits == 0) scaled.toString() else {
+        val whole = scaled / scale
+        val frac = (scaled % scale).toString().padStart(digits, '0')
         "$whole.$frac"
     }
     return if (negative) "-$body" else body
