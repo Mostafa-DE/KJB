@@ -1931,9 +1931,32 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { on(home.only(), one[1], 300_000) }, listOf(state, state.settled(home)).map { it.playPlaceOf(home.only(), home) })
     }
 
+    // R16 and G1: Mark finished on the card's copy covers 03, which only the phone's copy it overrules holds, though 03 is
+    // no kin of the card's files, as an .m4b part or with no album tag (another tag is another book). A later Start over
+    // (Mark not finished) covers nothing.
+    @Test
+    fun `R16 Mark finished on a copy covers the files only the copy it overrules holds, m4b parts and an untagged file, before and after settle`() {
+        val sets = listOf(
+            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
+            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
+        )
+        for (files in sets) {
+            val (both, out, books) = harbourSteps(files)
+            val (onCard, onPhone) = books
+            val finished = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).markFinished(onCard, NOW + 7, both)
+            val reads = listOf(finished, finished.startOver(onCard, NOW + 8, both)).map { state ->
+                listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }
+            }
+            assertEquals(3, out.only().parts.size)
+            assertEquals(listOf(List(2) { BookPlace() to true }, List(2) { BookPlace() to false }), reads)
+        }
+    }
+
     /** Harbour Steps: 01 to 03 on the phone, 01 and 02 on the card at the same paths below the root, and the books on the card and the phone. */
-    private fun harbourSteps(): Triple<Library, Library, Pair<Book, Book>> {
-        val steps = (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = "Harbour Steps", track = it, id = it.toLong(), durationMs = 1_200_000).copy(sizeBytes = 5_000L + it) }
+    private fun harbourSteps(
+        files: List<Song> = (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = "Harbour Steps", track = it, id = it.toLong(), durationMs = 1_200_000) },
+    ): Triple<Library, Library, Pair<Book, Book>> {
+        val steps = files.mapIndexed { i, it -> it.copy(sizeBytes = 5_001L + i) }
         val card = steps.take(2).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 30L + i)) }
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         val both = Library.of(steps + card, Settings(), volumes = volumes, onDisk = { true })
