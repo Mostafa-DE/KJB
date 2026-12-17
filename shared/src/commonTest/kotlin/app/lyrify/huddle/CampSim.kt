@@ -140,6 +140,15 @@ internal class FakeFollow(
     }
 }
 
+/** One tick of [CampSim.moments]: hosts running as the tick began, hosts running at its end, listeners, and who sent a state. */
+internal class CampTick(
+    val at: Long,
+    val began: Set<String>,
+    val hosting: Set<String>,
+    val listening: Set<String>,
+    val stated: Set<String>,
+)
+
 /**
  * Net's phones (CampFakes.kt), each with a CampDriver over a [FakeFollow] while its Camp is live, as CampPart runs one on
  * Android (lyrify-bench handoff/ios/design.md 8.3 item 2): the Camp simulation for cases that give phones iPhone roles, on
@@ -181,7 +190,38 @@ internal class CampSim(
 
     operator fun get(name: String): Phone = net[name]
 
+    /**
+     * [ms] of the run, one tick at a time: who was already hosting and running, who is hosting and who is listening at its end, and who sent a state
+     * during that tick. A frozen or offline phone is not running, so a host that stopped without a word holds nothing.
+     */
+    fun moments(ms: Long): List<CampTick> {
+        val out = ArrayList<CampTick>()
+        var seen = net.sent.size
+        var left = ms
+        while (left > 0) {
+            val began = runningHosts()
+            val slice = minOf(TICK_MS, left)
+            scope.advanceTimeBy(slice)
+            scope.runCurrent()
+            left -= slice
+            val stated = net.sent.drop(seen).mapNotNull { sent -> (sent.message as? Message.CampState)?.let { sent.from } }.toSet()
+            seen = net.sent.size
+            out += CampTick(scope.currentTime, began, runningHosts(), listening(), stated)
+        }
+        return out
+    }
+
+    /** Hosting, and its process is running: online, not frozen. */
+    private fun runningHosts(): Set<String> = net.phones.mapNotNull { (name, phone) ->
+        name.takeIf { phone.view.phase == CampPhase.HOSTING && phone.link.online && !phone.link.frozen.value }
+    }.toSet()
+
+    private fun listening(): Set<String> = net.phones.mapNotNull { (name, phone) ->
+        name.takeIf { phone.view.phase == CampPhase.LISTENING }
+    }.toSet()
+
     companion object {
+        private const val TICK_MS: Long = 1_000
         val refs = listOf("Paper Lantern", "Brass Bell", "Copper Kettle", "Tin Whistle").map { SongRef("/Music/$it.mp3") }
         val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
         val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
