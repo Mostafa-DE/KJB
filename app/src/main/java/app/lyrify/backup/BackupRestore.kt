@@ -266,7 +266,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * the rest is merged in, and on a phone with nothing yet the result is the old phone's. Every section is matched to
      * this phone before the first write. A section that fails leaves its store as it was, and the ones before it stay
      * restored. [newId] names new playlists. [huddleBack]: Huddle came back in this restore, so did its history, which
-     * `plays.db` holds with the plays. [now] is the restore's time, past which no book's stamp comes in (H2). The log gets
+     * `plays.db` holds with the plays. [now] is the restore's time: a backup's book stamps after it come in moved back, in order, to end at it (H2). The log gets
      * section names and counts only.
      */
     suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, now: Long = System.currentTimeMillis(), log: (String) -> Unit = {}): RestoreResult {
@@ -610,9 +610,11 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         is Prepared.Names -> counted(stores.addKeptApart(prepared.pairs), prepared.pairs.size)
         is Prepared.Searches -> counted(stores.addSearches(prepared.searches), prepared.searches.size)
         is Prepared.Books -> {
-            // A stamp after the restore (another phone's clock ahead, or a far-future one) comes in as the restore's time, so a later play here wins.
-            val restored = prepared.state.books.mapValues { (_, entry) ->
-                entry.copy(lastPlayedAt = entry.lastPlayedAt?.coerceAtMost(at), writtenAt = entry.writtenAt?.coerceAtMost(at), speedSetAt = entry.speedSetAt?.coerceAtMost(at), markedAt = entry.markedAt?.coerceAtMost(at))
+            // A backup stamped after the restore (another phone's clock ahead, a clock set back here, a far-future stamp) comes in
+            // moved back by that gap: its order holds, and a later play here wins.
+            val gap = prepared.state.books.values.flatMap { listOfNotNull(it.lastPlayedAt, it.writtenAt, it.speedSetAt, it.markedAt) }.maxOrNull()?.minus(at) ?: 0
+            val restored = if (gap <= 0) prepared.state.books else prepared.state.books.mapValues { (_, entry) ->
+                entry.copy(lastPlayedAt = entry.lastPlayedAt?.minus(gap), writtenAt = entry.writtenAt?.minus(gap), speedSetAt = entry.speedSetAt?.minus(gap), markedAt = entry.markedAt?.minus(gap))
             }
             counted(stores.updateBooks { mergeBooks(it, prepared.state.copy(books = restored)) }, prepared.state.books.size)
         }
