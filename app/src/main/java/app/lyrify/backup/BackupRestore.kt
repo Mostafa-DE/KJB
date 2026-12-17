@@ -611,9 +611,9 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         is Prepared.Searches -> counted(stores.addSearches(prepared.searches), prepared.searches.size)
         is Prepared.Books -> {
             // A backup's stamps after the restore (another phone's clock ahead, a clock set back here, a far-future stamp) come in
-            // at the restore's time and one apart after it, in their order; those before it stay: a later play here wins (R15).
+            // at the restore's time and one apart after it, in their order, never below 1; those before it stay: a later play here wins (R15).
             val stamps = prepared.state.books.values.flatMap { listOfNotNull(it.lastPlayedAt, it.writtenAt, it.speedSetAt, it.markedAt) }.distinct().sorted()
-            val moved = stamps.zip(stamps.runningFold(Long.MIN_VALUE) { previous, stamp -> maxOf(minOf(stamp, at), previous + 1) }.drop(1)).toMap()
+            val moved = stamps.zip(stamps.runningFold(Long.MIN_VALUE) { previous, stamp -> maxOf(minOf(stamp, at), previous + 1, 1) }.drop(1)).toMap()
             val restored = prepared.state.books.mapValues { (_, entry) ->
                 entry.copy(lastPlayedAt = entry.lastPlayedAt?.let(moved::getValue), writtenAt = entry.writtenAt?.let(moved::getValue), speedSetAt = entry.speedSetAt?.let(moved::getValue), markedAt = entry.markedAt?.let(moved::getValue))
             }
