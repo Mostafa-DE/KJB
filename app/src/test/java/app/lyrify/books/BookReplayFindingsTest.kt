@@ -1936,6 +1936,23 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { BookPlace(0, 892_000) }, listOf(state, state.settled(deleted)).map { it.playPlaceOf(checkNotNull(deleted.bookOf(card.path)), deleted) })
     }
 
+    // Seeds 90411, 95610: a speed set while the card's file of the place was not listed marked it carried, and a carried path
+    // never twinned, so with the card out the phone's earlier place was read.
+    @Test
+    fun `M14 the entry's own place file twins though carried, so the copy played later still gives the place once its card is out`() {
+        val road = (1..2).map { song("Audiobooks/Lantern Road/0$it.mp3", album = "Lantern Road", track = it, id = 50L + it, durationMs = 1_200_000).copy(sizeBytes = 8_000L + it) }
+        val card = road.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 60L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(card + road, Settings(), volumes = volumes, onDisk = { true })
+        val played = BookState().withPlace(checkNotNull(both.bookOf(road[1].path)), BookPlace(1, 200_000), NOW, both).withPlace(checkNotNull(both.bookOf(card[1].path)), BookPlace(1, 529_000), NOW + 1, both)
+        val partial = Library.of(listOf(card[0]) + road, Settings(), volumes = volumes, onDisk = { true })
+        val sped = played.withSpeed(checkNotNull(partial.bookOf(card[0].path)), Speed(1.25f), NOW + 2, partial)
+        assertTrue(card[1].path in sped.books.values.single { card[0].path in it.parts }.carried)
+        val out = Library.of(listOf(road[1]), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { it == road[1].path })
+        val phone = checkNotNull(out.bookOf(road[1].path))
+        assertEquals(List(2) { BookPlace(0, 529_000) }, listOf(sped, sped.settled(out)).map { it.playPlaceOf(phone, out) })
+    }
+
     // Seed 98546: a disc in Folders to skip that holds none of the place kept the phone's entry home, so with its file of the place
     // deleted it never joined the card's copy by its twin, and the card's earlier place was read.
     @Test
