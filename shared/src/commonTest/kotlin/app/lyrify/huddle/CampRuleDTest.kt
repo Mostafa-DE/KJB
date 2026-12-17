@@ -2135,7 +2135,9 @@ class CampRuleDTest {
         val answer = sim.net.signals(CampSignalType.INVITE, to = "wren").single().message as Message.CampSignal
         assertTrue(assertNotNull(answer.seq) <= s, "below S: ${answer.seq} and $s")
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "ended at once, never INVITED")
-        assertEquals(s + 1_000, sim.net.states("auk").last().seq)
+        // TEST CHANGED (state table 2c, :178, b3 council r1 P1): kit, which took over, "ends its Camp for its own members as a
+        // host does", so auk's last state is kit's; wren's last to auk is still S + 1000.
+        assertEquals(s + 1_000, sim.net.sent.filter { it.from == "wren" && it.to == "auk" }.mapNotNull { it.message as? Message.CampState }.last().seq)
         assertTrue(sim.net.states("auk").none { it.seq in (s + 1)..(s + 999) }, "no state while it waited")
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "through back")
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase)

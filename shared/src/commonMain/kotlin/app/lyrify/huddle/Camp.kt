@@ -1669,9 +1669,10 @@ class Camp(
     private var serverAskedAt = Long.MIN_VALUE / 2
 
     /**
-     * This phone hosts a Camp it took over ([takeOver]): a newer state from another host of it takes it back to listening,
-     * and so does its old host's ([tookOverFrom]) ended state, at any seq, for [HAND_OVER_MS] and a post's timeout from the
-     * take-over ([tookOverAt], on the clock since boot): an End posted before it, slower than it (b2 council r7, state table 2c).
+     * This phone hosts a Camp it took over ([takeOver]): a newer state from another host of it takes it back to listening.
+     * Its old host's ([tookOverFrom]) ended state, at any seq, for [HAND_OVER_MS] and a post's timeout from the take-over
+     * ([tookOverAt], on the clock since boot), ends its Camp as a host does, so the members that follow it end too: an End
+     * posted before the take-over, slower than it (b2 council r7, b3 council r1, state table 2c).
      */
     private var tookOver = false
     private var tookOverFrom: String? = null
@@ -3454,10 +3455,15 @@ class Camp(
         var lateHere: Message.CampSignal? = null
         val floats = lock.withLock {
             val v = _view.value
+            val taker = tookOver && v.phase == CampPhase.HOSTING && state.campId == v.campId
+            if (taker && state.ended && friend.id == tookOverFrom && bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS) {
+                tookOverFrom = null
+                scope.launch { end(closing = state.closing) }
+                return
+            }
             // A Camp this phone took over whose host played on, its state newer than this phone's own (its host only out of
             // reach): listening to it again (fx3 item 6, Fable P2-3).
-            val back = tookOver && v.phase == CampPhase.HOSTING && state.campId == v.campId &&
-                (state.seq > (v.state?.seq ?: -1) || state.ended && friend.id == tookOverFrom && bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS)
+            val back = taker && state.seq > (v.state?.seq ?: -1)
             if (state.campId != v.campId || v.phase !in MEMBER && !back || !back && state.seq <= (v.state?.seq ?: -1)) return
             if (back) {
                 tookOver = false
