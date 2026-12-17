@@ -389,9 +389,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 overruled.filterValues { it.finished && (it.lastPlayedAt ?: Long.MIN_VALUE) < (it.markedAt ?: Long.MIN_VALUE) }.keys.flatMap(::files)
         }
 
-        /** What superseded entries have heard (Words), claimed duplicates too, never a filtered one: their files before the kept one wholly, the kept one up to its second. */
+        /** What superseded entries have heard (Words), claimed duplicates too, never a filtered one nor one last acted on before the book's latest mark (R16): their files before the kept one wholly, the kept one up to its second. */
         private val heard: Map<Int, Long> by lazy {
-            ordered.filter { superseded(it) && (files(it).isNotEmpty() || it.parts.none(::filtered)) }.flatMap { entry ->
+            val mark = ordered.mapNotNull { it.markedAt }.maxOrNull() ?: Long.MIN_VALUE
+            ordered.filter { superseded(it) && (acted(it) ?: Long.MIN_VALUE) >= mark && (files(it).isNotEmpty() || it.parts.none(::filtered)) }.flatMap { entry ->
                 val kept = keptOf(entry)
                 val stored = entry.parts.indexOf(kept)
                 val before = when {
