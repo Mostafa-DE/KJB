@@ -1354,6 +1354,23 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `a taker's own End then its old host's ended state twice, the second above its stamp past the window, ends it once`() = runTest {
+        // b4 council r2 nit 1: the first copy finds kit's own End stamped, starts nothing, and still marks the race.
+        val sim = tookOverSlow()
+        sim["kit"].link.slowTo["f-rook"] = 120_000
+        val ended = sim.net.states("kit").last().copy(ended = true)
+        launch { sim["kit"].camp.end() }
+        runCurrent()
+        assertTrue(sim["kit"].view.state?.ended == true, "kit's own End stamped")
+        sim.fromWren(ended)
+        wait(Camp.HAND_OVER_MS + HuddleClient.TIMEOUT_MS + 5_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "its end still posting")
+        sim.fromWren(ended.copy(seq = sim.seq("kit") + 1))
+        wait(300_000)
+        sim.endedOnce()
+    }
+
+    @Test
     fun `a taker whose old host's ended state ended its Camp ends by it again after a later take-over`() = runTest {
         // b3 council r4 carry 1: the race's once-flag belongs to one take-over.
         val sim = tookOverSlow()
