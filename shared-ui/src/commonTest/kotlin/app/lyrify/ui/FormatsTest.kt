@@ -8,9 +8,6 @@ import kotlinx.datetime.toInstant
 /** Pins the locale and zone the English strings were taken from Android in. */
 internal expect fun pinFormats(language: String, country: String, zoneId: String)
 
-/** The checks live as functions here. Each phone's test class calls them, because an expect class carries no @Test. */
-expect class FormatsTest()
-
 private val newYork = TimeZone.of("America/New_York")
 
 private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int, zone: TimeZone = newYork): Long =

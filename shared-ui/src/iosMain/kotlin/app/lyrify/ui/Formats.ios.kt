@@ -2,7 +2,7 @@
 
 package app.lyrify.ui
 
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.offsetAt
 import kotlinx.datetime.toLocalDateTime
@@ -178,7 +178,7 @@ private fun absoluteDate(millis: Long, locale: NSLocale, zone: NSTimeZone, abbre
         }
         formatter.setLocalizedDateFormatFromTemplate(skeleton)
     }
-    return formatter.stringFromDate(nsDate(millis)) ?: ""
+    return formatter.stringFromDate(nsDate(millis))
 }
 
 @HiddenFromObjC
@@ -190,7 +190,7 @@ internal fun clockTime(timeMillis: Long, hour24: Boolean, locale: NSLocale, zone
     formatter.timeZone = zone
     if (unitedStates(locale)) formatter.dateFormat = if (hour24) "HH:mm" else "h:mm a"
     else formatter.setLocalizedDateFormatFromTemplate(if (hour24) "Hm" else "hm")
-    return formatter.stringFromDate(nsDate(timeMillis)) ?: ""
+    return formatter.stringFromDate(nsDate(timeMillis))
 }
 
 @HiddenFromObjC
@@ -294,5 +294,5 @@ internal fun monthYear(timeMillis: Long, locale: NSLocale, zone: NSTimeZone): St
     formatter.locale = locale
     formatter.timeZone = zone
     if (unitedStates(locale)) formatter.dateFormat = "MMM y" else formatter.setLocalizedDateFormatFromTemplate("yMMM")
-    return formatter.stringFromDate(nsDate(timeMillis)) ?: ""
+    return formatter.stringFromDate(nsDate(timeMillis))
 }

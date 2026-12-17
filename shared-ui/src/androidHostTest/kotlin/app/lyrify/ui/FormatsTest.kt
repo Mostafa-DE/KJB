@@ -7,7 +7,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS")
-actual class FormatsTest actual constructor() {
+class FormatsTest {
     @Test fun `relative minutes match Android`() = relativeMinutesMatchAndroid()
 
     @Test fun `relative days match Android`() = relativeDaysMatchAndroid()

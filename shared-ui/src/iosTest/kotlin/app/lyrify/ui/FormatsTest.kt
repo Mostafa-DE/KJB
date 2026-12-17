@@ -2,7 +2,7 @@ package app.lyrify.ui
 
 import kotlin.test.Test
 
-actual class FormatsTest actual constructor() {
+class FormatsTest {
     @Test fun `relative minutes match Android`() = relativeMinutesMatchAndroid()
 
     @Test fun `relative days match Android`() = relativeDaysMatchAndroid()

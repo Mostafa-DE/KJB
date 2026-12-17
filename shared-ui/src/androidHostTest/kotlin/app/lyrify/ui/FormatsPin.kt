@@ -5,7 +5,7 @@ import java.util.TimeZone
 import org.robolectric.RuntimeEnvironment
 
 internal actual fun pinFormats(language: String, country: String, zoneId: String) {
-    Locale.setDefault(Locale(language, country))
+    Locale.setDefault(Locale.forLanguageTag("$language-$country"))
     TimeZone.setDefault(TimeZone.getTimeZone(zoneId))
     RuntimeEnvironment.setQualifiers("$language-r$country")
 }
