@@ -1,16 +1,6 @@
 package app.lyrify.ui
 
-import platform.Foundation.NSLocale
-import platform.Foundation.NSTimeZone
 import kotlin.test.Test
-
-internal actual fun pinFormats(language: String, country: String, zoneId: String) {
-    val zone = NSTimeZone.timeZoneWithName(zoneId)
-    check(zone != null) { zoneId }
-    formatsLocaleOverride = NSLocale(localeIdentifier = "${language}_$country")
-    formatsZoneOverride = zone
-    NSTimeZone.setDefaultTimeZone(zone)
-}
 
 actual class FormatsTest actual constructor() {
     @Test fun `relative minutes match Android`() = relativeMinutesMatchAndroid()

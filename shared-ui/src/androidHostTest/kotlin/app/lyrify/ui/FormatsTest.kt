@@ -1,18 +1,9 @@
 package app.lyrify.ui
 
-import java.util.Locale
-import java.util.TimeZone
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-
-internal actual fun pinFormats(language: String, country: String, zoneId: String) {
-    Locale.setDefault(Locale(language, country))
-    TimeZone.setDefault(TimeZone.getTimeZone(zoneId))
-    RuntimeEnvironment.setQualifiers("$language-r$country")
-}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS")
