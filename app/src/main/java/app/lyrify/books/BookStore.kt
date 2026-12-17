@@ -749,8 +749,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, library: Library, leftOut: Int = 0): BookState {
         fun BookEntry.read() = copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = (leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0)).takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0)
         // No act of the listener's: on the book's own entry, when a read takes them from it, it changes no path, mark or id that joins or places it (18961).
+        // A write that does not keep them gives the reads back, for change to hand on.
+        val kept = reads
         return books[book.id]?.let { copy(books = books + (book.id to it.read())).keeping(this) }?.takeIf { it.entryOf(book, library)?.chaptersStamp == stamp }
-            ?: change(book, null, library) { entry, _ -> entry.read() }
+            ?: apply { reads = kept }.change(book, null, library) { entry, _ -> entry.read() }
     }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
