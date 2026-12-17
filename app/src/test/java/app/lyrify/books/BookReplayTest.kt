@@ -540,6 +540,12 @@ class BookReplayTest : BookMergeRows() {
             reread()
             // M11, M14: the kept file is found by its path below the other volume's root, so nothing of the book's read is lost.
             val now = bookOf(i)?.takeIf { whole(i, it) }?.let(::seenOf)
+            // A fallback read the move only adds to (further on, a speed or a played time it lacked) loses nothing (M14).
+            val order = bookOf(i)?.parts?.map(::uid).orEmpty()
+            limit = limit ?: then?.takeIf { t ->
+                now != null && t.kind == PlaceKind.FALLBACK && t.finished == now.finished && (t.speed == now.speed || t.speed == Speed()) && (t.playedAt == null || t.playedAt == now.playedAt) &&
+                    order.indexOf(t.uid) >= 0 && compareValues(order.indexOf(t.uid), order.indexOf(now.uid)).let { it < 0 || it == 0 && t.ms <= now.ms }
+            }?.let { "a fallback read the move only adds to (M14)" }
             limit?.takeIf { now != null }?.let { limits += it }
             then?.takeIf { limit == null && now != null && !sameRead(it, now) && !sameRead(checkNotNull(full), now) }?.let { pending = Failure("M14 a book moved to another volume reads otherwise (M11, M14)", "was ${show(it)}, now ${show(checkNotNull(now))}") }
             return what
@@ -610,7 +616,8 @@ class BookReplayTest : BookMergeRows() {
          * old path stored, or it could go back to heard files (M14). A place past the stored 500 with a stored file gone, and an
          * entry with every stored file gone (M14's known limits). A copy made before its original was renamed: not its twin, a
          * book of its own while away (M14). An entry restored with its card out notes nothing, and is read once its files are at
-         * its own paths again (the restore row).
+         * its own paths again (the restore row). A book finished by a stand-in (rule N) for a file renamed with a new id reads
+         * otherwise on another volume (G1's known limit).
          */
         private fun limit(book: Book, then: Seen, from: BookState, to: String): String? {
             val here = book.parts.mapTo(HashSet()) { SongMatcher.relativeToRoot(it.path) }
@@ -627,6 +634,7 @@ class BookReplayTest : BookMergeRows() {
                 then.kind == PlaceKind.DIRECT && book.parts.indexOfFirst { uid(it) == then.uid } >= BookState.MAX_PARTS && kept.keys.any { entry -> entry.parts.any { it !in library.paths } } -> "a place past the stored 500, a stored file renamed or deleted (M14)"
                 from.entryOf(book, library)?.let { entry -> entry.parts.filterNot { it in entry.carried }.none { p -> disks.values.any { !it.deleted && it.path == p } } } == true -> "every stored file deleted or renamed (M14)"
                 book.parts.any { s -> twin[uid(s)]?.let { disks.getValue(it).rel != disks.getValue(uid(s)).rel } == true } -> "a copy made before its original was renamed (M14)"
+                then.finished && book.parts.any { s -> from.books.values.none { e -> s.path in e.parts || s.ref.mediaStoreId in e.partIds } } -> "Finished by a stand-in, moved to another volume (G1)"
                 state.books.values.any { entry -> entry.partSizes.isEmpty() && entry.parts.all { it.startsWith(to) } && (entry.id == to + book.id.removePrefix(file.root) || entry.parts.any { SongMatcher.relativeToRoot(it) in here }) } -> "an entry restored with its card out, at its own paths again (restore)"
                 else -> null
             }
