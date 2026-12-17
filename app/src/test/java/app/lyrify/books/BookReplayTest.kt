@@ -409,7 +409,7 @@ class BookReplayTest : BookMergeRows() {
             if (at >= book.parts[part].durationMs) {
                 state = state.finished(book, clock, library)
                 acted(book, finished = true, place = true)?.let { k ->
-                    k.ended = k.overCopy?.mapTo(HashSet(), ::canon)
+                    k.ended = k.overCopy?.flatMapTo(HashSet()) { listOf(it, canon(it)) }
                     k.reset = false
                 }
                 return "Play ${book.title} from ${where(book, from)} to its end: finished"
@@ -775,12 +775,16 @@ class BookReplayTest : BookMergeRows() {
          * I7 (R16): after a Start over on a copy of the book (a file of it at the same path on another volume), and no play
          * since, a read of a book whose files the Start over spoke for that plays is at the start of a file, never at a
          * second heard before the Start over. That copy played to its end by the last act, every act since the Start over on it:
-         * a book holding a file it did not play, each spoken for then, is not finished (G1 (e), B1).
+         * a book holding a file it did not play, each spoken for then, is not finished (G1 (e), B1), but for a loose file of
+         * the folder and album of a file it played (G1 (b)).
          */
         private fun resetHolds(k: Known, book: Book, read: BookRead): Failure? {
             if (nowhere(k.markedOn, logicalOf(book)) || renamedFromTwin(k.markedOn, book) || markLost(k)) return null
             val files = filesOf(book).keys
-            if (read.finished && k.ended?.containsAll(files.map(::canon)) == false && k.spoke.containsAll(files)) return Failure("I7 a copy played to its end after a Start over finishes the book (R16)", "book ${book.title} reads finished")
+            fun kin(d: Disk) = d.dir to d.base.album?.trim()?.takeIf(String::isNotEmpty)
+            val (played, unplayed) = files.map(disks::getValue).partition { k.ended?.contains(it.uid) == true || k.ended?.contains(canon(it.uid)) == true }
+            val playedKin = played.filterNot { it.rel.endsWith(".m4b", ignoreCase = true) }.mapTo(HashSet(), ::kin)
+            if (read.finished && k.ended != null && unplayed.any { it.rel.endsWith(".m4b", ignoreCase = true) || kin(it) !in playedKin } && k.spoke.containsAll(files)) return Failure("I7 a copy played to its end after a Start over finishes the book (R16)", "book ${book.title} reads finished")
             if (!k.reset || read.finished || read.kind == PlaceKind.END_SHOWN || read.place.positionMs == 0L || !k.spoke.containsAll(files)) return null
             return Failure("I7 a read after a Start over goes on at an older place (R16)", "book ${book.title} reads ${where(book, read.place)} ${read.kind}")
         }
@@ -983,7 +987,7 @@ class BookReplayTest : BookMergeRows() {
         /** The files of the copy a Start over was on, while every act since was on that copy (I7). */
         var overCopy: Set<Int>? = null
 
-        /** The files, by [canon], of that copy played to its end by the last act (I7). */
+        /** The files of that copy, and those they are of ([canon]), played to its end by the last act (I7). */
         var ended: Set<Int>? = null
 
         /** The files of the book at that Start over, on a volume out or not, but those a partial scan left out or in Folders to skip (I7). */
