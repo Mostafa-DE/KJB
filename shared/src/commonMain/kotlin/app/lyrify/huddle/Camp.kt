@@ -2421,14 +2421,17 @@ class Camp(
             if (!h.thawed) seq = h.seq + 999
             h to !h.thawed
         }
-        // Its id kept only for the state at S + 1000 that went: else an INVITE of this Camp still shows.
-        val posted = tell && sendState(ending = h.campId)
+        // Its id kept only for the state at S + 1000 that went: else an INVITE of this Camp still shows. Frozen in those
+        // posts, a gate that holds now kept them in, and keeps the ENDs in too.
+        var posted = tell && sendState(ending = h.campId)
+        gapCheck()
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
         var keepIn: CampView? = null
         var sends = emptyList<Job>()
         val told = lock.withLock {
             if (handing !== h) return true
             val v = _view.value
+            if (gate?.holds == true) posted = false
             if (posted) endedIds += h.campId
             rest = playsOn()
             keepIn = v.takeIf { it.away == StepOut.OWN }
@@ -2441,7 +2444,10 @@ class Camp(
         playOn(rest, keepIn)
         log(if (posted) "camp: handed over, ended" else "camp: handed over, ended here")
         try {
-            told.forEach { friend -> postOrGone(friend) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.END) } }
+            for (friend in told) {
+                if (lock.withLock { resumeGapMs?.let { frozen(it) } == true && bootMs() - lastSentBoot >= WAITING_MS }) break
+                postOrGone(friend) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.END) }
+            }
         } finally {
             withTimeoutOrNull(FILE_STOP_MS) { sends.joinAll() }
         }
@@ -2523,7 +2529,7 @@ class Camp(
         var sends = emptyList<Job>()
         val (campId, told) = lock.withLock {
             val v = _view.value
-            if (v.phase != CampPhase.HOSTING || v.campId != ending.campId) return@withContext
+            if (v.phase != CampPhase.HOSTING || v.campId != ending.campId || handing != null) return@withContext
             if (whenIdle && !stamped && (v.state?.ended == true || !idle())) return@withContext
             if (v.state?.ended == true) line = v.state.closing
             if (gate?.holds == true) tell = false
@@ -3470,6 +3476,7 @@ class Camp(
             if (state.campId != v.campId || v.phase !in MEMBER && !back || !back && state.seq <= (v.state?.seq ?: -1)) return
             if (back) {
                 tookOver = false
+                dropHanding()
                 // No longer writing this Camp: a car pick still reading loses its token, as stop() does.
                 picking?.cancel()
                 picks++
@@ -4574,7 +4581,7 @@ class Camp(
         val ended = ending != null
         gapCheck()
         // Handing over (S-19), only its exit's ended state goes.
-        if (resumeGapMs != null && lock.withLock { gate?.holds == true || handing?.let { !it.ending || !ended } == true }) return false
+        if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return false
         val huddle = link.huddle()
         val levels = huddle.friends.associate { it.id to it.level }
         var out = emptyList<String>()
@@ -4592,7 +4599,7 @@ class Camp(
                 val v = _view.value
                 // End's state is the last: one on its way (a reaction's, a change's) never goes after it.
                 if (v.phase != CampPhase.HOSTING || v.state?.ended == true || ended && v.campId != ending) return false
-                if (whenIdle && !idle()) return false
+                if (handing?.let { !it.ending || !ended } == true || whenIdle && !idle()) return false
                 // Moved onto its Timeline while its player was read: the next send goes from the Timeline (tl2a Grok review). The
                 // End goes all the same, the last state.
                 if (own && !ended && !(v.ownQueue && v.away == null)) {
@@ -5155,15 +5162,20 @@ class Camp(
         }
     }
 
-    /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
-    private fun stop() {
-        gate = null
+    /** Rule D's hand-over let go: its timer stopped, its caller back. Under [lock]. */
+    private fun dropHanding() {
         handing?.let { h ->
             h.timer?.cancel()
             h.done.complete(Unit)
             handing = null
             _view.update { it.copy(handing = false) }
         }
+    }
+
+    /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
+    private fun stop() {
+        gate = null
+        dropHanding()
         keptAsks.clear()
         rollBack()
         sampling?.cancel()
