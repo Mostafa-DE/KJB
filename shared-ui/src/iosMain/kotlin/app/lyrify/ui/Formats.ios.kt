@@ -274,13 +274,11 @@ internal fun nameList(names: List<String>, locale: NSLocale): String {
 }
 
 @HiddenFromObjC
-actual fun groupedNumber(number: Int): String = groupedNumber(number, locale())
-
-internal fun groupedNumber(number: Int, locale: NSLocale): String = NSNumberFormatter().apply {
-    this.locale = locale
+actual fun formatCount(count: Int): String = NSNumberFormatter().apply {
+    locale = locale()
     numberStyle = NSNumberFormatterDecimalStyle
     usesGroupingSeparator = true
-}.stringFromNumber(NSNumber(longLong = number.toLong())) ?: number.toString()
+}.stringFromNumber(NSNumber(longLong = count.toLong())) ?: count.toString()
 
 @HiddenFromObjC
 actual fun signedNumber(number: Int): String {

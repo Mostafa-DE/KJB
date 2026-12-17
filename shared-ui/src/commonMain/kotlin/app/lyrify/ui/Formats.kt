@@ -45,9 +45,9 @@ expect fun shortFileSize(bytes: Long): String
 @HiddenFromObjC
 expect fun nameList(names: List<String>): String
 
-/** [number] with grouping separators: "1,234". */
+/** A count as the phone writes numbers ("1,345"). */
 @HiddenFromObjC
-expect fun groupedNumber(number: Int): String
+expect fun formatCount(count: Int): String
 
 /** [number] with a sign, as a %+d writes it: "+3", "-2", "+0". */
 @HiddenFromObjC

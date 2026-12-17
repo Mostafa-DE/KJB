@@ -144,12 +144,12 @@ internal fun oneTwoAndThreeNamesMatchAndroid() {
 
 internal fun groupedNumbersMatchAndroid() {
     pin()
-    assertEquals("0", groupedNumber(0), "zero")
-    assertEquals("12", groupedNumber(12), "small")
-    assertEquals("1,234", groupedNumber(1_234), "thousands")
-    assertEquals("1,234,567", groupedNumber(1_234_567), "millions")
-    assertEquals("-5", groupedNumber(-5), "minus")
-    assertEquals("-1,234", groupedNumber(-1_234), "grouped minus")
+    assertEquals("0", formatCount(0), "zero")
+    assertEquals("12", formatCount(12), "small")
+    assertEquals("1,234", formatCount(1_234), "thousands")
+    assertEquals("1,234,567", formatCount(1_234_567), "millions")
+    assertEquals("-5", formatCount(-5), "minus")
+    assertEquals("-1,234", formatCount(-1_234), "grouped minus")
 }
 
 internal fun aSignedNumberMatchesAndroid() {

@@ -29,7 +29,7 @@ actual fun shortFileSize(bytes: Long): String = Formatter.formatShortFileSize(ap
 
 actual fun nameList(names: List<String>): String = android.icu.text.ListFormatter.getInstance().format(names)
 
-actual fun groupedNumber(number: Int): String = NumberFormat.getIntegerInstance().format(number)
+actual fun formatCount(count: Int): String = NumberFormat.getIntegerInstance().format(count)
 
 actual fun signedNumber(number: Int): String = String.format(Locale.getDefault(), "%+d", number)
 
