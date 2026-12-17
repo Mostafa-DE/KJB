@@ -546,6 +546,19 @@ class BackupRestoreTest {
         assertEquals(phone.copy(speed = Speed(1.25f), speedSetAt = T0 + 10), merged(phone, backup.copy(speedSetAt = T0 + 10)))
     }
 
+    // Council r4 (Opus nit 3): the backup's entry, written by this version for a book never given a speed, won and dropped the
+    // phone's 4.6.0 1.25x, which the read keeps (H1: a piece with none gives no speed).
+    @Test
+    fun `of a book on both, the phone's 4_6_0 speed stays when the backup's entry played later was never given one`() {
+        val phone = BackupFixtures.booksKept.books.getValue(archive.path).copy(speed = Speed(1.25f), lastPlayedAt = T0 + 2)
+        val backup = phone.copy(place = BookPlace(0, 1_200_000), partPath = archive.path, finished = false, speed = null, lastPlayedAt = T0 + 5, writtenAt = T0 + 5)
+        val stores = MemoryStores(books = BookState(mapOf(archive.path to phone)))
+        val contents = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState(mapOf(archive.path to backup)))))
+        runBlocking { plan(contents = contents).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+        val library = Library.of(BackupFixtures.library, Settings())
+        assertEquals(BookPlace(0, 1_200_000) to Speed(1.25f), stores.books.readOf(checkNotNull(library.bookOf(archive.path)), library).let { it.place to it.speed })
+    }
+
     // Books audit round 2: the count of chapters not shown goes with the chapters and stamp it was counted with, the phone's.
     @Test
     fun `of a book on both, the phone's count of chapters not shown stays with its chapters`() {
