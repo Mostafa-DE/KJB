@@ -5,6 +5,7 @@ import app.lyrify.backup.BackupSnapshot
 import app.lyrify.backup.MemoryStores
 import app.lyrify.backup.RestorePlan
 import app.lyrify.backup.Section
+import app.lyrify.books.v460.BooksJson as V460Json
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryRepository
@@ -1937,18 +1938,20 @@ class BookReplayFindingsTest : BookMergeRows() {
     }
 
     // Seed 92231: each write stored the speed it read, 1x on a book never given one, so the copy played later read 1x over
-    // the 4.6.0 speed the phone's entry kept once the move joined them.
+    // the 4.6.0 speed the phone's entry kept once its first file moved to the card beside the copy.
     @Test
     fun `H1 a write stores no speed on a book never given one, so a 4_6_0 speed holds when a move joins a copy played later`() {
         val road = (1..2).map { song("Audiobooks/Lantern Road/0$it.mp3", album = "Lantern Road", track = it, id = 70L + it, durationMs = 1_200_000).copy(sizeBytes = 7_000L + it) }
         val card = road.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 80L + i)) }
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
-        val both = Library.of(road + card, Settings(), volumes = volumes, onDisk = { true })
+        val both = Library.of(road + card[1], Settings(), volumes = volumes, onDisk = { true })
         val (key, old) = piece(road, at = road[0], ms = 100_000, played = NOW - 10, speed = 1.25f, id = folderBookId(road[0].path.substringBeforeLast('/'), "Lantern Road")).let { (k, e) -> k to e.copy(partIds = emptyList(), partSizes = emptyList()) }
-        val onCard = checkNotNull(both.bookOf(card[0].path))
+        val onCard = checkNotNull(both.bookOf(card[1].path))
         val played = BookState(books = mapOf(key to old)).withPlace(checkNotNull(both.bookOf(road[0].path)), BookPlace(0, 200_000), NOW, both)
-            .withPlace(onCard, BookPlace(0, 300_000), NOW + 1, both).withPlace(onCard, BookPlace(1, 10_000), NOW + 2, both)
-        assertEquals(null, played.books.values.single { card[0].path in it.parts }.speed)
+            .withPlace(onCard, BookPlace(0, 300_000), NOW + 1, both).withPlace(onCard, BookPlace(0, 310_000), NOW + 2, both)
+        val copy = played.books.values.single { card[1].path in it.parts }
+        // Downgrade: 4.6.0 reads no speed as 1x (speedOf, BookStore.kt:128 at v4.6.0).
+        assertEquals(listOf(null, null), listOf(copy.speed, V460Json.decode(BooksJson.encode(played))!!.books.getValue(copy.id).speed))
         val moved = Library.of(card, Settings(), volumes = volumes, onDisk = { it in card.map(Song::path) })
         assertEquals(List(2) { Speed(1.25f) }, listOf(played, played.settled(moved)).map { it.readOf(checkNotNull(moved.bookOf(card[0].path)), moved).speed })
     }
