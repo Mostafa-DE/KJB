@@ -718,7 +718,7 @@ class CampDriver(
                     val reached = camp.reachedSince(boot)
                     if (reached != null && bootMs() - reached >= Camp.HEARTBEAT_MS) break
                     if (reached == null && bootMs() - boot >= Camp.GONE_MS) {
-                        withContext(NonCancellable) { camp.end(local = true) }
+                        withContext(NonCancellable) { camp.end() }
                         return@launch
                     }
                     delay(CampFollower.STEP_MS)

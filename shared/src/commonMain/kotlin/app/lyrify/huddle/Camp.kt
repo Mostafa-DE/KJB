@@ -1646,8 +1646,8 @@ class Camp(
 
     /**
      * Rule D's hand-over under way ([handOver]); when ([bootMs]) the host's member set last changed, for its step 0; and, for
-     * its re-read ([reachedSince]), the cap it counts from and when the first state post sent since then had its POSTED,
-     * cleared by one with no answer.
+     * its re-read ([reachedSince]), the time it counts from and when the first state post sent since then had its POSTED,
+     * cleared by a state no member answered POSTED.
      */
     private var handing: Handing? = null
     private var membersAt = 0L
@@ -2349,13 +2349,13 @@ class Camp(
     internal suspend fun idleNow(): Boolean = lock.withLock { idle() }
 
     /**
-     * For Rule D's re-read (state table 2c, M1 to M3): when ([bootMs]) the first state post sent at [cap] or after had its
-     * POSTED, with none unanswered since; else null. A new [cap] starts the count. With no member left there is nobody to
-     * read again: 0.
+     * For Rule D's re-read (state table 2c, M1 to M3): when ([bootMs]) the first state post sent at [from] or after had its
+     * POSTED, this phone online, with no state since that no member answered POSTED; else null. A new [from] starts the count.
+     * With no member left there is nobody to read again: 0.
      */
-    internal suspend fun reachedSince(cap: Long): Long? = lock.withLock {
-        if (reachFrom != cap) {
-            reachFrom = cap
+    internal suspend fun reachedSince(from: Long): Long? = lock.withLock {
+        if (reachFrom != from) {
+            reachFrom = from
             reachedAt = null
         }
         if (joined.isEmpty()) 0L else reachedAt
@@ -2496,7 +2496,7 @@ class Camp(
      * calls the end off, its caller's own end (the sheet it was tapped on gone) neither, and the call that made it finishes
      * it: one [whenIdle] leaves it to that, any other (End tapped again) ends at once, with the stamped state's closing line,
      * none if it has none. The call that sets ENDED waits for the started file sends; one that finds the Camp no longer
-     * hosting returns at once. [local], Rule D's at GONE_MS with no post answered since the cap: here alone, nothing sent.
+     * hosting returns at once. [local]: here alone, nothing sent (a hand-over that finds the gate holding).
      */
     suspend fun end(closing: String? = null, whenIdle: Boolean = false, local: Boolean = false): Unit = withContext(NonCancellable) {
         gapCheck()
@@ -4713,7 +4713,10 @@ class Camp(
         val made = to.keys.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty(), k = answers[friend], cues = cues, suggestAnswer = suggested[friend]) } }
         // Each member's post on its own (council round 3: one member's answer taking 15 s held every later state back for
         // everyone): in its order ([posting]), the newest only, one a newer state replaced while it waited not at all. This
-        // returns once all are on their way; End's waits for its posts, the last the members get.
+        // returns once all are on their way; End's waits for its posts, the last the members get. A state none of them got
+        // POSTED for once all answered starts Rule D's re-read wait again ([reachedSince]).
+        var unanswered = to.size
+        var reached = false
         val posts = to.map { (friend, posting) ->
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 val (sent, answer) = posting.withLock {
@@ -4726,8 +4729,11 @@ class Camp(
                     // The answer to a post of the Camp before: nothing of it in this one.
                     if (generation != gen) return@launch
                     if (answer == null) joined = joined.filterNot { it.friendId == friend }
-                    if (answer == PostAnswer.POSTED && sent >= reachFrom && reachedAt == null) reachedAt = bootMs()
-                    if (answer == PostAnswer.NO_ANSWER) reachedAt = null
+                    if (answer == PostAnswer.POSTED && sent >= reachFrom) {
+                        reached = true
+                        if (reachedAt == null) reachedAt = bootMs()
+                    }
+                    if (--unanswered == 0 && !reached && sent >= reachFrom) reachedAt = null
                     // A state that got no answer may never have reached the server (one that did is kept there for the member
                     // till a newer one): it goes again [RESEND_MS] on while it is the newest. A newer one takes its place; the
                     // member's leave or the Camp's end ([stop]) stops it. Never one refused: it would be again.
@@ -4737,6 +4743,7 @@ class Camp(
                         for (wait in RESEND_MS) {
                             delay(wait)
                             // From the check to the answer: a newer state, its seq already higher, goes after it, never before.
+                            var resent = 0L
                             val again = posting.withLock {
                                 gapCheck()
                                 val go = lock.withLock {
@@ -4744,6 +4751,7 @@ class Camp(
                                         resendRoom.getOrPut(friend) { Tokens(RESENDS, RESEND_ROOM_MS) }.take(nowMs())
                                 }
                                 if (!go) return@launch
+                                resent = bootMs()
                                 postOrGone(friend, made.getValue(friend))
                             }
                             when (again) {
@@ -4752,7 +4760,10 @@ class Camp(
                                     return@launch
                                 }
                                 PostAnswer.NO_ANSWER -> Unit
-                                else -> return@launch
+                                else -> {
+                                    lock.withLock { if (generation == gen && resent >= reachFrom && reachedAt == null) reachedAt = bootMs() }
+                                    return@launch
+                                }
                             }
                         }
                     }
