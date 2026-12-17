@@ -336,9 +336,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             )
         }
 
-        /** R16: in a copy group, an entry whose last act is before another's Mark finished, Mark not finished or Start over, a mark on the whole book; to the entry of the latest such mark. */
+        /** R16: in a copy group, an entry whose last act is before another's Mark finished or Start over, a mark on the whole book; to the entry of the latest such mark, an unfinished one on a tie. */
         private val overruled: Map<BookEntry, BookEntry> = copies.mapNotNull { (entry, span) ->
-            copies.keys.filter { other -> copies[other] == span && (other.markedAt ?: Long.MIN_VALUE) > (acted(entry) ?: Long.MIN_VALUE) }.maxByOrNull { it.markedAt ?: Long.MIN_VALUE }?.let { entry to it }
+            copies.keys.filter { other -> copies[other] == span && (other.markedAt ?: Long.MIN_VALUE) > (acted(entry) ?: Long.MIN_VALUE) }
+                .maxWithOrNull(compareBy<BookEntry> { it.markedAt ?: Long.MIN_VALUE }.thenBy { !it.finished })?.let { entry to it }
         }.toMap()
 
         /** Step 1: each entry's files today, in the order of pieces: a file an earlier one holds is no later one's (D5). */
@@ -374,7 +375,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val pieces: List<BookEntry> = ordered.filter { entry -> files(entry).isNotEmpty() || entry in keyed && entry.parts.none { today(it) != null || filtered(it) && entry != merged } }
         private val live: List<BookEntry> = pieces.filterNot { superseded(it) || it in overruled }
 
-        /** G1: a finished piece's files today (a), those of their 4.6.0 book (b), as many book-folder files as its gone files nothing matched (c), a finished merged entry's superseded pieces' files (d), and those of a copy a Mark finished overrules (e, R16). */
+        /** G1: a finished piece's files today (a), those of their 4.6.0 book (b), as many book-folder files as its gone files nothing matched (c), a finished merged entry's superseded pieces' files (d), and those of a copy a Mark finished overrules, nothing played on it since (e, R16). */
         private val covered: Set<Int> by lazy {
             val done = pieces.filter { it.finished }
             val own = done.flatMapTo(HashSet(), ::files)
@@ -385,7 +386,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val lost = done.filter { files(it).isNotEmpty() }.sumOf { entry -> entry.parts.count { it !in listed && today(it) == null } }
             val ended = heads.filter { it.finished && it in pieces }.flatMap { head -> pieces.filter { it.id in head.supersedes } }.flatMap(::files)
             own + parts.indices.filter { !alone(it) && bookOf(it) in kin } + parts.indices.filter { it !in own && parts[it].path.substringBeforeLast('/') == root }.take(lost) + ended +
-                overruled.filterValues { it.finished }.keys.flatMap(::files)
+                overruled.filterValues { it.finished && (it.lastPlayedAt ?: Long.MIN_VALUE) < (it.markedAt ?: Long.MIN_VALUE) }.keys.flatMap(::files)
         }
 
         /** What superseded entries have heard (Words), claimed duplicates too, never a filtered one: their files before the kept one wholly, the kept one up to its second. */
@@ -414,19 +415,20 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /** Of the entries not superseded with a file in the book today or set aside, the one whose speed the user set last: the book's, wherever the place comes from (R6). */
         private val speedPiece: BookEntry? by lazy { ordered.filter { it.speed != null && it.speedSetAt != null && !superseded(it) && (it.parts.any { path -> today(path) != null } || it in live) }.maxByOrNull { it.speedSetAt ?: Long.MIN_VALUE } }
 
-        /** H1's speed as stored: of the pieces given one, or 4.6.0's (no write time; its none is 1x, O1), so a write stores none on a book never given one. */
+        /** H1's speed as stored: of the pieces given one, or 4.6.0's (no write time; its none is 1x, O1), else an overruled copy's (R16), so a write stores none on a book never given one. */
         private val spoken: Speed? by lazy {
-            val given = voiced.filter { it.speed != null || it.writtenAt == null }
+            val given = voiced.filter { it.speed != null || it.writtenAt == null }.ifEmpty { ordered.filter { it in overruled && it.speed != null } }
             speedPiece?.speed ?: if (given.any { latest(it) != null }) given.first().speed else given.sortedWith(byPlace).firstNotNullOfOrNull { entry -> entry.speed?.takeIf { it != Speed() } }
         }
 
         val read: BookRead by lazy {
-            val fresh = live.none { it.finished || it.lastPlayedAt != null || !atStart(it) }
+            // An overruled copy's played time still counts (H2, H3); its place and Finished do not (R16).
+            val fresh = live.none { it.finished || it.lastPlayedAt != null || !atStart(it) } && overruled.keys.none { it.lastPlayedAt != null }
             val (place, kind) = when {
                 finished || fresh -> BookPlace() to PlaceKind.FALLBACK
                 else -> placePiece?.let { piece -> ownPlace(piece)?.takeIf { files(piece).isNotEmpty() } ?: ruleB(piece) } ?: unheard()
             }
-            BookRead(place, parts[place.partIndex].path.takeUnless { finished || fresh }, kind, finished, spoken ?: Speed(), voiced.mapNotNull { it.lastPlayedAt }.maxOrNull(), !fresh)
+            BookRead(place, parts[place.partIndex].path.takeUnless { finished || fresh }, kind, finished, spoken ?: Speed(), (voiced + overruled.keys).mapNotNull { it.lastPlayedAt }.maxOrNull(), !fresh)
         }
 
         /** The read as one entry, the first live piece's with the read's state; null with no live piece. */
