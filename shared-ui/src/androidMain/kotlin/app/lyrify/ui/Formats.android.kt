@@ -24,10 +24,9 @@ actual fun relativeTime(timeMillis: Long, nowMillis: Long, minResolutionMillis: 
 actual fun relativeTimeShort(timeMillis: Long, nowMillis: Long): String =
     DateUtils.getRelativeTimeSpanString(timeMillis, nowMillis, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
 
-// getTimeFormat reads the 12/24 setting. [hour24] is that setting, so a caller can ask for either clock.
-actual fun clockTime(timeMillis: Long, hour24: Boolean): String =
+actual fun clockTime(timeMillis: Long): String =
     application().resources.configuration.locales.get(0).let { locale ->
-        SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, if (hour24) "Hm" else "hm"), locale).format(Date(timeMillis))
+        SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "hm"), locale).format(Date(timeMillis))
     }
 
 actual fun shortFileSize(bytes: Long): String = Formatter.formatShortFileSize(application(), bytes)

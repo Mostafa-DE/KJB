@@ -5,10 +5,11 @@ import platform.Foundation.NSTimeZone
 import platform.Foundation.setDefaultTimeZone
 import platform.Foundation.timeZoneWithName
 
-internal actual fun pinFormats(language: String, country: String, zoneId: String) {
+// iOS keeps its 24-Hour Time switch in the locale, as @hours=h23 or h12.
+internal actual fun pinFormats(language: String, country: String, zoneId: String, hour24: Boolean) {
     val zone = NSTimeZone.timeZoneWithName(zoneId)
     check(zone != null) { zoneId }
-    formatsLocaleOverride = NSLocale(localeIdentifier = "${language}_$country")
+    formatsLocaleOverride = NSLocale(localeIdentifier = "${language}_$country@hours=${if (hour24) "h23" else "h12"}")
     formatsZoneOverride = zone
     NSTimeZone.setDefaultTimeZone(zone)
 }

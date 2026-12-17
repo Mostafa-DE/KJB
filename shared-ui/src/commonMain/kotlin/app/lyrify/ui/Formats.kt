@@ -33,9 +33,9 @@ expect fun relativeTime(timeMillis: Long, nowMillis: Long, minResolutionMillis: 
 @HiddenFromObjC
 expect fun relativeTimeShort(timeMillis: Long, nowMillis: Long): String
 
-/** [timeMillis] as a clock time, on a 24-hour clock when [hour24]. */
+/** [timeMillis] as a clock time, on the phone's 12 or 24-hour clock. */
 @HiddenFromObjC
-expect fun clockTime(timeMillis: Long, hour24: Boolean): String
+expect fun clockTime(timeMillis: Long): String
 
 /** [bytes] as a short file size: "1.5 MB". */
 @HiddenFromObjC

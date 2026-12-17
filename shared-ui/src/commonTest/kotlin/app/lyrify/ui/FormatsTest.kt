@@ -5,8 +5,8 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
-/** Pins the locale and zone the English strings were taken from Android in. */
-internal expect fun pinFormats(language: String, country: String, zoneId: String)
+/** Pins the locale, zone and 12 or 24-hour clock setting the English strings were taken from Android in. */
+internal expect fun pinFormats(language: String, country: String, zoneId: String, hour24: Boolean)
 
 private val newYork = TimeZone.of("America/New_York")
 
@@ -16,7 +16,7 @@ private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int, zone: Ti
 /** 2026-06-15 15:04 in New York, the instant the Android strings were read against. */
 private val now = at(2026, 6, 15, 15, 4)
 
-private fun pin() = pinFormats("en", "US", "America/New_York")
+private fun pin(hour24: Boolean = false) = pinFormats("en", "US", "America/New_York", hour24)
 
 internal fun relativeMinutesMatchAndroid() {
     pin()
@@ -97,18 +97,18 @@ internal fun shortRelativeTimesMatchAndroid() {
 
 internal fun a12HourClockMatchesAndroid() {
     pin()
-    assertEquals("12:00 AM", clockTime(at(2026, 6, 15, 0, 0), hour24 = false), "midnight")
-    assertEquals("9:05 AM", clockTime(at(2026, 6, 15, 9, 5), hour24 = false), "morning")
-    assertEquals("12:00 PM", clockTime(at(2026, 6, 15, 12, 0), hour24 = false), "noon")
-    assertEquals("3:04 PM", clockTime(at(2026, 6, 15, 15, 4), hour24 = false), "afternoon")
+    assertEquals("12:00 AM", clockTime(at(2026, 6, 15, 0, 0)), "midnight")
+    assertEquals("9:05 AM", clockTime(at(2026, 6, 15, 9, 5)), "morning")
+    assertEquals("12:00 PM", clockTime(at(2026, 6, 15, 12, 0)), "noon")
+    assertEquals("3:04 PM", clockTime(at(2026, 6, 15, 15, 4)), "afternoon")
 }
 
 internal fun a24HourClockMatchesAndroid() {
-    pin()
-    assertEquals("00:00", clockTime(at(2026, 6, 15, 0, 0), hour24 = true), "midnight")
-    assertEquals("09:05", clockTime(at(2026, 6, 15, 9, 5), hour24 = true), "morning")
-    assertEquals("12:00", clockTime(at(2026, 6, 15, 12, 0), hour24 = true), "noon")
-    assertEquals("15:04", clockTime(at(2026, 6, 15, 15, 4), hour24 = true), "afternoon")
+    pin(hour24 = true)
+    assertEquals("00:00", clockTime(at(2026, 6, 15, 0, 0)), "midnight")
+    assertEquals("09:05", clockTime(at(2026, 6, 15, 9, 5)), "morning")
+    assertEquals("12:00", clockTime(at(2026, 6, 15, 12, 0)), "noon")
+    assertEquals("15:04", clockTime(at(2026, 6, 15, 15, 4)), "afternoon")
 }
 
 internal fun fileSizesMatchAndroid() {

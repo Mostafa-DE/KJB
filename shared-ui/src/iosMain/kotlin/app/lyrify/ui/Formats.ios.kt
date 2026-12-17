@@ -182,7 +182,7 @@ private fun absoluteDate(millis: Long, locale: NSLocale, zone: NSTimeZone, abbre
 }
 
 @HiddenFromObjC
-actual fun clockTime(timeMillis: Long, hour24: Boolean): String = clockTime(timeMillis, hour24, locale(), zone())
+actual fun clockTime(timeMillis: Long): String = clockTime(timeMillis, false, locale(), zone())
 
 internal fun clockTime(timeMillis: Long, hour24: Boolean, locale: NSLocale, zone: NSTimeZone): String {
     val formatter = NSDateFormatter()
