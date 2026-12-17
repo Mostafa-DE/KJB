@@ -1674,7 +1674,9 @@ class Camp(
      * ([tookOverAt], on the clock since boot), ends its Camp as a host does, so the members that follow it end too: an End
      * posted before the take-over, slower than it (b2 council r7, b3 council r1, state table 2c). Its gate held after a
      * freeze, it still posts while its own last send is under [HAND_OVER_MS] old, as no member took over from it yet (r2).
-     * Kept till the next take-over: an end that finds it handing over leaves it HOSTING, and that branch needs HOSTING.
+     * Kept till the next take-over, though keeping it retries nothing today: an end that comes while it hands the Camp
+     * over leaves the Camp to that hand-over's exit, which lets go on an INVITE above S. That case is open for I3/I5
+     * (build-plan 4.5, b3 council r3).
      */
     private var tookOver = false
     private var tookOverFrom: String? = null
