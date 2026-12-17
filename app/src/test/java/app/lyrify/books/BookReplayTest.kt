@@ -554,7 +554,6 @@ class BookReplayTest : BookMergeRows() {
                     t.kind == PlaceKind.FALLBACK && t.finished == now.finished && (t.speed == now.speed || t.speed == Speed()) && (t.playedAt == null || t.playedAt == now.playedAt) &&
                         order.indexOf(t.uid) >= 0 && compareValues(order.indexOf(t.uid), order.indexOf(now.uid)).let { it < 0 || it == 0 && t.ms <= now.ms } -> ADDS
                     t.speed != now.speed && sameRead(t, now.copy(speed = t.speed)) && (setAt(now.speed) ?: Long.MIN_VALUE) > (setAt(t.speed) ?: Long.MIN_VALUE) -> "the speed set last on a copy the move joins (H1)"
-                    t.speed != now.speed && sameRead(t, now.copy(speed = t.speed)) && t.speed != Speed() && state.books.values.filter { it.speed == t.speed }.all { it.speedSetAt == null } -> "a 4.6.0 speed under a copy played later (H1)"
                     t.finished && !now.finished && bookOf(i)?.let { b ->
                         b.parts.any { s -> state.books.values.any { e -> e.id != b.id && !e.finished && s.path in e.carried && e.parts.any { p -> b.parts.none { it.path == p } } } }
                     } == true -> "a 4.6.0 loose entry's place carried by another book's entry (G1)"

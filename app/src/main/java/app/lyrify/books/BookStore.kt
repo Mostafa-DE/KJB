@@ -404,20 +404,25 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /** Of the entries not superseded with a file in the book today or set aside, the one whose speed the user set last: the book's, wherever the place comes from (R6). */
         private val speedPiece: BookEntry? by lazy { ordered.filter { it.speed != null && it.speedSetAt != null && !superseded(it) && (it.parts.any { path -> today(path) != null } || it in live) }.maxByOrNull { it.speedSetAt ?: Long.MIN_VALUE } }
 
+        /** H1's speed as stored: of the pieces given one, or 4.6.0's (no write time; its none is 1x, O1), so a write stores none on a book never given one. */
+        private val spoken: Speed? by lazy {
+            val given = voiced.filter { it.speed != null || it.writtenAt == null }
+            speedPiece?.speed ?: if (given.any { latest(it) != null }) given.first().speed else given.sortedWith(byPlace).firstNotNullOfOrNull { entry -> entry.speed?.takeIf { it != Speed() } }
+        }
+
         val read: BookRead by lazy {
             val fresh = live.none { it.finished || it.lastPlayedAt != null || !atStart(it) }
             val (place, kind) = when {
                 finished || fresh -> BookPlace() to PlaceKind.FALLBACK
                 else -> placePiece?.let { piece -> ownPlace(piece)?.takeIf { files(piece).isNotEmpty() } ?: ruleB(piece) } ?: unheard()
             }
-            val speed = speedPiece?.speed ?: if (voiced.any { latest(it) != null }) voiced.first().speed else voiced.sortedWith(byPlace).firstNotNullOfOrNull { entry -> entry.speed?.takeIf { it != Speed() } }
-            BookRead(place, parts[place.partIndex].path.takeUnless { finished || fresh }, kind, finished, speed ?: Speed(), voiced.mapNotNull { it.lastPlayedAt }.maxOrNull(), !fresh)
+            BookRead(place, parts[place.partIndex].path.takeUnless { finished || fresh }, kind, finished, spoken ?: Speed(), voiced.mapNotNull { it.lastPlayedAt }.maxOrNull(), !fresh)
         }
 
         /** The read as one entry, the first live piece's with the read's state; null with no live piece. */
         val entry: BookEntry? by lazy {
             live.firstOrNull()?.let { lead ->
-                val read = lead.copy(place = read.place, partPath = read.partPath, speed = read.speed, lastPlayedAt = read.playedAt, finished = read.finished, speedSetAt = speedPiece?.speedSetAt, markedAt = voiced.mapNotNull { it.markedAt }.maxOrNull())
+                val read = lead.copy(place = read.place, partPath = read.partPath, speed = spoken, lastPlayedAt = read.playedAt, finished = read.finished, speedSetAt = speedPiece?.speedSetAt, markedAt = voiced.mapNotNull { it.markedAt }.maxOrNull())
                 // A single file's: the first entry's read from it, its own, or kept beside other paths while its stamp holds;
                 // a live piece's first, then one a piece before it claims the file of (D5), as a chapters write has no time.
                 val from = (live + ordered).firstOrNull { it.parts == listOf(parts[0].path) || parts[0].path in it.parts && it.chaptersStamp == chaptersStamp(parts[0]) }
