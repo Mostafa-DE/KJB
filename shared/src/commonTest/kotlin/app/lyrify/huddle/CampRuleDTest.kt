@@ -1354,7 +1354,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `a taker's own End then its old host's ended state twice, the second above its stamp past the window, ends it once`() = runTest {
+    fun `a taker's own End then its old host's ended state twice with the second above its stamp past the window ends it once`() = runTest {
         // b4 council r2 nit 1: the first copy finds kit's own End stamped, starts nothing, and still marks the race.
         val sim = tookOverSlow()
         sim["kit"].link.slowTo["f-rook"] = 120_000
