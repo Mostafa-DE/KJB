@@ -1672,7 +1672,8 @@ class Camp(
      * This phone hosts a Camp it took over ([takeOver]): a newer state from another host of it takes it back to listening.
      * Its old host's ([tookOverFrom]) ended state, at any seq, for [HAND_OVER_MS] and a post's timeout from the take-over
      * ([tookOverAt], on the clock since boot), ends its Camp as a host does, so the members that follow it end too: an End
-     * posted before the take-over, slower than it (b2 council r7, b3 council r1, state table 2c).
+     * posted before the take-over, slower than it (b2 council r7, b3 council r1, state table 2c). Its gate held after a
+     * freeze, it still posts while its own last send is under [HAND_OVER_MS] old, as no member took over from it yet (r2).
      */
     private var tookOver = false
     private var tookOverFrom: String? = null
@@ -2505,9 +2506,10 @@ class Camp(
      * calls the end off, its caller's own end (the sheet it was tapped on gone) neither, and the call that made it finishes
      * it: one [whenIdle] leaves it to that, any other (End tapped again) ends at once, with the stamped state's closing line,
      * none if it has none. The call that sets ENDED waits for the started file sends; one that finds the Camp no longer
-     * hosting returns at once. [local]: here alone, nothing sent (a hand-over that finds the gate holding).
+     * hosting returns at once. [local]: here alone, nothing sent (a hand-over that finds the gate holding). [race]: a
+     * taker's in its old host's End race ([tookOverFrom]), told past its gate while its last send is under [HAND_OVER_MS] old.
      */
-    suspend fun end(closing: String? = null, whenIdle: Boolean = false, local: Boolean = false): Unit = withContext(NonCancellable) {
+    suspend fun end(closing: String? = null, whenIdle: Boolean = false, local: Boolean = false, race: Boolean = false): Unit = withContext(NonCancellable) {
         gapCheck()
         val ending = _view.value
         if (ending.phase != CampPhase.HOSTING) {
@@ -2519,9 +2521,9 @@ class Camp(
             handed(local = true)
             return@withContext
         }
-        var tell = !local && (resumeGapMs == null || lock.withLock { gate?.holds != true })
+        var tell = !local && (resumeGapMs == null || lock.withLock { gate?.holds != true || race && bootMs() - lastSentBoot < HAND_OVER_MS })
         var line = closing?.takeIf { it in Messages.CAMP_CLOSERS }
-        val stamped = tell && sendState(ending = ending.campId, closing = line, whenIdle = whenIdle)
+        val stamped = tell && sendState(ending = ending.campId, closing = line, whenIdle = whenIdle, race = race)
         // Frozen in those posts, a gate that holds now keeps the ENDs in too.
         gapCheck()
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
@@ -2532,7 +2534,7 @@ class Camp(
             if (v.phase != CampPhase.HOSTING || v.campId != ending.campId || handing != null) return@withContext
             if (whenIdle && !stamped && (v.state?.ended == true || !idle())) return@withContext
             if (v.state?.ended == true) line = v.state.closing
-            if (gate?.holds == true) tell = false
+            if (gate?.holds == true && !(race && bootMs() - lastSentBoot < HAND_OVER_MS)) tell = false
             rest = playsOn()
             keepIn = v.takeIf { it.away == StepOut.OWN }
             sends = fileSends.toList()
@@ -3467,7 +3469,7 @@ class Camp(
             val taker = tookOver && v.phase == CampPhase.HOSTING && state.campId == v.campId
             if (taker && state.ended && friend.id == tookOverFrom && bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS) {
                 tookOverFrom = null
-                scope.launch { end(closing = state.closing) }
+                scope.launch { end(closing = state.closing, race = true) }
                 return
             }
             // A Camp this phone took over whose host played on, its state newer than this phone's own (its host only out of
@@ -4575,13 +4577,13 @@ class Camp(
      * as itself. One at a time from its read of the player ([sending]), so the newest read has the highest seq. A member
      * whose KJB reads as before 4.4 (an older one installed over it) cannot stay (ss1): it is out, and told the Camp is over.
      * [ending], the Camp's last state, `ended`, of the Camp of that id only; [whenIdle], only while it is [idle]. Whether
-     * this call made that last state.
+     * this call made that last state. [race]: [end]'s, past the gate while the last send is under [HAND_OVER_MS] old.
      */
-    private suspend fun sendState(ending: String? = null, change: Boolean = false, closing: String? = null, whenIdle: Boolean = false): Boolean {
+    private suspend fun sendState(ending: String? = null, change: Boolean = false, closing: String? = null, whenIdle: Boolean = false, race: Boolean = false): Boolean {
         val ended = ending != null
         gapCheck()
         // Handing over (S-19), only its exit's ended state goes.
-        if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return false
+        if (resumeGapMs != null && lock.withLock { gate?.holds == true && !(race && bootMs() - lastSentBoot < HAND_OVER_MS) }) return false
         val huddle = link.huddle()
         val levels = huddle.friends.associate { it.id to it.level }
         var out = emptyList<String>()
