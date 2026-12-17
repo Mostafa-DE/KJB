@@ -1118,6 +1118,45 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `T-A11-17 a hand-over's exit frozen in its ended state's posts sends no END to a friend invited once its gate holds`() = runTest {
+        // Opus b3 r1 nit 4: kit never answers the HAND_OVER; wren freezes for 60 s in the state at S + 1000; auk was invited.
+        val sim = held(listOf("kit"), heres = setOf("kit"), idle = listOf("auk"))
+        assertTrue(sim["wren"].camp.invite("f-auk"))
+        runCurrent()
+        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        sim.net.freeze("kit")
+        handing(sim)
+        sim["wren"].link.slowTo["f-kit"] = 5_000
+        wait(Camp.ACK_WAIT_MS + 1_000)
+        sim.net.freeze("wren")
+        wait(60_000)
+        sim.net.thaw("wren", awakeMs = 0)
+        sim["wren"].camp.resumed()
+        wait(10_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertTrue(sim.net.signals(CampSignalType.END).none { it.from == "wren" }, "its gate keeps its ENDs in")
+    }
+
+    @Test
+    fun `T-A11-17 a hand-over's exit frozen in its ENDs sends no more of them once back`() = runTest {
+        // Opus b3 r1 nit 4, as end() does: kit never answers the HAND_OVER; wren freezes for 60 s in its END to auk.
+        val sim = held(listOf("kit"), heres = setOf("kit"), idle = listOf("auk", "rook"))
+        listOf("f-auk", "f-rook").forEach { assertTrue(sim["wren"].camp.invite(it)) }
+        runCurrent()
+        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        sim.net.freeze("kit")
+        handing(sim)
+        sim["wren"].link.slowTo["f-auk"] = 5_000
+        wait(Camp.ACK_WAIT_MS + 1_000)
+        sim.net.freeze("wren")
+        wait(60_000)
+        sim.net.thaw("wren", awakeMs = 0)
+        wait(10_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertTrue(sim.net.signals(CampSignalType.END, to = "rook").isEmpty(), "no END after the freeze")
+    }
+
+    @Test
     fun `a taker whose old host's newer state comes in its own hand-over's wait listens to it and that wait's timer never ends it`() = runTest {
         // Opus b3 r1 nit 5: kit, an iPhone that took over, hands the Camp to auk, which does not answer; wren plays on.
         val sim = camped(listOf("kit", "auk"), iphones = setOf("wren", "kit"))
@@ -2399,6 +2438,26 @@ class CampRuleDTest {
         wait(55_000)
         assertEquals(setOf("f-kit", "f-auk"), sim["wren"].link.failed.map { it.first }.toSet(), "the state 5 s on got no answer")
         assertEquals(1, sim.net.signals(CampSignalType.HAND_OVER).size, "kept: kit and auk back in before the re-read")
+    }
+
+    @Test
+    fun `T-A11-17 a resend answered POSTED after a state no member answered starts the re-read's wait from then`() = runTest {
+        // Its Camp run out, so idle at the cap; the change 1 s on gets no answer, its first resend 500 ms later does.
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(next = emptyList(), queue = playing.queue.take(1)))
+        wait(3 * 60_000)
+        assertTrue(sim["wren"].camp.ranOutAt())
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        advanceTimeBy(1)
+        turn(sim)
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        wait(1_000)
+        sim["wren"].link.failStates["f-kit"] = 1
+        assertTrue(sim["wren"].camp.changeRules(CampSettings(membersAdd = true)))
+        wait(15_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "the wait counts from the resend's POSTED")
+        wait(4_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "read again, idle, ended")
     }
 
     @Test
