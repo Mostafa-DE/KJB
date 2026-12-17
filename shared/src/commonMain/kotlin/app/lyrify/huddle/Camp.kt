@@ -1674,6 +1674,7 @@ class Camp(
      * ([tookOverAt], on the clock since boot), ends its Camp as a host does, so the members that follow it end too: an End
      * posted before the take-over, slower than it (b2 council r7, b3 council r1, state table 2c). Its gate held after a
      * freeze, it still posts while its own last send is under [HAND_OVER_MS] old, as no member took over from it yet (r2).
+     * Kept till the next take-over: an end that finds it handing over leaves it HOSTING, and that branch needs HOSTING.
      */
     private var tookOver = false
     private var tookOverFrom: String? = null
@@ -2393,8 +2394,8 @@ class Camp(
             end(whenIdle = !held, local = held)
             return _view.value.phase != CampPhase.HOSTING
         }
-        // Its exit may have come first (the target's LEAVE): then no HAND_OVER after its ENDs.
-        if (lock.withLock { handing !== h }) return true
+        // Its exit may have started first (the target's LEAVE): then no HAND_OVER after its ended state.
+        if (lock.withLock { handing !== h || h.ending }) return true
         log("camp: handing over")
         postOrGone(h.to) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.HAND_OVER) }
         h.done.await()
@@ -3473,7 +3474,6 @@ class Camp(
             val v = _view.value
             val taker = tookOver && v.phase == CampPhase.HOSTING && state.campId == v.campId
             if (taker && state.ended && friend.id == tookOverFrom && bootMs() - tookOverAt <= HAND_OVER_MS + HuddleClient.TIMEOUT_MS) {
-                tookOverFrom = null
                 scope.launch { end(closing = state.closing, race = true) }
                 return
             }
@@ -4778,7 +4778,7 @@ class Camp(
                                 }
                                 PostAnswer.NO_ANSWER -> Unit
                                 else -> {
-                                    lock.withLock { if (generation == gen && resent >= reachFrom && reachedAt == null) reachedAt = bootMs() }
+                                    if (resumeGapMs != null) lock.withLock { if (generation == gen && resent >= reachFrom && reachedAt == null) reachedAt = bootMs() }
                                     return@launch
                                 }
                             }

@@ -1950,7 +1950,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `T-A11-17 case 10 a late answer finds the old host ended by its state at S plus 1000 which ended the taker through back and every member`() = runTest {
+    fun `T-A11-17 case 10 a late answer finds the old host ended by its state at S plus 1000 which ended the taker as a host and every member`() = runTest {
         val sim = held(listOf("kit", "auk"))
         val campId = sim["wren"].view.campId!!
         wait(CampDriver.HOLD_CAP_MS - 5_000)
@@ -1964,7 +1964,7 @@ class CampRuleDTest {
         assertEquals("f-kit", sim["auk"].view.hostId)
         wait(Camp.ACK_WAIT_MS)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
-        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "through back")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "kit ends as a host on wren's ended state")
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
         assertEquals(s + 1_000, sim.net.states("kit").last().seq)
         wait(20_000)
@@ -2298,10 +2298,10 @@ class CampRuleDTest {
         assertTrue(assertNotNull(answer.seq) <= s, "below S: ${answer.seq} and $s")
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "ended at once, never INVITED")
         // TEST CHANGED (state table 2c, :178, b3 council r1 P1): kit, which took over, "ends its Camp for its own members as a
-        // host does", so auk's last state is kit's; wren's last to auk is still S + 1000.
+        // host does"; auk, online throughout, gets S + 1000 as wren's last state and ends by it or by kit's end.
         assertEquals(s + 1_000, sim.net.sent.filter { it.from == "wren" && it.to == "auk" }.mapNotNull { it.message as? Message.CampState }.last().seq)
         assertTrue(sim.net.states("auk").none { it.seq in (s + 1)..(s + 999) }, "no state while it waited")
-        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "through back")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "kit ends as a host on wren's ended state")
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
     }
 
@@ -2364,7 +2364,7 @@ class CampRuleDTest {
         // Wren starts another Camp before kit's INVITE comes.
         assertTrue(sim["wren"].camp.start(listOf("f-auk"), CampSettings()))
         wait(31_000)
-        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "through back")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "kit ends as a host on wren's ended state")
         assertEquals(1, sim.net.signals(CampSignalType.INVITE, to = "wren").count { it.from == "kit" })
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertTrue(sim["wren"].view.invites.none { it.campId == campId }, "dropped: no card")
