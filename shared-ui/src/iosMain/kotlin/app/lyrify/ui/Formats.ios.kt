@@ -135,7 +135,7 @@ private fun countPhrase(count: Int, unit: UnitKind, past: Boolean, short: Boolea
         UnitKind.DAY -> if (count == 1) "day" else "days"
         UnitKind.WEEK -> if (short) "wk." else if (count == 1) "week" else "weeks"
     }
-    return if (past) "$count $word ago" else "In $count $word"
+    return if (past) "$count $word ago" else "in $count $word"
 }
 
 private fun foundationPhrase(count: Int, unit: UnitKind, past: Boolean, short: Boolean, locale: NSLocale, named: Boolean): String {
