@@ -92,6 +92,7 @@ class BookReplayTest : BookMergeRows() {
         private val disks = LinkedHashMap<Int, Disk>()
         private var pulled = emptySet<String>()
         private var unlisted = emptySet<Int>()
+        private var unlistedAtSettle = emptySet<Int>()
         private var empty = false
         private var skip = emptyList<String>()
         private var state = BookState()
@@ -226,6 +227,7 @@ class BookReplayTest : BookMergeRows() {
             rebuild()
             val settled = state.settled(library)
             val marked = settled.marks != state.marks
+            if (settled.books != state.books) unlistedAtSettle = unlistedAtSettle + unlisted
             state = settled
             if (marked) rebuild()
             songs = songs.followLibrary(LibraryState.Ready(library), state)
@@ -578,6 +580,7 @@ class BookReplayTest : BookMergeRows() {
             skip = skip.map { folder + it }
             pulled = emptySet()
             unlisted = emptySet()
+            unlistedAtSettle = emptySet()
             rebuild()
             val phone = MemoryStores()
             runBlocking { RestorePlan(BackupFixtures.contents(bytes), library.all).apply(setOf(Section.BOOKS), phone, newId = { "restored" }, now = clock) }
@@ -717,7 +720,8 @@ class BookReplayTest : BookMergeRows() {
          * have twins), so the copy read is a book of its own, as if the skipped one were gone. Not on a copy on a volume that
          * is out, none of whose files has a twin listed at its path (M14, under limit 2): it is found nowhere. Not on a copy
          * while the volume of that place is out and a file of the book was renamed from its twin there (M14's known limit). Not
-         * when the file of that place was renamed since and its entry went home onto a twin on a volume now out (M14's known limit).
+         * when the file of that place was renamed since, unlisted by a partial scan at a settle that changed the books, and its
+         * entry went home onto a twin on a volume now out (M14's known limit).
          */
         private fun heardFloor(k: Known, book: Book, read: BookRead): Failure? {
             val heard = k.heard ?: return null
@@ -726,7 +730,7 @@ class BookReplayTest : BookMergeRows() {
             if (book.parts.none { it.path.startsWith(home) } && skip.any { "$folder/".startsWith("$it/") } && disks.values.any { d -> !d.deleted && d.root == home && d.root !in pulled && d.uid !in unlisted && owner[d.uid] == logicalOf(book) && skip.any { d.rel.startsWith("$it/") } }) return null
             if (home in pulled && book.parts.none { it.path.startsWith(home) } && disks.values.filter { it.root == home && owner[it.uid] == logicalOf(book) }.none { c -> disks.values.any { d -> !d.deleted && d.root != home && d.rel == c.rel && d.uid !in unlisted } }) return null
             if (home in pulled && book.parts.any { s -> disks.values.any { c -> c.root == home && (twin[c.uid] == uid(s) || twin[uid(s)] == c.uid) && c.rel != disks.getValue(uid(s)).rel } }) return null
-            if (disks.getValue(heard.uid).let { d -> d.path != heard.files[d.uid]?.first && disks.values.any { c -> c.root in pulled && twin[c.uid] == d.uid && state.books.values.any { c.path in it.parts } } }) return null
+            if (disks.getValue(heard.uid).let { d -> d.path != heard.files[d.uid]?.first && d.uid in unlistedAtSettle && disks.values.any { c -> c.root in pulled && twin[c.uid] == d.uid && state.books.values.any { c.path in it.parts } } }) return null
             val on = book.parts[read.place.partIndex]
             val at = canon(uid(on))
             val back = at in heard.before || at == canon(heard.uid) && read.place.positionMs < heard.ms
