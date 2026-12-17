@@ -3187,19 +3187,33 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `Auk suspended without a word leaves Wren hosting and ends locally once the gap is GONE_MS (T-A11-18)`() = runTest(timeout = 180.seconds) {
+    fun `Auk suspended without a word leaves Wren hosting and ends locally once the gap is GONE_MS (T-A11-18)`() = runTest(timeout = 240.seconds) {
         val sim = camped(listOf("kit", "auk"), iphones = setOf("auk"))
         sim.net.freeze("auk")
-        val steps = sim.moments(Camp.GONE_MS + 5_000)
+        val held = sim.moments(30_000)
+        holds(held)
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        sim.net.thaw("auk", awakeMs = 0)
+        sim["auk"].camp.resumed()
+        val followed = sim.moments(10_000)
+        holds(followed)
+        assertEquals(CampPhase.LISTENING, sim["auk"].view.phase, "no take-over before its own sync, the host's states are fresh")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        // The host's last state, then the host out of reach, so that state is GONE_MS old when Auk syncs (F-26).
+        sim.net.freeze("auk")
+        sim["wren"].camp.changed(player = false)
+        wait(2_000)
+        sim["kit"].link.failStates["f-auk"] = 1_000
+        sim["wren"].link.online = false
+        val aged = sim.moments(Camp.GONE_MS + 15_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "Kit, first and running, takes the Camp over")
         val sent = sim.net.sent.size
         sim.net.thaw("auk", awakeMs = 0)
         sim["auk"].camp.resumed()
         val back = sim.moments(10_000)
-        holds(steps + back)
+        holds(held + followed + aged + back)
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase, "past GONE_MS, here alone")
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertTrue(sim.net.sent.drop(sent).none { it.from == "auk" && it.message is Message.CampState }, "no take-over")
     }
 
