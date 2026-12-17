@@ -1901,9 +1901,9 @@ class BookReplayFindingsTest : BookMergeRows() {
             played.markFinished(onCard, NOW + 7, both) to true,
             played.markFinished(onPhone, NOW + 6, both).startOver(onCard, NOW + 7, both) to false,
         )
-        // With the card pulled, before and after settle; with it in, the card's own book.
-        val reads = acts.map { (state, _) -> listOf(state.readOf(out.only(), out), state.settled(out).readOf(out.only(), out), state.readOf(onCard, both)).map { it.place to it.finished } }
-        assertEquals(acts.map { (_, finished) -> List(3) { BookPlace() to finished } }, reads)
+        // With the card pulled, before and after settle; with it in, the card's own book. Each still started (H3).
+        val reads = acts.map { (state, _) -> listOf(state.readOf(out.only(), out), state.settled(out).readOf(out.only(), out), state.readOf(onCard, both)).map { Triple(it.place, it.finished, it.started) } }
+        assertEquals(acts.map { (_, finished) -> List(3) { Triple(BookPlace(), finished, true) } }, reads)
     }
 
     // R16's guard: a play after the mark is the listener's last act, so that copy's place is read.
@@ -1950,6 +1950,50 @@ class BookReplayFindingsTest : BookMergeRows() {
             assertEquals(3, out.only().parts.size)
             assertEquals(listOf(List(2) { BookPlace() to true }, List(2) { BookPlace() to false }), reads)
         }
+    }
+
+    // Council r6 (Grok B1): the card's copy played to its end after its Start over was read as a Mark finished, so G1 (e)
+    // covered 03, never heard since. The overrule stands; 03 is read from its start and the book stays in Continue.
+    @Test
+    fun `R16 a copy played to its end after its Start over covers nothing of the copy it overrules, before and after settle`() {
+        val sets = listOf(
+            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
+            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
+        )
+        for (files in sets) {
+            val (both, out, books) = harbourSteps(files)
+            val (onCard, onPhone) = books
+            val state = BookState().withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).startOver(onCard, NOW + 7, both).finished(onCard, NOW + 10, both)
+            val reads = listOf(state, state.settled(out)).map { Triple(it.playPlaceOf(out.only(), out), it.readOf(out.only(), out).finished, continueBook(out.books, it, out)) }
+            assertEquals(List(2) { Triple(BookPlace(2), false, out.only()) }, reads)
+        }
+    }
+
+    // Council r6 (Opus 1): an overruled copy's played time still counts, so a Start over on a copy never played leaves the
+    // book Listening (H3) with its played time (H2), and a write with the card out keeps it in books.json.
+    @Test
+    fun `R16 a copy's played time counts though a mark overrules it, so the book stays started and a write keeps it`() {
+        val (both, out, books) = harbourSteps()
+        val (onCard, onPhone) = books
+        val state = BookState().markFinished(onCard, NOW + 3, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).startOver(onCard, NOW + 7, both)
+        val written = state.withSpeed(out.only(), Speed(1.5f), NOW + 8, out).markFinished(out.only(), NOW + 9, out)
+        val reads = listOf(state, state.settled(out)).map { it.readOf(out.only(), out).let { read -> read.started to read.playedAt } }
+        assertEquals(List(2) { true to NOW + 5 } + listOf(out.only()), reads + continueBook(out.books, state, out))
+        assertEquals(NOW + 5, checkNotNull(BooksJson.decode(BooksJson.encode(written))).books.getValue(out.only().id).lastPlayedAt)
+    }
+
+    // Council r6 (Opus 2): a 4.6.0 speed with no stamp on the overruled phone copy is the book's while no live piece gives
+    // one, so the first Play keeps it in books.json, read with the card back too.
+    @Test
+    fun `R16 an overruled copy's 4_6_0 speed is read while no live piece gives one, and the first Play keeps it`() {
+        val (both, out, books) = harbourSteps()
+        val (onCard, onPhone) = books
+        val phone = onPhone.parts
+        val state = state(piece(phone, speed = 1.5f, id = onPhone.id)).withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both)
+            .withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).startOver(onCard, NOW + 7, both)
+        val played = state.withPlace(out.only(), checkNotNull(state.playPlaceOf(out.only(), out)), NOW + 8, out)
+        val back = checkNotNull(BooksJson.decode(BooksJson.encode(played)))
+        assertEquals(listOf(1.5f, 1.5f, 1.5f, 1.5f), listOf(state.readOf(out.only(), out), state.settled(out).readOf(out.only(), out), back.readOf(out.only(), out), back.readOf(onPhone, both)).map { it.speed.speed })
     }
 
     /** Harbour Steps: 01 to 03 on the phone, 01 and 02 on the card at the same paths below the root, and the books on the card and the phone. */
