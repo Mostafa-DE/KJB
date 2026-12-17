@@ -2365,7 +2365,8 @@ class Camp(
      * Rule D's hand-over, an iPhone host's (state table 2c, steps 1 to 4): to [to], or to the first member listening now if
      * [to] is none or left meanwhile, read in the hold that sets [handing]; with none, the Camp ends if it plays for nobody ([end]
      * whenIdle), and while its gate holds after a freeze it ends here alone. One HAND_OVER, then one exit ([handed]).
-     * Returns once that exit is done; false on Android, when not hosting, once its End is on its way, or while one runs.
+     * Returns once that exit is done; false on Android, when not hosting, once its End is on its way, while one runs, or
+     * when with none the Camp plays on, live again meanwhile (its caller runs Rule D again).
      */
     suspend fun handOver(to: String? = null): Boolean {
         gapCheck()
@@ -2388,11 +2389,13 @@ class Camp(
             }
         }
         if (h == null) {
-            end(whenIdle = !held)
-            return true
+            end(whenIdle = !held, local = held)
+            return _view.value.phase != CampPhase.HOSTING
         }
+        // Its exit may have come first (the target's LEAVE): then no HAND_OVER after its ENDs.
+        if (lock.withLock { handing !== h }) return true
         log("camp: handing over")
-        link.post(h.to) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.HAND_OVER) }
+        postOrGone(h.to) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.HAND_OVER) }
         h.done.await()
         return true
     }

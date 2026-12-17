@@ -690,10 +690,11 @@ class CampDriver(
      * The hold's cap, after the turn: [HOLD_CAP_MS] held in the background, counted from when it was held there, or from a
      * role change (a member made host never inherits a spent cap). A member leaves then (LEAVE), so it never stays listed
      * as a first member nobody can wake; a host idle at the cap (silent for everyone, or nobody listening now) reads again
-     * [Camp.HEARTBEAT_MS] after a state post since the cap reached the server ([Camp.reachedSince]), and ends there alone
-     * with nothing posted if none did by [Camp.GONE_MS]; idle then, it ends its Camp, else hands it to the member listening
-     * now once its member set stood [Camp.HEARTBEAT_MS], at most that from the cap or that read (Rule D, state table 2c,
-     * step 0 and the cap row; the front stops it). The phone is not held again till it is back in front or its player plays.
+     * the longer of [Camp.HEARTBEAT_MS] and [Camp.HASH_STUCK_MS] after a state post since the cap reached the server
+     * ([Camp.reachedSince]), and ends its Camp if none did by [Camp.GONE_MS]; idle then, it ends its Camp, else hands it to
+     * the member listening now once its member set stood [Camp.HEARTBEAT_MS], at most that from the cap or that read (Rule
+     * D, state table 2c, step 0 and the cap row; the front stops it). Idle again in step 0, or live again as its hand-over
+     * finds nobody, it starts over from that read. The phone is not held again till it is back in front or its player plays.
      */
     private suspend fun CoroutineScope.capped() {
         if (playing) latched = false
@@ -711,28 +712,36 @@ class CampDriver(
         }
         ruleD = launch {
             var from = boot
-            // Members quiet to a host offline, on a line a leave shrank, or in a boundary wait get a heartbeat first (M1 to M3).
-            if (camp.idleNow()) {
-                while (true) {
-                    if (camp.view.value.phase != CampPhase.HOSTING) return@launch
-                    val reached = camp.reachedSince(boot)
-                    if (reached != null && bootMs() - reached >= Camp.HEARTBEAT_MS) break
-                    if (reached == null && bootMs() - boot >= Camp.GONE_MS) {
-                        withContext(NonCancellable) { camp.end() }
-                        return@launch
+            while (true) {
+                // Idle, it reads again once a state post sent since then reached the server and the longer of HEARTBEAT_MS and
+                // HASH_STUCK_MS passed: members quiet to a host offline, on a line a leave shrank, or in a boundary wait (M1 to M3).
+                if (camp.idleNow()) {
+                    var gone = false
+                    while (true) {
+                        if (camp.view.value.phase != CampPhase.HOSTING) return@launch
+                        val reached = camp.reachedSince(from)
+                        if (reached != null && bootMs() - reached >= maxOf(Camp.HEARTBEAT_MS, Camp.HASH_STUCK_MS)) break
+                        gone = reached == null && bootMs() - from >= Camp.GONE_MS
+                        if (gone) break
+                        delay(CampFollower.STEP_MS)
                     }
-                    delay(CampFollower.STEP_MS)
+                    withContext(NonCancellable) { camp.end(whenIdle = !gone) }
+                    if (camp.view.value.phase != CampPhase.HOSTING) return@launch
+                    from = bootMs()
                 }
+                var idle = false
+                while (!idle) {
+                    val wait = minOf(Camp.HEARTBEAT_MS - camp.membersSteadyMs(), from + Camp.HEARTBEAT_MS - bootMs())
+                    if (wait <= 0) break
+                    delay(minOf(wait, CampFollower.STEP_MS))
+                    if (camp.view.value.phase != CampPhase.HOSTING) return@launch
+                    idle = camp.idleNow()
+                }
+                if (!idle && withContext(NonCancellable) { camp.handOver() }) return@launch
+                // Idle in step 0, or live again as its hand-over found nobody: Rule D again from here.
+                if (camp.resumeGapMs == null || camp.view.value.let { it.phase != CampPhase.HOSTING || it.state?.ended == true || it.handing }) return@launch
                 from = bootMs()
             }
-            while (true) {
-                withContext(NonCancellable) { camp.end(whenIdle = true) }
-                if (camp.view.value.phase != CampPhase.HOSTING) return@launch
-                val wait = minOf(Camp.HEARTBEAT_MS - camp.membersSteadyMs(), from + Camp.HEARTBEAT_MS - bootMs())
-                if (wait <= 0) break
-                delay(minOf(wait, CampFollower.STEP_MS))
-            }
-            withContext(NonCancellable) { camp.handOver() }
         }
     }
 
