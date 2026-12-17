@@ -434,6 +434,27 @@ class BackupRestoreTest {
         assertEquals(300_000L, opened.openedAsBook(library, stores.books, { null }, now = T0 + 300)!!.book.current!!.positionMs)
     }
 
+    // Seed 34467: a restore right after the clock was set back cut every stamp to the restore's time, so the discs tied.
+    @Test
+    fun `a backup whose stamps are all after the restore keeps their order, so the disc played last and the speed set last win`() {
+        val discs = (1..2).map { cd -> song("Audiobooks/Glass Tide/CD$cd/01.mp3", album = "Glass Tide", track = 1, disc = cd, durationMs = 1_200_000, id = 40L + cd) }
+        val library = Library.of(BackupFixtures.library + discs, Settings())
+        val book = checkNotNull(library.bookOf(discs[0].path))
+        // Either disc played and its speed set last, 30 ms after the other, both after the restore's time.
+        listOf(0, 1).forEach { last ->
+            val entries = discs.mapIndexed { i, file ->
+                val at = if (i == last) T0 + 40 else T0 + 10
+                BookEntry(folderBookId(file.path.substringBeforeLast('/'), "Glass Tide"), "Glass Tide", parts = listOf(file.path), place = BookPlace(0, 332_000L * (i + 1)), partPath = file.path, speed = Speed(1.25f + 0.25f * i), lastPlayedAt = at, speedSetAt = at)
+            }
+            val old = BookState(entries.associateBy { it.id })
+            val stores = MemoryStores()
+            val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = old), BackupFixtures.library + discs))
+            runBlocking { RestorePlan(backup, BackupFixtures.library + discs).apply(setOf(Section.BOOKS), stores, newId, now = T0) }
+            assertEquals("disc ${last + 1} last", old.readOf(book, library).let { it.place to it.speed }, stores.books.readOf(book, library).let { it.place to it.speed })
+            assertEquals(T0, stores.books.readOf(book, library).playedAt)
+        }
+    }
+
     @Test
     fun `of a book on both, the one played last wins, with the phone's chapters, and a tie keeps the phone's`() {
         val backup = BackupFixtures.booksKept.books.getValue(archive.path)
