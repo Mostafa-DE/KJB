@@ -452,7 +452,8 @@ class BackupRestoreTest {
             val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = old), BackupFixtures.library + discs))
             runBlocking { RestorePlan(backup, BackupFixtures.library + discs).apply(setOf(Section.BOOKS), stores, newId, now = T0) }
             assertEquals("disc ${last + 1} last", old.readOf(book, library).let { it.place to it.speed }, stores.books.readOf(book, library).let { it.place to it.speed })
-            assertEquals(T0, stores.books.readOf(book, library).playedAt)
+            // The two stamps after the restore land at its time and one after it, in their order (R15).
+            assertEquals(T0 + 1, stores.books.readOf(book, library).playedAt)
         }
     }
 

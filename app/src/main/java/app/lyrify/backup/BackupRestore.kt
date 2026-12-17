@@ -610,11 +610,12 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         is Prepared.Names -> counted(stores.addKeptApart(prepared.pairs), prepared.pairs.size)
         is Prepared.Searches -> counted(stores.addSearches(prepared.searches), prepared.searches.size)
         is Prepared.Books -> {
-            // A backup stamped after the restore (another phone's clock ahead, a clock set back here, a far-future stamp) comes in
-            // moved back by that gap: its order holds, and a later play here wins.
-            val gap = prepared.state.books.values.flatMap { listOfNotNull(it.lastPlayedAt, it.writtenAt, it.speedSetAt, it.markedAt) }.maxOrNull()?.minus(at) ?: 0
-            val restored = if (gap <= 0) prepared.state.books else prepared.state.books.mapValues { (_, entry) ->
-                entry.copy(lastPlayedAt = entry.lastPlayedAt?.minus(gap), writtenAt = entry.writtenAt?.minus(gap), speedSetAt = entry.speedSetAt?.minus(gap), markedAt = entry.markedAt?.minus(gap))
+            // A backup's stamps after the restore (another phone's clock ahead, a clock set back here, a far-future stamp) come in
+            // at the restore's time and one apart after it, in their order; those before it stay: a later play here wins (R15).
+            val stamps = prepared.state.books.values.flatMap { listOfNotNull(it.lastPlayedAt, it.writtenAt, it.speedSetAt, it.markedAt) }.distinct().sorted()
+            val moved = stamps.zip(stamps.runningFold(Long.MIN_VALUE) { previous, stamp -> maxOf(minOf(stamp, at), previous + 1) }.drop(1)).toMap()
+            val restored = prepared.state.books.mapValues { (_, entry) ->
+                entry.copy(lastPlayedAt = entry.lastPlayedAt?.let(moved::getValue), writtenAt = entry.writtenAt?.let(moved::getValue), speedSetAt = entry.speedSetAt?.let(moved::getValue), markedAt = entry.markedAt?.let(moved::getValue))
             }
             counted(stores.updateBooks { mergeBooks(it, prepared.state.copy(books = restored)) }, prepared.state.books.size)
         }
