@@ -182,12 +182,14 @@ private fun absoluteDate(millis: Long, locale: NSLocale, zone: NSTimeZone, abbre
 }
 
 @HiddenFromObjC
-actual fun clockTime(timeMillis: Long): String = clockTime(timeMillis, false, locale(), zone())
-
-internal fun clockTime(timeMillis: Long, hour24: Boolean, locale: NSLocale, zone: NSTimeZone): String {
+actual fun clockTime(timeMillis: Long): String {
+    val locale = locale()
+    // The 24-Hour Time switch is in the locale (@hours=h23), so its own hour ("j") says which clock the phone keeps.
+    val hour24 = NSDateFormatter.dateFormatFromTemplate("j", 0u, locale)?.contains('H') == true
     val formatter = NSDateFormatter()
     formatter.locale = locale
-    formatter.timeZone = zone
+    formatter.timeZone = zone()
+    // Foundation puts a narrow no-break space before AM and PM in en-US; Android a plain one.
     if (unitedStates(locale)) formatter.dateFormat = if (hour24) "HH:mm" else "h:mm a"
     else formatter.setLocalizedDateFormatFromTemplate(if (hour24) "Hm" else "hm")
     return formatter.stringFromDate(nsDate(timeMillis))

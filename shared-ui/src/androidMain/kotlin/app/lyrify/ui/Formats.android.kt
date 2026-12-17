@@ -5,7 +5,6 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import java.text.NumberFormat
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
@@ -24,10 +23,7 @@ actual fun relativeTime(timeMillis: Long, nowMillis: Long, minResolutionMillis: 
 actual fun relativeTimeShort(timeMillis: Long, nowMillis: Long): String =
     DateUtils.getRelativeTimeSpanString(timeMillis, nowMillis, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
 
-actual fun clockTime(timeMillis: Long): String =
-    application().resources.configuration.locales.get(0).let { locale ->
-        SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "hm"), locale).format(Date(timeMillis))
-    }
+actual fun clockTime(timeMillis: Long): String = DateFormat.getTimeFormat(application()).format(Date(timeMillis))
 
 actual fun shortFileSize(bytes: Long): String = Formatter.formatShortFileSize(application(), bytes)
 
