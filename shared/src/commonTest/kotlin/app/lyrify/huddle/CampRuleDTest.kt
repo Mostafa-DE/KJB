@@ -630,7 +630,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `T-A11-17 case 7 a host's last song that runs out after its cap and before its end is stamped ends the Camp`() = runTest {
+    fun `T-A11-17 case 7 a host's last song that runs out just after its cap's read is handed on as the Camp was live then`() = runTest {
         // Its end falls between two ticks, as the cap's turn 1 ms before it does.
         val long = lantern.copy(durationMs = 20 * 60_000L + 250)
         val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = long, next = emptyList(), queue = listOf(long to refs[0])))
@@ -647,13 +647,13 @@ class CampRuleDTest {
         advanceTimeBy(1)
         assertFalse(sim["wren"].camp.silentForAll(), "1 ms of it left")
         assertEquals(listOf("f-kit"), sim["wren"].camp.listeningNow())
-        sim["wren"].link.atHuddle = { delay(1) }
         turn(sim)
         assertFalse(wren.held, "the cap")
-        wait(1)
-        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        // TEST CHANGED (state table 2c, b3 council r1 Opus nit 2): "An idle read during step 0 goes back to this re-read";
+        // step 0 no longer stamps an end first, so live at the cap's read, the Camp goes to kit.
         wait(10_000)
-        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertEquals(listOf("kit"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
     }
 
     @Test
