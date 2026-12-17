@@ -3218,15 +3218,25 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `T-A11-18 Kit suspended without a word and Wren stopped too leaves Auk listening with nobody hosting`() = runTest(timeout = 180.seconds) {
-        // State table 2c, suspended, the first member: if the host stops too, R20, as on Android.
+    fun `T-A11-18 Kit suspended without a word and Wren stopped too leaves Auk with nobody hosting until GONE_MS and R20 as on Android`() = runTest(timeout = 240.seconds) {
+        // State table 2c, suspended row, first member: "The host while it runs. If the host stops too: R20."
         val sim = camped(listOf("kit", "auk"), iphones = setOf("kit"))
         assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        // The quiet clock starts at this state, as T-A11-9 does, so the end is GONE_MS from it.
+        sim["wren"].camp.changed(player = false)
+        wait(1_000)
         sim.net.freeze("wren")
         sim.net.freeze("kit")
-        val steps = sim.moments(Camp.GONE_MS + 10_000)
-        holds(steps)
-        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
+        val until = sim.moments(Camp.GONE_MS - 2_000)
+        assertTrue(until.all { it.hosting.isEmpty() }, "nobody hosting")
+        assertTrue(until.all { "auk" in it.listening }, "Auk listening until GONE_MS")
+        assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
+        assertTrue(sim["kit"].view.phase != CampPhase.HOSTING, "Kit frozen, so not hosting")
+        val over = sim.moments(4_000)
+        assertTrue(over.all { it.hosting.isEmpty() }, "nobody hosting")
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase, "then Auk ended")
+        assertTrue(sim["kit"].link.frozen.value)
+        assertTrue(sim["kit"].view.phase != CampPhase.HOSTING, "Kit never hosting while frozen")
     }
 
     @Test

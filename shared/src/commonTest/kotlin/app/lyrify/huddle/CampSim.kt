@@ -140,7 +140,7 @@ internal class FakeFollow(
     }
 }
 
-/** One tick of [CampSim.moments]: hosts running as the tick began, hosts running at its end, listeners, and who sent a state. */
+/** One tick of [CampSim.moments]: hosts running as the tick began, hosts running at its end, listeners still running, and who sent a state. */
 internal class CampTick(
     val at: Long,
     val began: Set<String>,
@@ -193,6 +193,7 @@ internal class CampSim(
     /**
      * [ms] of the run, one tick at a time: who was already hosting and running, who is hosting and who is listening at its end, and who sent a state
      * during that tick. A frozen or offline phone is not running, so a host that stopped without a word holds nothing.
+     * A frozen phone is not listening either: a suspended iPhone plays no audio.
      */
     fun moments(ms: Long): List<CampTick> {
         val out = ArrayList<CampTick>()
@@ -216,8 +217,9 @@ internal class CampSim(
         name.takeIf { phone.view.phase == CampPhase.HOSTING && phone.link.online && !phone.link.frozen.value }
     }.toSet()
 
+    /** Listening, and its process is running: not frozen, the same frozen test as [runningHosts]. */
     private fun listening(): Set<String> = net.phones.mapNotNull { (name, phone) ->
-        name.takeIf { phone.view.phase == CampPhase.LISTENING }
+        name.takeIf { phone.view.phase == CampPhase.LISTENING && !phone.link.frozen.value }
     }.toSet()
 
     companion object {
