@@ -1936,6 +1936,23 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { BookPlace(0, 892_000) }, listOf(state, state.settled(deleted)).map { it.playPlaceOf(checkNotNull(deleted.bookOf(card.path)), deleted) })
     }
 
+    // Seed 92231: each write stored the speed it read, 1x on a book never given one, so the copy played later read 1x over
+    // the 4.6.0 speed the phone's entry kept once the move joined them.
+    @Test
+    fun `H1 a write stores no speed on a book never given one, so a 4_6_0 speed holds when a move joins a copy played later`() {
+        val road = (1..2).map { song("Audiobooks/Lantern Road/0$it.mp3", album = "Lantern Road", track = it, id = 70L + it, durationMs = 1_200_000).copy(sizeBytes = 7_000L + it) }
+        val card = road.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 80L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(road + card, Settings(), volumes = volumes, onDisk = { true })
+        val (key, old) = piece(road, at = road[0], ms = 100_000, played = NOW - 10, speed = 1.25f, id = folderBookId(road[0].path.substringBeforeLast('/'), "Lantern Road")).let { (k, e) -> k to e.copy(partIds = emptyList(), partSizes = emptyList()) }
+        val onCard = checkNotNull(both.bookOf(card[0].path))
+        val played = BookState(books = mapOf(key to old)).withPlace(checkNotNull(both.bookOf(road[0].path)), BookPlace(0, 200_000), NOW, both)
+            .withPlace(onCard, BookPlace(0, 300_000), NOW + 1, both).withPlace(onCard, BookPlace(1, 10_000), NOW + 2, both)
+        assertEquals(null, played.books.values.single { card[0].path in it.parts }.speed)
+        val moved = Library.of(card, Settings(), volumes = volumes, onDisk = { it in card.map(Song::path) })
+        assertEquals(List(2) { Speed(1.25f) }, listOf(played, played.settled(moved)).map { it.readOf(checkNotNull(moved.bookOf(card[0].path)), moved).speed })
+    }
+
     // Seed 24995: the folder entry the single file's entry supersedes held id 10 too, so settle moved neither to the folder
     // the file was moved into, and the file read at its start.
     @Test
