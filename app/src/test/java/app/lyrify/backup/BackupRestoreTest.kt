@@ -505,6 +505,17 @@ class BackupRestoreTest {
         assertEquals(listOf(86_400_000L, 86_400_001L), listOf(keeperOne, archive).map { restarted.readOf(checkNotNull(library.bookOf(it.path)), library).playedAt })
     }
 
+    // Council r5 (Grok nit 1): with the clock at the epoch the first stamp landed on 0, which decode drops.
+    @Test
+    fun `R15 a restore with the clock at the epoch keeps every played time above 0`() {
+        val stores = MemoryStores()
+        val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BackupFixtures.booksKept)))
+        runBlocking { plan(contents = backup).apply(setOf(Section.BOOKS), stores, newId, now = 0) }
+        val library = Library.of(BackupFixtures.library, Settings())
+        val restarted = checkNotNull(BooksJson.decode(BooksJson.encode(stores.books)))
+        assertEquals(listOf(2L, 1L), listOf(keeperOne, archive).map { restarted.readOf(checkNotNull(library.bookOf(it.path)), library).playedAt })
+    }
+
     // Council r4 (R15, Grok): stamps already before the restore moved back too, so the backup's later place lost to an older one here.
     @Test
     fun `R15 a backup place played before the restore keeps its own time, so it wins over an older place here though a speed stamp ran ahead`() {
