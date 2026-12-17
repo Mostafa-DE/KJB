@@ -227,7 +227,7 @@ class BookReplayTest : BookMergeRows() {
             rebuild()
             val settled = state.settled(library)
             val marked = settled.marks != state.marks
-            // Settle took an entry home (its id changed, others removed) while these files were unlisted (M14's limit, 74793).
+            // A settle that changed the entry ids (as taking an entry home does) while these files were unlisted (M14's limit, 74793).
             if (settled.books.keys != state.books.keys) unlistedAtSettle = unlistedAtSettle + unlisted
             state = settled
             if (marked) rebuild()
