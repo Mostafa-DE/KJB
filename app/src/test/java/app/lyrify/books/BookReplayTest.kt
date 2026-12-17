@@ -227,7 +227,8 @@ class BookReplayTest : BookMergeRows() {
             rebuild()
             val settled = state.settled(library)
             val marked = settled.marks != state.marks
-            if (settled.books != state.books) unlistedAtSettle = unlistedAtSettle + unlisted
+            // Settle took an entry home (its id changed, others removed) while these files were unlisted (M14's limit, 74793).
+            if (settled.books.keys != state.books.keys) unlistedAtSettle = unlistedAtSettle + unlisted
             state = settled
             if (marked) rebuild()
             songs = songs.followLibrary(LibraryState.Ready(library), state)
@@ -489,6 +490,7 @@ class BookReplayTest : BookMergeRows() {
             val renamed = if (r.nextBoolean()) "${name.substringBeforeLast('.')} r${fresh++}.$ext" else "%02d r%d.%s".format(r.nextInt(12), fresh++, ext)
             val same = r.nextInt(5) < 3
             disks[d.uid] = d.copy(rel = d.rel.substringBeforeLast('/') + "/" + renamed, id = if (same) d.id else nextId++)
+            unlistedAtSettle = unlistedAtSettle - d.uid
             taint(d)
             reread()
             // Settle stores a file renamed in its folder with its id at its new path (M14), so a later move with its name is found (M2).
@@ -720,7 +722,7 @@ class BookReplayTest : BookMergeRows() {
          * have twins), so the copy read is a book of its own, as if the skipped one were gone. Not on a copy on a volume that
          * is out, none of whose files has a twin listed at its path (M14, under limit 2): it is found nowhere. Not on a copy
          * while the volume of that place is out and a file of the book was renamed from its twin there (M14's known limit). Not
-         * when the file of that place was renamed since, unlisted by a partial scan at a settle that changed the books, and its
+         * when the file of that place was renamed since, unlisted by a partial scan at the settle after that rename that took an entry home, and its
          * entry went home onto a twin on a volume now out (M14's known limit).
          */
         private fun heardFloor(k: Known, book: Book, read: BookRead): Failure? {
