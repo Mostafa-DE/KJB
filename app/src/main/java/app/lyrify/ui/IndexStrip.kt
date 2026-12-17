@@ -1,6 +1,5 @@
 package app.lyrify.ui
 
-import android.text.format.DateUtils
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -58,7 +57,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -596,12 +594,11 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
     val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     val fraction by remember(strip) { derivedStateOf { handleFraction(strip.first(), strip.total(), strip.shown()) } }
     val top by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after, index.size)) } }
-    val context = LocalContext.current
     val resources = LocalResources.current
     // Worked out only where read, the drag's bubble and TalkBack, so they follow the list as the strip's do, and never as
     // the thumb is drawn: that would draw it again for each row a fling passes (council round 2).
     fun where(): String = when (val key = index.key(top)) {
-        is IndexKey.Added -> key.at?.let { DateUtils.formatDateTime(context, it, MONTH_YEAR) }
+        is IndexKey.Added -> key.at?.let { monthYear(it) }
         is IndexKey.Year -> key.year?.toString() ?: resources.getString(R.string.lib_no_year)
         else -> null
     } ?: resources.getString(R.string.index_row_state, top + 1, index.rows)
@@ -733,7 +730,6 @@ private fun stopWords(stop: IndexStop): Pair<String, String?> = when (val mark =
     is StopMark.Script -> mark.script.glyph to stringResource(mark.script.words)
 }
 
-private const val MONTH_YEAR = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH
 
 /** The strip's lane, a stop's label (its size and the height it takes, [stopStep]) and the disc under the marked one, at most. */
 private val STRIP_WIDTH = 26.dp

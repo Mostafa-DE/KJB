@@ -146,10 +146,9 @@ import coil3.size.Precision
 import coil3.size.Scale
 import coil3.size.pxOrElse
 import java.io.IOException
-import java.text.NumberFormat
 
 /** A count as the phone writes numbers ("1,345"). */
-fun formatCount(count: Int): String = NumberFormat.getIntegerInstance().format(count)
+fun formatCount(count: Int): String = groupedNumber(count)
 
 /** [this] with tabular figures, so counts line up. */
 fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = TABULAR)

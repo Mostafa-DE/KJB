@@ -490,7 +490,7 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier, ring: Color = Material
             .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
             .padding(horizontal = 5.dp),
     ) {
-        Text(formatCount(count), style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.Bold, color = brand.onHighlight, maxLines = 1)
+        Text(groupedNumber(count), style = MaterialTheme.typography.labelSmall.tabular(), fontWeight = FontWeight.Bold, color = brand.onHighlight, maxLines = 1)
     }
 }
 

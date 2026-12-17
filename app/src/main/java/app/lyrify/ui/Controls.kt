@@ -225,7 +225,7 @@ fun LyrifyChip(
             content()
             if (count != null) {
                 Text(
-                    formatCount(count),
+                    groupedNumber(count),
                     style = MaterialTheme.typography.labelLarge.tabular(),
                     color = contentColor,
                     modifier = Modifier
