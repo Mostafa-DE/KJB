@@ -196,7 +196,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /**
          * By book id, the entries none of whose files, carried ones aside, is listed (one in Folders to skip counts only when it
-         * holds the place) that join the one book any of them is found in on another volume (M14).
+         * holds the place) that join the one book any of them, carried ones aside but for the place's own, is found in on another
+         * volume (M14).
          */
         val twinned: Map<String, List<String>> by lazy {
             val gone = books.values.filter { entry ->
@@ -204,7 +205,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             }
             val below = if (gone.isEmpty()) emptyMap() else library.books.flatMap { book -> book.parts.map { (SongMatcher.relativeToRoot(it.path) to it.sizeBytes) to book.id } }.groupBy({ it.first }, { it.second })
             gone.mapNotNull { entry ->
-                entry.parts.indices.filter { entry.parts[it] !in entry.carried }.flatMap { i ->
+                entry.parts.indices.filter { entry.parts[it] !in entry.carried || entry.parts[it] == (entry.partPath ?: entry.parts.getOrNull(entry.place.partIndex)) }.flatMap { i ->
                     entry.partSizes.getOrNull(i)?.takeIf { it > 0 }?.let { size -> SongMatcher.relativeToRoot(entry.parts[i])?.let { below[it to size] } }.orEmpty()
                 }.distinct().singleOrNull()?.let { it to entry.id }
             }.groupBy({ it.first }, { it.second })
