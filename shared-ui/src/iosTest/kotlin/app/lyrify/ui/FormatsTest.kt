@@ -1,8 +1,12 @@
 package app.lyrify.ui
 
+import kotlin.test.AfterTest
 import kotlin.test.Test
 
 class FormatsTest {
+    @AfterTest
+    fun formatsUnpinned() = unpinFormats()
+
     @Test fun `relative minutes match Android`() = relativeMinutesMatchAndroid()
 
     @Test fun `relative days match Android`() = relativeDaysMatchAndroid()

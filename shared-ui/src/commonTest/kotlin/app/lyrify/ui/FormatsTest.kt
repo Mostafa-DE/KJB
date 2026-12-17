@@ -8,6 +8,9 @@ import kotlinx.datetime.toInstant
 /** Pins the locale, zone and 12 or 24-hour clock setting the English strings were taken from Android in. */
 internal expect fun pinFormats(language: String, country: String, zoneId: String, hour24: Boolean)
 
+/** Puts back what [pinFormats] set, so later tests in the process see the defaults. */
+internal expect fun unpinFormats()
+
 private val newYork = TimeZone.of("America/New_York")
 
 private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int, zone: TimeZone = newYork): Long =

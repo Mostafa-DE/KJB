@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -8,6 +9,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS")
 class FormatsTest {
+    @After
+    fun formatsUnpinned() = unpinFormats()
+
     @Test fun `relative minutes match Android`() = relativeMinutesMatchAndroid()
 
     @Test fun `relative days match Android`() = relativeDaysMatchAndroid()

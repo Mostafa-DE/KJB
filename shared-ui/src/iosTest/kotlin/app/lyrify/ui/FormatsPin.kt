@@ -11,3 +11,8 @@ internal actual fun pinFormats(language: String, country: String, zoneId: String
     formatsLocaleOverride = NSLocale(localeIdentifier = "${language}_$country@hours=${if (hour24) "h23" else "h12"}")
     formatsZoneOverride = zone
 }
+
+internal actual fun unpinFormats() {
+    formatsLocaleOverride = null
+    formatsZoneOverride = null
+}
