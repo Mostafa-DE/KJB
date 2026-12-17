@@ -691,7 +691,8 @@ class CampDriver(
      * role change (a member made host never inherits a spent cap). A member leaves then (LEAVE), so it never stays listed
      * as a first member nobody can wake; a host idle at the cap (silent for everyone, or nobody listening now) reads again
      * the longer of [Camp.HEARTBEAT_MS] and [Camp.HASH_STUCK_MS] after a state post since the cap reached the server
-     * ([Camp.reachedSince]), and ends its Camp if none did by [Camp.GONE_MS]; idle then, it ends its Camp, else hands it to
+     * ([Camp.reachedSince]), and ends its Camp here alone if none did by [Camp.GONE_MS] from the cap or its last kept read
+     * (a member may host it by then, F-26); idle then, it ends its Camp, else hands it to
      * the member listening now once its member set stood [Camp.HEARTBEAT_MS], at most that from the cap or that read (Rule
      * D, state table 2c, step 0 and the cap row; the front stops it). Idle again in step 0, or live again as its hand-over
      * finds nobody, it starts over from that read. The phone is not held again till it is back in front or its player plays.
@@ -725,7 +726,7 @@ class CampDriver(
                         if (gone) break
                         delay(CampFollower.STEP_MS)
                     }
-                    withContext(NonCancellable) { camp.end(whenIdle = !gone) }
+                    withContext(NonCancellable) { camp.end(whenIdle = !gone, local = gone) }
                     if (camp.view.value.phase != CampPhase.HOSTING) return@launch
                     from = bootMs()
                 }

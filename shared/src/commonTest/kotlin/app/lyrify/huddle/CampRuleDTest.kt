@@ -2596,8 +2596,8 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `T-A11-17 an iPhone host whose state posts reach its members with every answer lost ends its Camp for them at GONE_MS from its cap`() = runTest {
-        // Opus b3 r1 nit 3: they hear its states, so none takes over; its end goes as any end does, its posts arriving.
+    fun `T-A11-17 an iPhone host whose state posts reach its members with every answer lost ends its Camp here alone at GONE_MS from its cap and a member hosts on`() = runTest {
+        // Opus b3 r1 nit 3: they hear its states, so none takes over before its end.
         val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), now = playing.copy(next = emptyList(), queue = playing.queue.take(1)))
         wait(3 * 60_000)
         assertTrue(sim["wren"].camp.ranOutAt())
@@ -2612,7 +2612,11 @@ class CampRuleDTest {
         listOf("kit", "auk").forEach { assertEquals(CampPhase.LISTENING, sim[it].view.phase, it) }
         wait(5_000)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "GONE_MS from the cap with no post answered")
-        listOf("kit", "auk").forEach { assertEquals(CampPhase.ENDED, sim[it].view.phase, "its ended state reached $it") }
+        // TEST CHANGED (state table, the cap row, b3 council r2 Q1): "No post answered GONE_MS (180 s) from the cap: it ends
+        // its Camp here alone" (F-26: a member may host it by then), so its members take over by F-12.
+        assertTrue(sim["wren"].view.state?.ended != true, "no ended state made to post")
+        wait(Camp.HAND_OVER_MS + 30_000)
+        assertEquals(1, listOf("kit", "auk").count { sim[it].view.phase == CampPhase.HOSTING }, "a member hosts on")
     }
 
     @Test
@@ -2822,9 +2826,8 @@ class CampRuleDTest {
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         wait(3_000)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase, "GONE_MS from the cap with no post answered")
-        // TEST CHANGED (state table, the cap row, b3 council r1): GONE_MS with no post answered ends through end(), so an
-        // ended state is made; offline, none of it arrives.
         assertTrue(sim.net.sent.drop(sent).none { it.from == "wren" }, "nothing posted")
+        assertTrue(sim["wren"].view.state?.ended != true, "no ended state made to post")
         assertTrue(sim.follows.getValue("wren").ends.isEmpty(), "End returned before kit's file send was done")
         wait(10_000)
         assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
