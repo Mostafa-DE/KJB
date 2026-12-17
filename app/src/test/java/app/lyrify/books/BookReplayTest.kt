@@ -691,7 +691,8 @@ class BookReplayTest : BookMergeRows() {
          * a copy on another volume while the folder of that place is in Folders to skip and a file of the book is listed
          * there: the skip keeps that copy's entry home and filtered (X1, M14: only entries none of whose files is listed
          * have twins), so the copy read is a book of its own, as if the skipped one were gone. Not on a copy on a volume that
-         * is out, none of whose files has a twin listed at its path (M14, under limit 2): it is found nowhere.
+         * is out, none of whose files has a twin listed at its path (M14, under limit 2): it is found nowhere. Not on a copy
+         * while the volume of that place is out and a file of the book was renamed from its twin there (M14's known limit).
          */
         private fun heardFloor(k: Known, book: Book, read: BookRead): Failure? {
             val heard = k.heard ?: return null
@@ -699,6 +700,7 @@ class BookReplayTest : BookMergeRows() {
             val (home, folder) = disks.getValue(heard.uid).let { it.root to it.rel.substringBeforeLast('/') }
             if (book.parts.none { it.path.startsWith(home) } && skip.any { "$folder/".startsWith("$it/") } && disks.values.any { d -> !d.deleted && d.root == home && d.root !in pulled && d.uid !in unlisted && owner[d.uid] == logicalOf(book) && skip.any { d.rel.startsWith("$it/") } }) return null
             if (home in pulled && book.parts.none { it.path.startsWith(home) } && disks.values.filter { it.root == home && owner[it.uid] == logicalOf(book) }.none { c -> disks.values.any { d -> !d.deleted && d.root != home && d.rel == c.rel && d.uid !in unlisted } }) return null
+            if (home in pulled && book.parts.any { s -> disks.values.any { c -> c.root == home && (twin[c.uid] == uid(s) || twin[uid(s)] == c.uid) && c.rel != disks.getValue(uid(s)).rel } }) return null
             val on = book.parts[read.place.partIndex]
             val at = canon(uid(on))
             val back = at in heard.before || at == canon(heard.uid) && read.place.positionMs < heard.ms
