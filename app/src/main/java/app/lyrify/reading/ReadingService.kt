@@ -60,9 +60,9 @@ import kotlin.math.roundToInt
  * [WITH_CONTENTS] gets the file's outline first ([CONTENTS], JSON, no text when it would not fit one reply), and with
  * [NO_PAGES] only that, then [DONE]. [SHOW] moves a page to the front. One book at a time on one thread: a new [READ]
  * lets the one before finish its page, write and stop; a read hears [PROGRESS] while it waits and while its page runs
- * long, up to 3 minutes with no other reply. When KJB's process dies,
- * the book finishes its page, writes and the service stops. It writes only the path it is given, beside and swapped in
- * once it decodes; it logs counts and times only.
+ * long, up to 3 minutes with no other reply. When KJB's process dies, the book finishes its page, writes and the
+ * service stops. It writes only the path it is given, beside and swapped in once it decodes; it logs counts and times
+ * only.
  */
 class ReadingService : Service() {
     private val worker = HandlerThread("reading").apply { start() }
@@ -114,7 +114,7 @@ class ReadingService : Service() {
                 // `:reading` still ends at that silence once 3 minutes passed with no other reply.
                 main.postDelayed(object : Runnable {
                     override fun run() {
-                        if (book !== next || next.stop || next.finished || SystemClock.uptimeMillis() - next.heard >= STOPPING_MS) return
+                        if (next.stop || next.finished || SystemClock.uptimeMillis() - next.heard >= STOPPING_MS) return
                         next.reply(PROGRESS)
                         main.postDelayed(this, PROGRESS_MS)
                     }
