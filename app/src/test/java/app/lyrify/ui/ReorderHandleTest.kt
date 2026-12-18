@@ -19,6 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -1268,16 +1270,14 @@ class ReorderHandleTest {
         }
     }
 
-    /** Queue sheets remember a double tap. These tests never favourite, so the graph answers idle. */
-    private object IdleGraph : UiGraph {
-        override suspend fun addFavourite(target: FavouriteTarget) = Unit
-    }
-
     /** The shell's locals a page needs: a navigator, lyrics and messages. */
     @Composable
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides IdleGraph, content = content)
+        val context = LocalContext.current
+        val resources = LocalResources.current
+        val graph = remember(context, resources) { AndroidUiGraph(context, resources, toasts) }
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides graph, content = content)
     }
 
     private fun lyrics() = LyricsUi(
