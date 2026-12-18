@@ -384,8 +384,9 @@ internal fun BookActionsSheet(book: Book, state: BookState, library: Library, me
         ReadAlongSheet(
             view,
             members,
-            // Read again when KJB at the front clears a model that did not load (MainActivity.onStart).
-            hold = produceState<ReadAlong.Hold?>(null, ReadAlong.modelFailed.collectAsStateWithLifecycle().value) { value = withContext(Dispatchers.IO) { ReadAlong.hold(context, members) } }.value,
+            // Read again when KJB at the front clears a model that did not load (MainActivity.onStart), and as a run marks
+            // the battery held or its PDF unread, so an open sheet says so.
+            hold = produceState<ReadAlong.Hold?>(null, ReadAlong.modelFailed.collectAsStateWithLifecycle().value, ReadAlong.held.collectAsStateWithLifecycle().value, ReadAlong.unread.collectAsStateWithLifecycle().value) { value = withContext(Dispatchers.IO) { ReadAlong.hold(context, members) } }.value,
             keepRunning = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isUnrestricted(context),
             onPair = { pdf -> lasting.launch { ReadAlong.pair(context, book.id, members, pdf, state.placeOf(book, library).partIndex) } },
             onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },

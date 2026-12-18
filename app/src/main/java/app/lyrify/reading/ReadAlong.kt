@@ -292,8 +292,8 @@ object ReadAlong {
 
     /**
      * The books whose user run ended before their PDF's text was read, and why: RETRY, read again at their next play, or
-     * the PDF's own refusal, which only another PDF ends. The sheet says so until their next run's make. In memory only,
-     * which is accepted: the next play reads the PDF again and marks it again.
+     * the PDF's own refusal, which only another PDF ends. The sheet says so until their next run's make, or a stop or
+     * Change PDF ([forget]). In memory only, which is accepted: the next play reads the PDF again and marks it again.
      */
     internal val unread = MutableStateFlow<Map<String, PdfText.Refusal>>(emptyMap())
 
@@ -353,7 +353,7 @@ object ReadAlong {
 
     /**
      * Stops a run of [members]'s book and, once it has ended, removes their jobs, times and greedy words, so nothing
-     * writes back (r1 B6, r2 R9); the windows stop with the last job. No window starts meanwhile.
+     * writes back (r1 B6, r2 R9), and their [unread] mark; the windows stop with the last job. No window starts meanwhile.
      */
     suspend fun forget(context: Context, members: Collection<ShelfId>) {
         val going = synchronized(gate) {
@@ -365,6 +365,7 @@ object ReadAlong {
         }
         try {
             going?.cancelAndJoin()
+            unread.update { marks -> marks - members.map { it.hex }.toSet() }
             withContext(Dispatchers.IO) {
                 members.forEach { listOf(jobFile(context, it.hex), greedyFile(context, it.hex)).forEach(File::delete) }
                 File(folder(context), "times").listFiles().orEmpty().filter { file -> members.any { file.name.startsWith("${it.hex}-") } }.forEach(File::delete)
