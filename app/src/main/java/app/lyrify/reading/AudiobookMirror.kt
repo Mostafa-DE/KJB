@@ -111,9 +111,9 @@ fun Shelf.mirrored(input: MirrorInput, random: SecureRandom, clock: ShelfClock):
         val members = identity.groupOf(survivor)
         if (shelf.groupField(members, "author") == null) book.author?.let { shelf = shelf.edited(members, "author", JsonPrimitive(it.take(BookState.MAX_TITLE)), clock) }
         val state = input.books ?: return@forEach
-        val entry = state.entryOf(book) ?: return@forEach
+        val entry = state.entryOf(book, library) ?: return@forEach
         if (entry.lastPlayedAt != null) {
-            val at = state.placeOf(book)
+            val at = state.placeOf(book, library)
             input.keys[book.parts[at.partIndex].path]?.let { key ->
                 val place = Place.Audio(key, at.positionMs)
                 val mine = shelf.rowsOf(members).filter { it.device == clock.device && it.savedAt != null }.maxByOrNull { it.savedAt!! }?.place
@@ -121,7 +121,7 @@ fun Shelf.mirrored(input: MirrorInput, random: SecureRandom, clock: ShelfClock):
             }
         }
         val finishedAt = (shelf.groupField(members, "finishedAt") as? JsonPrimitive)?.longOrNull
-        if (entry.finished && finishedAt == null) shelf = shelf.edited(members, "finishedAt", JsonPrimitive(entry.lastPlayedAt ?: clock.now()), clock)
+        if (entry.finished && finishedAt == null) shelf = shelf.edited(members, "finishedAt", JsonPrimitive(entry.lastPlayedAt?.coerceAtMost(clock.now()) ?: clock.now()), clock)
         if (!entry.finished && finishedAt != null) shelf = shelf.edited(members, "finishedAt", JsonNull, clock)
     }
     input.songs?.let { songs -> shelf = shelf.bookmarked(songs, read, books.mapValues { it.value.parts.map { part -> part.path } }, identity, input.keys, onDisk, clock) }
@@ -130,7 +130,7 @@ fun Shelf.mirrored(input: MirrorInput, random: SecureRandom, clock: ShelfClock):
         input.paths.forEach { (owner, list) -> list.forEach { owners[it] = owner.first } }
         read.attached.forEach { (id, survivor) ->
             val book = books.getValue(id)
-            input.books?.entryOf(book)?.parts?.forEach { owners.putIfAbsent(it, survivor) }
+            input.books?.entryOf(book, library)?.parts?.forEach { owners.putIfAbsent(it, survivor) }
             book.parts.forEach { owners[it.path] = read.paths[it.path]?.first ?: survivor }
         }
         val heard = plays.filter { !it.isShort && !it.imported && it.song.path in owners }
@@ -231,6 +231,10 @@ internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, ha
     }
 }
 
+/** Each volume the system reports, by its folder, when that folder can be read: a mounted SD card, the phone's storage. */
+internal fun readableVolumes(context: Context): List<File> =
+    context.getSystemService(StorageManager::class.java)?.storageVolumes.orEmpty().mapNotNull { volume -> volume.directory?.takeIf(File::canRead) }
+
 /**
  * [path] with links and `..` resolved, when it is a readable file in shared storage, on the phone or a mounted SD card
  * (each volume's folder that can be read), and outside KJB's own folders (its data, and on each volume Android/data,
@@ -238,7 +242,7 @@ internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, ha
  */
 internal fun sharedPath(context: Context, path: String): String? = try {
     val file = File(path).canonicalFile
-    val volumes = context.getSystemService(StorageManager::class.java)?.storageVolumes.orEmpty().mapNotNull { volume -> volume.directory?.takeIf(File::canRead) }
+    val volumes = readableVolumes(context)
     val storage = (listOf(Environment.getExternalStorageDirectory()) + volumes).map(File::getCanonicalFile).firstOrNull(file::startsWith)
     val names = storage?.let { file.relativeTo(it).invariantSeparatorsPath.split('/') }.orEmpty()
     val own = names.size > 1 && names[0].equals("Android", true) &&

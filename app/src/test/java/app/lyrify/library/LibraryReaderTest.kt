@@ -56,6 +56,21 @@ class LibraryReaderTest {
     private val UNKNOWN = "<unknown>"
 
     @Test
+    fun `the songs come with the mounted volumes, and a file the disk cannot be checked for counts as on it`() {
+        val reader = LibraryReader(
+            query = { cursor(listOf(row("Audiobooks/Tin Roof/01.mp3"))) },
+            readStamp = { "v1:1" },
+            changes = emptyFlow(),
+            writes = SharedWrites.ANYWHERE,
+            volumes = { setOf("/storage/AAAA-1111") },
+            exists = { throw SecurityException("no grant") },
+        )
+        val read = reader.read() as SongsRead.Songs
+        assertEquals(setOf("/storage/AAAA-1111"), read.volumes)
+        assertTrue(read.onDisk(VOLUME + "Audiobooks/Tin Roof/01.mp3"))
+    }
+
+    @Test
     fun `every column MediaStore gives is read into the song`() {
         val read = reader(
             listOf(

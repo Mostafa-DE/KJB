@@ -15,6 +15,7 @@ import app.lyrify.library.CollectionKind
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.lyrics.TrackNames
 import app.lyrify.player.AbPart
 import app.lyrify.player.Bookmark
 import app.lyrify.player.Queue
@@ -42,6 +43,7 @@ import app.lyrify.tones.SavedTone
 import app.lyrify.tones.TonesState
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * The stores a backup reads and a restore changes, each through its own API: the app's in AutoBackup.kt
@@ -193,12 +195,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
     private val known: Map<String, BackupSong> = contents.lyrics?.entries?.values.orEmpty()
         .associate { it.path to BackupSong(it.path, it.title, it.artist, it.album, it.durationMs) } + contents.songs.associateBy { it.path }
 
-    /**
-     * Each song the backup names, by its path there, and the song it is on this phone. Hidden songs, those left out of
-     * Insights, the songs held out of suggestions, those of the interaction log, the songs downloaded and those answered
-     * for a friend's song are matched too, but one not here is no song missing: it was not in any list.
-     */
-    private val found: Map<String, Song> = SongMatcher(phone).match(
+    /** Each song the backup names that [SongMatcher] finds here, by its path there. */
+    private val matched: Map<String, Song> = SongMatcher(phone).match(
         Section.entries.flatMap(::paths) + contents.tones.orEmpty().map { it.songPath } +
             contents.settings?.library?.let { it.hiddenSongs + it.leftOutOfInsights }.orEmpty().map { it.path } +
             contents.settings?.suggestions?.let { it.never + it.notNow }.orEmpty().map { it.song.path } +
@@ -206,6 +204,34 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             contents.downloads?.items.orEmpty().mapNotNull { (it.state as? DownloadState.Done)?.path } + contents.downloads?.answers.orEmpty().map { it.path },
         known,
     )
+
+    /** Each matched song's folders apart from the names both its paths end with. */
+    private val moves: Set<Pair<String, String>> = matched.mapNotNullTo(HashSet()) { (from, to) ->
+        val tail = from.split('/').asReversed().zip(to.path.split('/').asReversed()).takeWhile { (a, b) -> a == b }.size
+        (from.split('/').dropLast(tail).joinToString("/", postfix = "/") to to.path.split('/').dropLast(tail).joinToString("/", postfix = "/")).takeIf { tail > 0 && it.first != it.second }
+    }
+
+    /**
+     * Each song the backup names, by its path there, and the song it is on this phone. Hidden songs, those left out of
+     * Insights, the songs held out of suggestions, those of the interaction log, the songs downloaded and those answered
+     * for a friend's song are matched too, but one not here is no song missing: it was not in any list. A book's file the
+     * matcher leaves as one of several alike (01.mp3 in each disc folder) is at its path below the folder another song
+     * moved from, under the folder that one moved to, or with no such song at its whole path below the storage root under
+     * a new folder: when only one song of this phone is there, of its title and length, and no other path takes it.
+     */
+    private val found: Map<String, Song> = run {
+        val byPath = phone.associateBy { it.path }
+        val byName = phone.groupBy { it.fileName }
+        val taken = matched.values.mapTo(HashSet()) { it.path }
+        val more = paths(Section.BOOKS).distinct().filter { it !in matched }.mapNotNull { path ->
+            val song = known[path] ?: return@mapNotNull null
+            fun alike(it: Song) = it.path !in taken && TrackNames.normalize(it.title) == TrackNames.normalize(song.title) && abs(it.durationMs - song.durationMs) <= SongMatcher.LENGTH_TOLERANCE_MS
+            moves.mapNotNullTo(HashSet()) { (old, new) -> byPath[new + path.removePrefix(old)]?.takeIf { path.startsWith(old) && alike(it) } }
+                .ifEmpty { SongMatcher.relativeToRoot(path)?.let { below -> byName[below.substringAfterLast('/')]?.filter { it.path.endsWith("/$below") && alike(it) }?.toSet() }.orEmpty() }
+                .singleOrNull()?.let { path to it }
+        }
+        matched + more.groupBy { it.second.path }.values.mapNotNull { it.singleOrNull() }
+    }
 
     /** The paths of this phone's songs: a saved download not found here never takes another song's file. */
     private val phonePaths: Set<String> = phone.mapTo(HashSet()) { it.path }
@@ -240,9 +266,10 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * the rest is merged in, and on a phone with nothing yet the result is the old phone's. Every section is matched to
      * this phone before the first write. A section that fails leaves its store as it was, and the ones before it stay
      * restored. [newId] names new playlists. [huddleBack]: Huddle came back in this restore, so did its history, which
-     * `plays.db` holds with the plays. The log gets section names and counts only.
+     * `plays.db` holds with the plays. [now] is the restore's time: a backup's book stamps after it come in moved back, in order, to end at it (H2). The log gets
+     * section names and counts only.
      */
-    suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, log: (String) -> Unit = {}): RestoreResult {
+    suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, now: Long = System.currentTimeMillis(), log: (String) -> Unit = {}): RestoreResult {
         val ready = chosen(chosen).map { it to prepare(it) }
         val restored = mutableListOf<Section>()
         val failed = mutableListOf<Section>()
@@ -250,7 +277,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         val tally = Tally()
         ready.forEach { (section, prepared) ->
             val count = try {
-                write(prepared, stores, newId, tally)
+                write(prepared, stores, newId, tally, now)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -401,9 +428,13 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         Section.SEARCHES -> Prepared.Searches(checkNotNull(contents.searches))
         Section.BOOKS -> checkNotNull(contents.books).let { state ->
             fun here(paths: Set<String>) = paths.mapNotNullTo(LinkedHashSet()) { found[it]?.path }
-            // A folder mark names the folder below its volume, the same on this phone.
-            val marks = state.marks.copy(songs = here(state.marks.songs), notSongs = here(state.marks.notSongs))
-            Prepared.Books(BookState(state.books.values.mapNotNull(::matched).associateBy { it.id }, marks))
+            // A folder mark names the folder below its volume, the same on this phone; the files the marks noted are the other phone's.
+            val marks = state.marks.copy(songs = here(state.marks.songs), notSongs = here(state.marks.notSongs), files = emptyMap())
+            val here = state.books.mapValues { (_, entry) -> matched(entry) }
+            val taken = state.books.keys + here.values.mapNotNull { it?.id }
+            val restored = apart(state.books.values.mapNotNull { entry -> (here[entry.id] ?: along(entry, taken))?.let { entry.id to it } })
+            val ids = restored.associate { (old, entry) -> old to entry.id }
+            Prepared.Books(BookState(restored.map { (_, entry) -> entry.copy(supersedes = entry.supersedes.mapTo(LinkedHashSet()) { ids[it] ?: it }) }.associateBy { it.id }, marks))
         }
         Section.BOOK_PLAYS -> Prepared.Plays(here(checkNotNull(contents.bookPlays)), books = true)
         // A saved song on its file here when it is found. Else on its path there, and its sheet offers Play once a file
@@ -458,19 +489,71 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
     }
 
     /**
-     * [entry] on this phone: its parts here, in its order (those not here left out), the part it was in when that is
-     * here, and its id as the library gives it to these files: a single file's path, or the folder of its first part
-     * here with its album ([folderBookId]; [folderBookAlbum] reads the album as a backup made before PF10 wrote it too).
-     * When the part it was in is not here, it starts again: its place never goes to whichever file now has that number.
-     * Null when none of its files is here.
+     * Entries by their old ids, no two under one id, as this phone's folders may bring two to it (two volumes' Audiobooks
+     * in one): the one whose own id it was keeps it, else the first, and the others go back to their old ids.
+     */
+    private tailrec fun apart(entries: List<Pair<String, BookEntry>>): List<Pair<String, BookEntry>> {
+        val next = entries.groupBy { it.second.id }.values.flatMap { same ->
+            val keeps = same.firstOrNull { (old, entry) -> old == entry.id } ?: same.first()
+            same.map { if (it === keeps) it else it.first to it.second.copy(id = it.first) }
+        }
+        return if (next == entries) next else apart(next)
+    }
+
+    /** Written by this version, not 4.6.0: it keeps its place, write time and every path. */
+    private val BookEntry.written: Boolean get() = writtenAt != null || carried.isNotEmpty() || supersedes.isNotEmpty()
+
+    /**
+     * [entry], with none of its files here, gone along the one move the other songs show of the folder it sat in
+     * ([moves], M13), every path of it; as it was written with two moves or none, or when a moved path is a song of this
+     * phone, which is another song, or its moved id is one of [taken]. Null for an entry 4.6.0 wrote.
+     */
+    private fun along(entry: BookEntry, taken: Set<String>): BookEntry? {
+        if (!entry.written) return null
+        val gone = moves.filter { (old, _) -> (entry.parts + entry.id + listOfNotNull(entry.partPath)).all { it.startsWith(old) } }.map { (old, new) ->
+            fun at(path: String) = new + path.removePrefix(old)
+            entry.copy(id = at(entry.id), parts = entry.parts.map(::at), partPath = entry.partPath?.let(::at), carried = entry.carried.mapTo(LinkedHashSet(), ::at))
+        }.distinct().singleOrNull()?.takeIf { it.id !in taken && (it.parts + listOfNotNull(it.partPath)).none(phonePaths::contains) }
+        // The ids and sizes of its parts were the other phone's.
+        return (gone ?: entry).copy(partIds = emptyList(), partSizes = emptyList())
+    }
+
+    /**
+     * [entry] on this phone: its parts here, in its order (those not here left out), and its id as the library gives it
+     * to these files: a single file's path, or its book folder here with its album ([folderBookId]; [folderBookAlbum]
+     * reads the album as a backup made before PF10 wrote it too): the folder its first file here sits below as it sat
+     * below the folder there, else that file's own folder. When the part it was in is not here, it starts again: its
+     * place never goes to whichever file now has that number (V8, K1); one the other phone did not have either stays
+     * gone, so it reads as it did there (rule N, then B). Null when none of its files is here. An entry this version
+     * wrote keeps its place, write time and every path, as a write keeps them. A path not here (the kept file, a carried
+     * or absent one) goes with its book folder, so a read finds where it sat, but never onto a song of this phone, which
+     * is another song.
      */
     private fun matched(entry: BookEntry): BookEntry? {
-        val parts = entry.parts.mapNotNull { found[it]?.path }
-        val first = parts.firstOrNull() ?: return null
-        val id = folderBookAlbum(entry.id)?.let { album -> folderBookId(first.substringBeforeLast('/'), album) } ?: first
-        val part = entry.partPath?.let { found[it]?.path }
-        val place = if (part == null) BookPlace() else entry.place.copy(partIndex = parts.indexOf(part))
-        return entry.copy(id = id, parts = parts, place = place, partPath = part)
+        val from = entry.parts.firstOrNull(found::containsKey) ?: return null
+        val written = entry.written
+        val first = found.getValue(from).path
+        val album = folderBookAlbum(entry.id)
+        val dir = album?.let { folderBookId("", it) }?.takeIf(entry.id::endsWith)?.let { entry.id.removeSuffix(it) + "/" }
+        val here = dir?.takeIf(from::startsWith)?.let { "/" + from.removePrefix(it) }?.takeIf(first::endsWith)?.let(first::removeSuffix)
+        fun moved(path: String): String? = found[path]?.path ?: (if (dir != null && here != null && path.startsWith(dir)) "$here/${path.removePrefix(dir)}" else path).takeUnless { it in phonePaths }
+        val parts = if (written) entry.parts.map { moved(it) ?: it } else entry.parts.mapNotNull { found[it]?.path }
+        val id = album?.let { folderBookId(here ?: first.substringBeforeLast('/'), it) } ?: found[entry.id]?.path ?: first
+        val part = entry.partPath?.let { path ->
+            when {
+                written -> moved(path) ?: path
+                path !in known -> moved(path)
+                else -> found[path]?.path
+            }
+        }
+        val place = when {
+            written -> entry.place
+            part == null -> BookPlace()
+            // A kept file not here, or another book's (W5), is not among its parts: its part number stays, as a write keeps it.
+            else -> entry.place.copy(partIndex = parts.indexOf(part).takeIf { it >= 0 } ?: entry.place.partIndex)
+        }
+        // The ids and sizes of its parts were the other phone's, and line up with parts left out here.
+        return entry.copy(id = id, parts = parts, place = place, partPath = part, partIds = emptyList(), partSizes = emptyList(), carried = entry.carried.mapTo(LinkedHashSet()) { moved(it) ?: it })
     }
 
     /**
@@ -478,7 +561,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * switch are two writes, and the first is taken back when the second fails. The count it restored, or null when it
      * could not be written.
      */
-    private suspend fun write(prepared: Prepared, stores: BackupStores, newId: () -> String, tally: Tally): Int? = when (prepared) {
+    private suspend fun write(prepared: Prepared, stores: BackupStores, newId: () -> String, tally: Tally, at: Long): Int? = when (prepared) {
         is Prepared.Playlists -> counted(stores.updatePlaylists { mergePlaylists(it, prepared.state, newId) }, prepared.state.playlists.size)
         is Prepared.Queues -> {
             var before: QueueBook? = null
@@ -526,7 +609,16 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         }
         is Prepared.Names -> counted(stores.addKeptApart(prepared.pairs), prepared.pairs.size)
         is Prepared.Searches -> counted(stores.addSearches(prepared.searches), prepared.searches.size)
-        is Prepared.Books -> counted(stores.updateBooks { mergeBooks(it, prepared.state) }, prepared.state.books.size)
+        is Prepared.Books -> {
+            // A backup's stamps after the restore (another phone's clock ahead, a clock set back here, a far-future stamp) come in
+            // at the restore's time and one apart after it, in their order, never below 1; those before it stay: a later play here wins (R15).
+            val stamps = prepared.state.books.values.flatMap { listOfNotNull(it.lastPlayedAt, it.writtenAt, it.speedSetAt, it.markedAt) }.distinct().sorted()
+            val moved = stamps.zip(stamps.runningFold(Long.MIN_VALUE) { previous, stamp -> maxOf(minOf(stamp, at), previous + 1, 1) }.drop(1)).toMap()
+            val restored = prepared.state.books.mapValues { (_, entry) ->
+                entry.copy(lastPlayedAt = entry.lastPlayedAt?.let(moved::getValue), writtenAt = entry.writtenAt?.let(moved::getValue), speedSetAt = entry.speedSetAt?.let(moved::getValue), markedAt = entry.markedAt?.let(moved::getValue))
+            }
+            counted(stores.updateBooks { mergeBooks(it, prepared.state.copy(books = restored)) }, prepared.state.books.size)
+        }
         // The settings replace the phone's, as Settings do; each download joins the list once, by key (the phone's own
         // first), the newest first; each answer to "Is this the song?" once, by song and copy (the phone's own first).
         is Prepared.Downloads -> counted(
@@ -773,23 +865,26 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         }
 
         /**
-         * [now] with the backup's books ([restored], matched to this phone): of a book on both, the one played last
-         * wins (one never played loses to one played, and a tie keeps the phone's), always with the phone's chapters
+         * [now] with the backup's books ([restored], matched to this phone): of a book on both, the one played, marked
+         * finished or started over last wins (R12; one never acted on loses, and a tie keeps the phone's), with the speed
+         * and its stamp of the one set last (R6), always with the phone's chapters
          * and their count past the cap, as a backup has none. The phone's marks stay; the backup's are added for the songs and folders the phone has
          * no mark for either way. Within [BookState.MAX_BOOKS], those played longest ago left out.
          */
         internal fun mergeBooks(now: BookState, restored: BookState): BookState {
             val newer = restored.books.values.mapNotNull { entry ->
                 val mine = now.books[entry.id] ?: return@mapNotNull entry
-                val played = entry.lastPlayedAt ?: return@mapNotNull null
-                if (played > (mine.lastPlayedAt ?: Long.MIN_VALUE)) entry.copy(chapters = mine.chapters, chaptersStamp = mine.chaptersStamp, chaptersLeftOut = mine.chaptersLeftOut) else null
+                val (won, lost) = if ((BookState.acted(entry) ?: Long.MIN_VALUE) > (BookState.acted(mine) ?: Long.MIN_VALUE)) entry to mine else mine to entry
+                // A speed set last, else the other's when the winner was written by this version and never given one (H1).
+                val speed = lost.takeIf { (it.speedSetAt ?: Long.MIN_VALUE) > (won.speedSetAt ?: Long.MIN_VALUE) || won.speed == null && won.writtenAt != null } ?: won
+                won.copy(speed = speed.speed, speedSetAt = speed.speedSetAt, chapters = mine.chapters, chaptersStamp = mine.chaptersStamp, chaptersLeftOut = mine.chaptersLeftOut).takeIf { it != mine }
             }
             val marks = now.marks
             val songs = marks.songs + marks.notSongs
             val folders = marks.folders + marks.notFolders
             return BookState(
                 BookState.keepNewest(now.books + newer.associateBy { it.id }),
-                BookMarks(
+                marks.copy(
                     songs = marks.songs + (restored.marks.songs - songs),
                     folders = marks.folders + (restored.marks.folders - folders),
                     notSongs = marks.notSongs + (restored.marks.notSongs - songs),

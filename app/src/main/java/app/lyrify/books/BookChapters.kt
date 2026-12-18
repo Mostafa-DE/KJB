@@ -13,6 +13,7 @@ import androidx.media3.extractor.metadata.id3.ChapterTocFrame
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.extractor.metadata.vorbis.VorbisComment
 import androidx.media3.inspector.MetadataRetriever
+import app.lyrify.library.Library
 import app.lyrify.library.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -456,9 +457,9 @@ private val SOUN = fourcc("soun")
 fun chaptersStamp(song: Song): String = "2:${song.sizeBytes}:${song.modifiedAt ?: 0}"
 
 /** [book]'s chapters: a folder book's parts, or a single file's as read ([BookEntry.chapters]); none when not read yet. */
-fun bookChapters(book: Book, state: BookState): List<Chapter> = when (book.kind) {
+fun bookChapters(book: Book, state: BookState, library: Library): List<Chapter> = when (book.kind) {
     BookKind.FOLDER -> partChapters(book)
-    BookKind.SINGLE -> state.entryOf(book)?.chapters.orEmpty()
+    BookKind.SINGLE -> state.entryOf(book, library)?.chapters.orEmpty()
 }
 
 /** A file's chapters as read, and how many more the file holds past those ([leftOut]: a QuickTime track is read only to [BookState.MAX_CHAPTERS]). */
@@ -475,10 +476,10 @@ fun interface ChapterReader {
  * ([failed]: [BookChapters.failed]), or were read and none found in a file over an hour, where a book is expected to
  * have some. Not while they are still to be read.
  */
-fun noChapters(book: Book, state: BookState, failed: Set<String>): Boolean {
+fun noChapters(book: Book, state: BookState, library: Library, failed: Set<String>): Boolean {
     if (book.kind != BookKind.SINGLE) return false
     val file = book.parts.single()
-    val entry = state.entryOf(book)
+    val entry = state.entryOf(book, library)
     return entry?.chapters.isNullOrEmpty() && (book.id in failed || entry?.chaptersStamp == chaptersStamp(file) && file.durationMs > LONG_FILE_MS)
 }
 
@@ -498,15 +499,15 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
     /** The books whose file could not be read at the last try, until one works ([noChapters]). */
     val failed: StateFlow<Set<String>> = failing.asStateFlow()
 
-    fun ensure(book: Book) {
+    fun ensure(book: Book, library: Library) {
         if (book.kind != BookKind.SINGLE) return
         val file = book.parts.single()
         val stamp = chaptersStamp(file)
-        if (store.state.value.entryOf(book)?.chaptersStamp == stamp || !reading.add(book.id)) return
+        if (store.state.value.entryOf(book, library)?.chaptersStamp == stamp || !reading.add(book.id)) return
         scope.launch {
             try {
                 store.ready.first { it }
-                if (store.state.value.entryOf(book)?.chaptersStamp == stamp) return@launch
+                if (store.state.value.entryOf(book, library)?.chaptersStamp == stamp) return@launch
                 val read = reader.read(file.path, file.durationMs)
                 if (read == null) {
                     // Nothing kept: read again the next time it is asked for.
@@ -515,7 +516,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
                     return@launch
                 }
                 failing.update { it - book.id }
-                store.change { it.withChapters(book, stamp, read.chapters, read.leftOut) }
+                store.change { it.withChapters(book, stamp, read.chapters, library, read.leftOut) }
             } finally {
                 reading.remove(book.id)
             }

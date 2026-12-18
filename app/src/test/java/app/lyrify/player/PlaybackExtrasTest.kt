@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.books.BookState
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
@@ -138,10 +139,10 @@ class PlaybackExtrasTest {
             .withBookmark(lanternRef, 12_000, "Chorus")!!.first
         assertEquals(
             listOf(SongMark(parts[0].ref, Bookmark(3, 30_000, "Early")), SongMark(parts[0].ref, Bookmark(2, 90_000, "")), SongMark(parts[2].ref, Bookmark(1, 5_000, "Late"))),
-            state.marksOf(parts[1].path, book),
+            state.marksOf(parts[1].path, book, null, BookState()),
         )
-        assertEquals(listOf(SongMark(lanternRef, Bookmark(4, 12_000, "Chorus"))), state.marksOf(lantern, null))
-        assertEquals(emptyList<SongMark>(), state.marksOf(thread, null))
+        assertEquals(listOf(SongMark(lanternRef, Bookmark(4, 12_000, "Chorus"))), state.marksOf(lantern, null, null, BookState()))
+        assertEquals(emptyList<SongMark>(), state.marksOf(thread, null, null, BookState()))
     }
 
     @Test

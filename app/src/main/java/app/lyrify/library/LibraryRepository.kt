@@ -64,13 +64,15 @@ class LibraryRepository(
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     /** The user's "Mark as book" and "Not a book" (`books.json`), once read: the library regroups when they change. */
     marks: Flow<BookMarks> = flowOf(BookMarks()),
+    /** Told each library on [compute] before it is [Ready][LibraryState.Ready]: its books are read there, never first on screen. */
+    private val before: (Library) -> Unit = {},
     private val log: (String) -> Unit = {},
 ) {
     private val asked = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val force = AtomicBoolean(false)
 
     /** Every song MediaStore lists, each time that changes; null while it has never been readable. */
-    private val songs: Flow<List<Song>?> = flow {
+    private val songs: Flow<SongsRead.Songs?> = flow {
         var stamp: String? = null
         var read = false
         merge(flowOf(Unit), source.changes.debounce(DEBOUNCE_MS), asked).conflate().collect {
@@ -82,7 +84,7 @@ class LibraryRepository(
                     log("library: ${result.songs.size} songs read in ${took.inWholeMilliseconds} ms")
                     stamp = now
                     read = true
-                    emit(result.songs)
+                    emit(result)
                 }
                 is SongsRead.Unavailable -> {
                     log("library: not read (${result.cause})")
@@ -100,7 +102,7 @@ class LibraryRepository(
         },
         marks.distinctUntilChanged(),
     ) { all, filters, books -> Triple(all, filters, books) }
-        .mapLatest { (all, filters, books) -> if (all == null) LibraryState.Unreadable else LibraryState.Ready(withContext(compute) { Library.of(all, filters, books) }) }
+        .mapLatest { (all, filters, books) -> if (all == null) LibraryState.Unreadable else LibraryState.Ready(withContext(compute) { Library.of(all.songs, filters, books, all.volumes, all.onDisk).also(before) }) }
         .stateIn(scope, SharingStarted.Eagerly, LibraryState.Loading)
 
     /** Reads the songs again even if MediaStore says nothing changed: after All files access is granted, say. */
@@ -131,10 +133,13 @@ object LibraryGraph {
         settings = Lyrify.settings(context).settings,
         scope = scope,
         marks = BooksGraph.store(context).marks,
+        before = { BooksGraph.store(context).state.value.readAll(it) },
         log = { Log.i(LOG_TAG, it) },
     ).also {
         repository = it
         made.value = it
+        // Each read settles books.json in it: moved books and marks follow, 4.6.0's entries note their files.
+        BooksGraph.store(context).settle(it.state)
     }
 
     /** [next] put in place of the current library ([repository]; null: read again at its next use), answering the one it replaced: for tests. */

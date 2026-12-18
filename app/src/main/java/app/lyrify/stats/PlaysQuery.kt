@@ -157,7 +157,11 @@ object StatsGraph {
                     favouriteAdded = lists.favouriteAdded,
                     synced = ledger.ledger.first().entries.filterValues { it.status.written || it.status == LyricsStatus.EXISTING }.keys,
                     bookmarks = PlayerExtras.of(app).state.value.bookmarks.values.flatten().map { it.addedAt }.filter { it > 0 },
-                    finishedBooks = BooksGraph.store(app).state.value.books.values.filter { it.finished }.mapNotNull { it.lastPlayedAt },
+                    // A book once: an entry its merged one supersedes is that book's (W12, W13).
+                    finishedBooks = BooksGraph.store(app).state.value.books.values.let { books ->
+                        val superseded = books.flatMapTo(HashSet()) { it.supersedes }
+                        books.filter { it.finished && it.id !in superseded }.mapNotNull { it.lastPlayedAt }
+                    },
                     friends = friends.friends.map { FriendName(it.id, it.shownName, past = false) } + friends.past.map { FriendName(it.id, it.name, past = true) },
                     friendPlays = huddle.historySince(from ?: 0),
                     shared = huddle.everyCard().filter { (it as? Sent)?.delivered != false }.flatMap { kept ->

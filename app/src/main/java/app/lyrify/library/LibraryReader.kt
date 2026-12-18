@@ -8,15 +8,23 @@ import android.provider.MediaStore
 import app.lyrify.books.inAudiobooksFolder
 import app.lyrify.data.SharedWrites
 import app.lyrify.dupes.MediaStoreLibrary
+import app.lyrify.reading.readableVolumes
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** What reading the phone's songs gave. */
 sealed interface SongsRead {
-    data class Songs(val songs: List<Song>) : SongsRead
+    data class Songs(
+        val songs: List<Song>,
+        /** The volumes the system reports mounted with a folder that can be read, as [SongResolver.volumeOf] names them. */
+        val volumes: Set<String> = emptySet(),
+        /** Whether the file at a path is on the disk; a file that cannot be checked is. */
+        val onDisk: (String) -> Boolean = { false },
+    ) : SongsRead
 
     /** MediaStore refused or failed; [cause] is for the log (an exception's class name, never a title or path). */
     data class Unavailable(val cause: String) : SongsRead
@@ -48,17 +56,27 @@ class LibraryReader(
     private val readStamp: () -> String?,
     override val changes: Flow<Unit>,
     private val writes: SharedWrites,
+    private val volumes: () -> Set<String> = { emptySet() },
+    private val exists: (String) -> Boolean = { false },
 ) : LibrarySource {
     constructor(context: Context, writes: SharedWrites) : this(
         query = { context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, PROJECTION, null, null, null) },
         readStamp = { stampOf(context) },
         changes = changesOf(context.contentResolver),
         writes = writes,
+        volumes = { readableVolumes(context).mapTo(HashSet()) { it.path } },
+        exists = { File(it).exists() },
     )
 
     override fun read(): SongsRead = try {
         val cursor = query()
-        if (cursor == null) SongsRead.Unavailable("no cursor") else SongsRead.Songs(cursor.use(::songs))
+        if (cursor == null) SongsRead.Unavailable("no cursor") else SongsRead.Songs(cursor.use(::songs), volumes()) { path ->
+            try {
+                exists(path)
+            } catch (_: SecurityException) {
+                true
+            }
+        }
     } catch (e: SecurityException) {
         SongsRead.Unavailable("refused: ${e.javaClass.simpleName}")
     } catch (e: IllegalArgumentException) {

@@ -439,7 +439,7 @@ fun incoming(ui: PlayerUi, way: SkipWay, positionMs: Long, book: BookNow? = null
  */
 fun coversAhead(ui: PlayerUi, versions: Map<String, Int>): List<SongArt> {
     // At the part's start, a book's chapters are its parts: a single file's own chapters ([BookState]) never leave it.
-    val book = playingBook(ui.queue, ui.library, ui.item.uid)?.let { bookNow(it.book, it.partIndex, 0, BookState()) }
+    val book = ui.library?.let { library -> playingBook(ui.queue, library, ui.item.uid)?.let { bookNow(it.book, it.partIndex, 0, BookState(), library) } }
     // By path, not uid: each step puts a part taken out back as the queues' next new item, so two such parts share one.
     return (listOf(ui.item) + SkipWay.entries.mapNotNull { incoming(ui, it, positionMs = 0, book) })
         .distinctBy { it.song.path }

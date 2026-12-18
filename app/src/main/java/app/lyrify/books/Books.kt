@@ -3,6 +3,8 @@ package app.lyrify.books
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongClue
+import app.lyrify.library.SongResolver
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -17,23 +19,26 @@ import kotlin.math.ceil
  * What the user said in the song and folder menus. "Mark as book" on a song ([songs], by path) makes it a book of its
  * own; on a folder ([folders], relative to its volume without the last slash, as [app.lyrify.library.Folder.path] has
  * it) it makes the folder's own files books, grouped by album. "Not a book" ([notSongs], [notFolders]) keeps them music
- * whatever the automatic signals say. A song's own mark wins over its folder's.
+ * whatever the automatic signals say. A song's own mark wins over its folder's. [files] are the files each mark named
+ * when it was given (its song, or its folder's songs), so it follows them when they move or are renamed ([followedMarks]).
  */
 data class BookMarks(
     val songs: Set<String> = emptySet(),
     val folders: Set<String> = emptySet(),
     val notSongs: Set<String> = emptySet(),
     val notFolders: Set<String> = emptySet(),
+    val files: Map<String, List<SongClue>> = emptyMap(),
 )
 
 /** A book of one file (its chapters inside it, or none), or of the files of one folder and album (a file per chapter). */
 enum class BookKind { SINGLE, FOLDER }
 
 /**
- * A book in the library. [id] never changes while its files stay: the file's path for an `.m4b` or a song marked as a
- * book, else the folder's path and the album ([folderBookId]), one file of them or more, so it holds as parts are
- * hidden, added or removed. [parts] are in play order ([partOrder]); a single file has one. [title] is the file's title
- * or the folder book's album (else the folder's name); [author] the album artist or artist.
+ * A book in the library. [id] never changes while its files stay: the file's path for an `.m4b` of its own, a song
+ * marked as a book or a file of the Audiobooks folder itself beside others of its album, else the folder's path (the one
+ * holding its disc folders) and the album ([folderBookId]), one file of them or more, so it holds as parts are hidden,
+ * added or removed. [parts] are in play order ([partOrder]); a single file has one. [title] is the file's title or the
+ * folder book's album (else the folder's name); [author] the album artist or artist.
  */
 data class Book(val id: String, val kind: BookKind, val title: String, val author: String?, val parts: List<Song>) {
     /** The whole book's length; a part MediaStore could not measure counts 0. */
@@ -42,8 +47,8 @@ data class Book(val id: String, val kind: BookKind, val title: String, val autho
     /** Where part [index] starts in the whole book. */
     fun partStartMs(index: Int): Long = parts.take(index.coerceAtLeast(0)).sumOf { it.durationMs.coerceAtLeast(0) }
 
-    /** The folder its files are in, relative to the volume without the last slash: what a folder mark names. */
-    val folder: String get() = folderKey(parts.first())
+    /** The folder its files are in (the one above its disc folders), relative to the volume without the last slash: what a folder mark names. */
+    val folder: String get() = folderMarks(parts.first()).last()
 }
 
 /** A chapter, in the book's own time: from [startMs] until [endMs]. [title] null when the file names none. */
@@ -120,13 +125,44 @@ fun inAudiobooksFolder(folder: String): Boolean = folder.split('/').any { it.equ
 /** The folder a mark names for [song]: its folder relative to the volume, without the slashes at the ends. */
 fun folderKey(song: Song): String = song.folder.trim('/')
 
+/** The folders whose marks name [song]: its own ([folderKey]), and for a disc folder ("CD1") the book's folder above it ([discParent]). */
+fun folderMarks(song: Song): List<String> = listOfNotNull(folderKey(song), discParent(song))
+
 /** What the user said of [song]: true "Mark as book", false "Not a book", null nothing. Its own mark wins over its folder's. */
 fun userMark(song: Song, marks: BookMarks): Boolean? = when {
     song.path in marks.notSongs -> false
     song.path in marks.songs -> true
-    folderKey(song) in marks.notFolders -> false
-    folderKey(song) in marks.folders -> true
+    folderMarks(song).any(marks.notFolders::contains) -> false
+    folderMarks(song).any(marks.folders::contains) -> true
     else -> null
+}
+
+/**
+ * [marks] with each mark whose file or folder moved or was renamed given to where it is now, as [SongResolver.MOVED]
+ * finds its [BookMarks.files] in [all] (by [resolver]): a song's to its file; a folder's only when every file it noted is
+ * found, all in one folder that holds nothing else (a disc folder's to the disc folder). A path or folder with a mark of
+ * its own, or that two marks would go to, takes none, and a folder only emptied keeps its mark: a guess is no answer.
+ * Never while a volume its files were on is not mounted, as a copy elsewhere is no move.
+ */
+fun followedMarks(marks: BookMarks, all: List<Song>, resolver: SongResolver): BookMarks {
+    if (marks.files.isEmpty()) return marks
+    val mounted = all.mapTo(HashSet()) { SongResolver.volumeOf(it.path) }
+    val files = marks.files.filterValues { clues -> clues.all { clue -> clue.path?.let { SongResolver.volumeOf(it) } in mounted } }
+    val paths = all.mapTo(HashSet()) { it.path }
+    val inFolder = all.flatMap { song -> folderMarks(song).map { it to song.path } }.groupBy({ it.first }, { it.second })
+    val named = marks.songs + marks.notSongs + marks.folders + marks.notFolders
+    val songs = (marks.songs + marks.notSongs).filterNot(paths::contains)
+        .associateWith { mark -> files[mark]?.singleOrNull()?.let { resolver.find(it, SongResolver.MOVED) }?.path }
+    val dirs = (marks.folders + marks.notFolders).filterNot(inFolder::containsKey).associateWith { mark ->
+        val noted = files[mark] ?: return@associateWith null
+        val found = noted.map { clue -> resolver.find(clue, SongResolver.MOVED) ?: return@associateWith null }
+        // Noted in the marked folder itself, or in a disc folder under it: the same one under the folder it is in now.
+        val to = found.zip(noted) { song, clue -> if (clue.path?.substringBeforeLast('/')?.endsWith("/$mark") == true) folderKey(song) else folderMarks(song).last() }
+        to.distinct().singleOrNull()?.takeIf { folder -> inFolder[folder].orEmpty().toSet() == found.mapTo(HashSet()) { it.path } }
+    }
+    val taken = (songs.values + dirs.values).filterNotNull().groupingBy { it }.eachCount()
+    fun moved(kept: Set<String>, to: Map<String, String?>) = kept + kept.mapNotNull(to::get).filter { it !in named && taken[it] == 1 }
+    return marks.copy(songs = moved(marks.songs, songs), notSongs = moved(marks.notSongs, songs), folders = moved(marks.folders, dirs), notFolders = moved(marks.notFolders, dirs))
 }
 
 /**
@@ -151,39 +187,82 @@ fun folderBookAlbum(id: String): String? = when {
 
 /**
  * The books among [songs] (the library's, already filtered), by [marks] and the automatic signals, by title. A song
- * marked "Mark as book" is a book of its own. The rest are grouped by folder (their absolute folder) and album tag (the
- * same, or none for all): a group of two or more files is one folder book when its folder is marked or every one of its
- * files has an automatic signal ([autoBook]), so one track tagged Spoken Word never takes its album out of the music; an
- * `.m4b` is always a book of its own, never a part. A lone file is a book when it has a signal of its own or its folder
- * is marked. "Not a book" on a song or its folder keeps it out. Never two books with one id: a file listed twice is
- * one book, as two books would share one place.
+ * marked "Mark as book" is a book of its own, and so is an `.m4b` but one of two or more numbered parts of one title and
+ * album in one folder other than the Audiobooks folder itself ([PART_NUMBER]): a book of that title, else of the album;
+ * its id names the title and the album, so it is never an album book's of that title.
+ * The rest are grouped by folder ([bookDir]: their absolute folder, the one above for disc folders) and album tag, a file without one joining the book of its folder when
+ * every other file there, two or more, has that one album: a group is a folder book when its folder is marked or every
+ * one of its files has an automatic signal ([autoBook]), so one track tagged Spoken Word never takes its album out of the
+ * music. In the Audiobooks folder itself each untagged file is a book of its own, and none takes an album. A lone file
+ * is a book when it has a signal of its own or its folder is marked. "Not a book" on a song or its folder keeps it out. Never two books with one id: a file
+ * listed twice is one book, as two books would share one place.
  */
 fun booksOf(songs: List<Song>, marks: BookMarks): List<Book> {
+    val m4bParts = songs
+        .filter { it.path.endsWith(M4B, ignoreCase = true) && albumOf(it) != null && !audiobooksRoot(it.path.substringBeforeLast('/')) }
+        .mapNotNull { song -> spelled(song.title).let { title -> PART_NUMBER.find(title)?.let { part -> Triple(song, title.removeRange(part.range), part.groupValues[1].trimStart('0')) } } }
+        .groupBy { (song, rest) -> Triple(song.path.substringBeforeLast('/'), albumOf(song), rest.filter(Char::isLetterOrDigit).lowercase(Locale.ROOT)) }
+        .values.filter { parts -> parts.size > 1 && parts.distinctBy { it.third }.size == parts.size }
+        .flatMap { parts -> parts.minOf { (_, rest) -> rest.trim { !it.isLetterOrDigit() } }.let { title -> parts.map { it.first.path to title } } }.toMap()
     val books = ArrayList<Book>()
     val grouped = ArrayList<Song>()
     songs.forEach { song ->
         when {
-            song.path in marks.notSongs || folderKey(song) in marks.notFolders && song.path !in marks.songs -> Unit
-            song.path in marks.songs || song.path.endsWith(M4B, ignoreCase = true) -> books += single(song)
+            song.path in marks.notSongs || folderMarks(song).any(marks.notFolders::contains) && song.path !in marks.songs -> Unit
+            song.path in marks.songs || song.path.endsWith(M4B, ignoreCase = true) && song.path !in m4bParts -> books += single(song)
             else -> grouped += song
         }
     }
-    grouped.groupBy(::groupKey).forEach { (key, group) ->
-        val folderMarked = folderKey(group.first()) in marks.folders
-        if (!folderMarked && !group.all(::autoBook)) return@forEach
-        val (dir, album) = key
-        // One file left of its folder and album is still that book: the same id, its chapters in the file.
-        books += if (group.size == 1) {
-            single(group.single()).copy(id = folderBookId(dir, album))
-        } else {
-            Book(folderBookId(dir, album), BookKind.FOLDER, album ?: dir.substringAfterLast('/'), authorOf(group), partOrder(group))
+    fun isBook(group: List<Song>) = group.any { song -> folderMarks(song).any(marks.folders::contains) } || group.all(::autoBook)
+    grouped.groupBy(::bookDir).forEach { (dir, inDir) ->
+        val root = audiobooksRoot(dir)
+        val (tagged, untagged) = inDir.partition { albumOf(it) != null }
+        val fill = tagged.map(::albumOf).distinct().singleOrNull()?.takeIf { !root && untagged.size == 1 && tagged.size > 1 && isBook(tagged) }
+        inDir.groupBy { (albumOf(it) ?: fill) to m4bParts[it.path]?.takeIf(String::isNotEmpty) }.forEach { (key, group) ->
+            val (album, title) = key
+            if (!isBook(group.filter { albumOf(it) == album })) return@forEach
+            when {
+                // Before the lone-file rule: alone in a partial scan, a loose file must not take the id all of them share (J1).
+                root && album == null -> group.forEach { books += single(it) }
+                // One file left of its folder and album is still that book: the same id, its chapters in the file.
+                group.size == 1 -> books += group.single().let { lone -> if (lone.path.endsWith(M4B, ignoreCase = true)) single(lone) else single(lone).copy(id = folderBookId(dir, album)) }
+                else -> books += Book(folderBookId(dir, title?.let { "$it$FOLDER_BOOK$album" } ?: album), BookKind.FOLDER, title ?: album ?: dir.substringAfterLast('/'), authorOf(group), partOrder(group))
+            }
         }
     }
     return books.distinctBy { it.id }.sortedWith(compareBy<Book, String>(::naturalCompare) { it.title }.thenBy { it.id })
 }
 
-/** What the files of one folder book share: their absolute folder and their album tag (or none). */
-private fun groupKey(song: Song): Pair<String, String?> = song.path.substringBeforeLast('/') to song.album?.trim()?.takeIf(String::isNotEmpty)
+/** What the files of one folder book share: their folder ([bookDir]) and their album tag (or none). */
+private fun groupKey(song: Song): Pair<String, String?> = bookDir(song) to albumOf(song)
+
+private fun albumOf(song: Song): String? = song.album?.trim()?.takeIf(String::isNotEmpty)
+
+/** The absolute folder a book of [song] is grouped in: its own, or the one above for a disc folder ([discParent]), so a book's discs are one book. */
+private fun bookDir(song: Song): String = song.path.substringBeforeLast('/').let { dir -> if (discParent(song) != null) dir.substringBeforeLast('/') else dir }
+
+/**
+ * The folder above [song]'s disc folder ([DISC_FOLDER], "CD1"), relative to the volume: its book's. Null in any other
+ * folder, and for discs straight in the Audiobooks folder or at the top of the volume, which hold many books.
+ */
+private fun discParent(song: Song): String? =
+    folderKey(song).substringBeforeLast('/', "").takeIf { parent -> discNumber(song) != null && parent.isNotEmpty() && !audiobooksRoot(parent) }
+
+/** Whether [dir] is a folder named Audiobooks itself, not one in it. */
+internal fun audiobooksRoot(dir: String): Boolean = dir.substringAfterLast('/').equals(AUDIOBOOKS, ignoreCase = true)
+
+/** The number of the disc folder [song] is in ([DISC_FOLDER]), in any digits; null in any other folder. */
+private fun discNumber(song: Song): Int? = discNumber(folderKey(song).substringAfterLast('/'))
+
+/** The number of a disc folder named [name] ([DISC_FOLDER]), in any digits; null for any other name. */
+internal fun discNumber(name: String): Int? =
+    DISC_FOLDER.matchEntire(name)?.groupValues?.get(1)?.take(9)?.fold(0) { number, digit -> number * 10 + digit.digitToInt() }
+
+/** A disc's folder by its name: "CD1", "CD 2", "Disc 1", "Disk 02", "Part 1", in any case and any digits ("CD ١"). */
+val DISC_FOLDER = Regex("""(?:cd|disc|disk|part)[\s._-]*(\p{Nd}+)""", RegexOption.IGNORE_CASE)
+
+/** A part's number in its title, after Part, Pt, CD, Disc, Disk or Chapter ([spelled] first: "Part Two" is "Part 2"). */
+internal val PART_NUMBER = Regex("""\b(?:part|pt|cd|disc|disk|chapter)[\s._-]*(\d+)\b""", RegexOption.IGNORE_CASE)
 
 /** A book of [song] alone. */
 private fun single(song: Song): Book = Book(song.path, BookKind.SINGLE, song.title, authorOf(listOf(song)), listOf(song))
@@ -193,27 +272,30 @@ private fun authorOf(parts: List<Song>): String? =
     parts.firstNotNullOfOrNull { it.albumArtist?.trim()?.takeIf(String::isNotEmpty) } ?: parts.firstNotNullOfOrNull { it.artist?.trim()?.takeIf(String::isNotEmpty) }
 
 /**
- * The order of a folder book's [parts]: by disc and track number when every part has a track number, else by file name
- * with each run of digits by its value, so `2.mp3` comes before `10.mp3`.
+ * The order of a folder book's [parts]: by disc folder ([discNumber]), then the parts with a track number by disc and
+ * track, then those without one; at last by file name with each run of digits by its value, so `2.mp3` comes before
+ * `10.mp3`.
  */
-fun partOrder(parts: List<Song>): List<Song> {
-    val byName = compareBy<Song, String>(::naturalCompare) { it.fileName }.thenBy { it.path }
-    return if (parts.all { it.track != null }) parts.sortedWith(compareBy<Song> { it.disc ?: 1 }.thenBy { it.track }.then(byName)) else parts.sortedWith(byName)
-}
+fun partOrder(parts: List<Song>): List<Song> = parts.sortedWith(
+    compareBy<Song>({ discNumber(it) }, { it.track == null }, { if (it.track == null) 0 else it.disc ?: 1 }, { it.track })
+        .then(compareBy<Song, String>(::naturalCompare) { it.fileName }).thenBy { it.path },
+)
 
-/** [a] and [b] with each run of digits compared by its value, the rest without case. */
+/** [a] and [b] with each run of digits compared by its value, a number spelled after Part, Chapter, Book or Disc as its digits ([spelled]), the rest without case. */
 fun naturalCompare(a: String, b: String): Int {
+    val x = spelled(a)
+    val y = spelled(b)
     var i = 0
     var j = 0
-    while (i < a.length && j < b.length) {
-        val digits = a[i].isDigit()
-        if (digits != b[j].isDigit()) return a[i].lowercaseChar().compareTo(b[j].lowercaseChar())
+    while (i < x.length && j < y.length) {
+        val digits = x[i].isDigit()
+        if (digits != y[j].isDigit()) return x[i].lowercaseChar().compareTo(y[j].lowercaseChar())
         var endA = i
-        while (endA < a.length && a[endA].isDigit() == digits) endA++
+        while (endA < x.length && x[endA].isDigit() == digits) endA++
         var endB = j
-        while (endB < b.length && b[endB].isDigit() == digits) endB++
-        val runA = a.substring(i, endA)
-        val runB = b.substring(j, endB)
+        while (endB < y.length && y[endB].isDigit() == digits) endB++
+        val runA = x.substring(i, endA)
+        val runB = y.substring(j, endB)
         val order = if (digits) {
             val valueA = runA.trimStart('0')
             val valueB = runB.trimStart('0')
@@ -226,8 +308,28 @@ fun naturalCompare(a: String, b: String): Int {
         i = endA
         j = endB
     }
-    return (a.length - i).compareTo(b.length - j).takeIf { it != 0 } ?: a.compareTo(b)
+    return (x.length - i).compareTo(y.length - j).takeIf { it != 0 } ?: x.compareTo(y).takeIf { it != 0 } ?: a.compareTo(b)
 }
+
+/** [text] with each number spelled after Part, Chapter, Book or Disc ([SPELLED]) in digits: "Part IV" and "Part Four" read "Part 4". */
+internal fun spelled(text: String): String = SPELLED.replace(text) { match ->
+    val (word, gap, number) = match.destructured
+    val value = NUMBER_WORDS.indexOf(number.lowercase(Locale.ROOT)) + 1
+    word + gap + if (value > 0) value else number.uppercase(Locale.ROOT).map(ROMAN::getValue).let { roman -> roman.indices.sumOf { if (roman.getOrElse(it + 1) { 0 } > roman[it]) -roman[it] else roman[it] } }
+}
+
+private val NUMBER_WORDS: List<String> = listOf(
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
+)
+
+private val ROMAN: Map<Char, Int> = mapOf('I' to 1, 'V' to 5, 'X' to 10, 'L' to 50)
+
+/** A Roman numeral I to XL as a whole word, or a word one to twenty, after Part, Chapter, Book or Disc: never a word of its own ("I Am", "Mix", "Part L"). */
+private val SPELLED = Regex(
+    """\b(part|chapter|book|disc)([\s._-]+)((?=[ivxl]+\b)(?:xl|x{0,3})(?:ix|iv|v?i{0,3})(?!\w)|${NUMBER_WORDS.joinToString("|")})\b""",
+    RegexOption.IGNORE_CASE,
+)
 
 /** A folder book's chapter title for its part [song]: its title tag, or its file name without the number in front and the extension; null when that leaves nothing. */
 fun partTitle(song: Song): String? {
@@ -298,30 +400,35 @@ sealed interface BookStatus {
 /** What sets a folder book's folder and album apart in its id ([folderBookId]), and what did before PF10 ([oldFolderBookId]). */
 private const val FOLDER_BOOK: String = "\u0000"
 private const val OLD_FOLDER_BOOK: String = "/|"
-private const val M4B: String = ".m4b"
+internal const val M4B: String = ".m4b"
 private const val M4A: String = ".m4a"
 private const val AUDIOBOOKS: String = "Audiobooks"
 private const val MINUTE_MS: Long = 60_000
 private const val MIN_SPEED: Float = 0.1f
 
-/** What [book]'s card says ([BookStatus]): finished, never played, or where it is with the time left at its speed. */
-fun bookStatus(book: Book, state: BookState): BookStatus {
-    val entry = state.entryOf(book)
-    if (entry?.finished == true) return BookStatus.Finished
-    if (entry?.lastPlayedAt == null) return BookStatus.NotStarted(book.durationMs)
-    val chapters = bookChapters(book, state)
-    val at = bookMs(book, state.placeOf(book))
+/** What [book]'s card says ([BookStatus]) as [library] reads it: finished, never played, or where it is with the time left at its speed. */
+fun bookStatus(book: Book, state: BookState, library: Library): BookStatus {
+    val read = state.readOf(book, library)
+    if (read.finished) return BookStatus.Finished
+    if (!read.started) return BookStatus.NotStarted(book.durationMs)
+    val chapters = bookChapters(book, state, library)
+    val at = bookMs(book, state.placeOf(book, library))
     val total = book.durationMs
     val chapter = chapterAt(chapters, at).takeIf { it >= 0 }?.plus(1)
-    return BookStatus.Listening(chapter, chapters.size, leftMs(total, at, state.speedOf(book).speed), if (total > 0) at.toFloat() / total else 0f)
+    return BookStatus.Listening(chapter, chapters.size, leftMs(total, at, state.speedOf(book, library).speed), if (total > 0) at.toFloat() / total else 0f)
 }
 
-/** The Books tab's Continue row: the book played last that is not finished; null when there is none. */
-fun continueBook(books: List<Book>, state: BookState): Book? =
-    books.filter { state.entryOf(it)?.let { entry -> entry.lastPlayedAt != null && !entry.finished } == true }.maxByOrNull { state.entryOf(it)?.lastPlayedAt ?: 0 }
+/**
+ * The Books tab's Continue row: the book played last that is not finished; of books played at the same time, one whose
+ * place plays before one at an end shown only, then one with a place in it before one at its start (R8), then the first;
+ * null when there is none.
+ */
+fun continueBook(books: List<Book>, state: BookState, library: Library): Book? =
+    books.map { it to state.readOf(it, library) }.filter { (_, read) -> read.playedAt != null && !read.finished }
+        .maxWithOrNull(compareBy<Pair<Book, BookRead>>({ it.second.playedAt }, { it.second.kind != PlaceKind.END_SHOWN }, { it.second.place != BookPlace() }))?.first
 
 /** The Books tab's order: the books played, the latest first, then the others as [books] has them (by title). */
-fun booksInOrder(books: List<Book>, state: BookState): List<Book> = books.sortedByDescending { state.entryOf(it)?.lastPlayedAt ?: Long.MIN_VALUE }
+fun booksInOrder(books: List<Book>, state: BookState, library: Library): List<Book> = books.sortedByDescending { state.entryOf(it, library)?.lastPlayedAt ?: Long.MIN_VALUE }
 
 /**
  * The book playing, as the player shows it: its part [partIndex] playing, its [chapters] (a folder book's are its
@@ -329,9 +436,9 @@ fun booksInOrder(books: List<Book>, state: BookState): List<Book> = books.sorted
  */
 data class BookNow(val book: Book, val partIndex: Int, val chapters: List<Chapter>, val chapter: Int, val bookMs: Long)
 
-/** The book playing in part [partIndex] at [positionMs] of it, with the chapters [state] keeps. */
-fun bookNow(book: Book, partIndex: Int, positionMs: Long, state: BookState): BookNow {
-    val chapters = bookChapters(book, state)
+/** The book playing in part [partIndex] at [positionMs] of it, with the chapters [state] keeps, read in [library]. */
+fun bookNow(book: Book, partIndex: Int, positionMs: Long, state: BookState, library: Library): BookNow {
+    val chapters = bookChapters(book, state, library)
     val at = bookMs(book, BookPlace(partIndex, positionMs))
     return BookNow(book, partIndex, chapters, chapterAt(chapters, at), at)
 }

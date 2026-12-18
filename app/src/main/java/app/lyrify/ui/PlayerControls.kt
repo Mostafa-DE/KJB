@@ -435,7 +435,7 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
                 }
                 // Where Chapters would be: a book whose chapters could not be read, or a long file without any, says so,
                 // in its place and on a tap, never as a message by itself.
-                PlayerButton.ROOM -> if (at == 0 && book != null && noChapters(book.book, books, failed)) {
+                PlayerButton.ROOM -> if (at == 0 && book != null && ui.library?.let { noChapters(book.book, books, it, failed) } == true) {
                     RoundButton(R.drawable.ic_format_list_numbered, stringResource(R.string.book_no_chapters), tint = LocalContentColor.current.copy(alpha = 0.38f)) {
                         scope.launch { toasts.show(Toast(resources.getString(R.string.book_no_chapters), R.drawable.ic_format_list_numbered)) }
                     }

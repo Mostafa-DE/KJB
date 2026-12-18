@@ -4,6 +4,8 @@ import app.lyrify.books.Book
 import app.lyrify.books.BookMarks
 import app.lyrify.books.autoBook
 import app.lyrify.books.booksOf
+import app.lyrify.books.folderBookId
+import app.lyrify.books.followedMarks
 import app.lyrify.books.oldFolderBookId
 import app.lyrify.books.userMark
 import app.lyrify.settings.ArtistSplit
@@ -104,8 +106,18 @@ class Library private constructor(
     val artistSplitter: ArtistSplitter = ArtistSplitter(ArtistSplit()),
     /** The names of each artist and album artist tag of [songs] (trimmed), read once as the library was built. */
     private val namesByTag: Map<String, List<String>> = emptyMap(),
+    /** The volumes the system reports mounted with a folder that can be read ([SongsRead.Songs.volumes]). */
+    private val volumes: Set<String> = emptySet(),
+    /** Whether the file at a path is on the disk ([SongsRead.Songs.onDisk]); without a check, none is. */
+    val onDisk: (String) -> Boolean = { false },
 ) {
     private val byPath: Map<String, Song> = songs.associateBy { it.path }
+
+    /** The volumes mounted: those reported, and those [all] lists a file on, as [SongResolver.volumeOf] names them. */
+    val mounted: Set<String?> by lazy { volumes + all.map { SongResolver.volumeOf(it.path) } }
+
+    /** The paths of [all], read once for every book's read. */
+    val paths: Set<String> by lazy { all.mapTo(HashSet()) { it.path } }
     private val albumsByKey: Map<String, Album> = albums.associateBy { it.key }
     private val artistsByName: Map<String, Artist> = artists.associateBy { it.name }
     private val genresByName: Map<String, Genre> = genres.associateBy { it.name }
@@ -116,17 +128,31 @@ class Library private constructor(
     private val booksByOldId: Map<String, Book> = books.mapNotNull { book -> oldFolderBookId(book.id)?.let { it to book } }
         .groupBy({ it.first }, { it.second }).mapNotNull { (id, named) -> named.singleOrNull()?.let { id to it } }.toMap()
 
+    /**
+     * The books by the ids 4.6.0 gave their files ([folderBookId] of a file's own folder and album: a disc folder's, one
+     * without an album, an untagged folder's), each with every book that holds such a file now.
+     */
+    private val booksBy460Id: Map<String, List<Book>> = books.flatMap { book -> book.parts.map { id460(it) to book } }
+        .groupBy({ it.first }, { it.second }).mapValues { (_, held) -> held.distinct() }
+
     fun album(key: String): Album? = albumsByKey[key]
 
     /** The book whose part is the file at [path]; null for music. */
     fun bookOf(path: String): Book? = bookByPath[path]
 
     /**
-     * The book [id] names ([Book.id]), or the one it named before PF10: a lone file's path before its folder and album
-     * named it, or its folder and album as they were written then ([oldFolderBookId]); null when it is gone, or when those
-     * two name different books.
+     * The book [id] names ([Book.id]), or the one it named before: a lone file's path before its folder and album named
+     * it, its folder and album as written before PF10 ([oldFolderBookId]), or as 4.6.0 grouped them ([booksBy460Id]): the
+     * book holding those files now, or when they are in several, the one of the file at [path] that 4.6.0 had in it. Null
+     * when it is gone, or when those name different books.
      */
-    fun book(id: String): Book? = booksById[id] ?: listOfNotNull(bookByPath[id], booksByOldId[id]).distinct().singleOrNull()
+    fun book(id: String, path: String? = null): Book? {
+        booksById[id]?.let { return it }
+        val before = listOfNotNull(bookByPath[id], booksByOldId[id]).distinct()
+        if (before.isNotEmpty()) return before.singleOrNull()
+        val held = booksBy460Id[id] ?: return null
+        return held.singleOrNull() ?: path?.let(bookByPath::get)?.takeIf { book -> book.parts.any { it.path == path && id460(it) == id } }
+    }
 
     fun artist(name: String): Artist? = artistsByName[name]
 
@@ -171,19 +197,21 @@ class Library private constructor(
          * The library of [all] under [settings]' "Hidden songs", "Skip short clips" and "Folders to skip", with the books
          * [marks] and the automatic signals make ([app.lyrify.books.booksOf]) taken out of the music.
          */
-        fun of(all: List<Song>, settings: Settings, marks: BookMarks = BookMarks()): Library {
+        fun of(all: List<Song>, settings: Settings, marks: BookMarks = BookMarks(), volumes: Set<String> = emptySet(), onDisk: (String) -> Boolean = { false }): Library {
             val collator = collator()
             val resolver = SongResolver(all)
             // A hidden song is found as a playlist's is: by its path, then by its id on the same volume, so a rename or a
             // move in place keeps it hidden.
             val hidden = settings.library.hiddenSongs.mapNotNullTo(HashSet()) { resolver.find(it)?.path }
+            // A book mark follows its file or folder moved or renamed, by the same finder.
+            val followed = followedMarks(marks, all, resolver)
             // A book's short parts stay in it: "Skip short clips" is for music. A hidden file is in no book.
             val shown = all.filter { inLibrary(it, settings.copy(playback = settings.playback.copy(skipShortClips = false)), hidden) }
-            val books = booksOf(shown, marks)
+            val books = booksOf(shown, followed)
             // A hidden file is in no book; one with a book's sign of its own (the user's mark, else an automatic signal)
             // still never gets lyrics, when a playlist or a queue plays it.
             val shownPaths = shown.mapTo(HashSet()) { it.path }
-            val hiddenBooks = all.filter { it.path !in shownPaths && (userMark(it, marks) ?: autoBook(it)) }.mapTo(HashSet()) { it.path }
+            val hiddenBooks = all.filter { it.path !in shownPaths && (userMark(it, followed) ?: autoBook(it)) }.mapTo(HashSet()) { it.path }
             val bookPaths = books.flatMapTo(HashSet()) { book -> book.parts.map { it.path } }
             val root = folderOf("", "", shown.filter { it.path in bookPaths || inLibrary(it, settings, hidden) }, collator)
             val songs = root.allSongs.filterNot { it.path in bookPaths }
@@ -209,7 +237,7 @@ class Library private constructor(
             val genres = songs.groupBy { text(it.genre) }
                 .mapNotNull { (name, its) -> name?.let { Genre(it, its) } }
                 .sortedWith(compareBy(nameOrder(collator)) { it.name })
-            return Library(all, songs, albums, byAlbum[null].orEmpty(), artists, genres, root, resolver, books, hiddenBooks, splitter, namesByTag)
+            return Library(all, songs, albums, byAlbum[null].orEmpty(), artists, genres, root, resolver, books, hiddenBooks, splitter, namesByTag, volumes, onDisk)
         }
 
         /**
@@ -419,6 +447,9 @@ private fun albumArtistOf(song: Song): String? = text(song.albumArtist) ?: text(
 
 /** A tag trimmed; null when blank. */
 private fun text(tag: String?): String? = tag?.trim()?.takeIf(String::isNotEmpty)
+
+/** The id 4.6.0 gave [song]'s book when it was a folder's: its own folder and its album ([Library.book]). */
+private fun id460(song: Song): String = folderBookId(song.path.substringBeforeLast('/'), text(song.album))
 
 /** Names in the phone's language order, case and accents second. A new one per call, so none is shared between threads. */
 private fun collator(): Collator = Collator.getInstance()

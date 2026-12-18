@@ -74,10 +74,12 @@ fun BookPageView(view: FullScreen.BookPage) {
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val connection = remember(context) { PlayerGraph.connection(context) }
     val shown = ShelfGraph.view.collectAsStateWithLifecycle().value
-    val books = rememberLibraryUi()?.library?.books.orEmpty().associateBy { it.id }
+    val library = rememberLibraryUi()?.library
+    val books = library?.books.orEmpty().associateBy { it.id }
     val state = rememberBooks()
     val extras = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value
     var menu by rememberSaveable { mutableStateOf(false) }
+    var missing by remember { mutableStateOf<Book?>(null) }
     // 3.3: the highlights the reader could not find in this device's text.
     val unplaced = produceState(emptySet<ShelfId>(), shown) { value = withContext(Dispatchers.IO) { ShelfGraph.store(context).unplaced(PdfText.LAYER) }.orEmpty() }.value
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -95,9 +97,9 @@ fun BookPageView(view: FullScreen.BookPage) {
             onBack = { nav.close(view) },
             // With no copy attached, Start over and Mark finished have no book to change: the one action is Remove, with its Undo.
             onMenu = { if (book != null) menu = true else scope.launch { toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) }) { ShelfGraph.change(context, change = it) } } },
-            onListen = { play(connection, it, state, nav) },
+            onListen = { if (!play(connection, it, state, library, nav)) missing = it },
             bookmarks = { book ->
-                val marks = extras.marksOf(book.parts.first().path, book)
+                val marks = extras.marksOf(book.parts.first().path, book, library, state)
                 if (marks.isNotEmpty()) {
                     SectionTitle(stringResource(R.string.bookmarks_title), Modifier.padding(top = 16.dp, bottom = 4.dp))
                     BookmarkList(marks, book) { at ->
@@ -112,7 +114,11 @@ fun BookPageView(view: FullScreen.BookPage) {
             onFind = { scope.launch { ShelfGraph.find(context) } },
             unplaced = unplaced,
         )
-        if (menu && book != null) BookActionsSheet(book, state, members, onBookPage = null) { menu = false }
+        // A book comes from the library, so with one shown the library is read.
+        if (library != null) {
+            if (menu && book != null) BookActionsSheet(book, state, library, members, onBookPage = null) { menu = false }
+            missing?.let { MissingPartSheet(it, library) { missing = null } }
+        }
     }
 }
 

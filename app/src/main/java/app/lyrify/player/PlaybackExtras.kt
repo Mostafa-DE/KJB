@@ -9,12 +9,19 @@ import androidx.media3.session.MediaLibraryService
 import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.books.Book
+import app.lyrify.books.BookState
 import app.lyrify.books.BooksGraph
+import app.lyrify.books.audiobooksRoot
 import app.lyrify.books.bookSpeeds
+import app.lyrify.books.discNumber
 import app.lyrify.books.playsAsBook
+import app.lyrify.library.FindBy
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.SongClue
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongResolver
 import app.lyrify.logFailures
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
@@ -47,6 +54,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -56,17 +65,50 @@ import kotlinx.coroutines.withContext
 // SongStateStore.kt), [PlayerExtras] (what the screens and the service share), and [ExtrasDriver], which applies them to
 // the player in the service.
 
-/** The bookmarks of the song at [path], or of every part of [book] (the book it is a part of), in the book's order. */
-fun SongState.marksOf(path: String, book: Book?): List<SongMark> =
-    (book?.parts?.map { it.ref } ?: listOf(SongRef(path, ids[path]))).flatMap { song -> bookmarksOf(song.path).map { SongMark(song, it) } }
+/**
+ * The bookmarks of the song at [path], or of every part of [book] (the book it is a part of), in the book's order. A
+ * book's also shows those kept on a file gone from [library] (J40): on the part found by that file's id (MK6), else at
+ * the start of the next file that exists after where it sits ([BookState.sitsAt]: by the stored list of [books]' piece
+ * holding it), or the end of the book's last file (rule BM, MK4). [library] is null only with no [book].
+ */
+fun SongState.marksOf(path: String, book: Book?, library: Library?, books: BookState): List<SongMark> {
+    val own = (book?.parts?.map { it.ref } ?: listOf(SongRef(path, ids[path]))).flatMap { song -> bookmarksOf(song.path).map { SongMark(song, it) } }
+    val parts = book?.parts ?: return own
+    val order = parts.withIndex().associate { (i, part) -> part.path to i }
+    val shown = bookmarks.keys.filter { it !in order && library?.resolver?.find(SongClue(it), setOf(FindBy.PATH)) == null }.flatMap { kept ->
+        val found = ids[kept]?.let { id -> parts.firstOrNull { it.ref.mediaStoreId == id } }
+        val at = library?.let { books.sitsAt(book, kept, it) }
+        bookmarksOf(kept).mapNotNull { mark ->
+            val (song, ms) = when {
+                found != null -> found to mark.positionMs
+                at == null -> return@mapNotNull null
+                at == floor(at) -> parts[at.toInt()] to mark.positionMs
+                else -> parts.getOrNull(ceil(at).toInt())?.let { it to 0L } ?: (parts.last() to parts.last().durationMs.coerceAtLeast(0))
+            }
+            SongMark(song.ref, mark.copy(positionMs = ms), SongMark(SongRef(kept, ids[kept]), mark))
+        }
+    }
+    return (own + shown).sortedWith(compareBy({ order.getValue(it.song.path) }, { it.mark.positionMs }))
+}
 
 /**
  * The state after a library read ([LibraryState]): songs found again ([SongState.refresh]). Not before the library is
- * read, and never on an empty or unreadable library, which would drop every song's state.
+ * read, and never on an empty or unreadable library, which would drop every song's state. A book's bookmark stays on
+ * its file as kept (J40): one found in a book, or one gone that [books] keeps or marks as a book, that sat in a shown
+ * book's folder (any of its discs), or whose volume is not mounted (an SD card out is no delete, MK4).
  */
-fun SongState.followLibrary(library: LibraryState): SongState {
+fun SongState.followLibrary(library: LibraryState, books: BookState = BookState()): SongState {
     val read = (library as? LibraryState.Ready)?.library?.takeIf { it.all.isNotEmpty() } ?: return this
-    return refresh { read.resolver.find(it)?.ref }
+    val kept = books.books.values.flatMapTo(HashSet()) { it.parts }
+    // A book's folder: a disc folder's parent, as its discs are one book (MK4).
+    fun bookDir(path: String) = path.substringBeforeLast('/').let { dir -> dir.substringBeforeLast('/').takeIf { discNumber(dir.substringAfterLast('/')) != null && !audiobooksRoot(it) } ?: dir }
+    val dirs = read.books.flatMapTo(HashSet()) { book -> book.parts.map { bookDir(it.path) } }
+    val mounted = read.all.mapTo(HashSet()) { SongResolver.volumeOf(it.path) }
+    return refresh({ path ->
+        read.resolver.find(SongRef(path, ids[path]))?.let { read.bookOf(it.path) != null } ?: (path in kept || path in books.marks.songs || bookDir(path) in dirs || SongResolver.volumeOf(path) !in mounted)
+    }) {
+        read.resolver.find(it)?.ref
+    }
 }
 
 /** Where the progress bar shows the bookmarks of a song [durationMs] long: shares of its length, once each. */
@@ -314,7 +356,9 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
                 // Each library read: a moved song's state follows it, and songs gone leave (never on an empty read).
                 scope.launch {
                     created.ready.first { it }
-                    LibraryGraph.repository(app).state.collect { library -> created.change { it.followLibrary(library) } }
+                    val books = BooksGraph.store(app)
+                    books.ready.first { it }
+                    LibraryGraph.repository(app).state.collect { library -> created.change { it.followLibrary(library, books.state.value) } }
                 }
             }
         }.also { made = it }

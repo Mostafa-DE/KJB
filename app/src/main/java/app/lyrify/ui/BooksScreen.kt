@@ -81,8 +81,10 @@ import app.lyrify.books.booksInOrder
 import app.lyrify.books.chapterPlace
 import app.lyrify.books.chapterTicks
 import app.lyrify.books.continueBook
+import app.lyrify.books.folderMarks
 import app.lyrify.books.hoursAndMinutes
 import app.lyrify.books.nextChapter
+import app.lyrify.books.playPlaceOf
 import app.lyrify.books.playingBook
 import app.lyrify.books.previousChapter
 import app.lyrify.library.Folder
@@ -137,11 +139,11 @@ internal fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) 
     val toasts = LocalToasts.current
     // The toast and its Undo outlive the menu: they run in the activity's scope, not the menu's.
     val scope = LocalLifecycleOwner.current.lifecycleScope
-    val holdsBook = remember(folder, library) { folder.songs.any { library.bookOf(it.path) != null } }
+    val holdsBook = remember(folder, library) { folder.allSongs.any { folder.path in folderMarks(it) && library.bookOf(it.path) != null } }
     MenuRow(stringResource(if (holdsBook) R.string.book_not else R.string.book_mark), R.drawable.ic_auto_stories, onClick = {
         close()
-        val own = folder.songs.map { it.path }
-        scope.launch { toasts.markBooks(context, resources, marked = !holdsBook) { it.toggledFolder(folder.path, own, holdsBook) } }
+        val own = folder.allSongs.filter { folder.path in folderMarks(it) }.map { it.path }
+        scope.launch { toasts.markBooks(context, resources, marked = !holdsBook) { it.toggledFolder(folder.path, own, holdsBook).withFiles(folder.allSongs) } }
     })
 }
 
@@ -154,11 +156,17 @@ internal fun rememberBooks(): BookState {
     return remember(context) { BooksGraph.store(context).state }.collectAsStateWithLifecycle().value
 }
 
-/** [book] plays from where it stands ("Continue", a tap on its card), and the player opens. */
-internal fun play(connection: PlayerConnection, book: Book, state: BookState, nav: Navigator) {
-    val place = state.placeOf(book)
+/**
+ * [book] plays from where it stands in [library] ("Continue", a tap on its card, the book page's Listen), and the player
+ * opens; false, nothing played, at an end shown only ([playPlaceOf]), for the missing-part notice ([MissingPartSheet]).
+ */
+internal fun play(connection: PlayerConnection, book: Book, state: BookState, library: Library?, nav: Navigator): Boolean {
+    // The book page's library is null only before the first read, when it shows no book.
+    library ?: return false
+    val place = state.playPlaceOf(book, library) ?: return false
     connection.playFrom(book.parts.map { it.ref }, place.partIndex, place.positionMs, bookSource(book))
     nav.show(FullScreen.Player)
+    return true
 }
 
 /** Books as the bar's own item (KJB 3.1): the Books tab's list under the bar's header; its icon tapped again goes to the top. */
@@ -185,16 +193,17 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     val connection = remember(context) { PlayerGraph.connection(context) }
     val view = ShelfGraph.view.collectAsStateWithLifecycle().value
     // The single files' chapters, read once each for their cards.
-    LaunchedEffect(library) { library.books.forEach(chapters::ensure) }
+    LaunchedEffect(library) { library.books.forEach { chapters.ensure(it, library) } }
     val (shelved, away) = remember(library, view) { shelfOf(library.books, view) }
-    val books = remember(shelved, state) { booksInOrder(shelved, state) }
-    val going = remember(shelved, state) { continueBook(shelved, state) }
+    val books = remember(shelved, state, library) { booksInOrder(shelved, state, library) }
+    val going = remember(shelved, state, library) { continueBook(shelved, state, library) }
     var acting by remember { mutableStateOf<Book?>(null) }
+    var missing by remember { mutableStateOf<Book?>(null) }
     val grid = rememberLazyGridState()
     ReselectToTop(reselect) { grid.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
     // Played first, in no order of letters: a long shelf has the handle (item 146), as Albums beside it has the strip.
-    IndexedList(rememberListIndex(books, rowKey = { it.id }) { null }, grid, padding) {
+    IndexedList(rememberListIndex(books, rowKey = { it.id }) { null }, grid, padding, after = away.size) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(BOOK_CARD_MIN),
             state = grid,
@@ -214,18 +223,18 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
                     Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.books_continue)) }
                 }
                 item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
-                    ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { play(connection, going, state, nav) }
+                    ContinueCard(going, bookStatus(going, state, library), rowMotion(reduced)) { if (!play(connection, going, state, library, nav)) missing = going }
                 }
             }
             item(key = "books heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
                 Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.library_tab_books)) }
             }
             items(books, key = { "book ${it.id}" }, contentType = { "book" }) { book ->
-                val status = bookStatus(book, state)
+                val status = bookStatus(book, state, library)
                 BookCard(
                     SongArt(book.parts.first().path, book.parts.first().ref.mediaStoreId), book.title, book.author, statusWords(status), stringResource(R.string.player_play), rowMotion(reduced),
                     onLongPress = { acting = book },
-                    onClick = { play(connection, book, state, nav) },
+                    onClick = { if (!play(connection, book, state, library, nav)) missing = book },
                 ) { StatusLines(status) }
             }
             if (view != null) {
@@ -246,8 +255,9 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     }
     acting?.let { book ->
         val members = view?.attached?.get(book.id)?.let(view.identity::groupOf)
-        BookActionsSheet(book, state, members, onBookPage = view?.pageOf(book.id)?.let { { nav.show(FullScreen.BookPage(it.hex)) } }) { acting = null }
+        BookActionsSheet(book, state, library, members, onBookPage = view?.pageOf(book.id)?.let { { nav.show(FullScreen.BookPage(it.hex)) } }) { acting = null }
     }
+    missing?.let { MissingPartSheet(it, library) { missing = null } }
 }
 
 @Composable
@@ -358,7 +368,7 @@ internal fun ThinProgress(share: Float) {
  * book's bookmarks, each playing it from there.
  */
 @Composable
-internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfId>?, onBookPage: (() -> Unit)?, onDismiss: () -> Unit) {
+internal fun BookActionsSheet(book: Book, state: BookState, library: Library, members: List<ShelfId>?, onBookPage: (() -> Unit)?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val nav = LocalNavigator.current
     val resources = LocalResources.current
@@ -367,7 +377,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
     // Remove's toast and its Undo outlive the sheet and the book page.
     val lasting = LocalLifecycleOwner.current.lifecycleScope
     val store = remember(context) { BooksGraph.store(context) }
-    val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
+    val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book, library, state)
     val view = ShelfGraph.view.collectAsStateWithLifecycle().value
     var readAlong by remember { mutableStateOf(false) }
     if (readAlong && members != null && view != null) {
@@ -377,7 +387,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
             // Read again when KJB at the front clears a model that did not load (MainActivity.onStart).
             hold = produceState<ReadAlong.Hold?>(null, ReadAlong.modelFailed.collectAsStateWithLifecycle().value) { value = withContext(Dispatchers.IO) { ReadAlong.hold(context, members) } }.value,
             keepRunning = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isUnrestricted(context),
-            onPair = { pdf -> lasting.launch { ReadAlong.pair(context, book.id, members, pdf, state.placeOf(book).partIndex) } },
+            onPair = { pdf -> lasting.launch { ReadAlong.pair(context, book.id, members, pdf, state.placeOf(book, library).partIndex) } },
             onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
             onDismiss = onDismiss,
         )
@@ -385,21 +395,21 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
     }
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
-        if (bookStatus(book, state) !is BookStatus.NotStarted) {
+        if (bookStatus(book, state, library) !is BookStatus.NotStarted) {
             SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
-                store.change { it.startOver(book) }
+                store.change { it.startOver(book, System.currentTimeMillis(), library) }
                 onDismiss()
             }
         }
-        if (state.entryOf(book)?.finished != true) {
+        if (state.entryOf(book, library)?.finished != true) {
             SheetAction(R.drawable.ic_check, stringResource(R.string.book_mark_finished)) {
-                store.change { it.markFinished(book) }
+                store.change { it.markFinished(book, System.currentTimeMillis(), library) }
                 onDismiss()
             }
         }
         SheetAction(R.drawable.ic_auto_stories, stringResource(R.string.book_not)) {
             onDismiss()
-            scope.launch { toasts.markBooks(context, resources, marked = false) { it.notABook(book) } }
+            scope.launch { toasts.markBooks(context, resources, marked = false) { it.notABook(book).withFiles(book.parts) } }
         }
         onBookPage?.let { open ->
             SheetAction(R.drawable.ic_info, stringResource(R.string.shelf_book_page)) {
@@ -424,6 +434,24 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
                 jumpTo(context, at.song, at.mark.positionMs)
                 nav.show(FullScreen.Player)
             }
+        }
+    }
+}
+
+/** Play on [book] at an end shown only (X8): nothing played, and a part of it missing, with Mark finished and Start over. */
+@Composable
+internal fun MissingPartSheet(book: Book, library: Library, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember(context) { BooksGraph.store(context) }
+    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
+        Text(stringResource(R.string.book_part_missing), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
+        SheetAction(R.drawable.ic_check, stringResource(R.string.book_mark_finished)) {
+            store.change { it.markFinished(book, System.currentTimeMillis(), library) }
+            onDismiss()
+        }
+        SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
+            store.change { it.startOver(book, System.currentTimeMillis(), library) }
+            onDismiss()
         }
     }
 }
@@ -562,9 +590,10 @@ internal suspend fun ToastState.removeFromShelf(resources: Resources, members: L
 @Composable
 internal fun rememberBookNow(ui: PlayerUi): BookNow? {
     val state = rememberBooks()
-    val playing = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid) } ?: return null
+    val library = ui.library ?: return null
+    val playing = remember(ui.queue, ui.item, library) { playingBook(ui.queue, library, ui.item.uid) } ?: return null
     val latest by rememberUpdatedState(ui)
-    fun look(): BookNow = bookNow(playing.book, playing.partIndex, latest.positionAt(SystemClock.elapsedRealtime()), state)
+    fun look(): BookNow = bookNow(playing.book, playing.partIndex, latest.positionAt(SystemClock.elapsedRealtime()), state, library)
     val chapter by produceState(look().chapter, playing, state, ui) {
         while (true) {
             value = look().chapter
@@ -623,7 +652,7 @@ internal fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val connection = remember(context) { PlayerGraph.connection(context) }
     val now = rememberBookNow(ui) ?: return onDismiss()
-    val leftOut = rememberBooks().entryOf(now.book)?.chaptersLeftOut ?: 0
+    val leftOut = rememberBooks().entryOf(now.book, ui.library ?: return onDismiss())?.chaptersLeftOut ?: 0
     val scroll = rememberScrollState()
     val row = with(LocalDensity.current) { CHAPTER_ROW.toPx() }
     // The chapter playing in view when the sheet opens.
@@ -673,9 +702,10 @@ internal class BookSpeedUi(val speed: Speed, val set: ((Speed) -> Speed) -> Unit
 internal fun rememberBookSpeed(ui: PlayerUi): BookSpeedUi? {
     val context = LocalContext.current
     val state = rememberBooks()
-    val book = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid)?.book } ?: return null
+    val library = ui.library ?: return null
+    val book = remember(ui.queue, ui.item, library) { playingBook(ui.queue, library, ui.item.uid)?.book } ?: return null
     val store = remember(context) { BooksGraph.store(context) }
-    return BookSpeedUi(state.speedOf(book)) { change -> store.change { it.withSpeed(book, change(it.speedOf(book))) } }
+    return BookSpeedUi(state.readOf(book, library).speed) { change -> store.change { it.withSpeed(book, change(it.readOf(book, library).speed), System.currentTimeMillis(), library) } }
 }
 
 /** A book card's least width: two columns on a phone held upright, more on a wide screen. */

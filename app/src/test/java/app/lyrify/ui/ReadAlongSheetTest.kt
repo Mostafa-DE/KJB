@@ -15,10 +15,12 @@ import app.lyrify.books.Book
 import app.lyrify.books.BookKind
 import app.lyrify.books.BookState
 import app.lyrify.data.LedgerState
+import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.models.NpuChips
 import app.lyrify.reading.ReadAlong
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import app.lyrify.reading.Shelf
 import app.lyrify.reading.ShelfClock
 import app.lyrify.reading.ShelfId
@@ -87,7 +89,7 @@ class ReadAlongSheetTest {
         ReadAlong.on = true
         compose.setContent {
             CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }) {
-                Toasts { BookActionsSheet(Book(PATH, BookKind.SINGLE, "Salt Lattice", null, listOf(song(PATH, isAudiobook = true))), BookState(), members, onBookPage = null) {} }
+                Toasts { BookActionsSheet(Book(PATH, BookKind.SINGLE, "Salt Lattice", null, listOf(song(PATH, isAudiobook = true))), BookState(), Library.of(listOf(song(PATH, isAudiobook = true)), Settings()), members, onBookPage = null) {} }
             }
         }
         compose.onNodeWithText("Read along").assertIsDisplayed()
@@ -98,7 +100,7 @@ class ReadAlongSheetTest {
         ReadAlong.on = false
         compose.setContent {
             CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }) {
-                Toasts { BookActionsSheet(Book(PATH, BookKind.SINGLE, "Salt Lattice", null, listOf(song(PATH, isAudiobook = true))), BookState(), members, onBookPage = null) {} }
+                Toasts { BookActionsSheet(Book(PATH, BookKind.SINGLE, "Salt Lattice", null, listOf(song(PATH, isAudiobook = true))), BookState(), Library.of(listOf(song(PATH, isAudiobook = true)), Settings()), members, onBookPage = null) {} }
             }
         }
         compose.onNodeWithText("Remove from shelf").assertIsDisplayed()

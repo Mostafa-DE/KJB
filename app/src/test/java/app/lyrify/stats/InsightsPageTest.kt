@@ -884,6 +884,13 @@ class InsightsPageTest {
         assertNull(page(plays(copper, 3, nov(3)), sources = sources).cards.spoken)
     }
 
+    @Test
+    fun `a book finished with a played time after now counts as finished now`() {
+        val book = bookPlay(nov(6), heardMs = 90 * MINUTE, clockMs = 60 * MINUTE)
+        val page = page(emptyList(), books = listOf(book), sources = PageSources(finishedBooks = listOf(nov(10), at("2100-01-01T12:00+03:00[Asia/Amman]"))))
+        assertEquals(2, page.cards.spoken?.finished)
+    }
+
     // You and your friends
 
     private fun heard(friend: String, song: Song, at: Long) = FriendPlay(friend, song.title, song.artist, song.album, song.durationMs, at)

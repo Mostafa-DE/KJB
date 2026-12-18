@@ -64,19 +64,21 @@ fun bookSource(book: Book): QueueSource = QueueSource(SourceKind.BOOK, book.id, 
 // a playlist, a selection's Play), a queue's song, Resume or Play from start plays the book's own queue, as its card on
 // the Books tab does, so a book always plays as a book. A song reached by playing on in a queue of music stays as it is.
 
+/** Where Play on [book] starts: its place as read with [library] ([BookState.readOf]); null at an end shown only, where Play plays nothing (X8). */
+fun BookState.playPlaceOf(book: Book, library: Library): BookPlace? = readOf(book, library).takeIf { it.kind != PlaceKind.END_SHOWN }?.place
+
 /** Where a book started from one of its files plays from: [book] at [place]. */
 data class BookStart(val book: Book, val place: BookPlace)
 
 /**
  * Where the book of the file at [path] starts: at its place in `books.json` ([state]) for a book of one file, or for the
- * part that place is in; another part of a folder book from its start. Null for music, and for a file [library] does not
- * know (a copy of an opened file, or the library not read yet).
+ * part that place is in ([playPlaceOf]); another part of a folder book, or the part of an end shown only, from its start.
+ * Null for music, and for a file [library] does not know (a copy of an opened file, or the library not read yet).
  */
 fun bookStart(path: String, library: Library?, state: BookState): BookStart? {
     val book = library?.bookOf(path) ?: return null
     val part = book.parts.indexOfFirst { it.path == path }
-    val kept = state.placeOf(book)
-    return BookStart(book, if (part == kept.partIndex) kept else BookPlace(part, 0))
+    return BookStart(book, state.playPlaceOf(book, library)?.takeIf { it.partIndex == part } ?: BookPlace(part, 0))
 }
 
 /**
@@ -129,7 +131,7 @@ fun QueueBook.toBookmark(path: String, positionMs: Long, library: Library?, now:
  * plays as the book, found by its key in [library] as [playingBook] does: also one saved under the book's id before PF10.
  */
 fun QueueBook.toChapter(book: BookNow, index: Int, library: Library?, now: Long): Switched =
-    playBookAt(BookStart(book.book, chapterPlace(book, index)), now, own = current?.takeIf { inBook(it) && library?.book(it.source.key)?.id == book.book.id })
+    playBookAt(BookStart(book.book, chapterPlace(book, index)), now, own = current?.takeIf { inBook(it) && library?.book(it.source.key, it.current?.song?.path)?.id == book.book.id })
 
 /**
  * [switched], what a list's tap or a queue's song, Resume or Play from start made of this book of queues; or, when the song
@@ -147,8 +149,10 @@ fun QueueBook.asBook(switched: Switched, library: Library?, state: BookState, no
 /**
  * The "Opened file" queue playing, left on a book's file, as that book's own queue ([playBook]): the library's file, or the
  * library's song a cache copy is ([copyOf], by its name and size). It goes on where it was listened to last: the queue's
- * own place when it played after the place `books.json` ([state]) keeps (since 3.1.0 an opened book kept nothing there),
- * else the book's place. Null when nothing changes: another queue, music, an unmatched copy, the library not read.
+ * own place when it played after the place `books.json` ([state]) keeps (since 3.1.0 an opened book kept nothing there)
+ * or that place is an end shown only, else the book's place ([playPlaceOf]); stamped after [now], the one of the two further
+ * on in book order (H2). Null when nothing changes: another queue,
+ * music, an unmatched copy, the library not read.
  */
 fun QueueBook.openedAsBook(library: Library?, state: BookState, copyOf: (SongRef) -> Song?, now: Long): Switched? =
     current?.let { openedAsBook(it, library, state, copyOf, now) }
@@ -158,9 +162,18 @@ private fun QueueBook.openedAsBook(queue: Queue, library: Library?, state: BookS
     if (queue.source.kind != SourceKind.OPENED) return null
     val ref = queue.current?.song ?: return null
     val path = ref.path.takeIf { library?.bookOf(it) != null } ?: copyOf(ref)?.path ?: return null
-    val book = library?.bookOf(path) ?: return null
-    val heardHere = (state.entryOf(book)?.lastPlayedAt ?: Long.MIN_VALUE) < queue.updatedAt
-    val place = if (heardHere) BookPlace(book.parts.indexOfFirst { it.path == path }, queue.positionMs) else state.placeOf(book)
+    val known = library ?: return null
+    val book = known.bookOf(path) ?: return null
+    val playedAt = state.entryOf(book, known)?.lastPlayedAt ?: Long.MIN_VALUE
+    val opened = BookPlace(book.parts.indexOfFirst { it.path == path }, queue.positionMs)
+    val kept = state.playPlaceOf(book, known)
+    val place = when {
+        kept == null -> opened
+        // A stamp after now (a far-future one, or one a clock set back left ahead) orders nothing: the place further on.
+        playedAt > now -> maxOf(kept, opened, compareBy({ it.partIndex }, { it.positionMs }))
+        playedAt < queue.updatedAt -> opened
+        else -> kept
+    }
     return playBookAt(BookStart(book, place), now)
 }
 
@@ -184,8 +197,9 @@ fun QueueBook.resumeAsBook(queueId: String, library: Library?, state: BookState,
  */
 fun BookState.keptFor(queues: QueueBook, library: Library?, now: Long): BookState {
     val queue = queues.current ?: return this
-    val playing = playingBook(queue, library) ?: return this
-    return withPlace(playing.book, BookPlace(playing.partIndex, queue.positionMs), now)
+    val known = library ?: return this
+    val playing = playingBook(queue, known) ?: return this
+    return withPlace(playing.book, BookPlace(playing.partIndex, queue.positionMs), now, known)
 }
 
 suspend fun PlayerCore.openedIntoBook(library: Library, books: BookStore, copyOf: suspend (String) -> Song?, paused: () -> Boolean) {
@@ -238,8 +252,8 @@ data class PlayingBook(val book: Book, val partIndex: Int)
  */
 fun playingBook(queue: Queue?, library: Library?, uid: Long? = queue?.current?.uid): PlayingBook? {
     if (queue == null || !inBook(queue) || library == null) return null
-    val book = library.book(queue.source.key) ?: return null
     val path = queue.items.firstOrNull { it.uid == uid }?.song?.path ?: return null
+    val book = library.book(queue.source.key, path) ?: return null
     val part = book.parts.indexOfFirst { it.path == path }
     return if (part < 0) null else PlayingBook(book, part)
 }
@@ -254,7 +268,7 @@ fun playsAsBook(queue: Queue?, library: Library?, uid: Long): Boolean = inBook(q
 /** The speed of the book playing, as `books.json` has it; null while music plays: the player's speed follows it (player/PlaybackExtras.kt). */
 fun bookSpeeds(core: PlayerCore, library: StateFlow<LibraryState>, store: BookStore): Flow<Speed?> =
     combine(core.book, library, store.state) { queues, state, books ->
-        playingBook(queues.current, (state as? LibraryState.Ready)?.library)?.let { books.speedOf(it.book) }
+        (state as? LibraryState.Ready)?.library?.let { library -> playingBook(queues.current, library)?.let { books.speedOf(it.book, library) } }
     }.distinctUntilChanged()
 
 /**
@@ -303,6 +317,8 @@ class BookPlayFilter(private val next: PlayEvents, private val bookLog: PlayEven
 class BookDriver(
     private val port: PlayerPort,
     private val playing: () -> PlayingBook?,
+    /** The full library ([Library.all], hidden songs too), which every write reads; null while it is read. */
+    private val library: () -> Library?,
     private val store: BookStore,
     private val clock: () -> Long,
 ) {
@@ -311,6 +327,9 @@ class BookDriver(
     /** The book's part last seen playing, and where: at a song change the player is in the next song already. */
     private var current: PlayingBook? = null
     private var lastMs: Long = 0
+
+    /** The queue ended: the service parking it (a pause, a seek to its first song, a stop) is no place in the book, till the next play. */
+    private var parked = false
 
     /** Runs until cancelled. */
     suspend fun run() {
@@ -337,7 +356,7 @@ class BookDriver(
         current = now
         lastMs = port.positionMs
         if (left != null && left.book.id != now?.book?.id) {
-            leave(left, leftMs, natural)
+            if (!parked) leave(left, leftMs, natural)
         } else if (natural && !lap) {
             keep()
         }
@@ -345,31 +364,38 @@ class BookDriver(
 
     fun playingChanged(playing: Boolean) {
         sounding.value = playing
+        if (playing) parked = false
         look()
         if (!playing) keep()
     }
 
     /** The user jumped inside the part playing, to [toMs] (a chapter, 30 s): kept at once, so nothing after it loses it. */
     fun seeked(toMs: Long) {
+        if (parked) return
         val now = seen() ?: return
         current = now
         lastMs = toMs
-        store.change { it.withPlace(now.book, BookPlace(now.partIndex, toMs), clock()) }
+        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, toMs), clock(), known) }
     }
 
-    /** The queue played to its end with Repeat off: a book's last part is done, the book finished. */
+    /**
+     * The queue played to its end with Repeat off, parked at its first song already: the part last seen playing is done, so
+     * the book is at its next part, or finished after its last (a queue of one disc of then ends mid-book).
+     */
     fun ended() {
         val now = playing() ?: return
-        store.change { it.finished(now.book, clock()) }
+        leave(current?.takeIf { it.book.id == now.book.id } ?: now.copy(partIndex = now.book.parts.lastIndex), 0, natural = true)
+        parked = true
     }
 
     /** The service stops. */
     fun stopped() = keep()
 
     private fun keep() {
+        if (parked) return
         val now = playing() ?: return
-        val at = BookPlace(now.partIndex, port.positionMs)
-        store.change { it.withPlace(now.book, at, clock()) }
+        val ms = port.positionMs
+        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, ms), clock(), known) }
     }
 
     /** Notes the part playing and where. */
@@ -388,14 +414,25 @@ class BookDriver(
 
     /** The player left [left]'s book at [atMs] of its part, or ([natural]) at the end of it: the next part, or finished. */
     private fun leave(left: PlayingBook, atMs: Long, natural: Boolean) {
-        val book = left.book
-        store.change { state ->
+        write(left) { state, at, known ->
             when {
-                !natural -> state.withPlace(book, BookPlace(left.partIndex, atMs), clock())
-                left.partIndex < book.parts.lastIndex -> state.withPlace(book, BookPlace(left.partIndex + 1, 0), clock())
-                else -> state.finished(book, clock())
+                !natural -> state.withPlace(at.book, BookPlace(at.partIndex, atMs), clock(), known)
+                at.partIndex < at.book.parts.lastIndex -> state.withPlace(at.book, BookPlace(at.partIndex + 1, 0), clock(), known)
+                else -> state.finished(at.book, clock(), known)
             }
         }
+    }
+
+    /**
+     * [change] kept, read in the library, on [part]'s book and part as the library has them now: a book read before
+     * one of its parts went away would fold that part's entry (W1, J42). Nothing when that part is gone too. [playing]
+     * names a book only once the library is read, so it is there.
+     */
+    private fun write(part: PlayingBook, change: (BookState, PlayingBook, Library) -> BookState) {
+        val known = library() ?: return
+        val path = part.book.parts[part.partIndex].path
+        val book = known.bookOf(path)?.takeIf { it.id == part.book.id } ?: return
+        store.change { change(it, PlayingBook(book, book.parts.indexOfFirst { it.path == path }), known) }
     }
 
     private companion object {
@@ -417,7 +454,7 @@ class BookPart : ServicePart {
         val chapters = BooksGraph.chapters(service)
         fun playing(): PlayingBook? = playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, engine.loaded.getOrNull(engine.index))
         val store = BooksGraph.store(service)
-        val made = BookDriver(engine, ::playing, store, System::currentTimeMillis)
+        val made = BookDriver(engine, ::playing, { (library.value as? LibraryState.Ready)?.library }, store, System::currentTimeMillis)
         driver = made
         // Left paused by the user, not waiting on a load or a call: what the player is asked to do, not whether it sounds.
         val paused = MutableStateFlow(!engine.playWhenReady)
@@ -445,9 +482,9 @@ class BookPart : ServicePart {
         scope.launch { core.openedIntoBooks(library, paused, store) { known, path -> OpenedFiles.libraryCopyOf(service, path, known.all) } }
         // The chapters of a single file playing, read once for the player and the sleep timer.
         scope.launch {
-            combine(core.book, library) { queues, state -> playingBook(queues.current, (state as? LibraryState.Ready)?.library)?.book }
+            combine(core.book, library) { queues, state -> (state as? LibraryState.Ready)?.library?.let { known -> playingBook(queues.current, known)?.book?.to(known) } }
                 .distinctUntilChanged()
-                .collect { book -> book?.let(chapters::ensure) }
+                .collect { playing -> playing?.let { (book, known) -> chapters.ensure(book, known) } }
         }
     }
 

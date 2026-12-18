@@ -5,12 +5,15 @@ import app.lyrify.SecureRandom
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.books.folderBookId
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.SongState
+import app.lyrify.player.followLibrary
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.stats.LoggedPlay
 import kotlinx.serialization.json.JsonPrimitive
@@ -39,7 +42,7 @@ class AudiobookMirrorTest {
     private val keys = paths.withIndex().associate { (i, path) -> path to "audio:${i + 1}" }
 
     @Test
-    fun `a bookmark dropped with its file by a refresh stays, one Wren removed while the file is here leaves`() {
+    fun `a bookmark kept on its gone file by a library read stays, one Wren removed while the file is here leaves`() {
         val (one, first) = SongState().withBookmark(SongRef(paths[0]), 60_000, "the storm")!!
         val (marked, second) = one.withBookmark(SongRef(paths[1]), 90_000, "")!!
         val made = mirror(Shelf(), songs = marked)!!.read.shelf
@@ -50,10 +53,10 @@ class AudiobookMirrorTest {
         val removed = mirror(made, songs = marked.withoutBookmark(paths[0], first.id))!!.read.shelf
         assertEquals(listOf("audio:2"), removed.annotationsOf(removed.records.keys).map { spot(it).first })
 
-        // Part 2's file is gone: the library and its refresh drop the bookmark with it.
+        // TEST CHANGED: lead ruling J40/MK6, book bookmarks are never deleted: a library read keeps part 2's on its gone file.
         val gone = Library.of(parts - parts[1], Settings())
-        val refreshed = marked.withoutBookmark(paths[0], first.id).refresh { ref -> ref.takeIf { it.path != paths[1] } }
-        assertEquals(emptyList<Long>(), refreshed.bookmarksOf(paths[1]).map { it.id })
+        val refreshed = marked.withoutBookmark(paths[0], first.id).followLibrary(LibraryState.Ready(gone))
+        assertEquals(listOf(second.id), refreshed.bookmarksOf(paths[1]).map { it.id })
         val kept = mirror(removed, library = LibraryState.Ready(gone), songs = refreshed, onDisk = paths.toSet() - paths[1])!!.read.shelf
         assertEquals(listOf("audio:2"), kept.annotationsOf(kept.records.keys).map { spot(it).first })
         assertTrue(kept.annotations.values.single { spot(it).first == "audio:2" }.fields.containsKey("bookmarkId"))
@@ -105,7 +108,7 @@ class AudiobookMirrorTest {
     @Test
     fun `a library that is not Ready changes nothing`() {
         val made = mirror(Shelf())!!.read.shelf
-        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0)
+        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0, library)
         listOf(LibraryState.Loading, LibraryState.Unreadable).forEach { state ->
             assertNull(mirror(made, library = state, books = placed, onDisk = emptySet()))
         }
@@ -176,7 +179,7 @@ class AudiobookMirrorTest {
 
     @Test
     fun `books_json's place and finished copy onto Wren's record, once each`() {
-        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0)
+        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0, library)
         val first = mirror(Shelf(), books = placed)!!.read.shelf
         val id = first.records.keys.single()
         assertEquals(Place.Audio("audio:2", 30_000), first.groupPlace(listOf(id))?.place)
@@ -185,10 +188,32 @@ class AudiobookMirrorTest {
         now = T0 + 1_000
         assertEquals(rows, mirror(first, books = placed)!!.read.shelf.places)
 
-        val finished = placed.finished(book, T0 + 5_000)
+        val finished = placed.finished(book, T0 + 5_000, library)
+        now = T0 + 5_000
         val done = mirror(first, books = finished)!!.read.shelf
         assertEquals(T0 + 5_000, done.records.getValue(id).finishedAt)
-        assertNull(mirror(done, books = finished.withPlace(book, BookPlace(0, 10_000), T0 + 9_000))!!.read.shelf.records.getValue(id).finishedAt)
+        assertNull(mirror(done, books = finished.withPlace(book, BookPlace(0, 10_000), T0 + 9_000, library))!!.read.shelf.records.getValue(id).finishedAt)
+    }
+
+    @Test
+    fun `a finish played after now is copied onto Wren's record at now`() {
+        val ahead = BookState().withPlace(book, BookPlace(1, 30_000), T0, library).finished(book, 4_102_444_800_000L, library)
+        now = T0 + 1_000
+        assertEquals(T0 + 1_000, mirror(Shelf(), books = ahead)!!.read.shelf.records.values.single().finishedAt)
+    }
+
+    @Test
+    fun `a disc in Folders to skip played later never holds back the finish copied onto Wren's record`() {
+        val discs = (1..2).map { cd -> (1..2).map { song("Audiobooks/Salt Lattice/CD$cd/0$it.mp3", album = "Salt Lattice", durationMs = 600_000, track = it, disc = cd) } }
+        val skipping = Library.of(discs.flatten(), Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Salt Lattice/CD2"))))
+        val state = BookState(
+            discs.withIndex().associate { (i, files) ->
+                folderBookId(files[0].path.substringBeforeLast('/'), "Salt Lattice").let { id -> id to BookEntry(id, "Salt Lattice", parts = files.map { it.path }, lastPlayedAt = T0 + i, finished = i == 0) }
+            },
+        )
+        val cd1 = discs[0].map { it.path }
+        val done = mirror(Shelf(), LibraryState.Ready(skipping), state, keys = cd1.withIndex().associate { (i, path) -> path to "audio:${i + 1}" }, onDisk = cd1.toSet())!!.read.shelf
+        assertEquals(T0, done.records.values.single().finishedAt)
     }
 
     @Test

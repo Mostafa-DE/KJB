@@ -5,6 +5,7 @@ import app.lyrify.audio.EqProfiles
 import app.lyrify.audio.EqSound
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
+import app.lyrify.backup.BackupFixtures.RESTORED_AT
 import app.lyrify.backup.BackupFixtures.T0
 import app.lyrify.backup.BackupFixtures.bell
 import app.lyrify.backup.BackupFixtures.contents
@@ -24,15 +25,19 @@ import app.lyrify.books.BookEntry
 import app.lyrify.books.BookMarks
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.books.Books460
 import app.lyrify.books.BooksJson
 import app.lyrify.books.Chapter
 import app.lyrify.books.folderBookId
+import app.lyrify.books.openedAsBook
+import app.lyrify.books.playPlaceOf
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
+import app.lyrify.library.Library
 import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
@@ -50,6 +55,7 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SongState
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Speed
 import app.lyrify.settings.BackupSettings
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.NavSettings
@@ -79,7 +85,7 @@ class BackupRestoreTest {
     private fun plan(library: List<Song> = BackupFixtures.library, contents: BackupContents = contents()) = RestorePlan(contents, library)
 
     private fun restore(stores: MemoryStores, library: List<Song> = BackupFixtures.library, chosen: Set<Section> = all): RestoreResult =
-        runBlocking { plan(library).apply(chosen, stores, newId) }
+        runBlocking { plan(library).apply(chosen, stores, newId, now = RESTORED_AT) }
 
     // Each section on an empty phone
 
@@ -411,6 +417,117 @@ class BackupRestoreTest {
         assertEquals(null, keeper.partPath)
     }
 
+    // Item 8: a stamp after the restore comes in as the restore's time (H2).
+    @Test
+    fun `a backup's far-future stamp comes in as the restore's time, so a later play on this phone wins`() {
+        val far = 4_102_444_800_000L
+        val ahead = BackupFixtures.booksKept.books.getValue(archive.path).copy(place = BookPlace(0, 600_000), partPath = archive.path, finished = false, lastPlayedAt = far, writtenAt = far, speedSetAt = far, markedAt = far)
+        val stores = MemoryStores()
+        val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState(mapOf(archive.path to ahead)))))
+        runBlocking { plan(contents = backup).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+        val library = Library.of(BackupFixtures.library, Settings())
+        val book = checkNotNull(library.bookOf(archive.path))
+        val entry = checkNotNull(stores.books.entryOf(book, library))
+        assertEquals(List(4) { T0 + 100 }, listOf(entry.lastPlayedAt, entry.writtenAt, entry.speedSetAt, entry.markedAt))
+        // Played here later: at its own time, and an Opened file queue left later goes on at its own place.
+        assertEquals(T0 + 200, stores.books.withPlace(book, BookPlace(0, 300_000), now = T0 + 200, library = library).entryOf(book, library)?.lastPlayedAt)
+        val opened = QueueBook().play(listOf(archive.ref), 0, QueueSource(SourceKind.OPENED, "opened", ""), now = 1).book.place(0, 300_000, at = T0 + 200)
+        assertEquals(300_000L, opened.openedAsBook(library, stores.books, { null }, now = T0 + 300)!!.book.current!!.positionMs)
+    }
+
+    // Seed 34467: a restore right after the clock was set back cut every stamp to the restore's time, so the discs tied.
+    @Test
+    fun `a backup whose stamps are all after the restore keeps their order, so the disc played last and the speed set last win`() {
+        val discs = (1..2).map { cd -> song("Audiobooks/Glass Tide/CD$cd/01.mp3", album = "Glass Tide", track = 1, disc = cd, durationMs = 1_200_000, id = 40L + cd) }
+        val library = Library.of(BackupFixtures.library + discs, Settings())
+        val book = checkNotNull(library.bookOf(discs[0].path))
+        // Either disc played and its speed set last, 30 ms after the other, both after the restore's time.
+        listOf(0, 1).forEach { last ->
+            val entries = discs.mapIndexed { i, file ->
+                val at = if (i == last) T0 + 40 else T0 + 10
+                BookEntry(folderBookId(file.path.substringBeforeLast('/'), "Glass Tide"), "Glass Tide", parts = listOf(file.path), place = BookPlace(0, 332_000L * (i + 1)), partPath = file.path, speed = Speed(1.25f + 0.25f * i), lastPlayedAt = at, speedSetAt = at)
+            }
+            val old = BookState(entries.associateBy { it.id })
+            val stores = MemoryStores()
+            val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = old), BackupFixtures.library + discs))
+            runBlocking { RestorePlan(backup, BackupFixtures.library + discs).apply(setOf(Section.BOOKS), stores, newId, now = T0) }
+            assertEquals("disc ${last + 1} last", old.readOf(book, library).let { it.place to it.speed }, stores.books.readOf(book, library).let { it.place to it.speed })
+            // The two stamps after the restore land at its time and one after it, in their order (R15).
+            assertEquals(T0 + 1, stores.books.readOf(book, library).playedAt)
+        }
+    }
+
+    // Council r4 (R15): one far-future stamp moved every stamp back by its gap, so real played times went to 0 or below and the next launch dropped them.
+    @Test
+    fun `R15 a backup's far-future stamp moves only the stamps after the restore, so a book played before keeps its played time after a restart`() {
+        val far = 4_102_444_800_000L
+        val salt = BackupFixtures.booksKept.books.getValue(archive.path).copy(lastPlayedAt = far, writtenAt = far)
+        val stores = MemoryStores()
+        val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState(BackupFixtures.booksKept.books + (archive.path to salt)))))
+        runBlocking { plan(contents = backup).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+        val library = Library.of(BackupFixtures.library, Settings())
+        val keeper = checkNotNull(library.bookOf(keeperOne.path))
+        val restarted = checkNotNull(BooksJson.decode(BooksJson.encode(stores.books)))
+        assertEquals(Triple(BookPlace(1, 600_000), false, T0 + 8), restarted.readOf(keeper, library).let { Triple(it.place, it.finished, it.playedAt) })
+        assertEquals(T0 + 100, restarted.readOf(checkNotNull(library.bookOf(archive.path)), library).playedAt)
+    }
+
+    // Council r4 (R15, Opus): two copies of one book, the card's marked finished before the phone's was played. Both stamps went
+    // below 0, the phone's played time was dropped at the next launch, and once the card was out its mark came first: Finished with no act.
+    @Test
+    fun `R15 of two copies the one played after the other's Mark finished is read after a restart with a far-future stamp`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val (phone, card) = keeper.copy(ref = SongRef(keeper.path, 31)) to keeper.copy(ref = SongRef(keeper.path.replace(VOLUME_PHONE, "/storage/AAAA-1111/"), 32))
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
+        val left = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { it == phone.path })
+        val onCard = checkNotNull(both.bookOf(card.path))
+        val old = BookState().withPlace(onCard, BookPlace(0, 60_000), T0 + 1, both).markFinished(onCard, T0 + 3, both).let { it.copy(books = it.books + BookState().withPlace(left.books.single(), BookPlace(0, 90_000), T0 + 5, left).books) }
+        val far = BackupFixtures.booksKept.books.getValue(archive.path).copy(lastPlayedAt = 4_102_444_800_000L)
+        val stores = MemoryStores()
+        val songs = BackupFixtures.library + phone + card
+        val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = old.copy(books = old.books + (archive.path to far))), songs))
+        runBlocking { RestorePlan(backup, songs).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+        val restarted = checkNotNull(BooksJson.decode(BooksJson.encode(stores.books.settled(both))))
+        assertEquals(BookPlace(0, 90_000) to false, restarted.readOf(left.books.single(), left).let { it.place to it.finished })
+    }
+
+    // Council r4 (R15): a restore with the clock near 1970 (before network time) moved every stamp below 0 but the newest.
+    @Test
+    fun `R15 a restore with the clock near 1970 keeps every played time above 0 and in its order`() {
+        val kept = BackupFixtures.booksKept.books
+        val books = kept + (keeperId to kept.getValue(keeperId).copy(lastPlayedAt = T0 - 2_592_000_000))
+        val stores = MemoryStores()
+        val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState(books))))
+        runBlocking { plan(contents = backup).apply(setOf(Section.BOOKS), stores, newId, now = 86_400_000) }
+        val library = Library.of(BackupFixtures.library, Settings())
+        val restarted = checkNotNull(BooksJson.decode(BooksJson.encode(stores.books)))
+        assertEquals(listOf(86_400_000L, 86_400_001L), listOf(keeperOne, archive).map { restarted.readOf(checkNotNull(library.bookOf(it.path)), library).playedAt })
+    }
+
+    // Council r5 (Grok nit 1): with the clock at the epoch the first stamp landed on 0, which decode drops.
+    @Test
+    fun `R15 a restore with the clock at the epoch keeps every played time above 0`() {
+        val stores = MemoryStores()
+        val backup = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BackupFixtures.booksKept)))
+        runBlocking { plan(contents = backup).apply(setOf(Section.BOOKS), stores, newId, now = 0) }
+        val library = Library.of(BackupFixtures.library, Settings())
+        val restarted = checkNotNull(BooksJson.decode(BooksJson.encode(stores.books)))
+        assertEquals(listOf(2L, 1L), listOf(keeperOne, archive).map { restarted.readOf(checkNotNull(library.bookOf(it.path)), library).playedAt })
+    }
+
+    // Council r4 (R15, Grok): stamps already before the restore moved back too, so the backup's later place lost to an older one here.
+    @Test
+    fun `R15 a backup place played before the restore keeps its own time, so it wins over an older place here though a speed stamp ran ahead`() {
+        val backup = BackupFixtures.booksKept.books.getValue(archive.path).copy(place = BookPlace(0, 2_400_000), partPath = archive.path, finished = false, lastPlayedAt = T0 + 5_000, speed = Speed(2f), speedSetAt = T0 + 10_000)
+        val phone = backup.copy(place = BookPlace(0, 600_000), lastPlayedAt = T0 + 4_000, speed = Speed(1.5f), speedSetAt = T0 + 6_500)
+        val stores = MemoryStores(books = BookState(mapOf(archive.path to phone)))
+        val contents = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState(mapOf(archive.path to backup)))))
+        runBlocking { plan(contents = contents).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 6_000) }
+        val library = Library.of(BackupFixtures.library, Settings())
+        assertEquals(BookPlace(0, 2_400_000), stores.books.playPlaceOf(checkNotNull(library.bookOf(archive.path)), library))
+    }
+
     @Test
     fun `of a book on both, the one played last wins, with the phone's chapters, and a tie keeps the phone's`() {
         val backup = BackupFixtures.booksKept.books.getValue(archive.path)
@@ -425,6 +542,32 @@ class BackupRestoreTest {
         assertEquals(phone.copy(lastPlayedAt = T0 + 9), merged(phone.copy(lastPlayedAt = T0 + 9), backup))
         assertEquals(phone.copy(lastPlayedAt = T0 + 7), merged(phone.copy(lastPlayedAt = T0 + 7), backup))
         assertEquals(phone.copy(lastPlayedAt = T0 + 2), merged(phone.copy(lastPlayedAt = T0 + 2), backup.copy(lastPlayedAt = null)))
+    }
+
+    // Council r3: the speed goes with its stamp, from the one set last (R6); a Mark finished or Start over counts as an act like a play (R12).
+    @Test
+    fun `of a book on both, the speed set last stays with its stamp, and a Mark finished after the other's play wins`() {
+        val backup = BackupFixtures.booksKept.books.getValue(archive.path).copy(lastPlayedAt = T0 + 5, speed = Speed(1.25f), speedSetAt = T0 + 1)
+        val phone = backup.copy(place = BookPlace(), partPath = null, lastPlayedAt = T0 + 2, finished = true, markedAt = T0 + 9, speed = Speed(2f), speedSetAt = T0 + 8)
+        fun merged(phone: BookEntry, backup: BookEntry) = RestorePlan.mergeBooks(BookState(mapOf(phone.id to phone)), BookState(mapOf(backup.id to backup))).books.getValue(archive.path)
+
+        assertEquals(phone, merged(phone, backup))
+        assertEquals(phone, merged(backup, phone))
+        assertEquals(backup.copy(speed = Speed(2f), speedSetAt = T0 + 8), merged(phone.copy(markedAt = null), backup))
+        assertEquals(phone.copy(speed = Speed(1.25f), speedSetAt = T0 + 10), merged(phone, backup.copy(speedSetAt = T0 + 10)))
+    }
+
+    // Council r4 (Opus nit 3): the backup's entry, written by this version for a book never given a speed, won and dropped the
+    // phone's 4.6.0 1.25x, which the read keeps (H1: a piece with none gives no speed).
+    @Test
+    fun `of a book on both, the phone's 4_6_0 speed stays when the backup's entry played later was never given one`() {
+        val phone = BackupFixtures.booksKept.books.getValue(archive.path).copy(speed = Speed(1.25f), lastPlayedAt = T0 + 2)
+        val backup = phone.copy(place = BookPlace(0, 1_200_000), partPath = archive.path, finished = false, speed = null, lastPlayedAt = T0 + 5, writtenAt = T0 + 5)
+        val stores = MemoryStores(books = BookState(mapOf(archive.path to phone)))
+        val contents = BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState(mapOf(archive.path to backup)))))
+        runBlocking { plan(contents = contents).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+        val library = Library.of(BackupFixtures.library, Settings())
+        assertEquals(BookPlace(0, 1_200_000) to Speed(1.25f), stores.books.readOf(checkNotNull(library.bookOf(archive.path)), library).let { it.place to it.speed })
     }
 
     // Books audit round 2: the count of chapters not shown goes with the chapters and stamp it was counted with, the phone's.
@@ -459,6 +602,17 @@ class BackupRestoreTest {
             ),
             RestorePlan.mergeBooks(now, restored).marks,
         )
+    }
+
+    // Books audit B3-B7, hub: a backup made on 4.6.0, restored, under today's grouping.
+    @Test
+    fun `a backup from v460 restores every book's place, speed, finished and marks under today's grouping`() {
+        val bytes = BackupFixtures.zip(BackupSnapshot(books = BooksJson.decode(Books460.json)), Books460.then)
+        val stores = MemoryStores()
+
+        runBlocking { RestorePlan(BackupFixtures.contents(bytes), Books460.library).apply(setOf(Section.BOOKS), stores, newId, now = RESTORED_AT) }
+
+        Books460.assertKept(stores.books)
     }
 
     @Test
@@ -508,10 +662,10 @@ class BackupRestoreTest {
         val backup = contents(BackupFixtures.zip(BackupFixtures.snapshot.copy(queues = queues)))
         val chosen = setOf(Section.PLAYLISTS, Section.QUEUES)
         // Tide Bell not found yet: the new phone was still reading its songs.
-        runBlocking { RestorePlan(backup, BackupFixtures.library - bell).apply(chosen, stores, newId) }
+        runBlocking { RestorePlan(backup, BackupFixtures.library - bell).apply(chosen, stores, newId, now = RESTORED_AT) }
         assertEquals(listOf(lantern.ref, lantern.ref), stores.playlists.playlists.single { it.name == "Road trip (restored)" }.songs)
 
-        runBlocking { RestorePlan(backup, BackupFixtures.library).apply(chosen, stores, newId) }
+        runBlocking { RestorePlan(backup, BackupFixtures.library).apply(chosen, stores, newId, now = RESTORED_AT) }
 
         assertEquals(listOf("Road trip", "Road trip (restored)", "Night drive"), stores.playlists.playlists.map { it.name })
         assertEquals(listOf(lantern.ref, bell.ref, lantern.ref), stores.playlists.playlists[1].songs)

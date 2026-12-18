@@ -2,21 +2,31 @@ package app.lyrify.books
 
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import app.lyrify.data.StartedOver
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.song
+import app.lyrify.player.FakeExtrasPort
+import app.lyrify.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +38,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
 
 /** `books.json` in the app: read once, a change before the read waits for it, every change stored. Made-up names only. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -234,5 +245,82 @@ class BookStoreTest {
         val read = BooksJson.decode(text)!!
         listOf(read.marks.songs, read.marks.notSongs, read.marks.folders, read.marks.notFolders).forEach { assertEquals(BookState.MAX_MARKS, it.size) }
         assertNull(BooksJson.decode("""{"schemaVersion": ${BooksJson.SCHEMA_VERSION + 1}, "books": []}"""))
+    }
+
+    // Council r1 (I6): each library read settles the books in it, so 4.6.0's marks note their files at the first one.
+    @Test
+    fun `each library read settles the books in it`() = runTest {
+        val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Harbour Glass", id = 40L + it) }
+        val store = store(MemoryBooks(BookState(marks = BookMarks(folders = setOf("Music/Rips")))))
+        runCurrent()
+        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))), StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertEquals(setOf("Music/Rips"), store.state.value.marks.files.keys)
+    }
+
+    // Council r2 (J7): the settle pass walks every book, so it is worked out off the main thread.
+    @Test
+    fun `a library read is settled off the main thread, and written only when it changes something`() = runTest {
+        val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Harbour Glass", id = 40L + it) }
+        val storage = MemoryBooks(BookState(marks = BookMarks(folders = setOf("Music/Rips"))))
+        val store = store(storage)
+        runCurrent()
+        val held = ArrayList<Runnable>()
+        val work = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                held += block
+            }
+        }
+        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))), work)
+        runCurrent()
+        assertEquals(emptySet<String>(), store.state.value.marks.files.keys)
+        held.forEach(Runnable::run)
+        runCurrent()
+        assertEquals(setOf("Music/Rips"), store.state.value.marks.files.keys)
+        val writes = storage.saved.size
+        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))), StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertEquals(writes, storage.saved.size)
+    }
+
+
+    // Hub data safety (b): the player's first write after a corrupt books.json.
+    @Test
+    fun `a corrupt books_json is kept aside with its note before the player's next place is written over it`() = runBlocking {
+        val file = File(folder.root, "books.json")
+        file.writeText("[not books]")
+        val store = BookStore(BookFiles(booksStore(file, folder.root, io, clock = { 1234 }) {}, Dispatchers.IO) {}, io)
+        val parts = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", durationMs = 600_000) }
+        val library = Library.of(parts, Settings())
+        val book = library.books.single()
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(book, 1) }, { library }, store) { 1_000 }
+        store.ready.first { it }
+        driver.stopped()
+        withTimeout(10_000) { while (BooksJson.decode(file.readText())?.books.isNullOrEmpty()) delay(20) }
+
+        assertTrue(store.readable)
+        assertEquals("[not books]", File(folder.root, "books-corrupt-1234.json").readText())
+        assertTrue(StartedOver(folder.root, BookStateSerializer.NOTE).pending)
+        assertEquals(BookPlace(1, 42_000), BooksJson.decode(file.readText())!!.books.getValue(book.id).place)
+    }
+
+    // Hub data safety (b): a newer KJB's books.json and the player's write: nothing written, nothing kept aside.
+    @Test
+    fun `books from a newer KJB stay as they are through the player's next place`() = runBlocking {
+        val file = File(folder.root, "books.json")
+        val newer = """{"schemaVersion": ${BooksJson.SCHEMA_VERSION + 1}, "books": [], "marks": {}}"""
+        file.writeText(newer)
+        val store = BookStore(BookFiles(booksStore(file, folder.root, io, clock = { 1234 }) {}, Dispatchers.IO) {}, io)
+        val parts = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", durationMs = 600_000) }
+        val library = Library.of(parts, Settings())
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(library.books.single(), 1) }, { library }, store) { 1_000 }
+        store.ready.first { it }
+        driver.stopped()
+        delay(500)
+
+        assertFalse(store.readable)
+        assertEquals(newer, file.readText())
+        assertTrue(folder.root.listFiles().orEmpty().none { it.name.startsWith("books-corrupt") })
+        assertFalse(StartedOver(folder.root, BookStateSerializer.NOTE).pending)
     }
 }
