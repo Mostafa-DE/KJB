@@ -65,15 +65,19 @@ jobs:
         run: |
           python3 - shared/build/test-results/iosSimulatorArm64Test shared-ui/build/test-results/iosSimulatorArm64Test <<'PY'
           import glob, sys, xml.etree.ElementTree as ET
+          missing = []
           for folder in sys.argv[1:]:
               files = sorted(glob.glob(folder + "/*.xml"))
               if not files:
-                  sys.exit("no test report in " + folder)
+                  missing.append(folder)
+                  continue
               cases = [case for f in files for case in ET.parse(f).getroot().iter("testcase")]
               for case in cases:
                   result = "FAILED" if case.find("failure") is not None or case.find("error") is not None else "skipped" if case.find("skipped") is not None else "passed"
                   print(f"{result}  {case.get('classname')} > {case.get('name')}")
               print(f"{folder}: {len(cases)} tests")
+          if missing:
+              sys.exit("no test report in " + ", ".join(missing))
           PY
       - name: Launch test (T-I1-1)
         run: |
