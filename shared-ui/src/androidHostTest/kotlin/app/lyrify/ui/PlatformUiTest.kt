@@ -44,10 +44,10 @@ class PlatformUiTest {
         )
     }
 
-    /** The iPhone reads only the font folder (build.gradle.kts). Icons and the group strings are Android resources beside it. */
+    /** The iPhone reads only the font folder (build.gradle.kts). The icons the shared screens draw on Android are beside it. */
     @Test
-    fun `the iPhone reads the font folder and the other Android resources stay off it`() {
-        assertEquals(listOf("drawable", "font", "values"), File("src/androidMain/res").list()?.sorted())
+    fun `the iPhone reads the font folder and the Android icons stay off it`() {
+        assertEquals(listOf("drawable", "font"), File("src/androidMain/res").list()?.sorted())
         assertEquals(listOf("bricolage_grotesque.ttf", "roboto_flex.ttf"), File("src/androidMain/res/font").list()?.sorted())
         assertEquals(true, File("build.gradle.kts").readText().contains("src/iosFont"))
     }

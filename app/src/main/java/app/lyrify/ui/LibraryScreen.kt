@@ -52,7 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import org.jetbrains.compose.resources.stringResource as sharedString
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -955,9 +955,7 @@ fun SongsPage(page: Page.Songs) {
     val nav = LocalNavigator.current
     val ui = rememberLibraryUi() ?: return
     val library = ui.library
-    val title = page.status?.style?.let { sharedString(it.label) }
-        ?: page.group?.let { stringResource(it.label) }
-        ?: stringResource(R.string.songs_title)
+    val title = (page.status?.style?.label ?: page.group?.label)?.let { stringResource(it) } ?: stringResource(R.string.songs_title)
     val settings = ui.settings.library
     // By title once, off the main thread; each ledger write (the AI's run or a sweep this page was opened from) filters
     // that again there, and the list changes only when its songs do (area council u4).

@@ -2,7 +2,47 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Immutable
 import app.lyrify.data.LyricsStatus
-import app.lyrify.sharedui.*
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.group_has_lyrics
+import app.lyrify.sharedui.group_no_lyrics
+import app.lyrify.sharedui.group_to_check
+import app.lyrify.sharedui.group_waiting
+import app.lyrify.sharedui.status_ai_aligned
+import app.lyrify.sharedui.status_ai_aligned_sentence
+import app.lyrify.sharedui.status_ai_failed
+import app.lyrify.sharedui.status_ai_failed_sentence
+import app.lyrify.sharedui.status_ai_instrumental
+import app.lyrify.sharedui.status_ai_instrumental_sentence
+import app.lyrify.sharedui.status_ai_rejected
+import app.lyrify.sharedui.status_ai_rejected_sentence
+import app.lyrify.sharedui.status_ai_transcribed
+import app.lyrify.sharedui.status_ai_transcribed_sentence
+import app.lyrify.sharedui.status_duration_mismatch
+import app.lyrify.sharedui.status_duration_mismatch_sentence
+import app.lyrify.sharedui.status_error
+import app.lyrify.sharedui.status_error_sentence
+import app.lyrify.sharedui.status_existing_plain
+import app.lyrify.sharedui.status_existing_plain_sentence
+import app.lyrify.sharedui.status_existing_sentence
+import app.lyrify.sharedui.status_instrumental
+import app.lyrify.sharedui.status_instrumental_sentence
+import app.lyrify.sharedui.status_needs_check
+import app.lyrify.sharedui.status_needs_check_sentence
+import app.lyrify.sharedui.status_not_found
+import app.lyrify.sharedui.status_not_found_sentence
+import app.lyrify.sharedui.status_not_found_sentence_ai_on
+import app.lyrify.sharedui.status_plain_only
+import app.lyrify.sharedui.status_plain_only_sentence
+import app.lyrify.sharedui.status_plain_only_sentence_ai_off
+import app.lyrify.sharedui.status_plain_only_sentence_no_ai
+import app.lyrify.sharedui.status_removed
+import app.lyrify.sharedui.status_removed_sentence
+import app.lyrify.sharedui.status_synced
+import app.lyrify.sharedui.status_synced_sentence
+import app.lyrify.sharedui.status_unidentified
+import app.lyrify.sharedui.status_unidentified_sentence
+import app.lyrify.sharedui.status_writing
+import app.lyrify.sharedui.status_writing_sentence
 import org.jetbrains.compose.resources.StringResource
 
 /** Whether plain lyrics picked on the check list get synced: the AI syncs them when it is on, a phone it does not run on never. */
@@ -23,22 +63,22 @@ enum class PlainTiming {
 }
 
 /** The four groups of the status bar, the Library and the Now tiles, in the order they show. */
-enum class SongGroup(val label: Int, val statuses: List<LyricsStatus>, val tone: Tone, val icon: Int) {
+enum class SongGroup(val label: StringResource, val statuses: List<LyricsStatus>, val tone: Tone, val icon: Int) {
     HAS_LYRICS(
-        groupWords(GroupWords.HAS_LYRICS),
+        Res.string.group_has_lyrics,
         listOf(LyricsStatus.SYNCED, LyricsStatus.EXISTING, LyricsStatus.EXISTING_PLAIN, LyricsStatus.AI_ALIGNED, LyricsStatus.AI_TRANSCRIBED),
         Tone.SYNCED,
         glyph(Glyph.LYRICS_FILL),
     ),
-    TO_CHECK(groupWords(GroupWords.TO_CHECK), listOf(LyricsStatus.NEEDS_CHECK), Tone.CHECK, glyph(Glyph.HELP_FILL)),
+    TO_CHECK(Res.string.group_to_check, listOf(LyricsStatus.NEEDS_CHECK), Tone.CHECK, glyph(Glyph.HELP_FILL)),
     WAITING(
-        groupWords(GroupWords.WAITING),
+        Res.string.group_waiting,
         listOf(LyricsStatus.PLAIN_ONLY, LyricsStatus.ERROR, LyricsStatus.AI_FAILED, LyricsStatus.WRITING),
         Tone.PLAIN,
         glyph(Glyph.HOURGLASS_TOP_FILL),
     ),
     NO_LYRICS(
-        groupWords(GroupWords.NO_LYRICS),
+        Res.string.group_no_lyrics,
         listOf(
             LyricsStatus.NOT_FOUND,
             LyricsStatus.INSTRUMENTAL,

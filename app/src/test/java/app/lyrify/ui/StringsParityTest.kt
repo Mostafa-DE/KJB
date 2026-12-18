@@ -42,10 +42,10 @@ class StringsParityTest {
         assertEquals(digits, String.format(resources.configuration.locales[0], "%d", 1234))
         assertEquals(minusFive, String.format(resources.configuration.locales[0], "%d", -5))
         val strings = shared<StringResource>("getAllStringResources")
-        // Exactly the 46 that Status.kt and IndexStrip.kt read, the screens U1d moves first.
+        // Exactly the 50 that Status.kt and IndexStrip.kt read, the screens U1d moves first.
         val read = uiSources().filter { it.name == "Status.kt" || it.name == "IndexStrip.kt" }
             .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
-        assertEquals(46, read.size)
+        assertEquals(50, read.size)
         assertEquals(read, strings.keys.toSortedSet())
         val wrong = NUMBERS.flatMap { number ->
             strings.mapNotNull { (name, shared) ->

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="group_has_lyrics">Has lyrics</string>
+    <string name="group_to_check">To check</string>
+    <string name="group_waiting">Waiting</string>
+    <string name="group_no_lyrics">No lyrics</string>
     <string name="status_synced">Synced</string>
     <string name="status_synced_sentence">Shows in your music app next time the song starts.</string>
     <string name="status_existing_sentence">It already had a lyrics file. KJB left it alone.</string>
