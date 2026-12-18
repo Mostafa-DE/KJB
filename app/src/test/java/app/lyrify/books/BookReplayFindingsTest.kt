@@ -1971,6 +1971,26 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    // A place past 0, or the copy played out so its played time moves, is listening: the mark no longer covers 03.
+    @Test
+    fun `R16 a play past the start after Mark finished on a copy covers nothing of the copy it overrules, before and after settle`() {
+        val sets = listOf(
+            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
+            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
+        )
+        for (files in sets) {
+            val (both, out, books) = harbourSteps(files)
+            val (onCard, onPhone) = books
+            val marked = BookState().withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).markFinished(onCard, NOW + 7, both)
+            val past = marked.withPlace(onCard, BookPlace(0, 5_000), NOW + 9, both)
+            val ended = marked.finished(onCard, NOW + 10, both)
+            val reads = listOf(past, ended).map { state ->
+                listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }
+            }
+            assertEquals(listOf(List(2) { BookPlace(0, 5_000) to false }, List(2) { BookPlace(2) to false }), reads)
+        }
+    }
+
     // Council r6 (Grok B1): the card's copy played to its end after its Start over was read as a Mark finished, so G1 (e)
     // covered 03, never heard since. The overrule stands; 03 is read from its start and the book stays in Continue.
     @Test
