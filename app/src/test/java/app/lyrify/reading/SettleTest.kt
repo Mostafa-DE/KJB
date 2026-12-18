@@ -224,7 +224,8 @@ class SettleTest {
         try {
             runBlocking { real.cancel() }
             runBlocking(Dispatchers.IO) {
-                val settled = launch { ReadingWork.settle(context, KEY, Trigger.Start, works, NOW) }
+                // A leave on WorkManager's clock asks for a run whether or not the app's own start settle got there first.
+                val settled = launch { ReadingWork.settle(context, KEY, leave(), works, System.currentTimeMillis()) }
                 assertNull("settle waits for WorkManager to take its run", withTimeoutOrNull(WAIT_MS) { settled.join() })
                 held.countDown()
                 settled.join()
