@@ -211,7 +211,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
      * it is asked for. One snapshot: read in one transaction, read-only from API 35 so writers go on (WAL), and before it
      * holding the write lock, so a writer waits for the read as for any [update]'s. Null when the file cannot be read.
      */
-    fun export(partBytes: Int = BackupBundle.PART_BYTES): List<String>? = try {
+    fun export(partBytes: Int = BackupBundle.PART_BYTES): List<() -> String>? = try {
         val database = db.readableDatabase
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) database.beginTransactionReadOnly() else database.beginTransactionNonExclusive()
         val (shelf, covers) = try {
@@ -222,7 +222,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         } finally {
             database.endTransaction()
         }
-        ShelfJson.parts(shelf, covers.map { (sha, file) -> ShelfJson.Cover(sha, file.readBytes()) }, partBytes)
+        ShelfJson.parts(shelf, covers.map { (sha, file) -> file.readBytes().let { bytes -> ShelfJson.Cover(sha, bytes.size.toLong()) { bytes } } }, partBytes)
     } catch (e: Exception) {
         log("shelf: not exported (${e.javaClass.simpleName})")
         null
@@ -233,17 +233,17 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
      * own stamps (none of this device's), [clock] seeing their stamps; then its covers that are not here ([storeCover]).
      * Again changes nothing. False when [part] is not read or not all written.
      */
-    fun import(part: String, clock: ShelfClock): Boolean = try {
+    fun import(part: String, clock: ShelfClock): Int? = try {
         val incoming = ShelfJson.decode(part) ?: throw IOException("part")
         incoming.shelf.stamps().forEach { clock.saw(it.at) }
         db.writableDatabase.transaction {
             val stored = read(this, incoming.shelf)
             write(this, changed(stored, stored.mergedWith(incoming.shelf)), clock)
         }
-        incoming.covers.filter { coverOf(it.coverSha) == null }.map { storeCover(it.bytes, it.coverSha, clock.now()) }.all { it != null }
+        0.takeIf { incoming.covers.filter { coverOf(it.coverSha) == null }.map { storeCover(it.bytes(), it.coverSha, clock.now()) }.all { it != null } }
     } catch (e: Exception) {
         log("shelf: not imported (${e.javaClass.simpleName})")
-        false
+        null
     }
 
     private fun changed(before: Shelf, after: Shelf) = Shelf(

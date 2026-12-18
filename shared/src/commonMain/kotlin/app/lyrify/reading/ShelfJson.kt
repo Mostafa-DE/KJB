@@ -21,15 +21,15 @@ import kotlinx.serialization.json.longOrNull
  * `opaque` rows verbatim. A row whose `format` this KJB does not know becomes an `OpaqueRow` (13.6).
  */
 object ShelfJson {
-    class Cover(val coverSha: String, val bytes: ByteArray)
+    class Cover(val coverSha: String, val size: Long, val bytes: () -> ByteArray)
 
-    class Part(val shelf: Shelf, val covers: List<Cover>)
+    class Part(val shelf: Shelf, val covers: List<Cover>, val skipped: Map<String, Int>)
 
     /**
      * JSON parts of at most [partBytes] each (UTF-8; one row bigger alone has a part of its own), table by table, packed as
      * BackupSections.plays packs its parts: each made as it is asked for, so the shelf never stands in memory whole as JSON.
      */
-    fun parts(shelf: Shelf, covers: List<Cover>, partBytes: Int): List<String> {
+    fun parts(shelf: Shelf, covers: List<Cover>, partBytes: Int): List<() -> String> {
         val rows = rowsOf(shelf, covers)
         val partOf = IntArray(rows.size)
         var parts = 1
@@ -44,12 +44,9 @@ object ShelfJson {
             used += size
             partOf[index] = parts - 1
         }
-        return object : AbstractList<String>() {
-            override val size: Int = parts
-
-            override fun get(index: Int): String =
-                JsonObject(rows.indices.filter { partOf[it] == index }.groupBy({ rows[it].first }, { rows[it].second() }).mapValues { JsonArray(it.value) }).toString()
-        }
+        return List(parts) { index ->
+            JsonObject(rows.indices.filter { partOf[it] == index }.groupBy({ rows[it].first }, { rows[it].second() }).mapValues { JsonArray(it.value) }).toString()
+        }.map { built -> { built } }
     }
 
     fun decode(text: String): Part? = try {
@@ -147,10 +144,11 @@ object ShelfJson {
         val textHashes = objects(root, "textHashes").map { obj ->
             TextHash(obj.text("partKey") ?: bad(), obj.text("layer") ?: bad(), obj.text("hash") ?: bad(), obj.long("letters") ?: bad())
         }.toSet()
-        val covers = objects(root, "covers").map { obj -> Cover(obj.text("coverSha") ?: bad(), Base64.decode(obj.text("bytes") ?: bad())) }
+        val covers = objects(root, "covers").map { obj -> Base64.decode(obj.text("bytes") ?: bad()).let { bytes -> Cover(obj.text("coverSha") ?: bad(), bytes.size.toLong()) { bytes } } }
         Part(
             Shelf(records, places, devices, parts, annotations, ink, sessions, tombstones, aliases, textHashes, pairs, opaque),
             covers,
+            emptyMap(),
         )
     } catch (_: IllegalArgumentException) {
         null
@@ -216,7 +214,7 @@ object ShelfJson {
                 "type" to JsonPrimitive(it.type), "id" to JsonPrimitive(it.id), "format" to JsonPrimitive(it.format), "json" to JsonPrimitive(it.json),
             ) })
         }
-        covers.forEach { add("covers" to { row("coverSha" to JsonPrimitive(it.coverSha), "bytes" to JsonPrimitive(Base64.encode(it.bytes))) }) }
+        covers.forEach { add("covers" to { row("coverSha" to JsonPrimitive(it.coverSha), "bytes" to JsonPrimitive(Base64.encode(it.bytes()))) }) }
     }
 
     private fun stamped(ids: List<Pair<String, String>>, fields: JsonObject, stamps: Map<String, Stamp>, format: Int): JsonObject =

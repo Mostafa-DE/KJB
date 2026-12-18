@@ -15,12 +15,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
@@ -428,6 +430,7 @@ class ShelfStoreTest {
 
 
     @Test
+    @Config(sdk = [34, 35])
     fun `export then import into an empty store gives back every row of every table with the original stamps`() {
         val source = ShelfStore(folder("round-source"))
         val shelf = everyRow()
@@ -473,15 +476,16 @@ class ShelfStoreTest {
 
         val parts = store.export()
         assertNotNull(parts)
-        val json = parts.orEmpty().joinToString()
+        val json = parts.orEmpty().joinToString { it() }
         assertTrue(json.contains("Salt Lattice"))
-        parts.orEmpty().forEach { assertTrue("${it.encodeToByteArray().size}", it.encodeToByteArray().size <= BackupBundle.PART_BYTES) }
+        parts.orEmpty().map { it() }.forEach { assertTrue("${it.encodeToByteArray().size}", it.encodeToByteArray().size <= BackupBundle.PART_BYTES) }
         listOf("secret-path", "secret-sketch", "secret-pick", "secret-print", "secret-anchor", "secret-device", "secret-hlc", "secret-since", "secret-cover", "secret-cover-file").forEach {
             assertFalse(it, json.contains(it))
         }
     }
 
     @Test
+    @Config(sdk = [34, 35])
     fun `import twice changes nothing the second time`() {
         val source = ShelfStore(folder("idem-source"))
         assertTrue(source.save(everyRow(), clock))
@@ -490,11 +494,12 @@ class ShelfStoreTest {
         val once = imported(dest, parts, clock)
         val again = ShelfClock(PHONE, 0, { T0 })
 
-        parts.orEmpty().forEach { assertTrue(dest.import(it, again)) }
+        parts.orEmpty().forEach { assertEquals(0, dest.import(it(), again)) }
         assertEquals(once, dest.load())
     }
 
     @Test
+    @Config(sdk = [34, 35])
     fun `import into a store with a newer local copy keeps the newer, and a row the part does not name stays`() {
         val dest = ShelfStore(folder("newer"))
         val newer = record(BOOK, "title" to "Newer").edited("title", JsonPrimitive("Newer"), Stamp(T0 + 5_000, PHONE))
@@ -514,6 +519,7 @@ class ShelfStoreTest {
     }
 
     @Test
+    @Config(sdk = [34, 35])
     fun `no imported row carries this device's id in a stamp, and the clock's highest moves past the imported stamps`() {
         val destDb = folder("clock")
         val dest = ShelfStore(destDb)
@@ -550,12 +556,13 @@ class ShelfStoreTest {
 
         assertNotNull(parts)
         assertTrue((parts?.size ?: 0) > 1)
-        parts.orEmpty().forEach { assertTrue("${it.encodeToByteArray().size}", it.encodeToByteArray().size <= 16 * 1024 * 1024) }
+        parts.orEmpty().map { it() }.forEach { assertTrue("${it.encodeToByteArray().size}", it.encodeToByteArray().size <= 16 * 1024 * 1024) }
         assertEquals(BackupBundle.PART_BYTES, 16 * 1024 * 1024)
         assertEquals(shelf, imported(ShelfStore(folder("split-dest")), parts, clock))
     }
 
     @Test
+    @Config(sdk = [34, 35])
     fun `a cover received recompressed comes back as the cover after an import, and the next clean-up keeps it`() {
         val bytes = "recompressed-jpeg".encodeToByteArray()
         val coverSha = "c0".repeat(32)
@@ -567,9 +574,9 @@ class ShelfStoreTest {
         assertTrue(source.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice", "coverSha" to coverSha))), clock))
         val parts = source.export()
         assertNotNull(parts)
-        val covers = parts.orEmpty().flatMap { ShelfJson.decode(it)?.covers.orEmpty() }
+        val covers = parts.orEmpty().flatMap { ShelfJson.decode(it())?.covers.orEmpty() }
         assertEquals(1, covers.size)
-        assertArrayEquals(bytes, covers.singleOrNull()?.bytes)
+        assertArrayEquals(bytes, covers.singleOrNull()?.bytes?.invoke())
 
         val dest = ShelfStore(folder("cover-dest"))
         imported(dest, parts, clock)
@@ -600,7 +607,7 @@ class ShelfStoreTest {
             }
         }
         assertTrue(hold.await(10, TimeUnit.SECONDS))
-        var parts: List<String>? = null
+        var parts: List<() -> String>? = null
         val exporter = thread { parts = store.export() }
         exporter.join(10_000)
         val blocked = exporter.isAlive
@@ -617,13 +624,11 @@ class ShelfStoreTest {
     }
 
     @Test
+    @Config(sdk = [34, 35])
     fun `an export while commits land reads one snapshot`() = snapshotUnderCommits("commits")
 
     @Test
-    @Config(sdk = [34])
-    fun `an export while commits land reads one snapshot on API 34`() = snapshotUnderCommits("commits-34")
-
-    @Test
+    @Config(sdk = [34, 35])
     fun `an export that meets a corrupt page is null and keeps the file aside, never deleting it`() {
         val dir = File(context.filesDir, "shelf-u1/corrupt-export").also { it.mkdirs() }
         val path = File(dir, "shelf.db")
@@ -633,9 +638,11 @@ class ShelfStoreTest {
         listOf("-wal", "-shm", "-journal").forEach { File(path.path + it).delete() }
         val good = path.readBytes()
         path.writeBytes(good.copyOf(good.size / 2) + ByteArray(good.size - good.size / 2) { 0x5a })
-        val store = ShelfStore(ShelfDb(context, path.path, clock = { T0 }, covers = File(dir, "covers")).also(opened::add))
+        val logged = mutableListOf<String>()
+        val store = ShelfStore(ShelfDb(context, path.path, clock = { T0 }, covers = File(dir, "covers")).also(opened::add), logged::add)
 
         assertNull(store.export())
+        assertTrue(logged.toString(), "shelf: not exported (SQLiteDatabaseCorruptException)" in logged)
         val kept = dir.listFiles().orEmpty().filter { it.name == "shelf.db" || it.name.startsWith("shelf-unreadable-") && it.name.endsWith(".db") }
         assertTrue(kept.map { it.name }.toString(), kept.any { it.length() == good.size.toLong() })
     }
@@ -644,15 +651,16 @@ class ShelfStoreTest {
     fun `parts at a limit count the comma between two tables`() {
         val store = ShelfStore(folder("comma"))
         assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice")), devices = mapOf(TABLET to ShelfDevice(TABLET, "Auk's tablet", "TABLET", Stamp(T0, TABLET)))), clock))
-        val whole = store.export(Int.MAX_VALUE)?.single().orEmpty()
+        val whole = store.export(Int.MAX_VALUE)?.single()?.invoke().orEmpty()
         val limit = whole.encodeToByteArray().size - 1
         val parts = store.export(limit)
 
-        parts.orEmpty().forEach { assertTrue("${it.encodeToByteArray().size} over $limit", it.encodeToByteArray().size <= limit) }
+        parts.orEmpty().map { it() }.forEach { assertTrue("${it.encodeToByteArray().size} over $limit", it.encodeToByteArray().size <= limit) }
         assertEquals(store.load(), imported(ShelfStore(folder("comma-dest")), parts, clock))
     }
 
     @Test
+    @Config(sdk = [34, 35])
     fun `a row too big for SQLite's cursor window fails the export, logged, and never leaves the row out`() {
         val logged = mutableListOf<String>()
         val store = ShelfStore(folder("window"), logged::add)
@@ -660,6 +668,115 @@ class ShelfStoreTest {
 
         assertNull(store.export())
         assertTrue(logged.toString(), logged.any { it.startsWith("shelf: not exported") })
+    }
+
+    @Test
+    @Config(sdk = [34, 35])
+    fun `a newer KJB's record kept opaque keeps its cover, the next export carries it and clean-up a day later keeps it`() {
+        val bytes = "newer-jpeg".encodeToByteArray()
+        val coverSha = "d0".repeat(32)
+        val part = """{"records":[{"id":"${BOOK.hex}","format":2,"fields":{"title":"Later","coverSha":"$coverSha"},"stamps":{"title":"$T0:${TABLET.hex}"}}],""" +
+            """"covers":[{"coverSha":"$coverSha","bytes":"${java.util.Base64.getEncoder().encodeToString(bytes)}"}]}"""
+        val store = ShelfStore(folder("opaque-cover"))
+        assertEquals(0, store.import(part, clock))
+        assertEquals("record", store.load()?.opaque?.values?.single()?.type)
+
+        val covers = store.export().orEmpty().flatMap { ShelfJson.decode(it())?.covers.orEmpty() }
+        assertEquals(listOf(coverSha), covers.map { it.coverSha })
+        assertEquals(true, store.cleanCovers(T0 + 2 * DAY_MS, pulling = false))
+        assertArrayEquals(bytes, store.coverOf(coverSha)?.readBytes())
+    }
+
+    @Test
+    @Config(sdk = [34, 35])
+    fun `a cover_files read that fails during export fails the export, never a backup without the cover`() {
+        val logged = mutableListOf<String>()
+        val db = folder("cover-read")
+        val store = ShelfStore(db, logged::add)
+        val coverSha = checkNotNull(store.storeCover("jpeg".encodeToByteArray(), null, T0))
+        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice", "coverSha" to coverSha))), clock))
+        db.writableDatabase.execSQL("DROP TABLE cover_files")
+
+        assertNull(store.export())
+        assertTrue(logged.toString(), logged.any { it.startsWith("shelf: not exported") })
+    }
+
+    @Test
+    @Config(sdk = [34, 35])
+    fun `a cover's bytes are read only when its part is built, and a cover gone by then fails that build`() {
+        val db = folder("lazy-covers")
+        val store = ShelfStore(db)
+        val shas = (1..6).map { n -> checkNotNull(store.storeCover(ByteArray(3_000) { (it * n).toByte() }, null, T0)) }
+        assertTrue(store.save(Shelf(records = shas.withIndex().associate { (n, sha) -> ShelfId("%032x".format(n + 1)).let { it to record(it, "title" to "Book $n", "coverSha" to sha) } }), clock))
+        val limit = 10_000
+        val parts = checkNotNull(store.export(limit))
+
+        val built = parts.map { it() }
+        built.forEach { assertTrue("${it.encodeToByteArray().size} over $limit", it.encodeToByteArray().size <= limit) }
+        val dest = ShelfStore(folder("lazy-covers-dest"))
+        built.forEach { assertEquals(0, dest.import(it, clock)) }
+        shas.forEach { assertNotNull(it, dest.coverOf(it)) }
+        db.covers.listFiles().orEmpty().forEach(File::delete)
+        assertThrows(IOException::class.java) { parts.forEach { it() } }
+    }
+
+    @Test
+    fun `a part from a newer KJB with a table this KJB does not know imports the rest, logged, and says how many rows it left out`() {
+        val logged = mutableListOf<String>()
+        val store = ShelfStore(folder("newer-table"), logged::add)
+        val part = """{"records":[{"id":"${BOOK.hex}","format":1,"fields":{"title":"Salt Lattice"},"stamps":{"title":"$T0:${PHONE.hex}"}}],"glyphs":[{"n":1},{"n":2}]}"""
+
+        assertEquals(2, store.import(part, clock))
+        assertEquals("Salt Lattice", store.load()?.records?.get(BOOK)?.title)
+        assertTrue(logged.toString(), logged.any { it.startsWith("shelf: left out from a newer KJB") && "glyphs 2" in it })
+    }
+
+    @Test
+    fun `an opaque row whose json is not an object is left out, and export and clean-up still run`() {
+        val store = ShelfStore(folder("opaque-array"))
+        val part = """{"records":[{"id":"${BOOK.hex}","format":1,"fields":{"title":"Salt Lattice"},"stamps":{}}],"opaque":[{"type":"record","id":"${OTHER.hex}","format":2,"json":"[]"}]}"""
+
+        assertEquals(1, store.import(part, clock))
+        assertTrue(store.load()?.opaque.orEmpty().isEmpty())
+        assertNotNull(store.export())
+        assertEquals(true, store.cleanCovers(T0, pulling = false))
+    }
+
+    @Test
+    @Config(sdk = [34, 35])
+    fun `a part that fails mid-write leaves the store as it was, and a cover that cannot be stored keeps the rows, each import saying so`() {
+        val source = ShelfStore(folder("atomic-source"))
+        assertTrue(source.save(everyRow(), clock))
+        val parts = checkNotNull(source.export()).map { it() }
+        val db = folder("atomic")
+        val dest = ShelfStore(db)
+        assertTrue(dest.save(Shelf(records = mapOf(OTHER to record(OTHER, "title" to "Kept here"))), clock))
+        val before = dest.load()
+        db.writableDatabase.execSQL("CREATE TRIGGER no_sessions BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'no'); END")
+
+        parts.forEach { assertNull(dest.import(it, clock)) }
+        assertEquals(before, dest.load())
+
+        db.writableDatabase.execSQL("DROP TRIGGER no_sessions")
+        db.covers.parentFile?.mkdirs()
+        db.covers.writeText("not a folder")
+        val withCover = ShelfJson.parts(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice", "coverSha" to "c0".repeat(32)))), listOf(ShelfJson.Cover("c0".repeat(32), 4) { byteArrayOf(1, 2, 3, 4) }), Int.MAX_VALUE).single()()
+        assertNull(dest.import(withCover, clock))
+        assertEquals("Salt Lattice", dest.load()?.records?.get(BOOK)?.title)
+    }
+
+    @Test
+    fun `two exports of the same rows stored in another order are byte-identical`() {
+        val rows = (1..5).map { n -> ShelfId("%032x".format(n)) }
+        val sessions = rows.map { ReadSession(ShelfId("9".repeat(31) + rows.indexOf(it)), it, PHONE, T0, T0 + 1, 1, stamp = Stamp(T0, PHONE)) }
+        fun stored(name: String, order: (List<ShelfId>) -> List<ShelfId>) = ShelfStore(folder(name)).also { store ->
+            order(rows).forEach { id -> assertTrue(store.save(Shelf(records = mapOf(id to record(id, "title" to "Book ${id.hex}")), sessions = sessions.filter { it.recordId == id }.associateBy { it.id }), clock)) }
+        }
+
+        val forward = stored("order-a") { it }.export().orEmpty().map { it() }
+        val backward = stored("order-b") { it.reversed() }.export().orEmpty().map { it() }
+        assertTrue(forward.isNotEmpty())
+        assertEquals(forward, backward)
     }
 
     /** A writer commits a title and a session together, again and again, while the store exports: each export holds as many sessions as its title says. */
@@ -713,19 +830,19 @@ class ShelfStoreTest {
         )
     }
 
-    private fun imported(store: ShelfStore, parts: List<String>?, clock: ShelfClock): Shelf {
+    private fun imported(store: ShelfStore, parts: List<() -> String>?, clock: ShelfClock): Shelf {
         assertNotNull(parts)
         val list = parts.orEmpty()
         assertTrue(list.isNotEmpty())
-        list.forEach { assertTrue(store.import(it, clock)) }
+        list.forEach { assertEquals(0, store.import(it(), clock)) }
         return store.load() ?: Shelf()
     }
 
-    private fun shelfOf(parts: List<String>?): Shelf {
+    private fun shelfOf(parts: List<() -> String>?): Shelf {
         assertNotNull(parts)
         val list = parts.orEmpty()
         assertTrue(list.isNotEmpty())
-        val shelves = list.mapNotNull { ShelfJson.decode(it)?.shelf }
+        val shelves = list.mapNotNull { ShelfJson.decode(it())?.shelf }
         assertEquals(list.size, shelves.size)
         return shelves.reduce(Shelf::mergedWith)
     }

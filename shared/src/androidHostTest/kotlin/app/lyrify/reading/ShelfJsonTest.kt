@@ -17,7 +17,7 @@ class ShelfJsonTest {
     @Test
     fun `one row of every shelf field round-trips equal, including a part title, a not-the-same pair, letters, extra, ink bytes and session pages`() {
         val shelf = full()
-        val back = ShelfJson.decode(ShelfJson.parts(shelf, emptyList(), Int.MAX_VALUE).single())
+        val back = ShelfJson.decode(ShelfJson.parts(shelf, emptyList(), Int.MAX_VALUE).single()())
 
         assertEquals(shelf, back?.shelf)
         val ink = back?.shelf?.ink?.getValue(STROKE)
@@ -33,7 +33,7 @@ class ShelfJsonTest {
     fun `a guard counts Shelf fields so a new row type fails until the codec covers it`() {
         val expected = setOf("records", "places", "devices", "parts", "annotations", "ink", "sessions", "tombstones", "aliases", "textHashes", "pairs", "opaque")
         val declared = Shelf::class.java.declaredFields.map { it.name }.filter { '$' !in it }.toSet()
-        val encoded = Json.parseToJsonElement(ShelfJson.parts(full(), emptyList(), Int.MAX_VALUE).single()).jsonObject.keys
+        val encoded = Json.parseToJsonElement(ShelfJson.parts(full(), emptyList(), Int.MAX_VALUE).single()()).jsonObject.keys
 
         assertEquals(expected, declared)
         assertEquals(expected, encoded)
@@ -57,7 +57,7 @@ class ShelfJsonTest {
         val opaque = decoded?.shelf?.opaque?.values?.singleOrNull()
         val raw = """{"type":"annotation","format":2,"spot":{"type":"glyph","n":4}}"""
         val kept = OpaqueRow("annotation", "5".repeat(32), 2, raw)
-        val round = ShelfJson.decode(ShelfJson.parts(Shelf(opaque = mapOf((kept.type to kept.id) to kept)), emptyList(), Int.MAX_VALUE).single())
+        val round = ShelfJson.decode(ShelfJson.parts(Shelf(opaque = mapOf((kept.type to kept.id) to kept)), emptyList(), Int.MAX_VALUE).single()())
 
         assertTrue(decoded?.shelf?.records?.isEmpty() == true)
         assertEquals(2, opaque?.format)
@@ -81,12 +81,13 @@ class ShelfJsonTest {
 
     @Test
     fun `a cover row round-trips its sha and its bytes`() {
-        val cover = ShelfJson.Cover("ab".repeat(32), byteArrayOf(1, 2, 3, -4))
-        val back = ShelfJson.decode(ShelfJson.parts(Shelf(), listOf(cover), Int.MAX_VALUE).single())
+        val bytes = byteArrayOf(1, 2, 3, -4)
+        val cover = ShelfJson.Cover("ab".repeat(32), bytes.size.toLong()) { bytes }
+        val back = ShelfJson.decode(ShelfJson.parts(Shelf(), listOf(cover), Int.MAX_VALUE).single()())
 
         assertEquals(1, back?.covers?.size)
         assertEquals(cover.coverSha, back?.covers?.singleOrNull()?.coverSha)
-        assertArrayEquals(cover.bytes, back?.covers?.singleOrNull()?.bytes)
+        assertArrayEquals(bytes, back?.covers?.singleOrNull()?.bytes?.invoke())
     }
 
     @Test
@@ -98,13 +99,43 @@ class ShelfJsonTest {
             },
         )
         val limit = 500
-        val parts = ShelfJson.parts(shelf, emptyList(), limit)
+        val parts = ShelfJson.parts(shelf, emptyList(), limit).map { it() }
         val back = parts.mapNotNull { ShelfJson.decode(it)?.shelf }
 
         assertTrue(parts.size > 1)
         parts.forEach { assertTrue("${it.encodeToByteArray().size}", it.encodeToByteArray().size <= limit) }
         assertEquals(parts.size, back.size)
         assertEquals(shelf, back.reduce(Shelf::mergedWith))
+    }
+
+    @Test
+    fun `a stamped field wins over an extra key of the same name`() {
+        val json = """{"records":[{"id":"${BOOK.hex}","format":1,"fields":{"title":"Stamped"},"stamps":{"title":"$T0:${PHONE.hex}"},"extra":{"title":"Extra"},"title":"Top"}]}"""
+
+        assertEquals("Stamped", ShelfJson.decode(json)?.shelf?.records?.get(BOOK)?.title)
+    }
+
+    @Test
+    fun `a table this KJB does not know and an opaque row that is not an object are left out and counted`() {
+        val json = """{"glyphs":[{"n":1},{"n":2}],"opaque":[{"type":"record","id":"${OTHER.hex}","format":2,"json":"[]"},{"type":"record","id":"${BOOK.hex}","format":2,"json":"{}"}]}"""
+        val part = ShelfJson.decode(json)
+
+        assertEquals(mapOf("glyphs" to 2, "opaque" to 1), part?.skipped)
+        assertEquals(setOf("record" to BOOK.hex), part?.shelf?.opaque?.keys)
+    }
+
+    @Test
+    fun `no cover is read before its part is built, and each part reads only its own covers once`() {
+        val reads = mutableListOf<String>()
+        val covers = (1..6).map { n -> "%064x".format(n).let { sha -> ShelfJson.Cover(sha, 3_000) { reads += sha; ByteArray(3_000) } } }
+        val parts = ShelfJson.parts(Shelf(), covers, 10_000)
+
+        assertTrue(reads.isEmpty())
+        assertTrue(parts.size > 1)
+        val first = ShelfJson.decode(parts.first()())?.covers.orEmpty().map { it.coverSha }
+        assertEquals(first, reads)
+        parts.drop(1).forEach { it() }
+        assertEquals(covers.map { it.coverSha }, reads)
     }
 
     private fun full(): Shelf {
