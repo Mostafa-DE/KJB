@@ -59,12 +59,13 @@ import kotlin.math.roundToInt
  * with [Wire.part] of it, or with no text when that replyTo is not the current book's. A READ that asks
  * [WITH_CONTENTS] gets the file's outline first ([CONTENTS], JSON, no text when it would not fit one reply), and with
  * [NO_PAGES] only that, then [DONE]. [SHOW] moves a page to the front. One book at a time on one thread: a new [READ]
- * lets the one before finish its page, write and stop. When KJB's process dies, the book finishes its page, writes and
- * the service stops. It writes only the path it is given, beside and swapped in once it decodes; it logs counts and
- * times only.
+ * lets the one before finish its page, write and stop, and hears [PROGRESS] while it waits. When KJB's process dies,
+ * the book finishes its page, writes and the service stops. It writes only the path it is given, beside and swapped in
+ * once it decodes; it logs counts and times only.
  */
 class ReadingService : Service() {
     private val worker = HandlerThread("reading").apply { start() }
+    private val main = Handler(Looper.getMainLooper())
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { message -> handle(message); true })
     private var book: Book? = null
 
@@ -86,6 +87,7 @@ class ReadingService : Service() {
 
     override fun onDestroy() {
         book?.stop = true
+        main.removeCallbacksAndMessages(null)
         Handler(worker.looper).post { (loaded?.second as? AutoCloseable)?.close() }
         worker.quitSafely()
         super.onDestroy()
@@ -107,6 +109,7 @@ class ReadingService : Service() {
                     return fd.close()
                 }
                 Handler(worker.looper).post { next.read() }
+                waiting(next, SystemClock.uptimeMillis())
             }
             SHOW -> book?.show(message.arg1)
             PART -> {
@@ -121,6 +124,19 @@ class ReadingService : Service() {
                 }
             }
         }
+    }
+
+    /**
+     * [PROGRESS] to [next] every [PROGRESS_MS] until its read starts, as the page before it may outlast its client's
+     * silence (OCR, the layer check); past [STOPPING_MS] the silence ends it, as for a hung `:reading`.
+     */
+    private fun waiting(next: Book, since: Long) {
+        main.postDelayed({
+            if (book === next && !next.started && SystemClock.uptimeMillis() - since < STOPPING_MS) {
+                next.reply(PROGRESS)
+                waiting(next, since)
+            }
+        }, PROGRESS_MS)
     }
 
     /** The nets for [folder], loaded once and kept for the next book; null when they do not load (the book goes on without OCR). */
@@ -151,6 +167,8 @@ class ReadingService : Service() {
 
         @Volatile var orphaned = false
 
+        @Volatile var started = false
+
         /** A reply failed while KJB lives: the book stops and fails, for KJB to ask again. */
         @Volatile private var unsent = false
 
@@ -180,6 +198,7 @@ class ReadingService : Service() {
             reply(PART, index, part, Bundle().apply { putString(TEXT, synchronized(pages) { turned[index] ?: pages[index] }?.let { Wire.part(JSON.encodeToString(PageText.serializer(), it), part) }) })
 
         fun read() {
+            started = true
             // PdfRenderer draws OCR's pages from its own copy of the file: PdfBox's stream closes the one given.
             val copy = try {
                 models?.let { fd.dup() }
@@ -347,7 +366,7 @@ class ReadingService : Service() {
             }
         }
 
-        private fun reply(what: Int, arg1: Int = 0, arg2: Int = 0, data: Bundle? = null) {
+        fun reply(what: Int, arg1: Int = 0, arg2: Int = 0, data: Bundle? = null) {
             try {
                 replyTo.send(Message.obtain(null, what, arg1, arg2).apply { data?.let(::setData) })
             } catch (e: RemoteException) {
@@ -466,6 +485,8 @@ class ReadingService : Service() {
         }
 
         private const val WRITE_EVERY = 25
+        private const val PROGRESS_MS = 10_000L
+        private const val STOPPING_MS = 180_000L
         private const val LAYER_PAGES = 30
         private const val STAGE_WALK = "walk"
         private const val STAGE_OCR = "ocr"
@@ -578,7 +599,8 @@ internal data class LayerCheck(val kept: Boolean, val layer: String)
  * joins IAiAddon.result's), then DONE or FAILED. A new [read] ends the one before without a word to its reader: each read has its
  * own replyTo, an ended read takes nothing, and a PART no pull of the read asked for is dropped, as the service
  * answers a PART from the book it read last. The service gone (disconnected, its binding dead) or silent for [silenceMs]
- * while a read or a pull is out ends the read with [PdfText.Refusal.RETRY] (S2a carry item e). [close] unbinds.
+ * while a read or a pull is out ends the read with [PdfText.Refusal.RETRY] (S2a carry item e); any reply, PROGRESS
+ * too, breaks the silence. [close] unbinds.
  * A [background] client (read-along's) never stops a reader's read: its READ, when it would be sent while a reader's
  * client is open ([readers]), is not sent and ends with RETRY.
  */
