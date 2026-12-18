@@ -51,10 +51,10 @@ class PlatformUiIosTest {
         swipe(back, NavigationEvent.EDGE_LEFT)
         shown = false
         waitForIdle()
-        // A swipe that ends after PredictiveBack left is no back for it.
+        // A swipe that ends after PredictiveBack left is no back for it but for the one under it, which a handler left behind would take.
         back.backCompleted()
         waitForIdle()
-        assertEquals(listOf("cancelled"), ends)
+        assertEquals(listOf("cancelled", "outer back"), ends)
     }
 
     @Test
@@ -74,13 +74,20 @@ class PlatformUiIosTest {
         }
     }
 
-    /** PredictiveBack while [shown], under a dispatcher of its own that [back] feeds, its moves into [seen] and how each swipe ended into [ends]. */
+    /**
+     * PredictiveBack while [shown], under a dispatcher of its own that [back] feeds, its moves into [seen] and how each swipe
+     * ended into [ends], over an outer PredictiveBack that writes "outer back" for each back it takes.
+     */
     private fun ComposeUiTest.predictiveBack(back: DirectNavigationEventInput, seen: MutableList<BackProgress>, ends: MutableList<String>, shown: () -> Boolean) {
         val owner = object : NavigationEventDispatcherOwner {
             override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
         }
         setContent {
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                PredictiveBack { events ->
+                    events.collect {}
+                    ends += "outer back"
+                }
                 if (shown()) {
                     PredictiveBack { events ->
                         try {
