@@ -115,8 +115,8 @@ private class PredictiveHandler(
         return next
     }
 
-    /** The swipe given up, or the handler gone: its collector fails with a cancellation, never left waiting. */
-    fun drop() {
+    /** The swipe given up: its collector fails with a cancellation, never left waiting. */
+    private fun drop() {
         channel?.cancel()
         channel = null
     }
@@ -139,7 +139,8 @@ private class PredictiveHandler(
 
 /**
  * ComposeUIViewController provides the dispatcher, its back swipe being on by default; without one this fails, as a
- * missing UiGraph does, never a back that silently does nothing.
+ * missing UiGraph does, never a back that silently does nothing. Leaving mid-swipe cancels the collector with the
+ * composition's scope.
  */
 @Composable
 @HiddenFromObjC
@@ -151,9 +152,6 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
     SideEffect { handler.isBackEnabled = enabled }
     DisposableEffect(owner, handler) {
         owner.navigationEventDispatcher.addHandler(handler)
-        onDispose {
-            handler.remove()
-            handler.drop()
-        }
+        onDispose { handler.remove() }
     }
 }

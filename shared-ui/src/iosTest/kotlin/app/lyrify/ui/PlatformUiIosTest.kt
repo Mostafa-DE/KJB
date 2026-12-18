@@ -51,6 +51,9 @@ class PlatformUiIosTest {
         swipe(back, NavigationEvent.EDGE_LEFT)
         shown = false
         waitForIdle()
+        // A swipe that ends after PredictiveBack left is no back for it.
+        back.backCompleted()
+        waitForIdle()
         assertEquals(listOf("cancelled"), ends)
     }
 
