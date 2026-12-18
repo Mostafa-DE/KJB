@@ -26,7 +26,7 @@ import java.util.TreeMap
 import java.util.TreeSet
 
 /**
- * Seeded random sequences of what a listener and their phone do to books (play, seek, speed, Mark finished, Start over,
+ * Seeded random sequences of what a listener and their phone do to books (play, seek, a pause at the start, speed, Mark finished, Start over,
  * Folders to skip, an SD card out, a partial or empty scan, files moved, renamed and deleted, a restore onto a new phone,
  * bookmarks, a single file's chapters), each step through the real entry points (BookState's reads and writes, settle,
  * BooksJson, the backup's restore, SongState's bookmarks), with the merge spec's invariants (tools/books-merge-spec.md)
@@ -325,6 +325,12 @@ class BookReplayTest : BookMergeRows() {
                 }
                 "Start over ${book.title}"
             } ?: "Start over: no book"
+            // A pause before the book moves, or chapter 1 picked (BookDriver's keep(), seeked()): a place at 0:00, on a copy of a book marked on a copy when there is one (G1 (e)).
+            Kind.AT_START -> (library.books.filter { book -> logicalOf(book)?.let { known[it].marked } == true }.pick(r) ?: anyBook(r))?.let { book ->
+                state = state.withPlace(book, BookPlace(), clock, library)
+                placed(book, BookPlace())
+                "Pause ${book.title} at its start"
+            } ?: "Pause at the start: no book"
             Kind.CHAPTERS -> library.books.filter { it.kind == BookKind.SINGLE }.pick(r)?.let { book ->
                 val file = book.parts.single()
                 // A file's chapters are the same at each read of the same stamp.
@@ -940,7 +946,7 @@ class BookReplayTest : BookMergeRows() {
 
     private enum class Kind(val weight: Int) {
         PLAY(14), SEEK(8), SPEED(5), FINISH(4), START_OVER(2), CHAPTERS(9), BOOKMARK(6), STALE(2),
-        HIDE(5), UNHIDE(4), PULL(3), RETURN(3), PARTIAL(8), RESCAN(4), EMPTY(2), DELETE(9), RENAME(5), MOVE(4), RESTORE(3), COPY(4), CLOCK(3),
+        HIDE(5), UNHIDE(4), PULL(3), RETURN(3), PARTIAL(8), RESCAN(4), EMPTY(2), DELETE(9), RENAME(5), MOVE(4), RESTORE(3), COPY(4), CLOCK(3), AT_START(4),
     }
 
     /** One step, its targets drawn from [seed] against the phone as it is then, so a shorter list still replays. */
