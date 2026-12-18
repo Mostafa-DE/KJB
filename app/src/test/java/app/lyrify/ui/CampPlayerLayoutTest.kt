@@ -4666,7 +4666,11 @@ class CampPlayerLayoutTest {
         val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
         CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             // The shell's double taps, whose favourite a Camp's Save hands its love to (fx14).
-            CompositionLocalProvider(LocalDoubleTaps provides rememberDoubleTaps()) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val resources = androidx.compose.ui.platform.LocalResources.current
+            val actions = rememberSongActions()
+            val graph = androidx.compose.runtime.remember(context, resources, toasts, actions) { AndroidUiGraph(context, resources, toasts, actions) }
+            CompositionLocalProvider(LocalUiGraph provides graph, LocalDoubleTaps provides rememberDoubleTaps()) {
                 LyrifyTheme(content = content)
             }
         }

@@ -1,10 +1,9 @@
 package app.lyrify.ui
 
 import app.lyrify.library.Song
-import app.lyrify.library.song
+import app.lyrify.library.SongRef
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.SortSongs
-import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -20,6 +19,14 @@ class IndexStripTest {
 
     private val latin = ('A'..'Z').map { StopMark.Letter(it.toString()) }
     private val scripts = listOf(StripScript.GREEK, StripScript.CYRILLIC, StripScript.ARABIC, StripScript.KOREAN, StripScript.JAPANESE, StripScript.HAN).map { StopMark.Script(it) }
+
+    private fun uiSources(): List<File> {
+        val roots = listOf(File("../app/src/main/java/app/lyrify/ui"), File("src/commonMain/kotlin/app/lyrify/ui"))
+        val files = roots.filter { it.isDirectory }.flatMap { dir -> dir.listFiles { file -> file.extension == "kt" }?.toList().orEmpty() }
+        check(files.distinctBy { it.name }.size == files.size) { "ui files of one name" }
+        return files
+    }
+
 
     /** [names] in list order, a heading before each row whose letter differs from the row before, as the Songs tab heads them. */
     private fun named(names: List<String>, headed: Boolean = true): ListIndex =
@@ -104,7 +111,23 @@ class IndexStripTest {
 
     @Test
     fun `each song sort files a song under its title, file name, artist, album, year or date added, and the plays and lengths under nothing`() {
-        val song: Song = song("Music/Night Ferry/04 Low Water.flac", title = "Low Water", artist = "Mira Solen", album = "Night Ferry", year = 2019, addedAt = 7)
+        val song = Song(
+            ref = SongRef("/storage/emulated/0/Music/Night Ferry/04 Low Water.flac"),
+            title = "Low Water",
+            artist = "Mira Solen",
+            album = "Night Ferry",
+            albumArtist = null,
+            durationMs = 200_000,
+            track = null,
+            disc = null,
+            year = 2019,
+            genre = null,
+            folder = "Music/Night Ferry/",
+            addedAt = 7,
+            modifiedAt = 7,
+            sizeBytes = 4_000_000,
+            mimeType = "audio/mpeg",
+        )
         val settings = LibrarySettings()
         assertEquals(IndexKey.Name("Low Water"), songIndexKey(song, SortSongs.TITLE, settings))
         assertEquals(IndexKey.Name("04 Low Water.flac"), songIndexKey(song, SortSongs.TITLE, settings.copy(showFileNames = true)))
@@ -162,23 +185,23 @@ class IndexStripTest {
         }
         assertTrue("${pages.size}", pages.size >= 11)
         pages.forEach { (file, line) -> assertTrue("$file: $line", "index = " in line) }
-        assertTrue(File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().contains("IndexedList("))
+        assertTrue(File("../app/src/main/java/app/lyrify/ui/QueueScreens.kt").readText().contains("IndexedList("))
     }
 
     @Test
     fun `Favourites' songs and Books have the strip or the handle too, and a folder of subfolders only goes by them`() {
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val collections = File("../app/src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
         val favourites = collections.substring(collections.indexOf("internal fun FavouritesPage("), collections.indexOf("if (sorting) ListSortSheet(SongList.FAVOURITES"))
         // Both of its lists of songs: the one page, and the Songs tab among the others.
         assertEquals(2, Regex("""IndexedList\(""").findAll(favourites).count())
-        assertTrue(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))
+        assertTrue(File("../app/src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))
         val folder = collections.substring(collections.indexOf("private fun FolderPage("), collections.indexOf("private fun GenrePage("))
         assertTrue(folder.contains("if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) }"))
     }
 
     @Test
     fun `TalkBack hears where the handle is, the same words its bubble shows, as it hears the strip's stop`() {
-        val strip = File("src/main/java/app/lyrify/ui/IndexStrip.kt").readText()
+        val strip = File("src/commonMain/kotlin/app/lyrify/ui/IndexStrip.kt").readText()
         val handle = strip.substring(strip.indexOf("private fun ListHandle("), strip.indexOf("private fun StripBubble("))
         // Changed on purpose (council round 2): worked out where each reads them, never as the thumb is drawn.
         assertTrue(handle.contains("stateDescription = where()"))

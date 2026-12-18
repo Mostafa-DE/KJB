@@ -216,7 +216,7 @@ class CoversTagsScreenTest {
         val page = File("src/main/java/app/lyrify/ui/CoversTagsScreen.kt").readText()
         assertTrue("PagerTabs(" in page && "TabPages(" in page && "CollapsingTabs(" in page)
         assertFalse("LibraryTabsRow(" in page)
-        assertFalse("fun LibraryTabsRow" in File("src/main/java/app/lyrify/ui/TabPager.kt").readText())
+        assertFalse("fun LibraryTabsRow" in File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/TabPager.kt").readText())
     }
 
     @Test

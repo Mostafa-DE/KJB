@@ -1,6 +1,5 @@
 package app.lyrify.ui
 
-import androidx.activity.BackEventCompat
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.AnimationVector1D
@@ -383,7 +382,7 @@ class TransitionsTest {
         val swipe = BackSwipe()
         val player = BackTaking.View(FullScreen.Player)
         swipe.start(player)
-        swipe.follow(BackEventCompat(touchX = 300f, touchY = 900f, progress = 0.4f, swipeEdge = BackEventCompat.EDGE_LEFT))
+        swipe.follow(BackProgress(0.4f, fromLeft = true))
         val frames = mutableListOf<Float>()
         withContext(FrameClock { frames += swipe.progress }) { swipe.settle(player) }
         // The card's progress into the bar, from rest as Back leaves it: the shrink goes as the card closes.
@@ -401,7 +400,7 @@ class TransitionsTest {
         val swipe = BackSwipe()
         val album = BackTaking.Page("LIBRARY/1")
         swipe.start(album)
-        swipe.follow(BackEventCompat(touchX = 300f, touchY = 900f, progress = 0.4f, swipeEdge = BackEventCompat.EDGE_LEFT))
+        swipe.follow(BackProgress(0.4f, fromLeft = true))
         val frames = mutableListOf<Float>()
         withContext(FrameClock { frames += swipe.progress }) { swipe.finish(album) }
         assertTrue(frames.first() >= 0.4f)
