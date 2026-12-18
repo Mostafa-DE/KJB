@@ -603,12 +603,14 @@ internal data class LayerCheck(val kept: Boolean, val layer: String)
  * too, breaks the silence, so a read behind a hung `:reading` page ends after about 3.5 minutes (the service's 3
  * minutes of PROGRESS, then the silence), not 30 seconds. [close] unbinds.
  * A [background] client (read-along's) never stops a reader's read: its READ, when it would be sent while a reader's
- * client is open ([readers]), is not sent and ends with RETRY.
+ * client is open ([readers]), is not sent and ends with RETRY. So does a READ sent while [yields] holds, checked on the
+ * main thread as it is sent.
  */
 internal class ReadingClient(
     private val context: Context,
     private val silenceMs: Long = PdfText.PAGE_NANOS / 1_000_000 + SILENCE_MARGIN_MS,
     private val background: Boolean = false,
+    private val yields: () -> Boolean = { false },
 ) {
     /**
      * What a read gives, on the main thread: the file's outline first, each page as it comes, then its end, [failed] null
@@ -704,7 +706,7 @@ internal class ReadingClient(
 
         fun send() {
             if (sent || ended) return
-            if (background && readers.value > 0) return end(PdfText.Refusal.RETRY)
+            if (background && readers.value > 0 || yields()) return end(PdfText.Refusal.RETRY)
             sent = true
             val fd = try {
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
