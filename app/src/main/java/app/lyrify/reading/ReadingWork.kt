@@ -190,7 +190,7 @@ internal sealed interface Trigger {
 internal data class Found(val id: UUID, val key: String?, val running: Boolean, val attempts: Int, val starts: Long)
 
 /** The WorkManager calls settle makes, as parameters so tests fake them (as AiNightTest fakes its flows). */
-internal class Works(val found: suspend () -> List<Found>, val enqueue: (OneTimeWorkRequest, ExistingWorkPolicy) -> Unit, val cancel: suspend () -> Unit) {
+internal class Works(val found: suspend () -> List<Found>, val enqueue: suspend (OneTimeWorkRequest, ExistingWorkPolicy) -> Unit, val cancel: suspend () -> Unit) {
     companion object {
         fun of(context: Context) = Works(
             found = {
@@ -198,7 +198,8 @@ internal class Works(val found: suspend () -> List<Found>, val enqueue: (OneTime
                     Found(info.id, info.tags.firstOrNull { it.startsWith(ReadingWork.TAG) }?.removePrefix(ReadingWork.TAG), info.state == WorkInfo.State.RUNNING, info.runAttemptCount, info.nextScheduleTimeMillis)
                 }
             },
-            enqueue = { request, policy -> WorkManager.getInstance(context).enqueueUniqueWork(ReadingWorker.WORK, policy, request) },
+            // Done once WorkManager lists the run, so the next settle finds it.
+            enqueue = { request, policy -> WorkManager.getInstance(context).enqueueUniqueWork(ReadingWorker.WORK, policy, request).await() },
             // Done once WorkManager no longer lists the work as unfinished.
             cancel = { WorkManager.getInstance(context).cancelUniqueWork(ReadingWorker.WORK).await() },
         )
