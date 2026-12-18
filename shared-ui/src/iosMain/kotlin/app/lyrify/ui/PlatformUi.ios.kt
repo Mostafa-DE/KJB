@@ -130,7 +130,7 @@ private class PredictiveHandler(
     }
 
     override fun onBackCompleted() {
-        channel?.close()
+        (channel ?: begin()).close()
         channel = null
     }
 
