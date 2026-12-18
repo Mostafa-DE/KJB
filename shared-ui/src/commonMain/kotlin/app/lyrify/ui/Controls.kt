@@ -331,7 +331,7 @@ fun LyrifySwitch(checked: Boolean, modifier: Modifier = Modifier, enabled: Boole
     val squash by animateFloatAsState(if (pressed && !reduced) 1f else 0f, motion(Motion.press, reduced), label = "knob press")
     val track by animateColorAsState(if (checked) brand.highlight else colors.outline, motion(tween(CHIP_FADE_MS), reduced), label = "track")
     val knob = if (checked && LocalDarkTheme.current) brand.onHighlight else Color.White
-    val shadow = LocalChromeColors.current.shadow
+    val knobShadow = LocalChromeColors.current.shadow
     Canvas(modifier.size(52.dp, 32.dp).alpha(if (enabled) 1f else DISABLED_CONTENT)) {
         drawRoundRect(track, cornerRadius = CornerRadius(size.height / 2))
         val knobSize = KNOB.toPx()
@@ -340,7 +340,7 @@ fun LyrifySwitch(checked: Boolean, modifier: Modifier = Modifier, enabled: Boole
         val start = inset + (size.width - 2 * inset - width) * at
         val x = if (layoutDirection == LayoutDirection.Rtl) size.width - start - width else start
         val corner = CornerRadius(knobSize / 2)
-        drawRoundRect(shadow, Offset(x, inset + 1.dp.toPx()), Size(width, knobSize), corner)
+        drawRoundRect(knobShadow, Offset(x, inset + 1.dp.toPx()), Size(width, knobSize), corner)
         drawRoundRect(knob, Offset(x, inset), Size(width, knobSize), corner)
     }
 }
@@ -348,7 +348,7 @@ fun LyrifySwitch(checked: Boolean, modifier: Modifier = Modifier, enabled: Boole
 /** A 24 dp circle: off a ring; on a coral disc that pops in with a check that draws itself. */
 @Composable
 fun LyrifyCheckbox(checked: Boolean, modifier: Modifier = Modifier) {
-    val outline = MaterialTheme.colorScheme.outline
+    val ring = MaterialTheme.colorScheme.outline
     val brand = LocalBrandColors.current
     val reduced = LocalReducedMotion.current
     val drawn by animateFloatAsState(if (checked) 1f else 0f, motion(tween(CHECK_DRAW_MS), reduced), label = "check")
@@ -358,7 +358,7 @@ fun LyrifyCheckbox(checked: Boolean, modifier: Modifier = Modifier) {
     val measure = remember { PathMeasure() }
     Canvas(modifier.size(24.dp)) {
         val radius = size.minDimension / 2
-        if (drawn < 1f) drawCircle(outline, radius = radius - 1.dp.toPx(), alpha = 1f - drawn, style = Stroke(2.dp.toPx()))
+        if (drawn < 1f) drawCircle(ring, radius = radius - 1.dp.toPx(), alpha = 1f - drawn, style = Stroke(2.dp.toPx()))
         if (drawn > 0f) {
             drawCircle(brand.highlight, radius = radius * pop, alpha = drawn.coerceIn(0f, 1f))
             tick.reset()
@@ -532,7 +532,7 @@ fun SungRing(fill: Float, color: Color, modifier: Modifier = Modifier, stroke: D
 @Composable
 fun SungBar(fill: Float?, modifier: Modifier = Modifier, paused: Boolean = false, height: Dp = 6.dp) {
     val brand = LocalBrandColors.current
-    val outline = MaterialTheme.colorScheme.outline
+    val outlineInk = MaterialTheme.colorScheme.outline
     val sweeping = fill == null && !LocalReducedMotion.current
     val sweep = if (sweeping) {
         rememberInfiniteTransition(label = "bar").animateFloat(0f, 1f, infiniteRepeatable(tween(SWEEP_MS, easing = FastOutSlowInEasing), RepeatMode.Restart), label = "sweep")
@@ -560,7 +560,7 @@ fun SungBar(fill: Float?, modifier: Modifier = Modifier, paused: Boolean = false
         val left = from * size.width
         val width = (to - from) * size.width
         val x = if (layoutDirection == LayoutDirection.Rtl) size.width - left - width else left
-        drawRoundRect(if (paused) outline else brand.highlight, Offset(x, 0f), Size(width, h), corner)
+        drawRoundRect(if (paused) outlineInk else brand.highlight, Offset(x, 0f), Size(width, h), corner)
     }
 }
 
