@@ -440,6 +440,22 @@ class BookPlaybackTest {
         assertEquals(Triple(BookPlace(0, 180_000), false, playedAt), Triple(run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt))
     }
 
+    // A book Finished by playing to its end (on another phone, restored) while the player here stands at 5:00 of part 2: the
+    // service's start writes that place with nothing heard. No play: the entry keeps a finished place, the start with no path
+    // (W1, G11), and its played time.
+    @Test
+    fun `a book read Finished keeps its stored start and played time through a place written with nothing heard`() = runTest {
+        val run = driving()
+        run.store.change { it.finished(book, 5, library) }
+        run.playing = PlayingBook(book, 1)
+        run.port.positionMs = 300_000
+        advanceTimeBy(1_000)
+        run.driver.playingChanged(false)
+        runCurrent()
+        val entry = run.store.state.value.books.values.single()
+        assertEquals(listOf(BookPlace(), null, true, 5L), listOf(entry.place, entry.partPath, entry.finished, entry.lastPlayedAt))
+    }
+
     // G12 after a mark: Play heard past the book's start is Listening again, with its place and played time. A pause within
     // the first second of part 1 is at the book's start, so no play: the mark and its played time stay.
     @Test
