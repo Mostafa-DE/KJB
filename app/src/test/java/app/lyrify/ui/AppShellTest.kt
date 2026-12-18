@@ -265,9 +265,7 @@ class AppShellTest {
             assertTrue(path, source.contains("MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_DESTINATION, $destination)"))
         }
         // Nowhere does KJB open MainActivity from outside its screens with NEW_TASK alone.
-        val loose = (listOf(File("src/main/java")) + listOf("../shared/src", "src").flatMap { src ->
-            File(src).list().orEmpty().filter { it.endsWith("Main") }.sorted().map { File(src, "$it/kotlin") }.filter { it.isDirectory }
-        }).flatMap { root -> root.walkTopDown().filter { it.extension == "kt" } }
+        val loose = (listOf("src/main/java") + SHARED_SOURCE_ROOTS).flatMap { root -> File(root).walkTopDown().filter { it.extension == "kt" } }
             .filter { it.readText().contains("MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)") }
             .map { it.name }.toList()
         assertEquals(emptyList<String>(), loose)
