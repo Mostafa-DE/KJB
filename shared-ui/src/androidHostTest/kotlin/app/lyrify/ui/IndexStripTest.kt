@@ -27,7 +27,6 @@ class IndexStripTest {
         return files
     }
 
-
     /** [names] in list order, a heading before each row whose letter differs from the row before, as the Songs tab heads them. */
     private fun named(names: List<String>, headed: Boolean = true): ListIndex =
         listIndex(names, headed = { at -> headed && (at == 0 || app.lyrify.library.nameLetter(names[at]) != app.lyrify.library.nameLetter(names[at - 1])) }) { IndexKey.Name(it) }
