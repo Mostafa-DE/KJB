@@ -213,11 +213,10 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
     /**
      * The synced rows and the covers a record or an `opaque` row names, as builders of JSON parts of at most [partBytes]
      * (ShelfJson.parts): a part reads its covers' files when built and throws when one is gone or not the size it had at
-     * export. One snapshot: read in one
-     * transaction, read-only from API 35 so writers go on (WAL), and before it holding the write lock, so a writer waits
-     * for the read as for any [update]'s. Null when the file cannot be read. A named cover with no `cover_files` row, or
-     * whose file is known gone at export, has no bytes on this phone: it is left out, logged and counted; a cover file
-     * that cannot be looked at fails the export.
+     * export. One snapshot: read in one transaction, read-only from API 35 so writers go on (WAL), and before it holding
+     * the write lock, so a writer waits for the read as for any [update]'s. Null when the file cannot be read. A named
+     * cover with no `cover_files` row, or whose file is known gone at export, has no bytes on this phone: it is left out,
+     * logged and counted; a cover file that cannot be looked at fails the export.
      */
     fun export(partBytes: Int = BackupBundle.PART_BYTES): Export? = try {
         val database = db.readableDatabase
