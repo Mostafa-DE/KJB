@@ -222,9 +222,9 @@ class ReadAlongEndToEndTest {
         ReadAlongJob(book.hex, hash, files.map { it.path }, lengthsMs, 0, words.map { it.uppercase() }, listOf(WORDS), pdf = pdfKey(pdf))
 
     /** `:reading` as Binder gives it: its own copy of the PDF's descriptor, since in one process the client's close would close it; it counts the reads, [onRead] told of each. */
-    private fun reading(onRead: () -> Unit = {}): java.util.concurrent.atomic.AtomicInteger {
+    private fun reading(service: ReadingService = Robolectric.buildService(ReadingService::class.java).create().get(), onRead: () -> Unit = {}): java.util.concurrent.atomic.AtomicInteger {
         val reads = java.util.concurrent.atomic.AtomicInteger()
-        val reading = Messenger(Robolectric.buildService(ReadingService::class.java).create().get().onBind(Intent()))
+        val reading = Messenger(service.onBind(Intent()))
         val copying = Messenger(Handler(Looper.getMainLooper()) { message ->
             if (message.what == ReadingService.READ) {
                 reads.incrementAndGet()
@@ -395,6 +395,72 @@ class ReadAlongEndToEndTest {
         assertTrue(runBlocking { ShelfGraph.change(app) { shelf, _ -> shelf.copy(textHashes = shelf.textHashes + TextHash(pdfKey(pdf), PdfText.LAYER, "h9", 10)) } })
         assertNull(ReadAlong.next(app))
         assertNull(ReadAlong.readJob(app, book.hex))
+    }
+
+    @Test
+    fun `the user run's read waiting past 30 seconds behind the background reading's OCR page is read, and the stopped read ends to try again`() {
+        val (book, pdf, _) = seed(pdf(picture = true))
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        val drawing = java.util.concurrent.CountDownLatch(1)
+        val drawn = java.util.concurrent.CountDownLatch(1)
+        val service = Robolectric.buildService(ReadingService::class.java).create().get().apply {
+            nets = { OcrJobTest.Blank }
+            images = {
+                object : ReadingService.PageImages {
+                    override fun page(index: Int): Ocr.Rgb {
+                        drawing.countDown()
+                        drawn.await(TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        return Ocr.Rgb(64, 64, FloatArray(64 * 64 * 3) { 255f })
+                    }
+
+                    override fun close() = Unit
+                }
+            }
+        }
+        val reads = reading(service)
+        silent()
+        // The background reading's own client and read, on its picture page with the OCR models.
+        val background = ReadingClient(app, background = true)
+        val stopped = mutableListOf<PdfText.Refusal?>()
+        try {
+            background.read(File(app.cacheDir, "Salt Lattice.pdf"), File(app.filesDir, "shelf/text/0b01-${PdfText.LAYER}.json.gz"), 0, true, object : ReadingClient.Reader {
+                override fun contents(entries: List<Contents>) = Unit
+
+                override fun page(text: PageText) = Unit
+
+                override fun ended(failed: PdfText.Refusal?) {
+                    stopped += failed
+                }
+            }, File(app.filesDir, "shelf/ocr-models"))
+            val until = System.currentTimeMillis() + TIMEOUT_MS
+            while (drawing.count > 0 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            assertEquals("the background reading's OCR page was not reached", 0L, drawing.count)
+            runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
+            // The background client's bind is listed first.
+            val intent = generateSequence { shadowOf(app).nextStartedService }.first { it.component?.className == ReadAlongRun::class.java.name }
+            val run = Robolectric.buildService(ReadAlongRun::class.java, intent).create().startCommand(0, 1).get()
+            while (reads.get() < 2 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            assertEquals("log: ${log()}", 2, reads.get())
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(45))
+            drawn.countDown()
+            while (!shadowOf(run).isStoppedBySelf && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+
+            assertTrue(log().toString(), log().none { "trying again later" in it })
+            assertTrue(log().toString(), log().any { it.endsWith("read-along: page text not ready, 1 pages need OCR") })
+            assertEquals(listOf<PdfText.Refusal?>(PdfText.Refusal.RETRY), stopped)
+        } finally {
+            drawn.countDown()
+            background.close()
+        }
     }
 
     @Test

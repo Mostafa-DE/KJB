@@ -392,6 +392,7 @@ class ReadingService : Service() {
         const val FAILED = 5
         const val PART = 6
         const val CONTENTS = 7
+        const val PROGRESS = 8
         const val FD = "fd"
         const val OUT = "out"
         const val TEXT = "text"

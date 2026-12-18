@@ -1,6 +1,12 @@
 package app.lyrify.reading
 
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.serialization.json.Json
@@ -13,17 +19,21 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowProcess
 import java.io.File
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * 5.4's OCR jobs in `:reading`: kinds.pdf's scan and picture pages are read by OCR in the reader's order once KJB gives
  * the models; without them an OCR page waits in the cache, and a page read by other models is kept (one copy per
  * book); the layer check's decision is kept in `.layercheck`, and any record decides; a page that ended `:reading` is
- * not reached again; a book that overflowed the stack ends `:reading`; the background reading waits while the sound
- * analysis runs. The nets and the page drawing are fakes: no box is found, so each OCR page is read with no lines.
+ * not reached again; a book that overflowed the stack ends `:reading`; a read sent while an OCR page stops hears
+ * PROGRESS until its own read starts; the background reading waits while the sound analysis runs. The nets and the page drawing are fakes: no box is found, so each OCR page is read with no lines.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -172,6 +182,60 @@ class OcrJobTest {
     }
 
     @Test
+    fun `a read waiting for an OCR page to stop hears PROGRESS every 10 seconds for 3 minutes at most, then is read`() {
+        val drawing = CountDownLatch(1)
+        val drawn = CountDownLatch(1)
+        val service = service().apply {
+            images = {
+                object : ReadingService.PageImages {
+                    override fun page(index: Int): Ocr.Rgb {
+                        drawing.countDown()
+                        drawn.await(WAIT_S, TimeUnit.SECONDS)
+                        return Ocr.Rgb(64, 64, FloatArray(64 * 64 * 3) { 255f })
+                    }
+
+                    override fun close() = Unit
+                }
+            }
+        }
+        val pdf = File(context.cacheDir, "kinds.pdf").also { it.writeBytes(checkNotNull(javaClass.getResource("/reading/kinds.pdf")).readBytes()) }
+        fun read(kjb: Kjb, out: String, models: File?) {
+            kjb.service = Messenger(service.onBind(Intent()))
+            kjb.service.send(Message.obtain(null, ReadingService.READ, 1, 0).apply {
+                replyTo = kjb.messenger
+                data = Bundle().apply {
+                    putParcelable(ReadingService.FD, ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY))
+                    putString(ReadingService.OUT, File(context.filesDir, "shelf/text/$out-${PdfText.LAYER}.json.gz").path)
+                    models?.let { putString(ReadingService.MODELS, it.path) }
+                }
+            })
+        }
+        val stopping = Kjb()
+        val waiting = Kjb()
+        try {
+            read(stopping, "1a08", models)
+            val until = System.currentTimeMillis() + WAIT_S * 1_000
+            while (drawing.count > 0 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+            assertEquals(0L, drawing.count)
+            read(waiting, "1a09", null)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(5))
+            assertEquals(17, waiting.replies.count { it.what == ReadingService.PROGRESS })
+            drawn.countDown()
+            while (waiting.replies.none { it.what == ReadingService.DONE } && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+            assertEquals(listOf(ReadingService.PAGE to 1, ReadingService.PAGE to 2, ReadingService.PAGE to 0, ReadingService.DONE to 0), waiting.replies.filter { it.what != ReadingService.PROGRESS }.map { it.what to it.arg1 })
+            assertEquals("the stopped read hears its page, then nothing", listOf(ReadingService.PAGE to 1), stopping.replies.map { it.what to it.arg1 })
+        } finally {
+            drawn.countDown()
+        }
+    }
+
+    @Test
     fun `the background reading waits while the sound analysis runs, before it binds anything`() {
         // As SongFilesTest checks its worker: the run's first steps, read from the source. A shown book ends it first.
         val work = File("src/main/java/app/lyrify/reading/ReadingWork.kt").readText().substringAfter("class ReadingWorker").substringAfter("override suspend fun doWork(): Result {")
@@ -199,7 +263,7 @@ class OcrJobTest {
         java.util.zip.GZIPOutputStream(outputStream()).bufferedWriter().use { it.write(Json.encodeToString(ReadingService.PAGES, pages)) }
 
     /** Nets that find nothing on a page. */
-    private object Blank : Ocr.Nets {
+    internal object Blank : Ocr.Nets {
         override val chars = listOf(listOf("<blank>", " "), listOf("<blank>", " "))
 
         override fun detect(x: FloatArray, height: Int, width: Int) = FloatArray(height * width)
@@ -217,5 +281,9 @@ class OcrJobTest {
         offsets.forEach { pdf.append("%010d 00000 n \n".format(it)) }
         pdf.append("trailer\n<< /Size ${objects.size + 1} /Root 1 0 R $extra >>\nstartxref\n$xref\n%%EOF\n")
         return pdf.toString().toByteArray(Charsets.ISO_8859_1)
+    }
+
+    private companion object {
+        const val WAIT_S = 30L
     }
 }
