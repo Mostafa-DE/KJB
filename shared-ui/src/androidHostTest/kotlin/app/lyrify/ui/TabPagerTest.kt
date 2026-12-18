@@ -261,10 +261,8 @@ class TabPagerTest {
         assertEquals(sixth, tabPageKey(five, 5))
         // One per page, and saveable on the phone as a page's key must be.
         assertTrue(sixth != tabPageKey(five, 6))
+        // Its index, an Int: a Bundle holds it on Android, and it is no JVM type the iPhone lacks (java.io.Serializable).
         assertEquals(5, sixth)
-        val saved = with(PastTheTabs) { androidx.compose.runtime.saveable.SaverScope { true }.save(5) }
-        assertEquals(5, saved)
-        assertEquals(5, saved?.let(PastTheTabs::restore))
     }
 
     @Test

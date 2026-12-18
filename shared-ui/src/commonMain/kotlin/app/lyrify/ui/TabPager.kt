@@ -113,7 +113,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.saveable.Saver
 
 // Top tabs that swipe (phone test 2026-11-11, points 2 and 4), as Samsung Music's: Library's, Favourites', and Covers and
 // tags' once it adopts them. The pages follow the finger left and right, the tabs' sung line follows the pages, a tap
@@ -260,17 +259,11 @@ fun keptBeyond(count: Int, frames: Int): Int = if (count <= 1) 0 else min(count 
 
 /**
  * The key of the tab page at [at] of the tabs' [keys]. The pager reads its page count from the same tabs, so no page is
- * past them; should one be asked for all the same, it gets a key of its own, equal to no tab's and saveable as a page's
- * key must be, never a crash (KJB 3.0.2 crashed as Genres was turned on: the pager counted six pages while the keys it
- * read were still the five).
+ * past them; should one be asked for all the same, it gets a key of its own, never a crash (KJB 3.0.2 crashed as Genres
+ * was turned on: the pager counted six pages while the keys it read were still the five). That key is the page's index:
+ * no tab's key is a number, and an Int is saveable as a page's key must be, on both phones.
  */
 fun tabPageKey(keys: List<Any>, at: Int): Any = keys.getOrNull(at) ?: at
-
-/**
- * A page asked for past the tabs ([tabPageKey]) saves as its index. Restoring that Int gives the same index, including
- * one a previous version already stored as an Int.
- */
-internal val PastTheTabs: Saver<Int, Int> = Saver(save = { it }, restore = { it })
 
 /**
  * Where the pages land, at once, when their tabs change from [before] to [after] (one turned on, turned off or moved in
