@@ -1991,6 +1991,60 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    // BookDriver writes the place on a pause and again when the service stops, and a speed change on a Finished book stores
+    // no path. None of them is listening, so the card's Mark finished still covers 03 after any of them (G1 (e)).
+    @Test
+    fun `R16 a pause and a service stop at 0_00, or a speed change, after Mark finished on a copy keep the book Finished with the card out, before and after settle`() {
+        val sets = listOf(
+            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
+            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
+        )
+        for (files in sets) {
+            val (both, out, books) = harbourSteps(files)
+            val (onCard, onPhone) = books
+            val marked = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
+                .markFinished(onCard, NOW + 7, both).withPlace(onCard, BookPlace(), NOW + 9, both)
+            val states = listOf(
+                marked.withPlace(onCard, BookPlace(), NOW + 10, both),
+                marked.withSpeed(onCard, Speed(1.5f), NOW + 10, both),
+                marked.withSpeed(onCard, Speed(1.5f), NOW + 10, both).withPlace(onCard, BookPlace(), NOW + 11, both),
+            )
+            val reads = states.flatMap { listOf(it, it.settled(out)) }.map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }
+            assertEquals(List(6) { BookPlace() to true }, reads)
+        }
+    }
+
+    // What a 0:00 place after a mark leaves as it was: a Start over covers nothing, the overruled copy's own 0:00 place keeps the
+    // book Finished, books.json keeps the cover; a copy played to its end, or past the start, before it covers nothing.
+    @Test
+    fun `R16 a 0_00 place after a mark changes no cover, a Start over, the overruled copy, books_json, a copy played since`() {
+        val sets = listOf(
+            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
+            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
+        )
+        for (files in sets) {
+            val (both, out, books) = harbourSteps(files)
+            val (onCard, onPhone) = books
+            val played = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
+            val over = played.startOver(onCard, NOW + 7, both)
+            val marked = played.markFinished(onCard, NOW + 7, both)
+            val ended = marked.finished(onCard, NOW + 9, both)
+            val states = listOf(
+                over,
+                over.withPlace(onCard, BookPlace(), NOW + 9, both),
+                marked.withPlace(out.only(), BookPlace(), NOW + 9, out),
+                checkNotNull(BooksJson.decode(BooksJson.encode(marked.withPlace(onCard, BookPlace(), NOW + 9, both)))),
+                ended.withPlace(onCard, BookPlace(), NOW + 10, both).withPlace(onCard, BookPlace(), NOW + 11, both),
+                ended.withSpeed(onCard, Speed(1.5f), NOW + 10, both).withPlace(onCard, BookPlace(), NOW + 11, both),
+                marked.withPlace(onCard, BookPlace(1, 30_000), NOW + 9, both).withPlace(onCard, BookPlace(), NOW + 10, both),
+                marked.withPlace(onCard, BookPlace(1, 0), NOW + 9, both),
+            )
+            val reads = states.map { state -> listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }.distinct() }
+            val want = listOf(BookPlace() to false, BookPlace() to false, BookPlace() to true, BookPlace() to true, BookPlace(2) to false, BookPlace(2) to false, BookPlace() to false, BookPlace(1) to false)
+            assertEquals(want.map(::listOf), reads)
+        }
+    }
+
     // Council r6 (Grok B1): the card's copy played to its end after its Start over was read as a Mark finished, so G1 (e)
     // covered 03, never heard since. The overrule stands; 03 is read from its start and the book stays in Continue.
     @Test
