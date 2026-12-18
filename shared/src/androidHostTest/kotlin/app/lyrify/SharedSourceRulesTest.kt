@@ -52,10 +52,24 @@ class SharedSourceRulesTest {
             |    @HiddenFromObjC val NULL = 0
             |    val maxName = 4 // NULL in a comment is fine
             |    val MAXPATHLEN = 1024
+            |    init { val ABS = 5 }
+            |    fun draw(outline: Int) {
+            |        val shadow = outline
+            |        listOf(1).map { val NULL = it }
+            |        class Local { val MAX = 6 }
+            |    }
+            |    companion object { val NO = false }
+            |    val outline: Int get() { val YES = 1; return YES }
             |}
-            |class BOOL
+            |class BOOL(
+            |    val count: Int = 1,
+            |) {
+            |    val DEBUG = true
+            |}
         """.trimMargin()
-        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "BOOL"), macroNames(probe))
+        // A local (a function's, a lambda's, init's, a getter's, a local class's) reaches no header; a member, a
+        // companion's and a class with a default argument's are still found.
+        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG"), macroNames(probe))
     }
 
     @Test
@@ -112,11 +126,35 @@ class SharedSourceRulesTest {
         return listOfNotNull(imports, SYNCHRONIZED, JVM_VOLATILE, bare).filter { it.containsMatchIn(code) }.map { it.pattern }
     }
 
-    /** The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are macros. */
-    private fun macroNames(text: String): List<String> = DECLARATION.findAll(codeOf(text)).mapNotNull { match ->
-        val (head, name) = match.destructured
-        (OBJC_NAME.find(head)?.groupValues?.get(1) ?: name).takeIf { it in MACROS && !HIDDEN.containsMatchIn(head) }
-    }.toList()
+    /**
+     * The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are
+     * macros. A declaration in a function's body, a lambda, an init block or a getter is local and reaches no header: a
+     * block is a type's body when the last of class, interface, object and fun on the line that opens it, its parentheses
+     * whole, is one of the first three.
+     */
+    private fun macroNames(text: String): List<String> {
+        val code = codeOf(text)
+        val bodies = mutableListOf<IntRange>()
+        val open = ArrayDeque<Pair<Int, Boolean>>()
+        code.forEachIndexed { at, char ->
+            when (char) {
+                '{' -> {
+                    var from = at - 1
+                    var depth = 0
+                    while (from >= 0 && (depth > 0 || code[from] !in "{};\n")) {
+                        if (code[from] == ')') depth++ else if (code[from] == '(') depth--
+                        from--
+                    }
+                    open.addLast(at to (KEYWORD.findAll(code.substring(from + 1, at)).lastOrNull()?.value ?: "fun").let { it == "fun" })
+                }
+                '}' -> open.removeLastOrNull()?.let { (from, body) -> if (body) bodies += from..at }
+            }
+        }
+        return DECLARATION.findAll(code).filter { match -> bodies.none { match.range.first in it } }.mapNotNull { match ->
+            val (head, name) = match.destructured
+            (OBJC_NAME.find(head)?.groupValues?.get(1) ?: name).takeIf { it in MACROS && !HIDDEN.containsMatchIn(head) }
+        }.toList()
+    }
 
     /** [text] without its `//` and `/* */` comments. */
     private fun codeOf(text: String): String = text.replace(Regex("""/\*[\s\S]*?\*/"""), "").lines().joinToString("\n") { it.substringBefore("//") }
@@ -133,6 +171,7 @@ class SharedSourceRulesTest {
         val DECLARATION = Regex(
             """((?:@[\w.]+(?:\([^)]*\))?\s+|\b(?:private|internal|protected|public|const|override|lateinit|inline|data|enum|sealed|abstract|open|actual|expect|value|annotation|operator|infix|suspend|external)\s+)*)\b(?:val|var|fun|class|object|interface|typealias)\s+(?:<[^>]*>\s*)?(?:\w+\.)*(\w+)""",
         )
+        val KEYWORD = Regex("""(?<!::)\b(?:class|interface|object|fun)\b""")
         val OBJC_NAME = Regex("""@(?:kotlin\.native\.)?ObjCName\(\s*(?:name\s*=\s*)?"(\w+)""")
         val HIDDEN = Regex("""\b(?:private|internal)\b|@(?:kotlin\.native\.)?HiddenFromObjC\b""")
 
