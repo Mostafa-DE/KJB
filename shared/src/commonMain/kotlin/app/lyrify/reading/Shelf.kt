@@ -1,6 +1,7 @@
 package app.lyrify.reading
 
 import app.lyrify.SecureRandom
+import app.lyrify.backup.JsonFields.jsonObject
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -111,7 +112,13 @@ sealed interface Place {
 }
 
 /** A row whose `format` this KJB does not know (13.6): kept whole and written back unchanged, never decoded or merged. */
-data class OpaqueRow(val type: String, val id: String, val format: Int, val json: String)
+data class OpaqueRow(val type: String, val id: String, val format: Int, val json: String) {
+    /**
+     * The cover it names, which clean-up keeps and a backup carries (2.5, 9.1): its `coverSha`, or under `fields` as
+     * ShelfJson keeps a newer KJB's record. Null when [json] is not an object.
+     */
+    val coverSha: String? get() = jsonObject(json)?.let { it.text("coverSha") ?: (it["fields"] as? JsonObject)?.text("coverSha") }
+}
 
 /** One device's place and presence in one record (2.2, 13.5), written only by that device, merged whole by [stamp]. */
 data class DevicePlace(

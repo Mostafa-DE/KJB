@@ -207,22 +207,28 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
     }
 
     /**
-     * The synced rows and the covers a record or an `opaque` row names, as JSON parts of at most [partBytes], each made as
-     * it is asked for. One snapshot: read in one transaction, read-only from API 35 so writers go on (WAL), and before it
-     * holding the write lock, so a writer waits for the read as for any [update]'s. Null when the file cannot be read.
+     * The synced rows and the covers a record or an `opaque` row names, as builders of JSON parts of at most [partBytes]
+     * (ShelfJson.parts): a part reads its covers' files when built and throws when one is gone. One snapshot: read in one
+     * transaction, read-only from API 35 so writers go on (WAL), and before it holding the write lock, so a writer waits
+     * for the read as for any [update]'s. Null when the file cannot be read. A named cover with no `cover_files` row, or
+     * whose file is already gone, has no bytes on this phone: it is left out, logged.
      */
     fun export(partBytes: Int = BackupBundle.PART_BYTES): List<() -> String>? = try {
         val database = db.readableDatabase
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) database.beginTransactionReadOnly() else database.beginTransactionNonExclusive()
-        val (shelf, covers) = try {
+        val (shelf, files) = try {
             val shelf = read(database)
-            val named = shelf.records.values.mapNotNull { (it.fields["coverSha"] as? JsonPrimitive)?.contentOrNull } +
-                shelf.opaque.values.mapNotNull { (Json.parseToJsonElement(it.json).jsonObject["coverSha"] as? JsonPrimitive)?.contentOrNull }
-            shelf to named.distinct().mapNotNull { sha -> coverOf(sha)?.let { sha to it } }
-        } finally {
-            database.endTransaction()
+            val named = shelf.records.values.mapNotNull { (it.fields["coverSha"] as? JsonPrimitive)?.contentOrNull } + shelf.opaque.values.mapNotNull { it.coverSha }
+            shelf to named.distinct().associateWith { sha -> rows(database, "SELECT file_sha FROM cover_files WHERE cover_sha = ?", arrayOf(sha)) { File(db.covers, "${it.string("file_sha")}.jpg") }.singleOrNull() }
+        } catch (e: Exception) {
+            // KeepAside closes a corrupt file inside the read, so ending throws too: the read's own failure is the one logged.
+            runCatching { database.endTransaction() }
+            throw e
         }
-        ShelfJson.parts(shelf, covers.map { (sha, file) -> file.readBytes().let { bytes -> ShelfJson.Cover(sha, bytes.size.toLong()) { bytes } } }, partBytes)
+        database.endTransaction()
+        val covers = files.mapNotNull { (sha, file) -> file?.takeIf(File::isFile)?.let { ShelfJson.Cover(sha, it.length(), it::readBytes) } }
+        if (covers.size < files.size) log("shelf: ${files.size - covers.size} named covers not here, not exported")
+        ShelfJson.parts(shelf, covers, partBytes)
     } catch (e: Exception) {
         log("shelf: not exported (${e.javaClass.simpleName})")
         null
@@ -231,7 +237,8 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
     /**
      * One [export] part: its rows merged into the stored copies of those rows only, the changed ones written with their
      * own stamps (none of this device's), [clock] seeing their stamps; then its covers that are not here ([storeCover]).
-     * Again changes nothing. False when [part] is not read or not all written.
+     * How many rows from a newer KJB it left out (ShelfJson.Part.skipped, logged by kind), 0 when none; null when [part]
+     * is not read or not all written. Again changes nothing.
      */
     fun import(part: String, clock: ShelfClock): Int? = try {
         val incoming = ShelfJson.decode(part) ?: throw IOException("part")
@@ -240,7 +247,9 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
             val stored = read(this, incoming.shelf)
             write(this, changed(stored, stored.mergedWith(incoming.shelf)), clock)
         }
-        0.takeIf { incoming.covers.filter { coverOf(it.coverSha) == null }.map { storeCover(it.bytes(), it.coverSha, clock.now()) }.all { it != null } }
+        if (incoming.skipped.isNotEmpty()) log("shelf: left out from a newer KJB: " + incoming.skipped.entries.joinToString { "${it.key} ${it.value}" })
+        val covers = incoming.covers.filter { coverOf(it.coverSha) == null }.map { storeCover(it.bytes(), it.coverSha, clock.now()) }
+        if (null in covers) null else incoming.skipped.values.sum()
     } catch (e: Exception) {
         log("shelf: not imported (${e.javaClass.simpleName})")
         null
@@ -261,33 +270,36 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         opaque = after.opaque.changedFrom(before.opaque),
     )
 
-    /** Every synced row; with [named], only the stored copies of the rows it holds. A part row with no key is never read. */
+    /**
+     * Every synced row in key order, so two exports of the same rows are the same bytes; with [named], only the stored
+     * copies of the rows it holds. A part row with no key is never read.
+     */
     private fun read(database: SQLiteDatabase, named: Shelf? = null): Shelf {
         fun <T> stored(table: String, columns: List<String>, keys: Collection<List<String>>?, read: (Cursor) -> T): List<T> =
             if (keys == null) {
-                rows(database, "SELECT * FROM $table WHERE " + columns.joinToString(" AND ") { "$it IS NOT NULL" }, read = read)
+                rows(database, "SELECT * FROM $table WHERE " + columns.joinToString(" AND ") { "$it IS NOT NULL" } + " ORDER BY " + columns.joinToString(), read = read)
             } else {
                 keys.chunked(MAX_ARGS / columns.size).flatMap { chunk ->
                     rows(database, "SELECT * FROM $table WHERE " + chunk.joinToString(" OR ") { columns.joinToString(" AND ", "(", ")") { "$it = ?" } }, chunk.flatten().toTypedArray(), read)
                 }
             }
         return Shelf(
-            records = stored("records", listOf("id"), named?.records?.keys?.map { listOf(it.hex) }) { stampedOf(it, ShelfSchema.RECORD_COLUMNS) { fields, stamps, format -> ShelfRecord(ShelfId(it.text("id")!!), fields, stamps, format) } }.associateBy { it.id },
+            records = stored("records", listOf("id"), named?.records?.keys?.map { listOf(it.hex) }) { stampedOf(it, ShelfSchema.RECORD_COLUMNS) { fields, stamps, format -> ShelfRecord(ShelfId(it.string("id")), fields, stamps, format) } }.associateBy { it.id },
             places = stored("places", listOf("record_id", "device"), named?.places?.keys?.map { listOf(it.first.hex, it.second.hex) }) { placeOf(it) }.associateBy { it.recordId to it.device },
-            devices = stored("devices", listOf("device"), named?.devices?.keys?.map { listOf(it.hex) }) { ShelfDevice(ShelfId(it.text("device")!!), it.text("name")!!, it.text("kind")!!, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.device },
-            parts = stored("parts", listOf("record_id", "key"), named?.parts?.keys?.map { listOf(it.first.hex, it.second) }) { stampedOf(it, ShelfSchema.PART_COLUMNS) { fields, stamps, format -> RecordPart(ShelfId(it.text("record_id")!!), it.text("key")!!, fields, stamps, format) } }.associateBy { it.recordId to it.key },
-            annotations = stored("annotations", listOf("id"), named?.annotations?.keys?.map { listOf(it.hex) }) { stampedOf(it, ShelfSchema.ANNOTATION_COLUMNS) { fields, stamps, format -> Annotation(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), fields, stamps, format) } }.associateBy { it.id },
+            devices = stored("devices", listOf("device"), named?.devices?.keys?.map { listOf(it.hex) }) { ShelfDevice(ShelfId(it.string("device")), it.string("name"), it.string("kind"), stampOf(it.string("stamp")), it.int("format"), extraOf(it)) }.associateBy { it.device },
+            parts = stored("parts", listOf("record_id", "key"), named?.parts?.keys?.map { listOf(it.first.hex, it.second) }) { stampedOf(it, ShelfSchema.PART_COLUMNS) { fields, stamps, format -> RecordPart(ShelfId(it.string("record_id")), it.string("key"), fields, stamps, format) } }.associateBy { it.recordId to it.key },
+            annotations = stored("annotations", listOf("id"), named?.annotations?.keys?.map { listOf(it.hex) }) { stampedOf(it, ShelfSchema.ANNOTATION_COLUMNS) { fields, stamps, format -> Annotation(ShelfId(it.string("id")), ShelfId(it.string("record_id")), fields, stamps, format) } }.associateBy { it.id },
             ink = stored("ink", listOf("id"), named?.ink?.keys?.map { listOf(it.hex) }) {
-                InkStroke(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), it.number("page")!!.toInt(), it.number("created_at")!!, it.getBlob(it.getColumnIndexOrThrow("stroke")), it.number("deleted") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
+                InkStroke(ShelfId(it.string("id")), ShelfId(it.string("record_id")), it.int("page"), it.long("created_at"), it.getBlob(it.getColumnIndexOrThrow("stroke")), it.number("deleted") != 0L, stampOf(it.string("stamp")), it.int("format"), extraOf(it))
             }.associateBy { it.id },
             sessions = stored("sessions", listOf("id"), named?.sessions?.keys?.map { listOf(it.hex) }) {
-                ReadSession(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), ShelfId(it.text("device")!!), it.number("start")!!, it.number("end")!!, it.number("active_ms")!!, it.number("from_ms"), it.number("to_ms"), stampOf(it.text("stamp")!!), it.int("format"), extraOf(it), it.text("pages")?.let(::pagesOf))
+                ReadSession(ShelfId(it.string("id")), ShelfId(it.string("record_id")), ShelfId(it.string("device")), it.long("start"), it.long("end"), it.long("active_ms"), it.number("from_ms"), it.number("to_ms"), stampOf(it.string("stamp")), it.int("format"), extraOf(it), it.text("pages")?.let(::pagesOf))
             }.associateBy { it.id },
-            tombstones = stored("tombstones", listOf("key"), named?.tombstones?.keys?.map { listOf(it) }) { RecordTombstone(it.text("key")!!, it.number("removed") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.key },
-            aliases = stored("key_aliases", listOf("old_key"), named?.aliases?.keys?.map { listOf(it) }) { KeyAlias(it.text("old_key")!!, it.text("new_key")!!, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.oldKey },
-            textHashes = stored("text_hashes", listOf("part_key", "layer", "hash"), named?.textHashes?.map { listOf(it.partKey, it.layer, it.hash) }) { TextHash(it.text("part_key")!!, it.text("layer")!!, it.text("hash")!!, it.number("letters")!!) }.toSet(),
-            pairs = stored("pairs", listOf("a", "b"), named?.pairs?.keys?.map { listOf(it.first.hex, it.second.hex) }) { stampedOf(it, ShelfSchema.PAIR_COLUMNS) { fields, stamps, format -> RecordPair(ShelfId(it.text("a")!!), ShelfId(it.text("b")!!), fields, stamps, format) } }.associateBy { it.a to it.b }.ordered(),
-            opaque = stored("opaque", listOf("type", "id"), named?.opaque?.keys?.map { listOf(it.first, it.second) }) { OpaqueRow(it.text("type")!!, it.text("id")!!, it.int("format"), it.text("json")!!) }.associateBy { it.type to it.id },
+            tombstones = stored("tombstones", listOf("key"), named?.tombstones?.keys?.map { listOf(it) }) { RecordTombstone(it.string("key"), it.number("removed") != 0L, stampOf(it.string("stamp")), it.int("format"), extraOf(it)) }.associateBy { it.key },
+            aliases = stored("key_aliases", listOf("old_key"), named?.aliases?.keys?.map { listOf(it) }) { KeyAlias(it.string("old_key"), it.string("new_key"), stampOf(it.string("stamp")), it.int("format"), extraOf(it)) }.associateBy { it.oldKey },
+            textHashes = stored("text_hashes", listOf("part_key", "layer", "hash"), named?.textHashes?.map { listOf(it.partKey, it.layer, it.hash) }) { TextHash(it.string("part_key"), it.string("layer"), it.string("hash"), it.long("letters")) }.toSet(),
+            pairs = stored("pairs", listOf("a", "b"), named?.pairs?.keys?.map { listOf(it.first.hex, it.second.hex) }) { stampedOf(it, ShelfSchema.PAIR_COLUMNS) { fields, stamps, format -> RecordPair(ShelfId(it.string("a")), ShelfId(it.string("b")), fields, stamps, format) } }.associateBy { it.a to it.b }.ordered(),
+            opaque = stored("opaque", listOf("type", "id"), named?.opaque?.keys?.map { listOf(it.first, it.second) }) { opaqueOf(it) }.associateBy { it.type to it.id },
         )
     }
 
@@ -338,12 +350,12 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
      */
     fun cleanCovers(now: Long, pulling: Boolean): Boolean? = if (pulling) null else try {
         val dead = db.writableDatabase.transaction {
-            val named = rows(this, "SELECT cover_sha FROM records WHERE cover_sha IS NOT NULL") { it.text("cover_sha")!! } +
-                rows(this, "SELECT json FROM opaque") { (Json.parseToJsonElement(it.text("json")!!).jsonObject["coverSha"] as? JsonPrimitive)?.contentOrNull }.filterNotNull()
-            rows(this, "SELECT cover_sha, at FROM cover_files") { it.text("cover_sha")!! to it.number("at")!! }
+            val named = rows(this, "SELECT cover_sha FROM records WHERE cover_sha IS NOT NULL") { it.string("cover_sha") } +
+                rows(this, "SELECT * FROM opaque") { opaqueOf(it) }.mapNotNull { it.coverSha }
+            rows(this, "SELECT cover_sha, at FROM cover_files") { it.string("cover_sha") to it.long("at") }
                 .filter { (sha, at) -> sha !in named && now - at > DAY_MS }
                 .forEach { (sha, _) -> execSQL("DELETE FROM cover_files WHERE cover_sha = ?", arrayOf<Any?>(sha)) }
-            val kept = rows(this, "SELECT file_sha FROM cover_files") { "${it.text("file_sha")!!}.jpg" }.toSet()
+            val kept = rows(this, "SELECT file_sha FROM cover_files") { "${it.string("file_sha")}.jpg" }.toSet()
             db.covers.listFiles().orEmpty().filter { it.isFile && it.name !in kept }
         }
         dead.forEach(File::delete)
@@ -531,6 +543,8 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         extra = extraOf(row),
     )
 
+    private fun opaqueOf(row: Cursor) = OpaqueRow(row.string("type"), row.string("id"), row.int("format"), row.string("json"))
+
     private fun <T> rows(database: SQLiteDatabase, sql: String, args: Array<String>? = null, read: (Cursor) -> T): List<T> = database.rawQuery(sql, args).use { rows ->
         buildList { while (rows.moveToNext()) add(read(rows)) }
     }
@@ -579,7 +593,12 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
 
         fun Cursor.number(column: String): Long? = getColumnIndexOrThrow(column).let { if (isNull(it)) null else getLong(it) }
 
-        fun Cursor.int(column: String): Int = number(column)!!.toInt()
+        /** A NOT NULL column's value. */
+        fun Cursor.string(column: String): String = getString(getColumnIndexOrThrow(column))
+
+        fun Cursor.long(column: String): Long = getLong(getColumnIndexOrThrow(column))
+
+        fun Cursor.int(column: String): Int = getInt(getColumnIndexOrThrow(column))
     }
 }
 
