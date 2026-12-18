@@ -15,6 +15,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
+import app.lyrify.player.FakeExtrasPort
 import app.lyrify.player.SongState
 import app.lyrify.player.Speed
 import app.lyrify.player.followLibrary
@@ -1936,11 +1937,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     // (Mark not finished) covers nothing.
     @Test
     fun `R16 Mark finished on a copy covers the files only the copy it overrules holds, m4b parts and an untagged file, before and after settle`() {
-        val sets = listOf(
-            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
-            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
-        )
-        for (files in sets) {
+        for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
             val finished = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).markFinished(onCard, NOW + 7, both)
@@ -1956,11 +1953,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     // Mark finished still covers 03, which only the phone's copy holds (G1 (e)).
     @Test
     fun `R16 a place at 0_00 after Mark finished on a copy keeps the book Finished with the card out, before and after settle`() {
-        val sets = listOf(
-            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
-            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
-        )
-        for (files in sets) {
+        for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
             val state = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
@@ -1974,11 +1967,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     // A place past 0, or the copy played out so its played time moves, is listening: the mark no longer covers 03.
     @Test
     fun `R16 a play past the start after Mark finished on a copy covers nothing of the copy it overrules, before and after settle`() {
-        val sets = listOf(
-            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
-            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
-        )
-        for (files in sets) {
+        for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
             val marked = BookState().withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).markFinished(onCard, NOW + 7, both)
@@ -1995,11 +1984,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     // no path. None of them is listening, so the card's Mark finished still covers 03 after any of them (G1 (e)).
     @Test
     fun `R16 a pause and a service stop at 0_00, or a speed change, after Mark finished on a copy keep the book Finished with the card out, before and after settle`() {
-        val sets = listOf(
-            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
-            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
-        )
-        for (files in sets) {
+        for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
             val marked = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
@@ -2019,11 +2004,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     // on a book Mark finished with nothing played since is it no play: the played time stays the phone's.
     @Test
     fun `R16 a 0_00 place after a mark changes no cover, a Start over, the overruled copy, books_json, a copy played since`() {
-        val sets = listOf(
-            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
-            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
-        )
-        for (files in sets) {
+        for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
             val played = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
@@ -2049,15 +2030,49 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    // Council bf1 r1 (B1) through BookDriver: the phone's copy played to 1:00 of 03, then the card's copy to 5:00 of 02 and
+    // paused there; Mark finished on the card, then the service stops. Nothing was heard since the mark, so it still covers
+    // 03, which only the phone's copy holds (G1 (e)), with the card out, before and after settle.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `R16 Mark finished on a copy paused in the player keeps the book Finished with the card out after the service stops`() = runTest {
+        for (files in harbourSets) {
+            val (both, out, books) = harbourSteps(files)
+            val (onCard, onPhone) = books
+            val store = BookStore(object : BookStorage {
+                override suspend fun load(): BookState = BookState()
+
+                override suspend fun save(state: BookState): Boolean = true
+            }, backgroundScope)
+            runCurrent()
+            val port = FakeExtrasPort()
+            var playing = PlayingBook(onPhone, 2)
+            var clock = NOW + 5
+            val driver = BookDriver(port, { playing }, { both }, store) { clock }
+            port.positionMs = 60_000
+            driver.playingChanged(true)
+            driver.playingChanged(false)
+            clock = NOW + 6
+            playing = PlayingBook(onCard, 1)
+            port.positionMs = 300_000
+            driver.songStarted(uid = 2, lap = false, natural = false)
+            driver.playingChanged(true)
+            driver.playingChanged(false)
+            clock = NOW + 7
+            store.change { it.markFinished(onCard, clock, both) }
+            clock = NOW + 8
+            driver.stopped()
+            runCurrent()
+            val state = store.state.value
+            assertEquals(List(2) { BookPlace() to true }, listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished })
+        }
+    }
+
     // Council r6 (Grok B1): the card's copy played to its end after its Start over was read as a Mark finished, so G1 (e)
     // covered 03, never heard since. The overrule stands; 03 is read from its start and the book stays in Continue.
     @Test
     fun `R16 a copy played to its end after its Start over covers nothing of the copy it overrules, before and after settle`() {
-        val sets = listOf(
-            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
-            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
-        )
-        for (files in sets) {
+        for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
             val state = BookState().withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).startOver(onCard, NOW + 7, both).finished(onCard, NOW + 10, both)
@@ -2151,6 +2166,12 @@ class BookReplayFindingsTest : BookMergeRows() {
         val early = over.copy(books = over.books.mapValues { (_, entry) -> entry.markedAt?.let { entry.copy(markedAt = NOW - 3) } ?: entry })
         assertEquals(List(2) { BookPlace(0, 65_000) }, listOf(early, early.settled(partial)).map { it.playPlaceOf(partial.only(), partial) })
     }
+
+    /** Harbour Steps as `.m4b` parts, and as mp3 files with 03 untagged: no kin of the card's 01 and 02 either way (G1 (b)). */
+    private val harbourSets = listOf(
+        (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
+        (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
+    )
 
     /** Harbour Steps: 01 to 03 on the phone, 01 and 02 on the card at the same paths below the root, and the books on the card and the phone. */
     private fun harbourSteps(

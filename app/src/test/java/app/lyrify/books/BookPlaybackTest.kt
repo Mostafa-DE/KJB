@@ -361,6 +361,96 @@ class BookPlaybackTest {
         assertEquals(SongRef(parts[0].path, null), parts[0].ref)
     }
 
+    // Council bf1 r1 (B1): Mark finished or Start over on the Books tab while the book is paused at 5:00 of part 2 in the player.
+    // Nothing the player writes with nothing heard since is a play: the service's start and stop, a seek, chapter 1, a jump to
+    // part 3, a speed change, music. The book keeps the mark, at its start, and its played time, so Insights' finish date stays.
+    @Test
+    fun `a book paused in the player keeps a Mark finished or a Start over through every write with nothing heard since`() = runTest {
+        val marks: List<BookState.(Long) -> BookState> = listOf({ markFinished(book, it, library) }, { startOver(book, it, library) })
+        for ((mark, finished) in marks.zip(listOf(true, false))) {
+            val run = driving()
+            run.playing = PlayingBook(book, 1)
+            run.driver.playingChanged(true)
+            run.port.positionMs = 300_000
+            advanceTimeBy(5_100)
+            run.driver.playingChanged(false)
+            runCurrent()
+            val playedAt = testScheduler.currentTime
+            advanceTimeBy(1_000)
+            run.store.change { it.mark(testScheduler.currentTime) }
+            val writes = listOf<() -> Unit>(
+                { run.driver.playingChanged(false) },
+                { run.driver.stopped() },
+                { run.driver.seeked(330_000) },
+                {
+                    run.playing = PlayingBook(book, 0)
+                    run.driver.songStarted(uid = 1, lap = false, natural = false)
+                    run.driver.seeked(0)
+                },
+                {
+                    run.playing = PlayingBook(book, 2)
+                    run.port.positionMs = 45_000
+                    run.driver.songStarted(uid = 3, lap = false, natural = false)
+                    run.driver.stopped()
+                },
+                {
+                    run.store.change { it.withSpeed(book, Speed(1.5f), testScheduler.currentTime, library) }
+                    run.driver.stopped()
+                },
+                {
+                    run.playing = null
+                    run.driver.songStarted(uid = 9, lap = false, natural = false)
+                },
+            )
+            val reads = writes.map { write ->
+                advanceTimeBy(1_000)
+                write()
+                runCurrent()
+                val entry = run.store.state.value.entryOf(book, library)
+                Triple(run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt)
+            }
+            assertEquals(List(writes.size) { Triple(BookPlace(), finished, playedAt) }, reads)
+            // What Insights counts as finished, and when (PlaysQuery.kt).
+            val insights = java.io.File("src/main/java/app/lyrify/stats/PlaysQuery.kt").readText()
+            assertTrue(insights.contains("books.filter { it.finished && it.id !in superseded }.mapNotNull { it.lastPlayedAt }"))
+            val books = run.store.state.value.books.values
+            val superseded = books.flatMapTo(HashSet()) { it.supersedes }
+            assertEquals(listOfNotNull(playedAt.takeIf { finished }), books.filter { it.finished && it.id !in superseded }.mapNotNull { it.lastPlayedAt })
+        }
+    }
+
+    // G12 after a mark: Play heard past the book's start is Listening again, with its place and played time. A pause within
+    // the first second of part 1 is at the book's start, so no play: the mark and its played time stay.
+    @Test
+    fun `after Mark finished a play heard past the book's start is Listening again, one paused within its first second is not`() = runTest {
+        val run = driving()
+        run.playing = PlayingBook(book, 1)
+        run.driver.playingChanged(true)
+        run.port.positionMs = 300_000
+        advanceTimeBy(5_100)
+        run.driver.playingChanged(false)
+        runCurrent()
+        val playedAt = testScheduler.currentTime
+        advanceTimeBy(1_000)
+        run.store.change { it.markFinished(book, testScheduler.currentTime, library) }
+        run.playing = PlayingBook(book, 0)
+        run.port.positionMs = 0
+        run.driver.songStarted(uid = 1, lap = false, natural = false)
+        run.driver.playingChanged(true)
+        run.port.positionMs = 400
+        advanceTimeBy(400)
+        run.driver.playingChanged(false)
+        runCurrent()
+        val start = run.store.state.value.entryOf(book, library)
+        assertEquals(Triple(BookPlace(), true, playedAt), Triple(run.store.state.value.placeOf(book, library), start?.finished, start?.lastPlayedAt))
+        run.driver.playingChanged(true)
+        run.port.positionMs = 15_000
+        advanceTimeBy(15_000)
+        runCurrent()
+        val heard = run.store.state.value.entryOf(book, library)
+        assertEquals(Triple(BookPlace(0, 15_000), false, testScheduler.currentTime), Triple(run.store.state.value.placeOf(book, library), heard?.finished, heard?.lastPlayedAt))
+    }
+
     // r16 (X9, W1): every write the player makes reads the library. Lantern Road: CD1 here, CD2 in Folders to skip, CD3
     // away since the last write listed it, CD4 away.
     private val discs = (1..4).map { cd -> (1..2).map { song("Audiobooks/Lantern Road/CD$cd/0$it.mp3", album = "Lantern Road", track = it, disc = cd, id = 10L * cd + it, durationMs = 600_000) } }
