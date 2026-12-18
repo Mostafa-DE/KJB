@@ -60,6 +60,7 @@ class SharedSourceRulesTest {
             |    }
             |    companion object { val NO = false }
             |    val outline: Int get() { val YES = 1; return YES }
+            |    val kinds = listOf(Int::class).map { val MAX = it }
             |}
             |class BOOL(
             |    val count: Int = 1,
@@ -67,8 +68,8 @@ class SharedSourceRulesTest {
             |    val DEBUG = true
             |}
         """.trimMargin()
-        // A local (a function's, a lambda's, init's, a getter's, a local class's) reaches no header; a member, a
-        // companion's and a class with a default argument's are still found.
+        // A local (a function's, a lambda's even after a ::class, init's, a getter's, a local class's) reaches no header;
+        // a member, a companion's and a class with a default argument's are still found.
         assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG"), macroNames(probe))
     }
 
