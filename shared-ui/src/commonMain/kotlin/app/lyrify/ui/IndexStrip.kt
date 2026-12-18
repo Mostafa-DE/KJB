@@ -611,7 +611,7 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
         is IndexKey.Added -> key.at?.let { monthYear(it) }
         is IndexKey.Year -> key.year?.toString() ?: noYear
         else -> null
-    } ?: rowState.replace("%1\$s", (top + 1).toString()).replace("%2\$s", index.rows.toString())
+    } ?: rowState.replace("%1\$s", plainNumber(top + 1L)).replace("%2\$s", plainNumber(index.rows.toLong()))
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
     val thumbAt = remember { Kept<LayoutCoordinates?>(null) }
