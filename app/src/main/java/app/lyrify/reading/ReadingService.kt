@@ -59,7 +59,8 @@ import kotlin.math.roundToInt
  * with [Wire.part] of it, or with no text when that replyTo is not the current book's. A READ that asks
  * [WITH_CONTENTS] gets the file's outline first ([CONTENTS], JSON, no text when it would not fit one reply), and with
  * [NO_PAGES] only that, then [DONE]. [SHOW] moves a page to the front. One book at a time on one thread: a new [READ]
- * lets the one before finish its page, write and stop, and hears [PROGRESS] while it waits. When KJB's process dies,
+ * lets the one before finish its page, write and stop; a read hears [PROGRESS] while it waits and while its page runs
+ * long, up to 3 minutes with no other reply. When KJB's process dies,
  * the book finishes its page, writes and the service stops. It writes only the path it is given, beside and swapped in
  * once it decodes; it logs counts and times only.
  */
@@ -109,7 +110,15 @@ class ReadingService : Service() {
                     return fd.close()
                 }
                 Handler(worker.looper).post { next.read() }
-                waiting(next, SystemClock.uptimeMillis())
+                // The page before it or its own (OCR, the layer check) may outlast the client's silence; a hung `:reading` still
+                // ends at that silence once 3 minutes passed with no other reply.
+                main.postDelayed(object : Runnable {
+                    override fun run() {
+                        if (book !== next || next.stop || next.finished || SystemClock.uptimeMillis() - next.heard >= STOPPING_MS) return
+                        next.reply(PROGRESS)
+                        main.postDelayed(this, PROGRESS_MS)
+                    }
+                }, PROGRESS_MS)
             }
             SHOW -> book?.show(message.arg1)
             PART -> {
@@ -124,19 +133,6 @@ class ReadingService : Service() {
                 }
             }
         }
-    }
-
-    /**
-     * [PROGRESS] to [next] every [PROGRESS_MS] until its read starts, as the page before it may outlast its client's
-     * silence (OCR, the layer check); past [STOPPING_MS] the silence ends it, as for a hung `:reading`.
-     */
-    private fun waiting(next: Book, since: Long) {
-        main.postDelayed({
-            if (book === next && !next.started && SystemClock.uptimeMillis() - since < STOPPING_MS) {
-                next.reply(PROGRESS)
-                waiting(next, since)
-            }
-        }, PROGRESS_MS)
     }
 
     /** The nets for [folder], loaded once and kept for the next book; null when they do not load (the book goes on without OCR). */
@@ -167,7 +163,10 @@ class ReadingService : Service() {
 
         @Volatile var orphaned = false
 
-        @Volatile var started = false
+        /** When it last replied other than [PROGRESS], from its READ on. */
+        @Volatile var heard = SystemClock.uptimeMillis()
+
+        @Volatile var finished = false
 
         /** A reply failed while KJB lives: the book stops and fails, for KJB to ask again. */
         @Volatile private var unsent = false
@@ -198,7 +197,6 @@ class ReadingService : Service() {
             reply(PART, index, part, Bundle().apply { putString(TEXT, synchronized(pages) { turned[index] ?: pages[index] }?.let { Wire.part(JSON.encodeToString(PageText.serializer(), it), part) }) })
 
         fun read() {
-            started = true
             // PdfRenderer draws OCR's pages from its own copy of the file: PdfBox's stream closes the one given.
             val copy = try {
                 models?.let { fd.dup() }
@@ -208,7 +206,7 @@ class ReadingService : Service() {
             }
             var drawn: PageImages? = null
             try {
-                val started = SystemClock.elapsedRealtime()
+                val since = SystemClock.elapsedRealtime()
                 val document = try {
                     ParcelFileDescriptor.AutoCloseInputStream(fd).use { PdfText.open(it, fd.statSize) }
                 } catch (e: PdfText.Refused) {
@@ -297,7 +295,7 @@ class ReadingService : Service() {
                     // A page the marker named is written too, so the next read does not reach it either.
                     val written = fresh == 0 && crashed == null || write()
                     if (written) marker.delete()
-                    Log.i(LOG_TAG, "reading: ${pages.size} of ${document.numberOfPages} pages in ${SystemClock.elapsedRealtime() - started} ms")
+                    Log.i(LOG_TAG, "reading: ${pages.size} of ${document.numberOfPages} pages in ${SystemClock.elapsedRealtime() - since} ms")
                     val hash = if (override == PdfText.Override.NONE) synchronized(pages) { textHashWithOcr(pages, document.numberOfPages) } else null
                     if (unsent || !written) {
                         reply(FAILED, PdfText.Refusal.RETRY.ordinal)
@@ -306,6 +304,7 @@ class ReadingService : Service() {
                     }
                 }
             } finally {
+                finished = true
                 drawn?.close()
                 copy?.close()
                 if (orphaned) stopSelf()
@@ -367,6 +366,7 @@ class ReadingService : Service() {
         }
 
         fun reply(what: Int, arg1: Int = 0, arg2: Int = 0, data: Bundle? = null) {
+            if (what != PROGRESS) heard = SystemClock.uptimeMillis()
             try {
                 replyTo.send(Message.obtain(null, what, arg1, arg2).apply { data?.let(::setData) })
             } catch (e: RemoteException) {
@@ -600,7 +600,8 @@ internal data class LayerCheck(val kept: Boolean, val layer: String)
  * own replyTo, an ended read takes nothing, and a PART no pull of the read asked for is dropped, as the service
  * answers a PART from the book it read last. The service gone (disconnected, its binding dead) or silent for [silenceMs]
  * while a read or a pull is out ends the read with [PdfText.Refusal.RETRY] (S2a carry item e); any reply, PROGRESS
- * too, breaks the silence. [close] unbinds.
+ * too, breaks the silence, so a read behind a hung `:reading` page ends after about 3.5 minutes (the service's 3 minutes
+ * of PROGRESS, then the silence), not 30 seconds. [close] unbinds.
  * A [background] client (read-along's) never stops a reader's read: its READ, when it would be sent while a reader's
  * client is open ([readers]), is not sent and ends with RETRY.
  */
