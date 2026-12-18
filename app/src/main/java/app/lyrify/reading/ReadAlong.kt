@@ -291,8 +291,9 @@ object ReadAlong {
     val modelFailed = MutableStateFlow(false)
 
     /**
-     * The books whose user run ended before their PDF's text was read (RETRY): the sheet says so until their next run's
-     * make. Kept in memory, as the run that would read it again starts only with a play.
+     * The books whose user run ended before their PDF's text was read, and why: RETRY, read again at their next play, or
+     * the PDF's own refusal, which only another PDF ends. The sheet says so until their next run's make. In memory only,
+     * which is accepted: the next play reads the PDF again and marks it again.
      */
     internal val unread = MutableStateFlow<Map<String, PdfText.Refusal>>(emptyMap())
 
@@ -496,8 +497,8 @@ object ReadAlong {
         val out = File(context.filesDir, "shelf/text/${pdf.key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
         val failed = readText(context, File(pdfPath), out, first, pages)
         if (failed != null) {
-            unread.update { it + (book.hex to PdfText.Refusal.RETRY) }
-            return null.also { log(context, "read-along: the text was not read ($failed); trying again later") }
+            unread.update { it + (book.hex to failed) }
+            return null.also { log(context, if (failed == PdfText.Refusal.RETRY) "read-along: the text was not read (RETRY); trying again later" else "read-along: the PDF was refused ($failed)") }
         }
         val read = withContext(Dispatchers.IO) { ReadingService.cached(out).sortedBy { it.page } }
         // 3.2's text hash, made once the whole text is read and written to the shelf for the reader (r1 B1).
@@ -654,20 +655,27 @@ object ReadAlong {
     }
 
     /**
-     * Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, the book stuck, its
-     * PDF not read, battery settings, the day's cap.
+     * Why a paired book's run waits or can't go, as its sheet says in the AI card's style: the model not here, the book
+     * stuck, its PDF not read yet, a PDF KJB can't read (locked or DRM, too big, not opened), battery settings, the day's
+     * cap.
      */
     enum class Hold { MODEL, UNABLE, STUCK, TEXT, LOCKED, TOO_BIG, UNREADABLE, BATTERY, LIMIT }
 
     /** The first reason of [Hold] that holds now for [members]'s book; null while none does. It reads files: off the main thread. */
-    fun hold(context: Context, members: Collection<ShelfId>): Hold? = when {
-        !modelFile(context).isFile -> Hold.MODEL
-        modelFailed.value -> Hold.UNABLE
-        members.any { readJob(context, it.hex)?.stuck != null } -> Hold.STUCK
-        members.any { it.hex in unread.value } -> Hold.TEXT
-        held.value -> Hold.BATTERY
-        AiLyrics.limitHolds(context, System.currentTimeMillis()) -> Hold.LIMIT
-        else -> null
+    fun hold(context: Context, members: Collection<ShelfId>): Hold? {
+        val refused = members.firstNotNullOfOrNull { unread.value[it.hex] }
+        return when {
+            !modelFile(context).isFile -> Hold.MODEL
+            modelFailed.value -> Hold.UNABLE
+            members.any { readJob(context, it.hex)?.stuck != null } -> Hold.STUCK
+            refused == PdfText.Refusal.RETRY -> Hold.TEXT
+            refused == PdfText.Refusal.LOCKED || refused == PdfText.Refusal.DRM -> Hold.LOCKED
+            refused == PdfText.Refusal.TOO_BIG -> Hold.TOO_BIG
+            refused == PdfText.Refusal.UNREADABLE -> Hold.UNREADABLE
+            held.value -> Hold.BATTERY
+            AiLyrics.limitHolds(context, System.currentTimeMillis()) -> Hold.LIMIT
+            else -> null
+        }
     }
 
     /** The PDF [members]'s audiobook is paired with (Q5); null when none is or read-along was stopped. */

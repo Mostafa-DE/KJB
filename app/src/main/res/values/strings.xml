@@ -367,8 +367,12 @@
     <string name="read_along_held_unable_detail">Read-along can\'t start on this phone right now. KJB tries again the next time it opens.</string>
     <string name="read_along_held_stuck">Read-along stopped</string>
     <string name="read_along_held_stuck_detail">Read-along couldn\'t read this book\'s audio. Play the book to try again.</string>
-    <string name="read_along_held_text">Waiting to read the PDF</string>
-    <string name="read_along_held_text_detail">KJB couldn\'t read the PDF just now. Read-along tries again when you play the book.</string>
+    <string name="read_along_held_text">PDF not read yet</string>
+    <string name="read_along_held_text_detail">KJB couldn\'t read the PDF last time. Read-along tries again when you play the book.</string>
+    <string name="read_along_held_pdf">KJB can\'t read this PDF</string>
+    <string name="read_along_held_locked_detail">This PDF is locked. Choose another PDF with Change PDF.</string>
+    <string name="read_along_held_too_big_detail">This PDF is too big for KJB to read its words. Choose another PDF with Change PDF.</string>
+    <string name="read_along_held_unreadable_detail">KJB couldn\'t open this PDF. Choose another PDF with Change PDF.</string>
     <string name="read_along_held_battery">Waiting for battery settings</string>
     <string name="read_along_held_battery_detail">Your phone didn\'t let read-along run in the background. Set battery use to Unrestricted.</string>
 </resources>
