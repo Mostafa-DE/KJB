@@ -28,8 +28,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import app.lyrify.R
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -43,7 +44,15 @@ class IndexStripDeviceTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    /** :shared-ui's words for [name], as the unit tests' SharedStrings.kt reads them: its Res is internal. */
+    private fun sharedWords(name: String): String {
+        val res = Class.forName("app.lyrify.sharedui.Res")
+        val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
+        check(all is Map<*, *>)
+        val words = all[name]
+        check(words is StringResource) { name }
+        return runBlocking { getString(words) }
+    }
 
     /** 12 made-up rows for each letter, A to Z. */
     private val names = ('A'..'Z').flatMap { letter -> (1..12).map { "$letter made-up song $it" } }
@@ -64,7 +73,7 @@ class IndexStripDeviceTest {
     fun aLongListHasTheStripAndATouchAtItsFootJumpsToZ() {
         val state = LazyListState()
         compose.setContent { Rows(names, state) }
-        val strip = compose.onNodeWithContentDescription(context.getString(R.string.index_strip))
+        val strip = compose.onNodeWithContentDescription(sharedWords("index_strip"))
         strip.assertIsDisplayed()
         // At rest the strip is hidden and takes no touch.
         strip.performTouchInput {
@@ -81,14 +90,14 @@ class IndexStripDeviceTest {
         val state = LazyListState()
         compose.setContent { Rows(names, state) }
         // Stop 13 of #, A to Z is M.
-        compose.onNodeWithContentDescription(context.getString(R.string.index_strip)).performSemanticsAction(SemanticsActions.SetProgress) { it(13f) }
+        compose.onNodeWithContentDescription(sharedWords("index_strip")).performSemanticsAction(SemanticsActions.SetProgress) { it(13f) }
         compose.runOnIdle { assertEquals(names.indexOf("M made-up song 1"), state.firstVisibleItemIndex) }
     }
 
     @Test
     fun theStripIsOneTalkBackStopNotOnePerLetter() {
         compose.setContent { Rows(names, LazyListState()) }
-        compose.onNodeWithContentDescription(context.getString(R.string.index_strip)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(sharedWords("index_strip")).assertIsDisplayed()
         compose.onAllNodesWithText("M", useUnmergedTree = true).assertCountEquals(0)
     }
 
@@ -98,7 +107,7 @@ class IndexStripDeviceTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) { Rows(names, state) }
         }
-        val strip = compose.onNodeWithContentDescription(context.getString(R.string.index_strip))
+        val strip = compose.onNodeWithContentDescription(sharedWords("index_strip"))
         strip.assertWidthIsEqualTo(26.dp)
         touchTheFootWhileShown(strip)
         compose.runOnIdle { assertEquals(names.indexOf("Z made-up song 1"), state.firstVisibleItemIndex) }
@@ -124,16 +133,16 @@ class IndexStripDeviceTest {
     @Test
     fun aShortListHasNoStrip() {
         compose.setContent { Rows(names.take(6), LazyListState()) }
-        compose.onNodeWithContentDescription(context.getString(R.string.index_strip)).assertDoesNotExist()
-        compose.onNodeWithContentDescription(context.getString(R.string.index_handle)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(sharedWords("index_strip")).assertDoesNotExist()
+        compose.onNodeWithContentDescription(sharedWords("index_handle")).assertDoesNotExist()
     }
 
     @Test
     fun aLongListInItsOwnOrderHasTheHandleInstead() {
         val state = LazyListState()
         compose.setContent { Rows(names, state, letters = false) }
-        compose.onNodeWithContentDescription(context.getString(R.string.index_strip)).assertDoesNotExist()
-        compose.onNodeWithContentDescription(context.getString(R.string.index_handle)).performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+        compose.onNodeWithContentDescription(sharedWords("index_strip")).assertDoesNotExist()
+        compose.onNodeWithContentDescription(sharedWords("index_handle")).performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
         compose.runOnIdle { assertTrue("${state.firstVisibleItemIndex}", state.firstVisibleItemIndex > names.size - 20) }
     }
 }

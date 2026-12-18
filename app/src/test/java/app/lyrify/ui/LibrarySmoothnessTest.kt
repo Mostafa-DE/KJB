@@ -611,7 +611,7 @@ class LibrarySmoothnessTest {
         val first = state.firstVisibleItemIndex
         assertTrue("$first", first > 20)
         assertTrue("$drawn", drawn.getValue("app.lyrify.ui.ListHandle") <= 6)
-        val words = compose.onNodeWithContentDescription(compose.activity.getString(R.string.index_handle)).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        val words = compose.onNodeWithContentDescription(sharedWords("index_handle")).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         assertEquals(compose.activity.getString(R.string.index_row_state, first + 1, 300), words)
     }
 
@@ -632,7 +632,7 @@ class LibrarySmoothnessTest {
             }
         }
         compose.waitForIdle()
-        val words = compose.onNodeWithContentDescription(compose.activity.getString(R.string.index_handle)).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        val words = compose.onNodeWithContentDescription(sharedWords("index_handle")).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         assertEquals(compose.activity.getString(R.string.index_row_state, 41, 300), words)
         assertEquals("\u0664\u0661 of \u0663\u0660\u0660", words)
     }
@@ -831,7 +831,7 @@ class LibrarySmoothnessTest {
             compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.6f, durationMillis = 200) }
             compose.mainClock.advanceTimeBy(100)
             val before = state.firstVisibleItemIndex
-            val handle = if (lettered) null else compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.index_handle)).onFirst().getBoundsInRoot()
+            val handle = if (lettered) null else compose.onAllNodesWithContentDescription(sharedWords("index_handle")).onFirst().getBoundsInRoot()
             compose.onRoot().performTouchInput {
                 down(handle?.let { Offset(((it.left + it.right) / 2).toPx(), ((it.top + it.bottom) / 2).toPx()) } ?: Offset(right - 20f, centerY))
                 repeat(8) { moveBy(Offset(-30f, 12f)) }

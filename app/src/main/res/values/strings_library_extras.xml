@@ -45,8 +45,6 @@
     <string name="lib_hidden_sentence">Hidden songs stay on your phone and keep their plays, but no list, search, shuffle or stats shows them.</string>
     <string name="lib_hidden_empty_title">No hidden songs</string>
     <string name="lib_hidden_empty">Hide a song from its ⋯ menu and it waits here until you unhide it.</string>
-    <!-- The index strip down a long list (items 143 and 146): its stops, its bubble and what TalkBack says. -->
-    <string name="index_strip">Jump to a letter</string>
-    <string name="index_handle">Fast scroll</string>
+    <!-- The index handle's place (items 143 and 146). :shared-ui's copy is the one shown; this one, with Android's %d, is the tests' digit oracle. -->
     <string name="index_row_state">%1$d of %2$d</string>
 </resources>

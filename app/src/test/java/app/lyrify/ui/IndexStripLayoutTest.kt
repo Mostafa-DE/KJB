@@ -116,8 +116,8 @@ class IndexStripLayoutTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val stripWords get() = compose.activity.getString(R.string.index_strip)
-    private val handleWords get() = compose.activity.getString(R.string.index_handle)
+    private val stripWords get() = sharedWords("index_strip")
+    private val handleWords get() = sharedWords("index_handle")
 
     /** 12 made-up songs for each letter, A to Z. */
     private val songs = ('A'..'Z').flatMap { letter -> (1..12).map { made("$letter made-up song $it") } }
