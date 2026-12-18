@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 import app.lyrify.SecureRandom
+import app.lyrify.backup.BackupBundle
 import app.lyrify.data.StartedOver
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -219,6 +220,15 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         log("shelf: not written (${e.javaClass.simpleName})")
         false
     }
+
+    /** Shelf rows as JSON parts of at most [partBytes]. Stub until export is written. */
+    fun export(partBytes: Int = BackupBundle.PART_BYTES): List<String>? = emptyList()
+
+    /** Merges [part] into the stored rows it names. Stub until import is written. */
+    fun import(part: String, clock: ShelfClock): Boolean = false
+
+    /** [storeCover], for a cover that arrived with a backup. Stub until import is written. */
+    fun importCover(coverSha: String, bytes: ByteArray, now: Long): String? = null
 
     private fun read(database: SQLiteDatabase): Shelf = Shelf(
             records = rows(database, "SELECT * FROM records") { stampedOf(it, ShelfSchema.RECORD_COLUMNS) { fields, stamps, format -> ShelfRecord(ShelfId(it.text("id")!!), fields, stamps, format) } }.associateBy { it.id },
