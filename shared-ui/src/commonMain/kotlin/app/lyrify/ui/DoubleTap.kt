@@ -322,7 +322,8 @@ class DoubleTaps(internal val timing: TapTiming, private val scope: CoroutineSco
 }
 
 /** How long a song row's tap waits for a second before it plays (user 2026-11-18: "wait a moment", about 0.25 s). */
-internal const val TAP_WAIT_MS: Long = 250
+@HiddenFromObjC
+const val TAP_WAIT_MS: Long = 250
 
 /**
  * A song row's tap, held back [TAP_WAIT_MS] to see whether a second tap comes ([rememberWaitingTap]). Give it to the

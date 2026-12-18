@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -232,7 +234,10 @@ class QueueUndoTest {
         compose.setContent {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             val toasts = remember { ToastState() }
-            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts) {
+            val context = LocalContext.current
+            val resources = LocalResources.current
+            val graph = remember(context, resources) { AndroidUiGraph(context, resources, toasts) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides graph) {
                 Box {
                     ToastSlot()
                     sheet(id)
