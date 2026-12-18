@@ -234,10 +234,19 @@ internal object ReadingWork {
         now: Long = System.currentTimeMillis(),
         store: suspend (TextHash) -> Boolean = { shelve(context, it) },
     ) = lock.withLock {
-        settled(context, key, trigger, works, now, store)
+        // A WorkManager call (its database, the job limit) or a shelf write that fails for one book, logged, leaves the
+        // other its settle.
+        suspend fun settledFor(book: String, by: Trigger) = try {
+            settled(context, book, by, works, now, store)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "reading: settle not done (${e.javaClass.simpleName})")
+        }
+        settledFor(key, trigger)
         // A left book that did not become the background book (no page count, stopped, refused or complete), or the
         // background book itself left before its PDF opened: the background book gets back the run its open cancelled.
-        if (trigger is Trigger.Leave) StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer())?.takeIf { it != key || trigger.facts.pages == 0 }?.let { settled(context, it, Trigger.Start, works, now, store) }
+        if (trigger is Trigger.Leave) StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer())?.takeIf { it != key || trigger.facts.pages == 0 }?.let { settledFor(it, Trigger.Start) }
     }
 
     /** The worker's start hands settle its input: `.book` from [facts], its refusal kept for the same file and this run counted as writing no page until its end says it did. */
