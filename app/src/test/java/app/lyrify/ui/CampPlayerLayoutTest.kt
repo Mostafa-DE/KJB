@@ -85,9 +85,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -4667,10 +4665,7 @@ class CampPlayerLayoutTest {
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-        val context = LocalContext.current
-        val resources = LocalResources.current
-        val graph = remember(context, resources) { AndroidUiGraph(context, resources, toasts) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalUiGraph provides graph, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             // The shell's double taps, whose favourite a Camp's Save hands its love to (fx14).
             CompositionLocalProvider(LocalDoubleTaps provides rememberDoubleTaps()) {
                 LyrifyTheme(content = content)
