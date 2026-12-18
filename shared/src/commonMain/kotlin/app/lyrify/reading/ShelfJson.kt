@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import okio.IOException
 
 /**
  * Every shelf row as JSON and back (S7): `format`, `extra` and stamps as stored, ink points and cover bytes as base64,
@@ -33,7 +34,7 @@ object ShelfJson {
     /**
      * The shelf as parts of at most [partBytes] each (UTF-8; one row bigger alone has a part of its own), table by table
      * with the covers last, packed as BackupSections.plays packs its parts. Each part is built when called, reading only
-     * its own covers' bytes, and throws when one of them cannot be read.
+     * its own covers' bytes, and throws when one of them cannot be read or is not the size it was packed at.
      */
     fun parts(shelf: Shelf, covers: List<Cover>, partBytes: Int): List<() -> String> {
         val rows = mutableListOf<Pair<String, () -> JsonObject>>()
@@ -104,7 +105,11 @@ object ShelfJson {
         covers.forEach {
             add(
                 "covers",
-                { row("coverSha" to JsonPrimitive(it.coverSha), "bytes" to JsonPrimitive(Base64.encode(it.bytes()))) },
+                {
+                    val bytes = it.bytes()
+                    if (bytes.size.toLong() != it.size) throw IOException("cover ${it.coverSha}: ${bytes.size} bytes, packed at ${it.size}")
+                    row("coverSha" to JsonPrimitive(it.coverSha), "bytes" to JsonPrimitive(Base64.encode(bytes)))
+                },
                 row("coverSha" to JsonPrimitive(it.coverSha), "bytes" to JsonPrimitive("")).toString().encodeToByteArray().size + 4 * ((it.size + 2) / 3),
             )
         }
@@ -127,7 +132,8 @@ object ShelfJson {
 
     fun decode(text: String): Part? = try {
         val root = jsonObject(text) ?: return null
-        val skipped = root.filterKeys { it !in TABLES }.mapValues { (_, rows) -> (rows as? JsonArray)?.size ?: 1 }.toMutableMap()
+        val skipped = root.filterKeys { it !in TABLES }.mapValues { (_, rows) -> (rows as? JsonArray)?.size ?: 1 }
+        var damaged = 0
         val opaque = mutableMapOf<Pair<String, String>, OpaqueRow>()
         val records = mutableMapOf<ShelfId, ShelfRecord>()
         objects(root, "records").forEach { obj ->
@@ -229,10 +235,10 @@ object ShelfJson {
                 pairs[pair.a to pair.b] = pair
             }
         }
-        // One a clean-up or an export could not read would stop every later one.
+        // A row that clean-up or export cannot read would stop every later one.
         objects(root, "opaque").forEach { obj ->
             val row = OpaqueRow(obj.text("type") ?: bad(), obj.text("id") ?: bad(), obj.int("format") ?: bad(), obj.text("json") ?: bad())
-            if (jsonObject(row.json) == null) skipped["opaque"] = (skipped["opaque"] ?: 0) + 1 else opaque[row.type to row.id] = row
+            if (jsonObject(row.json) == null) damaged++ else opaque[row.type to row.id] = row
         }
         val textHashes = objects(root, "textHashes").map { obj ->
             TextHash(obj.text("partKey") ?: bad(), obj.text("layer") ?: bad(), obj.text("hash") ?: bad(), obj.long("letters") ?: bad())
@@ -242,7 +248,7 @@ object ShelfJson {
             Shelf(records, places, devices, parts, annotations, ink, sessions, tombstones, aliases, textHashes, pairs, opaque),
             covers,
             skipped,
-            0,
+            damaged,
         )
     } catch (_: IllegalArgumentException) {
         null

@@ -25,6 +25,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 
 /**
@@ -211,10 +212,12 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
 
     /**
      * The synced rows and the covers a record or an `opaque` row names, as builders of JSON parts of at most [partBytes]
-     * (ShelfJson.parts): a part reads its covers' files when built and throws when one is gone. One snapshot: read in one
+     * (ShelfJson.parts): a part reads its covers' files when built and throws when one is gone or not the size it had at
+     * export. One snapshot: read in one
      * transaction, read-only from API 35 so writers go on (WAL), and before it holding the write lock, so a writer waits
      * for the read as for any [update]'s. Null when the file cannot be read. A named cover with no `cover_files` row, or
-     * whose file is already gone, has no bytes on this phone: it is left out, logged.
+     * whose file is known gone at export, has no bytes on this phone: it is left out, logged and counted; a cover file
+     * that cannot be looked at fails the export.
      */
     fun export(partBytes: Int = BackupBundle.PART_BYTES): Export? = try {
         val database = db.readableDatabase
@@ -229,9 +232,11 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
             throw e
         }
         database.endTransaction()
-        val covers = files.mapNotNull { (sha, file) -> file?.takeIf(File::isFile)?.let { ShelfJson.Cover(sha, it.length(), it::readBytes) } }
-        if (covers.size < files.size) log("shelf: ${files.size - covers.size} named covers not here, not exported")
-        Export(ShelfJson.parts(shelf, covers, partBytes), 0)
+        // isFile and length() say false and 0 when the look itself fails: only a definite absence leaves a cover out.
+        val covers = files.mapNotNull { (sha, file) -> file?.takeUnless { Files.notExists(it.toPath()) }?.let { ShelfJson.Cover(sha, Files.size(it.toPath()), it::readBytes) } }
+        val missing = files.size - covers.size
+        if (missing > 0) log("shelf: $missing named covers not here, not exported")
+        Export(ShelfJson.parts(shelf, covers, partBytes), missing)
     } catch (e: Exception) {
         log("shelf: not exported (${e.javaClass.simpleName})")
         null
@@ -240,8 +245,9 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
     /**
      * One [export] part: its rows merged into the stored copies of those rows only, the changed ones written with their
      * own stamps (none of this device's), [clock] seeing their stamps; then its covers that are not here ([storeCover]).
-     * How many rows from a newer KJB it left out (ShelfJson.Part.skipped, logged by kind), 0 when none; null when [part]
-     * is not read or not all written. Again changes nothing.
+     * How many rows from a newer KJB it left out (ShelfJson.Part.skipped, logged by kind), 0 when none; damaged opaque rows
+     * it leaves out are logged apart, not counted there. Null when [part] is not read or not all written. Again changes
+     * nothing.
      */
     fun import(part: String, clock: ShelfClock): Int? = try {
         val incoming = ShelfJson.decode(part) ?: throw IOException("part")
@@ -251,6 +257,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
             write(this, changed(stored, stored.mergedWith(incoming.shelf)), clock)
         }
         if (incoming.skipped.isNotEmpty()) log("shelf: left out from a newer KJB: " + incoming.skipped.entries.joinToString { "${it.key} ${it.value}" })
+        if (incoming.damaged > 0) log("shelf: damaged opaque rows left out: ${incoming.damaged}")
         val covers = incoming.covers.filter { coverOf(it.coverSha) == null }.map { storeCover(it.bytes(), it.coverSha, clock.now()) }
         if (null in covers) null else incoming.skipped.values.sum()
     } catch (e: Exception) {
