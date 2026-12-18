@@ -80,10 +80,30 @@ class SharedSourceRulesTest {
             |        return NULL
             |    }
             |}
+            |object Kite {
+            |    data class Point(val x: Int)
+            |    val kinds = listOf(1).map { val MAX = it }
+            |    object Marker
+            |    val size: Int get() { val YES = 1; return YES }
+            |    class Plain
+            |    init { val ABS = 2 }
+            |    val note = say("This object is gone")
+            |    val drawn = listOf(1).map { val MAX = it }
+            |    val painted = paint(Modifier.semantics { contentDescription = "a class" }) { val shadow = 1 }
+            |}
+            |class Leading
+            |    : Base() {
+            |    val NULL = 1
+            |}
+            |class Trailing :
+            |    Base() {
+            |    val nil = 1
+            |}
         """.trimMargin()
-        // A local (a function's, a lambda's even after a ::class, init's, a getter's, a local class's) reaches no header;
-        // a member, a companion's and the members of a class whose header wraps are still found.
-        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG", "LINE_MAX"), macroNames(probe))
+        // A local (a function's, a lambda's even after a ::class, a brace-less class or a string saying class, init's, a
+        // getter's, a local class's) reaches no header; a member, a companion's and the members of a class whose header
+        // wraps are still found.
+        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG", "LINE_MAX", "NULL", "nil"), macroNames(probe))
     }
 
     @Test
@@ -143,11 +163,13 @@ class SharedSourceRulesTest {
     /**
      * The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are
      * macros. A declaration in a function's body, a lambda, an init block or a getter is local and reaches no header: a
-     * block is a type's body when the last of class, interface, object and fun since the brace or semicolon before it
-     * (parentheses whole, so a header may wrap) is one of the first three.
+     * block is a type's body when the last of class, interface, object and fun in its head, strings left out, is one of
+     * the first three. The head reaches back to the brace, semicolon or line break before it, parentheses whole and past
+     * a break where the header wraps: after a comma or colon, or before a colon.
      */
     private fun macroNames(text: String): List<String> {
         val code = codeOf(text)
+        val walk = code.replace(STRING) { "\"" + " ".repeat(it.value.length - 2) + "\"" }
         val bodies = mutableListOf<IntRange>()
         val open = ArrayDeque<Pair<Int, Boolean>>()
         code.forEachIndexed { at, char ->
@@ -155,11 +177,18 @@ class SharedSourceRulesTest {
                 '{' -> {
                     var from = at - 1
                     var depth = 0
-                    while (from >= 0 && (depth > 0 || code[from] !in "{};")) {
-                        if (code[from] == ')') depth++ else if (code[from] == '(') depth--
+                    while (from >= 0) {
+                        val char = walk[from]
+                        if (depth <= 0 && char in "{};\n") {
+                            val wraps = char == '\n' &&
+                                ((from - 1 downTo 0).firstOrNull { !walk[it].isWhitespace() }?.let { walk[it] in ",:" } == true ||
+                                    (from + 1 until walk.length).firstOrNull { !walk[it].isWhitespace() }?.let { walk[it] == ':' } == true)
+                            if (!wraps) break
+                        }
+                        if (char == ')') depth++ else if (char == '(') depth--
                         from--
                     }
-                    open.addLast(at to (KEYWORD.findAll(code.substring(from + 1, at)).lastOrNull()?.value ?: "fun").let { it == "fun" })
+                    open.addLast(at to (KEYWORD.findAll(walk.substring(from + 1, at)).lastOrNull()?.value ?: "fun").let { it == "fun" })
                 }
                 '}' -> open.removeLastOrNull()?.let { (from, body) -> if (body) bodies += from..at }
             }
@@ -185,6 +214,7 @@ class SharedSourceRulesTest {
         val DECLARATION = Regex(
             """((?:@[\w.]+(?:\([^)]*\))?\s+|\b(?:private|internal|protected|public|const|override|lateinit|inline|data|enum|sealed|abstract|open|actual|expect|value|annotation|operator|infix|suspend|external)\s+)*)\b(?:val|var|fun|class|object|interface|typealias)\s+(?:<[^>]*>\s*)?(?:\w+\.)*(\w+)""",
         )
+        val STRING = Regex("""["](?:\\.|[^"\\\n])*["]""")
         val KEYWORD = Regex("""(?<!::)\b(?:class|interface|object|fun)\b""")
         val OBJC_NAME = Regex("""@(?:kotlin\.native\.)?ObjCName\(\s*(?:name\s*=\s*)?"(\w+)""")
         val HIDDEN = Regex("""\b(?:private|internal)\b|@(?:kotlin\.native\.)?HiddenFromObjC\b""")
