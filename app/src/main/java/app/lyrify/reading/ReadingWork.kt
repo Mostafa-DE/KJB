@@ -51,15 +51,17 @@ import kotlin.coroutines.resume
 /**
  * 5.4's background reading of the book the reader left part read: it binds [ReadingService] through [ReadingClient]
  * in the foreground ("Reading <title>: page 40 of 312" with Stop, opening the book), with the OCR models once they are
- * here, and waits, retried later, while the sound analysis runs, so two runtimes never load together. One book at a
- * time ([WORK]): the reader cancels it when it opens a book, as pages the open reader asks for come first. A text hash
- * it gets (3.2) goes to the shelf, whose pass may then attach the same text (13.4).
+ * here, and waits, retried later, while the sound analysis runs, so two runtimes never load together, and while a
+ * read-along run started on the phone goes, whose read its READ would stop. One book at a time ([WORK]): the reader
+ * cancels it when it opens a book, as pages the open reader asks for come first. A text hash it gets (3.2) goes to the
+ * shelf, whose pass may then attach the same text (13.4).
  */
 class ReadingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         // A reader shows a book: no read and nothing counted; its leave's settle asks for the run again (design F).
         if (ReadingWork.shown.isNotEmpty()) return Result.success()
         if (SoundAnalysis.running.isLocked) return Result.retry()
+        if (synchronized(ReadAlong.gate) { ReadAlong.userRun != null }) return Result.retry()
         val app = applicationContext
         val file = File(inputData.getString(FILE) ?: return Result.failure())
         val key = inputData.getString(KEY) ?: return Result.failure()
