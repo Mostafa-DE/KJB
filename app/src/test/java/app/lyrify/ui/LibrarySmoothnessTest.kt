@@ -616,6 +616,28 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    @Config(qualifiers = "+ar-rEG")
+    fun onAnArabicPhoneTheHandlesWordsTellTheRowInThePhonesOwnDigits() {
+        // Council r1 of U1d (B1): the moved handle wrote "41 of 300" where Android's getString wrote the phone's digits.
+        val names = (1..300).map { "Kit made-up row $it" }
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                val index = remember { listIndex(names) { null } }
+                val state = rememberLazyListState(initialFirstVisibleItemIndex = 40)
+                IndexedList(index, state, PaddingValues()) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> Text(name, Modifier.height(64.dp)) }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val words = compose.onNodeWithContentDescription(compose.activity.getString(R.string.index_handle)).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertEquals(compose.activity.getString(R.string.index_row_state, 41, 300), words)
+        assertEquals("\u0664\u0661 of \u0663\u0660\u0660", words)
+    }
+
+    @Test
     fun aSongListStillReadAfterLibrarysWaitShowsTheLookingUpGlyphAndNothingBefore() {
         // Council round 2 (Opus P3-E): More like this, For you and the other song pages showed only their top bar while
         // their songs were read. Once Library's wait for what leads it is over, the glyph KJB sweeps while it looks
