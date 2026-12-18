@@ -58,7 +58,17 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import app.lyrify.sharedui.*
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.index_arabic
+import app.lyrify.sharedui.index_cyrillic
+import app.lyrify.sharedui.index_greek
+import app.lyrify.sharedui.index_han
+import app.lyrify.sharedui.index_handle
+import app.lyrify.sharedui.index_japanese
+import app.lyrify.sharedui.index_korean
+import app.lyrify.sharedui.index_row_state
+import app.lyrify.sharedui.index_strip
+import app.lyrify.sharedui.lib_no_year
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -197,21 +207,12 @@ private val LATIN_STOPS: List<StopMark> = listOf(StopMark.Letter("#")) + ('A'..'
 private val LATIN_PLAIN = mapOf("Ø" to "O", "Æ" to "A", "Œ" to "O", "Ð" to "D", "Þ" to "T", "Ł" to "L", "ß" to "S")
 
 
-/** The first code point of [text], including a surrogate pair. */
-private fun firstCodePoint(text: String): Int {
-    val first = text[0]
-    if (first.isHighSurrogate() && text.length > 1 && text[1].isLowSurrogate()) {
-        return ((first.code - 0xD800) shl 10) + (text[1].code - 0xDC00) + 0x10000
-    }
-    return first.code
-}
-
 /** The stop [name] files under: its heading's letter ([nameLetter]), or its script's; none for a script the strip has no stop for. */
 private fun nameMark(name: String): StopMark? {
     val letter = nameLetter(name)
     if (letter == "#" || (letter.length == 1 && letter[0] in 'A'..'Z')) return StopMark.Letter(letter)
     LATIN_PLAIN[letter]?.let { return StopMark.Letter(it) }
-    val script = when (nameScript(firstCodePoint(letter))) {
+    val script = when (nameScript(letter)) {
         NameScript.GREEK -> StripScript.GREEK
         NameScript.CYRILLIC -> StripScript.CYRILLIC
         NameScript.ARABIC -> StripScript.ARABIC

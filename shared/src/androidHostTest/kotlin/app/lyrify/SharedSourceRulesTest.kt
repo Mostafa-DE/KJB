@@ -17,8 +17,8 @@ import java.io.File
  * left out, as ProfileKeysTest reads the profile journeys. And no public name in their main sets that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
  * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
- * may not, and lifecycle-runtime-compose, multiplatform too. The sets are listed from the folders on disk, so a new one is
- * read too.
+ * may not, and lifecycle-runtime-compose and navigationevent (the iPhone's back swipe), multiplatform too. The sets are
+ * listed from the folders on disk, so a new one is read too.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -85,6 +85,8 @@ class SharedSourceRulesTest {
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.compose.LifecycleResumeEffect"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.ViewModel", UI_IMPORTS))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.activity.compose.BackHandler", UI_IMPORTS))
+        assertEquals(emptyList<String>(), broken("import androidx.navigationevent.NavigationEventHandler", UI_IMPORTS))
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.navigationevent.NavigationEventHandler"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import java.io.File", UI_IMPORTS))
     }
 
@@ -121,7 +123,7 @@ class SharedSourceRulesTest {
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
-        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.navigationevent\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")

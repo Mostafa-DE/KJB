@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.BackEventCompat
-import androidx.activity.compose.BackHandler as AndroidBackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.systemGestureExclusion as excludeSystemGesture
 import androidx.compose.runtime.Composable
@@ -61,11 +60,6 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
     }
 }
 
-@Composable
-actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
-    AndroidBackHandler(enabled, onBack)
-}
-
 internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.CHEVRON_RIGHT -> R.drawable.ic_chevron_right
     Glyph.PAUSE_FILL -> R.drawable.ic_pause_fill
@@ -89,17 +83,10 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.DELETE -> R.drawable.ic_delete
 }
 
-internal actual fun groupWords(which: GroupWords): Int = when (which) {
-    GroupWords.HAS_LYRICS -> R.string.group_has_lyrics
-    GroupWords.TO_CHECK -> R.string.group_to_check
-    GroupWords.WAITING -> R.string.group_waiting
-    GroupWords.NO_LYRICS -> R.string.group_no_lyrics
-}
-
 @Composable
 internal actual fun painterOf(icon: Int): Painter = painterResource(icon)
 
-internal actual fun nameScript(codePoint: Int): NameScript = when (Character.UnicodeScript.of(codePoint)) {
+internal actual fun nameScript(letter: String): NameScript = when (Character.UnicodeScript.of(letter.codePointAt(0))) {
     Character.UnicodeScript.GREEK -> NameScript.GREEK
     Character.UnicodeScript.CYRILLIC -> NameScript.CYRILLIC
     Character.UnicodeScript.ARABIC -> NameScript.ARABIC
@@ -111,7 +98,7 @@ internal actual fun nameScript(codePoint: Int): NameScript = when (Character.Uni
 }
 
 @Composable
-internal actual fun touchExploring(): Boolean {
+actual fun rememberTouchExploring(): Boolean {
     val context = LocalContext.current
     val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
     var exploring by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }

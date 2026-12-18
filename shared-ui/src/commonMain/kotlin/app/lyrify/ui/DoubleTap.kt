@@ -3,8 +3,6 @@
 package app.lyrify.ui
 
 import androidx.compose.animation.core.Animatable
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,7 +54,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToInt
+import kotlin.native.HiddenFromObjC
 
 // Double-tap to favourite (KJB 3.1, user 2026-11-18): a song, album, artist or playlist wherever it is listed, and the
 // song on the player's cover. A song's row waits a moment after a tap (TAP_WAIT_MS) to see whether a second comes: if
@@ -402,7 +402,7 @@ fun rememberDoubleTaps(): DoubleTaps {
     val graph = LocalUiGraph.current
     val scope = rememberCoroutineScope()
     val config = LocalViewConfiguration.current
-    val exploring = touchExploring()
+    val exploring = rememberTouchExploring()
     val timing = remember(config) {
         TapTiming(config.doubleTapTimeoutMillis, config.doubleTapMinTimeMillis, config.touchSlop, config.longPressTimeoutMillis)
     }

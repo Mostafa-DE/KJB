@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.animation.ValueAnimator
 import android.os.PowerManager
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -12,6 +13,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import app.lyrify.sharedui.R
+import kotlinx.coroutines.CancellationException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -52,6 +54,41 @@ class PlatformUiTest {
         assertEquals(true, File("build.gradle.kts").readText().contains("src/iosFont"))
     }
 
+    /** The app's copy of each icon wins Android's resource merge, so the two never drift apart. */
+    @Test
+    fun `each shared icon is the app's own, byte for byte`() {
+        val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
+        assertEquals(Glyph.entries.size, icons.size)
+        icons.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
+    }
+
+    @Test
+    fun `the iPhone's script table names every code point as Android does`() {
+        val wrong = (0..0x10FFFF).filter { String(Character.toChars(it)).let { letter -> nameScriptOf(letter) != nameScript(letter) } }
+        assertEquals("the first of ${wrong.size} code points the table gets wrong", emptyList<String>(), wrong.take(20).map { "%X".format(it) })
+    }
+
+    @Test
+    fun `a back swipe's moves reach PredictiveBack with their edge, and it ends in Back or a cancel`() {
+        val seen = mutableListOf<BackProgress>()
+        val ends = mutableListOf<String>()
+        compose.setContent {
+            PredictiveBack { events ->
+                try {
+                    events.collect { seen += it }
+                    ends += "back"
+                } catch (cancel: CancellationException) {
+                    ends += "cancelled"
+                    throw cancel
+                }
+            }
+        }
+        swipe(BackEventCompat.EDGE_LEFT, commit = true)
+        swipe(BackEventCompat.EDGE_RIGHT, commit = false)
+        assertEquals(listOf(BackProgress(0.5f, true), BackProgress(0.5f, false)), seen)
+        assertEquals(listOf("back", "cancelled"), ends)
+    }
+
     @Test(timeout = 60_000)
     fun `the theme reads Remove animations and Battery Saver at the start, and again when KJB comes back`() {
         compose.setContent { LyrifyTheme { BasicText("still ${LocalReducedMotion.current}, glass ${LocalGlassBlur.current}") } }
@@ -62,6 +99,18 @@ class PlatformUiTest {
         shadowOf(compose.activity.getSystemService(PowerManager::class.java)).setIsPowerSaveMode(true)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.onNodeWithText("still true, glass false").assertExists()
+    }
+
+    /** A back swipe from [edge] as the platform sends one, through the activity's dispatcher: started, moved halfway, then let go of ([commit]) or given up. */
+    private fun swipe(edge: Int, commit: Boolean) {
+        val back = compose.activity.onBackPressedDispatcher
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, edge))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, edge))
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { if (commit) back.onBackPressed() else back.dispatchOnBackCancelled() }
+        compose.waitForIdle()
     }
 
     private fun animations(scale: Float) {
