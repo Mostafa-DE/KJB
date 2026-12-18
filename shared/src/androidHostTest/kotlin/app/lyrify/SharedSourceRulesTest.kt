@@ -67,10 +67,23 @@ class SharedSourceRulesTest {
             |) {
             |    val DEBUG = true
             |}
+            |class Wrapped(
+            |    val a: Int,
+            |) : Base(),
+            |    Other {
+            |    val LINE_MAX = 1
+            |    init { val ABS = 2 }
+            |    fun wrapped(
+            |        b: Int,
+            |    ): Int {
+            |        val NULL = b
+            |        return NULL
+            |    }
+            |}
         """.trimMargin()
         // A local (a function's, a lambda's even after a ::class, init's, a getter's, a local class's) reaches no header;
-        // a member, a companion's and a class with a default argument's are still found.
-        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG"), macroNames(probe))
+        // a member, a companion's and the members of a class whose header wraps are still found.
+        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG", "LINE_MAX"), macroNames(probe))
     }
 
     @Test
@@ -130,8 +143,8 @@ class SharedSourceRulesTest {
     /**
      * The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are
      * macros. A declaration in a function's body, a lambda, an init block or a getter is local and reaches no header: a
-     * block is a type's body when the last of class, interface, object and fun on the line that opens it, its parentheses
-     * whole, is one of the first three.
+     * block is a type's body when the last of class, interface, object and fun since the brace or semicolon before it
+     * (parentheses whole, so a header may wrap) is one of the first three.
      */
     private fun macroNames(text: String): List<String> {
         val code = codeOf(text)
@@ -142,7 +155,7 @@ class SharedSourceRulesTest {
                 '{' -> {
                     var from = at - 1
                     var depth = 0
-                    while (from >= 0 && (depth > 0 || code[from] !in "{};\n")) {
+                    while (from >= 0 && (depth > 0 || code[from] !in "{};")) {
                         if (code[from] == ')') depth++ else if (code[from] == '(') depth--
                         from--
                     }
