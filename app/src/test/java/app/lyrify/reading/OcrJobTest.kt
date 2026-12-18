@@ -182,7 +182,7 @@ class OcrJobTest {
     }
 
     @Test
-    fun `a read waiting for an OCR page to stop hears PROGRESS every 10 seconds for 3 minutes at most, then is read`() {
+    fun `a read waiting for an OCR page to stop hears PROGRESS every 10 seconds until its read starts, for 3 minutes at most`() {
         val drawing = CountDownLatch(1)
         val drawn = CountDownLatch(1)
         val service = service().apply {
@@ -199,6 +199,7 @@ class OcrJobTest {
             }
         }
         val pdf = File(context.cacheDir, "kinds.pdf").also { it.writeBytes(checkNotNull(javaClass.getResource("/reading/kinds.pdf")).readBytes()) }
+        val until = System.currentTimeMillis() + WAIT_S * 1_000
         fun read(kjb: Kjb, out: String, models: File?) {
             kjb.service = Messenger(service.onBind(Intent()))
             kjb.service.send(Message.obtain(null, ReadingService.READ, 1, 0).apply {
@@ -210,26 +211,36 @@ class OcrJobTest {
                 }
             })
         }
+        fun idleUntil(done: () -> Boolean) {
+            while (!done() && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+        }
+        fun progress(kjb: Kjb) = kjb.replies.count { it.what == ReadingService.PROGRESS }
+        fun answers(kjb: Kjb) = kjb.replies.filter { it.what != ReadingService.PROGRESS }.map { it.what to it.arg1 }
         val stopping = Kjb()
+        val replaced = Kjb()
         val waiting = Kjb()
+        val after = Kjb()
         try {
             read(stopping, "1a08", models)
-            val until = System.currentTimeMillis() + WAIT_S * 1_000
-            while (drawing.count > 0 && System.currentTimeMillis() < until) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(20)
-            }
-            assertEquals(0L, drawing.count)
-            read(waiting, "1a09", null)
+            idleUntil { drawing.count == 0L }
+            read(replaced, "1a09", null)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+            read(waiting, "1a0a", null)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(5))
-            assertEquals(17, waiting.replies.count { it.what == ReadingService.PROGRESS })
+            assertEquals("a READ replaced hears no more; the next none past 3 minutes", listOf(6, 17), listOf(replaced, waiting).map(::progress))
             drawn.countDown()
-            while (waiting.replies.none { it.what == ReadingService.DONE } && System.currentTimeMillis() < until) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(20)
-            }
-            assertEquals(listOf(ReadingService.PAGE to 1, ReadingService.PAGE to 2, ReadingService.PAGE to 0, ReadingService.DONE to 0), waiting.replies.filter { it.what != ReadingService.PROGRESS }.map { it.what to it.arg1 })
-            assertEquals("the stopped read hears its page, then nothing", listOf(ReadingService.PAGE to 1), stopping.replies.map { it.what to it.arg1 })
+            idleUntil { waiting.replies.any { it.what == ReadingService.DONE } }
+            read(after, "1a0b", null)
+            idleUntil { after.replies.any { it.what == ReadingService.DONE } }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+
+            assertEquals(listOf(ReadingService.PAGE to 1, ReadingService.PAGE to 2, ReadingService.PAGE to 0, ReadingService.DONE to 0), answers(waiting))
+            assertEquals("a READ with no page before it hears none", 0 to answers(waiting), progress(after) to answers(after))
+            assertEquals("the stopped read hears its page, then nothing", listOf(ReadingService.PAGE to 1), answers(stopping))
+            assertEquals(emptyList<Pair<Int, Int>>(), answers(replaced))
         } finally {
             drawn.countDown()
         }
