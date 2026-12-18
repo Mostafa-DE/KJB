@@ -77,6 +77,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.uiSources
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -91,6 +92,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -1164,6 +1166,27 @@ class IndexStripLayoutTest {
         sizeBytes = 4_000_000,
         mimeType = "audio/mpeg",
     )
+
+    @Test
+    fun `every page of songs gives its rows' index, so a long one has the strip or the handle, and the queue's page has the handle`() {
+        val pages = uiSources().flatMap { file ->
+            file.readLines().filter { "SongListFrame(" in it && "fun SongListFrame(" !in it }.map { file.name to it }
+        }
+        assertTrue("${pages.size}", pages.size >= 11)
+        pages.forEach { (file, line) -> assertTrue("$file: $line", "index = " in line) }
+        assertTrue(File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().contains("IndexedList("))
+    }
+
+    @Test
+    fun `Favourites' songs and Books have the strip or the handle too, and a folder of subfolders only goes by them`() {
+        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val favourites = collections.substring(collections.indexOf("internal fun FavouritesPage("), collections.indexOf("if (sorting) ListSortSheet(SongList.FAVOURITES"))
+        // Both of its lists of songs: the one page, and the Songs tab among the others.
+        assertEquals(2, Regex("""IndexedList\(""").findAll(favourites).count())
+        assertTrue(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))
+        val folder = collections.substring(collections.indexOf("private fun FolderPage("), collections.indexOf("private fun GenrePage("))
+        assertTrue(folder.contains("if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) }"))
+    }
 
     private companion object {
         const val TILES = "tiles"

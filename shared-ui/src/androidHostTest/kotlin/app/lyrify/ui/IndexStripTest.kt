@@ -20,13 +20,6 @@ class IndexStripTest {
     private val latin = ('A'..'Z').map { StopMark.Letter(it.toString()) }
     private val scripts = listOf(StripScript.GREEK, StripScript.CYRILLIC, StripScript.ARABIC, StripScript.KOREAN, StripScript.JAPANESE, StripScript.HAN).map { StopMark.Script(it) }
 
-    private fun uiSources(): List<File> {
-        val roots = listOf(File("../app/src/main/java/app/lyrify/ui"), File("src/commonMain/kotlin/app/lyrify/ui"))
-        val files = roots.filter { it.isDirectory }.flatMap { dir -> dir.listFiles { file -> file.extension == "kt" }?.toList().orEmpty() }
-        check(files.distinctBy { it.name }.size == files.size) { "ui files of one name" }
-        return files
-    }
-
     /** [names] in list order, a heading before each row whose letter differs from the row before, as the Songs tab heads them. */
     private fun named(names: List<String>, headed: Boolean = true): ListIndex =
         listIndex(names, headed = { at -> headed && (at == 0 || app.lyrify.library.nameLetter(names[at]) != app.lyrify.library.nameLetter(names[at - 1])) }) { IndexKey.Name(it) }
@@ -175,27 +168,6 @@ class IndexStripTest {
         assertEquals(2, stopStep(per = 6f, line = 12f))
         assertEquals(3, stopStep(per = 5.5f, line = 12f))
         assertEquals(1, stopStep(per = 0f, line = 12f))
-    }
-
-    @Test
-    fun `every page of songs gives its rows' index, so a long one has the strip or the handle, and the queue's page has the handle`() {
-        val pages = uiSources().flatMap { file ->
-            file.readLines().filter { "SongListFrame(" in it && "fun SongListFrame(" !in it }.map { file.name to it }
-        }
-        assertTrue("${pages.size}", pages.size >= 11)
-        pages.forEach { (file, line) -> assertTrue("$file: $line", "index = " in line) }
-        assertTrue(File("../app/src/main/java/app/lyrify/ui/QueueScreens.kt").readText().contains("IndexedList("))
-    }
-
-    @Test
-    fun `Favourites' songs and Books have the strip or the handle too, and a folder of subfolders only goes by them`() {
-        val collections = File("../app/src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        val favourites = collections.substring(collections.indexOf("internal fun FavouritesPage("), collections.indexOf("if (sorting) ListSortSheet(SongList.FAVOURITES"))
-        // Both of its lists of songs: the one page, and the Songs tab among the others.
-        assertEquals(2, Regex("""IndexedList\(""").findAll(favourites).count())
-        assertTrue(File("../app/src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))
-        val folder = collections.substring(collections.indexOf("private fun FolderPage("), collections.indexOf("private fun GenrePage("))
-        assertTrue(folder.contains("if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) }"))
     }
 
     @Test
