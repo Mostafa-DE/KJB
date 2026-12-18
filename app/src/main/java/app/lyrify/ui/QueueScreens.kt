@@ -1173,6 +1173,25 @@ private fun LazyListScope.songs(
 }
 
 /**
+ * Where a row held [offset] px from its place at [index] (of [size] rows, each [row] px tall) belongs: past half a
+ * neighbour it takes that neighbour's place, as often as it has passed one; the offset left is from its new place. At
+ * either end it stays, the finger's offset with it.
+ */
+fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Float> {
+    var at = index
+    var left = offset
+    while (left > row / 2 && at < size - 1) {
+        at++
+        left -= row
+    }
+    while (left < -row / 2 && at > 0) {
+        at--
+        left += row
+    }
+    return at to left
+}
+
+/**
  * A queue being reordered by a row's handle: while a row is [held] (by its uid) the list shows [order], in which the row
  * takes its neighbours' places as it passes them ([reorderStep]) while they slide out of its way (their placement
  * animates), within the places the queue as it is now gives it (the Camp queue's: under the song playing, even once

@@ -85,31 +85,6 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.settings.DockTab
 import kotlin.math.abs
 
-/** The cover in the orb: the size the player's cover shrinks to, round, as it closes into the bar ([CoverShape]). */
-@HiddenFromObjC
-val ORB_COVER = 38.dp
-
-/**
- * Where a row held [offset] px from its place at [index] (of [size] rows, each [row] px tall) belongs: past half a
- * neighbour it takes that neighbour's place, as often as it has passed one; the offset left is from its new place. At
- * either end it stays, the finger's offset with it.
- */
-@HiddenFromObjC
-fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Float> {
-    var at = index
-    var left = offset
-    while (left > row / 2 && at < size - 1) {
-        at++
-        left -= row
-    }
-    while (left < -row / 2 && at > 0) {
-        at--
-        left += row
-    }
-    return at to left
-}
-
-
 // How KJB's screens change, after the motion spec (handoff/motion-spec.md): the pure decisions first (what changed,
 // which way it moves, how far a drag or a back swipe has gone), tested on the JVM, then the transitions they pick. The
 // durations and curves are Motion's (Theme.kt); with reduced motion every slide, scale and container transform becomes a
@@ -639,6 +614,10 @@ fun coverCorner(side: Float, full: Float, small: Float, corner: Float): Float {
     val toOrb = ((full - side) / (full - small)).coerceIn(0f, 1f)
     return minOf(corner + (side / 2 - corner) * toOrb, side / 2)
 }
+
+/** The cover in the orb: the size the player's cover shrinks to, round, as it closes into the bar ([CoverShape]). */
+@HiddenFromObjC
+val ORB_COVER = 38.dp
 
 /** The player's cover at whatever size it is drawn: [corner] at its [full] side, round at the orb's ([coverCorner]). */
 data class CoverShape(val corner: Dp, val full: Dp) : Shape {

@@ -85,16 +85,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.PI
-import kotlin.native.HiddenFromObjC
 import kotlin.math.cos
 import kotlin.math.sin
-
-/** The sung part of a glyph at rest, and its still frame while the phone's animations are off. */
-@HiddenFromObjC
-const val RESTING_FILL = 0.65f
+import kotlin.native.HiddenFromObjC
 
 // Buttons
-
 
 /**
  * What a button does: [PRIMARY] acts (ink; lilac in dark), [SECONDARY] the quieter choice, [DESTRUCTIVE] removes or
@@ -516,7 +511,7 @@ fun SungRing(fill: Float, color: Color, modifier: Modifier = Modifier, stroke: D
         if (glow) drawArc(color.copy(alpha = GLOW_ALPHA), -90f, sweep, false, topLeft, arc, style = Stroke(width * 2, cap = StrokeCap.Round))
         drawArc(color, -90f, sweep, false, topLeft, arc, style = Stroke(width, cap = StrokeCap.Round))
         if (decorated && sweep < 360f) {
-            val angle = (sweep - 90f).toDouble() * PI / 180.0
+            val angle = (sweep - 90f).toDouble() * (PI / 180.0)
             val r = diameter / 2
             val centre = Offset(size.width / 2 + r * cos(angle).toFloat(), size.height / 2 + r * sin(angle).toFloat())
             drawCircle(brand.onHighlight, radius = 3.dp.toPx(), center = centre)
@@ -593,6 +588,10 @@ private val DOT_GAP = 9.dp
 /** The busy bar's segment, a share of its width, and one sweep across. */
 private const val SEGMENT = 0.3f
 private const val SWEEP_MS = 1_400
+
+/** The sung part of a glyph at rest, and its still frame while the phone's animations are off. */
+@HiddenFromObjC
+const val RESTING_FILL = 0.65f
 
 /**
  * Play or Pause ([playing]) as one icon that never swaps at once: the new one fades in and grows from 80% as the old

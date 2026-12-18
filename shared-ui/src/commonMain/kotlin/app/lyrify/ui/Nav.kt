@@ -254,9 +254,9 @@ enum class BuiltInList { FAVOURITES, MOST_PLAYED, RECENTLY_PLAYED, RECENTLY_ADDE
 
 enum class TopKind { SONGS, ARTISTS, ALBUMS, GENRES }
 
-
 /** What More like this starts from ([Page.MoreLike]): a song by its path, an album by its key, an artist by name. */
 enum class SeedKind { SONG, ALBUM, ARTIST }
+
 enum class SearchGroup { SONGS, ARTISTS, ALBUMS, FOLDERS, PLAYLISTS, LYRICS }
 
 /** A full-screen view over the tabs, the dock and the Now bar; each has its entry composable in its owner's file. */
@@ -738,7 +738,6 @@ const val DESTINATION_PLAYER: String = "player"
 /** The full-screen view [destination] names; null for none. */
 fun destinationView(destination: String?): FullScreen? = if (destination == DESTINATION_PLAYER) FullScreen.Player else null
 
-/** The saved-state key of the page at the top of [stack] on [tab], or of the tab's root when it is empty. */
 /** The dock's destinations by default, in order: Library, Playlists, Search and Tools (the user can change them, BottomBar.kt). */
 @HiddenFromObjC
 val DOCK_TABS: List<DockTab> = listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
@@ -753,6 +752,7 @@ fun tabSlide(from: DockTab, to: DockTab, order: List<DockTab> = DOCK_TABS): Int 
     return place(to).compareTo(place(from)).coerceIn(-1, 1)
 }
 
+/** The saved-state key of the page at the top of [stack] on [tab], or of the tab's root when it is empty. */
 fun pageKey(tab: DockTab, stack: List<Page>): String =
     tab.name + "/" + stack.size + stack.lastOrNull()?.let { "/" + JSON.encodeToString(Page.serializer(), it) }.orEmpty()
 
