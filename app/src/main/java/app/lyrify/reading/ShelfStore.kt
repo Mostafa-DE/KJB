@@ -206,6 +206,9 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         false
     }
 
+    /** An [export]: its part builders, and how many named covers it left out because this phone has no bytes for them. */
+    class Export(val parts: List<() -> String>, val missingCovers: Int)
+
     /**
      * The synced rows and the covers a record or an `opaque` row names, as builders of JSON parts of at most [partBytes]
      * (ShelfJson.parts): a part reads its covers' files when built and throws when one is gone. One snapshot: read in one
@@ -213,7 +216,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
      * for the read as for any [update]'s. Null when the file cannot be read. A named cover with no `cover_files` row, or
      * whose file is already gone, has no bytes on this phone: it is left out, logged.
      */
-    fun export(partBytes: Int = BackupBundle.PART_BYTES): List<() -> String>? = try {
+    fun export(partBytes: Int = BackupBundle.PART_BYTES): Export? = try {
         val database = db.readableDatabase
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) database.beginTransactionReadOnly() else database.beginTransactionNonExclusive()
         val (shelf, files) = try {
@@ -228,7 +231,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         database.endTransaction()
         val covers = files.mapNotNull { (sha, file) -> file?.takeIf(File::isFile)?.let { ShelfJson.Cover(sha, it.length(), it::readBytes) } }
         if (covers.size < files.size) log("shelf: ${files.size - covers.size} named covers not here, not exported")
-        ShelfJson.parts(shelf, covers, partBytes)
+        Export(ShelfJson.parts(shelf, covers, partBytes), 0)
     } catch (e: Exception) {
         log("shelf: not exported (${e.javaClass.simpleName})")
         null

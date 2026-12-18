@@ -24,8 +24,11 @@ object ShelfJson {
     /** A cover as it travels (9.1): its sha, its stored bytes' size, and the bytes, read only when its part is built. */
     class Cover(val coverSha: String, val size: Long, val bytes: () -> ByteArray)
 
-    /** A part as read: its rows, its covers, and how many rows of each kind from a newer KJB this KJB leaves out. */
-    class Part(val shelf: Shelf, val covers: List<Cover>, val skipped: Map<String, Int>)
+    /**
+     * A part as read: its rows, its covers, how many rows of each kind from a newer KJB this KJB leaves out, and how many
+     * opaque rows it leaves out as damaged (their json not an object).
+     */
+    class Part(val shelf: Shelf, val covers: List<Cover>, val skipped: Map<String, Int>, val damaged: Int)
 
     /**
      * The shelf as parts of at most [partBytes] each (UTF-8; one row bigger alone has a part of its own), table by table
@@ -239,6 +242,7 @@ object ShelfJson {
             Shelf(records, places, devices, parts, annotations, ink, sessions, tombstones, aliases, textHashes, pairs, opaque),
             covers,
             skipped,
+            0,
         )
     } catch (_: IllegalArgumentException) {
         null

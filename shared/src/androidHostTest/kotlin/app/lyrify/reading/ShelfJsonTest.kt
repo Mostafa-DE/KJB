@@ -9,8 +9,10 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 /** Shelf rows to JSON and back (S7 U1, reader-design-r12a.md 9.1 and 13.6). */
 class ShelfJsonTest {
@@ -91,6 +93,13 @@ class ShelfJsonTest {
     }
 
     @Test
+    fun `a cover whose bytes are not the size it was packed at fails its part's build`() {
+        val part = ShelfJson.parts(Shelf(), listOf(ShelfJson.Cover("ab".repeat(32), 3) { ByteArray(5) }), Int.MAX_VALUE).single()
+
+        assertThrows(IOException::class.java) { part() }
+    }
+
+    @Test
     fun `parts stay within the byte limit and a shelf over it splits and comes back whole`() {
         val shelf = Shelf(
             records = (1..20).associate { n ->
@@ -116,11 +125,12 @@ class ShelfJsonTest {
     }
 
     @Test
-    fun `a table this KJB does not know and an opaque row that is not an object are left out and counted`() {
+    fun `a table this KJB does not know and an opaque row that is not an object are left out, each counted apart`() {
         val json = """{"glyphs":[{"n":1},{"n":2}],"opaque":[{"type":"record","id":"${OTHER.hex}","format":2,"json":"[]"},{"type":"record","id":"${BOOK.hex}","format":2,"json":"{}"}]}"""
         val part = ShelfJson.decode(json)
 
-        assertEquals(mapOf("glyphs" to 2, "opaque" to 1), part?.skipped)
+        assertEquals(mapOf("glyphs" to 2), part?.skipped)
+        assertEquals(1, part?.damaged)
         assertEquals(setOf("record" to BOOK.hex), part?.shelf?.opaque?.keys)
     }
 
