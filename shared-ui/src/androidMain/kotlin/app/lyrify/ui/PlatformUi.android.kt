@@ -24,7 +24,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import app.lyrify.sharedui.R
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flow
 
 internal actual fun font(file: FontFile, weight: FontWeight, settings: FontVariation.Settings): Font = Font(
     when (file) {
@@ -56,7 +56,7 @@ private fun glassOn(context: Context): Boolean {
 @Composable
 actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>) -> Unit) {
     PredictiveBackHandler(enabled) { events ->
-        onBack(events.map { BackProgress(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT) })
+        onBack(flow { events.collect { emit(BackProgress(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT)) } })
     }
 }
 
