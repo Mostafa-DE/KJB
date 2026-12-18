@@ -54,12 +54,17 @@ class PlatformUiTest {
         assertEquals(true, File("build.gradle.kts").readText().contains("src/iosFont"))
     }
 
-    /** The app's copy of each icon wins Android's resource merge, so the two never drift apart. */
+    /**
+     * Each glyph draws its own file. The app's copy of an icon wins Android's resource merge, so each the app keeps (the
+     * ones its own screens read) is the shared one byte for byte, and the two never drift apart.
+     */
     @Test
     fun `each shared icon is the app's own, byte for byte`() {
         val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
-        assertEquals(Glyph.entries.size, icons.size)
-        icons.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
+        assertEquals(icons.map { it.nameWithoutExtension }.sorted(), Glyph.entries.map { compose.activity.resources.getResourceEntryName(glyph(it)) }.sorted())
+        val kept = icons.filter { File("../app/src/main/res/drawable", it.name).isFile }
+        assertEquals(17, kept.size)
+        kept.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
     }
 
     @Test

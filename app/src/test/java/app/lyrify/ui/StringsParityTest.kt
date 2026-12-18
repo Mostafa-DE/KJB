@@ -17,8 +17,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * Every string of :shared-ui reads through compose resources as :app's own of the same name does through Android's
- * getString, numbers and all, so a screen that moves says the same words (lyrify-bench handoff/ios/u-plan.md, U1b).
+ * Every string of :shared-ui that :app keeps a copy of reads through compose resources as :app's own does through
+ * Android's getString, numbers and all, so a screen that moves says the same words (lyrify-bench handoff/ios/u-plan.md,
+ * U1b). :app keeps only those its own screens or tests read; the rest have nothing to fill in.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -47,8 +48,11 @@ class StringsParityTest {
             .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
         assertEquals(50, read.size)
         assertEquals(read, strings.keys.toSortedSet())
+        val (kept, onlyShared) = strings.entries.partition { resources.getIdentifier(it.key, "string", context.packageName) != 0 }
+        assertEquals(setOf("group_to_check", "index_handle", "index_row_state", "index_strip", "lib_no_year"), kept.map { it.key }.toSet())
+        assertEquals(emptyList<String>(), onlyShared.filter { PLACE.containsMatchIn(runBlocking { getString(it.value) }) }.map { it.key })
         val wrong = NUMBERS.flatMap { number ->
-            strings.mapNotNull { (name, shared) ->
+            kept.mapNotNull { (name, shared) ->
                 val id = resources.getIdentifier(name, "string", context.packageName)
                 val text = resources.getString(id)
                 val (own, args) = arguments(text, number)

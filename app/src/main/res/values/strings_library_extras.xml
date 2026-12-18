@@ -48,11 +48,5 @@
     <!-- The index strip down a long list (items 143 and 146): its stops, its bubble and what TalkBack says. -->
     <string name="index_strip">Jump to a letter</string>
     <string name="index_handle">Fast scroll</string>
-    <string name="index_greek">Greek</string>
-    <string name="index_cyrillic">Cyrillic</string>
-    <string name="index_arabic">Arabic</string>
-    <string name="index_korean">Korean</string>
-    <string name="index_japanese">Japanese</string>
-    <string name="index_han">Han</string>
     <string name="index_row_state">%1$d of %2$d</string>
 </resources>
