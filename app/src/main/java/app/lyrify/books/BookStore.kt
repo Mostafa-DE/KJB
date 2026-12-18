@@ -385,11 +385,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             // A set-aside finished entry covers nothing (G1), so its gone files stand in for none (D7).
             val lost = done.filter { files(it).isNotEmpty() }.sumOf { entry -> entry.parts.count { it !in listed && today(it) == null } }
             val ended = heads.filter { it.finished && it in pieces }.flatMap { head -> pieces.filter { it.id in head.supersedes } }.flatMap(::files)
-            // A 0:00 place names its file; playing to the end stores none. Only that, or a place past 0, is a play after the mark.
-            fun playedSince(entry: BookEntry) =
-                (entry.lastPlayedAt ?: Long.MIN_VALUE) >= (entry.markedAt ?: Long.MIN_VALUE) && (entry.partPath == null || entry.place != BookPlace())
             own + parts.indices.filter { !alone(it) && bookOf(it) in kin } + parts.indices.filter { it !in own && parts[it].path.substringBeforeLast('/') == root }.take(lost) + ended +
-                overruled.filterValues { it.finished && !playedSince(it) }.keys.flatMap(::files)
+                overruled.filterValues { it.finished && (it.lastPlayedAt ?: Long.MIN_VALUE) < (it.markedAt ?: Long.MIN_VALUE) }.keys.flatMap(::files)
         }
 
         /** What superseded entries have heard (Words), claimed duplicates too, never a filtered one nor one last acted on before the book's latest mark (R16): their files before the kept one wholly, the kept one up to its second. */
@@ -744,16 +741,13 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     /** [book]'s own speed ([readOf]); 1× for a book without one. */
     fun speedOf(book: Book, library: Library): Speed = readOf(book, library).speed
 
-    /** [book] at [place] [now]: kept as last played; finished no more once it is past the start. */
+    /** [book] at [place] [now]: kept as last played; finished no more once it is past the start. The start of a book Mark finished with nothing played since is no play: it keeps the played time (G1 (e)). */
     fun withPlace(book: Book, place: BookPlace, now: Long, library: Library): BookState {
         val index = place.partIndex.coerceIn(0, book.parts.lastIndex)
         val at = BookPlace(index, place.positionMs.coerceAtLeast(0))
-        val own = books[book.id]
-        val marked = own?.markedAt
-        // Playing to the end left no path. A later 0:00 place must not paint one on, or that play would read as no play.
-        val playedOut = own != null && own.finished && at == BookPlace() && marked != null && (own.lastPlayedAt ?: Long.MIN_VALUE) >= marked
         return change(book, now, library) { entry, stamp ->
-            entry.copy(place = at, partPath = if (playedOut) null else book.parts[index].path, lastPlayedAt = stamp, finished = entry.finished && at == BookPlace())
+            val unplayed = entry.finished && at == BookPlace() && (entry.lastPlayedAt ?: Long.MIN_VALUE) < (entry.markedAt ?: Long.MIN_VALUE)
+            entry.copy(place = at, partPath = book.parts[index].path, lastPlayedAt = if (unplayed) entry.lastPlayedAt else stamp, finished = entry.finished && at == BookPlace())
         }
     }
 
