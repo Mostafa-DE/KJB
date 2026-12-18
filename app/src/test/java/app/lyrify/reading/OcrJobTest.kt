@@ -26,6 +26,7 @@ import java.io.File
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 /**
@@ -243,6 +244,70 @@ class OcrJobTest {
             assertEquals(emptyList<Pair<Int, Int>>(), answers(replaced))
         } finally {
             drawn.countDown()
+        }
+    }
+
+    @Test
+    fun `a started read hears PROGRESS every 10 seconds while its page is drawn and read by OCR, until 3 minutes pass with no page, and none once its replies fail`() {
+        val drawing = Semaphore(0)
+        val go = Semaphore(0)
+        val service = service().apply {
+            images = {
+                object : ReadingService.PageImages {
+                    override fun page(index: Int): Ocr.Rgb {
+                        drawing.release()
+                        go.tryAcquire(WAIT_S, TimeUnit.SECONDS)
+                        return Ocr.Rgb(64, 64, FloatArray(64 * 64 * 3) { 255f })
+                    }
+
+                    override fun close() = Unit
+                }
+            }
+        }
+        val pdf = File(context.cacheDir, "kinds.pdf").also { it.writeBytes(checkNotNull(javaClass.getResource("/reading/kinds.pdf")).readBytes()) }
+        val until = System.currentTimeMillis() + WAIT_S * 1_000
+        fun read(kjb: Kjb, out: String) {
+            kjb.service = Messenger(service.onBind(Intent()))
+            kjb.service.send(Message.obtain(null, ReadingService.READ, 1, 0).apply {
+                replyTo = kjb.messenger
+                data = Bundle().apply {
+                    putParcelable(ReadingService.FD, ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY))
+                    putString(ReadingService.OUT, File(context.filesDir, "shelf/text/$out-${PdfText.LAYER}.json.gz").path)
+                    putString(ReadingService.MODELS, models.path)
+                }
+            })
+        }
+        fun idleUntil(done: () -> Boolean) {
+            while (!done() && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+        }
+        fun progress(kjb: Kjb) = kjb.replies.count { it.what == ReadingService.PROGRESS }
+        val long = Kjb()
+        // Its second reply fails, as a full oneway buffer does: the book stops.
+        val gone = Kjb(failAt = 2)
+        try {
+            read(long, "1a0c")
+            idleUntil { drawing.tryAcquire() }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(100))
+            assertEquals("page 1 drawn for 100 seconds", 10, progress(long))
+            go.release()
+            // Page 1, page 2 (text), then the layer check draws page 0: the 3 minutes count from page 2.
+            idleUntil { drawing.tryAcquire() }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(5))
+            assertEquals("17 more, from page 2's reply", 27, progress(long))
+            go.release()
+            idleUntil { long.replies.any { it.what == ReadingService.DONE } }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+            assertEquals("none once the read ended", 27, progress(long))
+
+            read(gone, "1a0d")
+            idleUntil { drawing.tryAcquire() }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(5))
+            assertEquals("none after the reply that failed", 1, progress(gone))
+        } finally {
+            go.release(3)
         }
     }
 

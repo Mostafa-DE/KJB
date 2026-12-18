@@ -577,6 +577,26 @@ class SettleTest {
     }
 
     @Test
+    fun `a WorkManager call or a shelf write that fails for one book leaves the other books their settle`() {
+        val shelved = mutableListOf<TextHash>()
+        book(stored = PAGES, key = DONE)
+        book(stored = 1)
+        // WorkManager's database failing the background book's enqueue, as its Operation then fails settle's await.
+        val failing = Works({ emptyList() }, { _, _ -> throw IllegalStateException("enqueue") }, {})
+        val started = runBlocking { runCatching { ReadingWork.processStarted(context, failing) { shelved += it; true } } }
+        assertEquals(listOf(DONE), shelved.map { it.partKey })
+        assertTrue("logged, not thrown: $started", started.isSuccess)
+
+        // A left book complete whose hash fails to be stored: the background book still gets back its run.
+        book(stored = PAGES, key = DONE)
+        book(stored = 1)
+        val fake = Fake()
+        val left = runBlocking { runCatching { ReadingWork.settle(context, DONE, Trigger.Leave(BookState(pdf.path, DONE, "Kitab", "record", PAGES, pdf.length(), pdf.lastModified())), fake.works, NOW) { error("the shelf") } } }
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), fake.asked)
+        assertTrue("logged, not thrown: $left", left.isSuccess)
+    }
+
+    @Test
     fun `settle runs at the main process's start, at KJB's start and at the reader's leave, after the open's noted cancel`() {
         val app = File("src/main/java/app/lyrify/Lyrify.kt").readText()
         assertTrue(app.substringAfter("if (getProcessName() == packageName) {").substringBefore("\n        }\n").contains("ReadingWork.processStarted(this@LyrifyApplication)"))

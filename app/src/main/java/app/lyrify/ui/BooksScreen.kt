@@ -478,6 +478,7 @@ internal fun ReadAlongSheet(view: ShelfView, members: List<ShelfId>, hold: ReadA
                         ReadAlong.Hold.MODEL -> R.string.read_along_held_model to R.string.read_along_held_model_detail
                         ReadAlong.Hold.UNABLE -> R.string.read_along_held_unable to R.string.read_along_held_unable_detail
                         ReadAlong.Hold.STUCK -> R.string.read_along_held_stuck to R.string.read_along_held_stuck_detail
+                        ReadAlong.Hold.TEXT -> R.string.read_along_held_text to R.string.read_along_held_text_detail
                         ReadAlong.Hold.BATTERY -> R.string.read_along_held_battery to R.string.read_along_held_battery_detail
                         ReadAlong.Hold.LIMIT -> R.string.ai_held_limit to R.string.ai_held_limit_detail
                     }

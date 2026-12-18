@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.BuildConfig
 import app.lyrify.books.Book
 import app.lyrify.books.BookKind
@@ -82,6 +84,8 @@ class ReadAlongSheetTest {
     @After
     fun cleanUp() {
         ReadAlong.on = BuildConfig.READ_ALONG
+        ReadAlong.unread.clear()
+        ReadAlong.modelFile(ApplicationProvider.getApplicationContext()).delete()
     }
 
     @Test
@@ -166,6 +170,21 @@ class ReadAlongSheetTest {
         compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = ReadAlong.Hold.STUCK, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }
         compose.onNodeWithText("Read-along stopped").assertIsDisplayed()
         compose.onNodeWithText("Read-along couldn't read this book's audio. Play the book to try again.").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("Open App info").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `a book whose run ended before its PDF was read says so, and that playing the book tries again`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val paired = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)
+        ReadAlong.modelFile(context).apply { parentFile?.mkdirs() }.writeText("model")
+        // As the run's make leaves the book when its PDF's read ended to try again.
+        ReadAlong.unread += BOOK.hex
+        // The hold the book's sheet reads (BookActionsSheet).
+        val hold = ReadAlong.hold(context, members)
+        compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = hold, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }
+        compose.onNodeWithText("Waiting to read the PDF").assertIsDisplayed()
+        compose.onNodeWithText("KJB couldn't read the PDF just now. Read-along tries again when you play the book.").assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Open App info").fetchSemanticsNodes().size)
     }
 

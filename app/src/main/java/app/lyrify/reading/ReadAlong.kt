@@ -106,6 +106,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -288,6 +289,12 @@ object ReadAlong {
      * can't start on this phone now, and no run loads it again until KJB comes to the front (MainActivity.onStart, r5).
      */
     val modelFailed = MutableStateFlow(false)
+
+    /**
+     * The books whose user run ended before their PDF's text was read (RETRY): the sheet says so until their next run's
+     * make. Kept in memory, as the run that would read it again starts only with a play.
+     */
+    internal val unread: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The book whose run waits for the model's download, started when it lands (the download-ended trigger). */
     @Volatile private var waiting: Pair<ShelfId, Int>? = null
@@ -642,8 +649,8 @@ object ReadAlong {
         }
     }
 
-    /** Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, the book stuck, battery settings, the day's cap. */
-    enum class Hold { MODEL, UNABLE, STUCK, BATTERY, LIMIT }
+    /** Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, the book stuck, its PDF not read, battery settings, the day's cap. */
+    enum class Hold { MODEL, UNABLE, STUCK, TEXT, BATTERY, LIMIT }
 
     /** The first reason of [Hold] that holds now for [members]'s book; null while none does. It reads files: off the main thread. */
     fun hold(context: Context, members: Collection<ShelfId>): Hold? = when {
