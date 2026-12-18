@@ -4670,8 +4670,10 @@ class CampPlayerLayoutTest {
             val resources = androidx.compose.ui.platform.LocalResources.current
             val actions = rememberSongActions()
             val graph = androidx.compose.runtime.remember(context, resources, toasts, actions) { AndroidUiGraph(context, resources, toasts, actions) }
-            CompositionLocalProvider(LocalUiGraph provides graph, LocalDoubleTaps provides rememberDoubleTaps()) {
-                LyrifyTheme(content = content)
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                CompositionLocalProvider(LocalDoubleTaps provides rememberDoubleTaps()) {
+                    LyrifyTheme(content = content)
+                }
             }
         }
     }

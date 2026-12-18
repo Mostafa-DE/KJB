@@ -1253,11 +1253,16 @@ class ReorderHandleTest {
         }
     }
 
+    /** Queue sheets remember a double tap. These tests never favourite, so the graph answers idle. */
+    private object IdleGraph : UiGraph {
+        override suspend fun addFavourite(target: FavouriteTarget) = Unit
+    }
+
     /** The shell's locals a page needs: a navigator, lyrics and messages. */
     @Composable
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, content = content)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides IdleGraph, content = content)
     }
 
     private fun lyrics() = LyricsUi(
