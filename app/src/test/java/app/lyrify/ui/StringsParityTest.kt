@@ -41,6 +41,7 @@ class StringsParityTest {
     fun `each language with words of its own in KJB is one these tests read`() {
         val folders = File("src/main/res").list().orEmpty().toList() + File("../shared-ui/src/commonMain/composeResources").list().orEmpty()
         assertEquals(2, folders.count { it == "values" })
+        assertEquals(listOf("ar", "sr", "ar"), listOf("values-ar-v31", "values-b+sr+Latn", "values-ar-dark", "values-night", "values-v31", "values-sw600dp").mapNotNull { LANGUAGE.matchEntire(it)?.groupValues?.get(1) })
         assertEquals(emptyList<String>(), folders.mapNotNull { LANGUAGE.matchEntire(it)?.groupValues?.get(1) }.filterNot { it in setOf("en", "ar", "sv") })
     }
 
@@ -100,7 +101,7 @@ class StringsParityTest {
         val NUMBERS = listOf(0L, 1L, 2L, 3L, 11L, 100L, 1_234L, -5L)
         val PLACE = Regex("""%(?:(\d+)\$)?[+,]?([ds])""")
         val NAMES = listOf("Wren", "Auk", "Kit", "Rook")
-        /** A resource folder of one language, maybe of one region: values-ar, values-sv-rSE. */
-        val LANGUAGE = Regex("""values-([a-z]{2,3})(?:-r[A-Z]{2})?""")
+        /** A resource folder of one language, with any qualifiers after it: values-ar, values-sv-rSE, values-ar-v31, values-b+sr+Latn. */
+        val LANGUAGE = Regex("""values-(?:b\+)?([a-z]{2,3})(?:[-+].*)?""")
     }
 }
