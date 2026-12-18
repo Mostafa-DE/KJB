@@ -331,6 +331,9 @@ class BookDriver(
     /** The queue ended: the service parking it (a pause, a seek to its first song, a stop) is no place in the book, till the next play. */
     private var parked = false
 
+    /** Sound since the last write: a place written with none is no play (BookState.withPlace). */
+    private var heard = false
+
     /** Runs until cancelled. */
     suspend fun run() {
         sounding.collectLatest { on ->
@@ -364,7 +367,10 @@ class BookDriver(
 
     fun playingChanged(playing: Boolean) {
         sounding.value = playing
-        if (playing) parked = false
+        if (playing) {
+            parked = false
+            heard = true
+        }
         look()
         if (!playing) keep()
     }
@@ -375,7 +381,8 @@ class BookDriver(
         val now = seen() ?: return
         current = now
         lastMs = toMs
-        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, toMs), clock(), known) }
+        val sounded = heard
+        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, toMs), clock(), known, sounded) }
     }
 
     /**
@@ -395,7 +402,8 @@ class BookDriver(
         if (parked) return
         val now = playing() ?: return
         val ms = port.positionMs
-        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, ms), clock(), known) }
+        val sounded = heard
+        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, ms), clock(), known, sounded) }
     }
 
     /** Notes the part playing and where. */
@@ -414,9 +422,10 @@ class BookDriver(
 
     /** The player left [left]'s book at [atMs] of its part, or ([natural]) at the end of it: the next part, or finished. */
     private fun leave(left: PlayingBook, atMs: Long, natural: Boolean) {
+        val sounded = heard
         write(left) { state, at, known ->
             when {
-                !natural -> state.withPlace(at.book, BookPlace(at.partIndex, atMs), clock(), known)
+                !natural -> state.withPlace(at.book, BookPlace(at.partIndex, atMs), clock(), known, sounded)
                 at.partIndex < at.book.parts.lastIndex -> state.withPlace(at.book, BookPlace(at.partIndex + 1, 0), clock(), known)
                 else -> state.finished(at.book, clock(), known)
             }
@@ -433,6 +442,7 @@ class BookDriver(
         val path = part.book.parts[part.partIndex].path
         val book = known.bookOf(path)?.takeIf { it.id == part.book.id } ?: return
         store.change { change(it, PlayingBook(book, book.parts.indexOfFirst { it.path == path }), known) }
+        heard = sounding.value
     }
 
     private companion object {

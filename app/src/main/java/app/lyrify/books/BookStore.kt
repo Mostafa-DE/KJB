@@ -386,7 +386,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val lost = done.filter { files(it).isNotEmpty() }.sumOf { entry -> entry.parts.count { it !in listed && today(it) == null } }
             val ended = heads.filter { it.finished && it in pieces }.flatMap { head -> pieces.filter { it.id in head.supersedes } }.flatMap(::files)
             own + parts.indices.filter { !alone(it) && bookOf(it) in kin } + parts.indices.filter { it !in own && parts[it].path.substringBeforeLast('/') == root }.take(lost) + ended +
-                overruled.filterValues { it.finished && (it.lastPlayedAt ?: Long.MIN_VALUE) < (it.markedAt ?: Long.MIN_VALUE) }.keys.flatMap(::files)
+                overruled.filterValues { it.finished && unplayedSinceMark(it) }.keys.flatMap(::files)
         }
 
         /** What superseded entries have heard (Words), claimed duplicates too, never a filtered one nor one last acted on before the book's latest mark (R16): their files before the kept one wholly, the kept one up to its second. */
@@ -741,13 +741,22 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     /** [book]'s own speed ([readOf]); 1× for a book without one. */
     fun speedOf(book: Book, library: Library): Speed = readOf(book, library).speed
 
-    /** [book] at [place] [now]: kept as last played; finished no more once it is past the start. The start of a book Mark finished with nothing played since is no play: it keeps the played time (G1 (e)). */
-    fun withPlace(book: Book, place: BookPlace, now: Long, library: Library): BookState {
+    /**
+     * [book] at [place] [now]: kept as last played; finished no more once it is past the start (G12). A place with nothing
+     * [heard] since the player's last write is no play: it keeps the played time, and changes nothing on a book read
+     * Finished (G11) or Started over with nothing played since. Nor is the book's start on a book Mark finished with
+     * nothing played since (G1 (e)).
+     */
+    fun withPlace(book: Book, place: BookPlace, now: Long, library: Library, heard: Boolean = true): BookState {
         val index = place.partIndex.coerceIn(0, book.parts.lastIndex)
         val at = BookPlace(index, place.positionMs.coerceAtLeast(0))
+        val start = index == 0 && at.positionMs < BOOK_START_MS
         return change(book, now, library) { entry, stamp ->
-            val unplayed = entry.finished && at == BookPlace() && (entry.lastPlayedAt ?: Long.MIN_VALUE) < (entry.markedAt ?: Long.MIN_VALUE)
-            entry.copy(place = at, partPath = book.parts[index].path, lastPlayedAt = if (unplayed) entry.lastPlayedAt else stamp, finished = entry.finished && at == BookPlace())
+            when {
+                !heard && (entry.finished || unplayedSinceMark(entry)) || start && entry.finished && unplayedSinceMark(entry) -> entry
+                !heard -> entry.copy(place = at, partPath = book.parts[index].path)
+                else -> entry.copy(place = at, partPath = book.parts[index].path, lastPlayedAt = stamp, finished = entry.finished && at == BookPlace())
+            }
         }
     }
 
@@ -908,6 +917,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         const val MAX_PARTS: Int = 500
         const val MAX_TITLE: Int = 200
 
+        /** The book's start: its first part's first second, where Play from a Finished book lands, so a pause there is no play. */
+        const val BOOK_START_MS: Long = 1_000
+
         /** Each list of marks ("Mark as book" and "Not a book", on songs and on folders), as a backup is read. */
         const val MAX_MARKS: Int = 2_000
 
@@ -929,6 +941,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /** The listener's last act on an entry's place: a play, a Mark finished or a Start over (R12). */
         internal fun acted(entry: BookEntry): Long? = listOfNotNull(entry.lastPlayedAt, entry.markedAt).maxOrNull()
+
+        /** Nothing played on [entry] since its latest mark (Mark finished or Start over). */
+        internal fun unplayedSinceMark(entry: BookEntry): Boolean = (entry.lastPlayedAt ?: Long.MIN_VALUE) < (entry.markedAt ?: Long.MIN_VALUE)
 
         /** In time order ([chapterAt] searches them so), at most [MAX_CHAPTERS], each title at most [MAX_TITLE] long. */
         internal fun capped(chapters: List<Chapter>): List<Chapter> = chapters.sortedBy { it.startMs }.take(MAX_CHAPTERS).map { it.copy(title = it.title?.take(MAX_TITLE)) }

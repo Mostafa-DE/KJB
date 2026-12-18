@@ -16,6 +16,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.FakeExtrasPort
+import app.lyrify.player.QueueBook
 import app.lyrify.player.SongState
 import app.lyrify.player.Speed
 import app.lyrify.player.followLibrary
@@ -2065,6 +2066,24 @@ class BookReplayFindingsTest : BookMergeRows() {
             runCurrent()
             val state = store.state.value
             assertEquals(List(2) { BookPlace() to true }, listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished })
+        }
+    }
+
+    // Why the book's start is no play after Mark finished: an "Opened file" of the card's copy, opened after the mark at its
+    // start, becomes the book while paused and keeps its place (keptFor), a write outside BookDriver that knows of no sound.
+    // The mark still covers 03 with the card out, at the first second as at 0:00 (G1 (e)).
+    @Test
+    fun `R16 an opened file turned into the book at its start after Mark finished on a copy keeps it Finished with the card out`() {
+        for (files in harbourSets) {
+            val (both, out, books) = harbourSteps(files)
+            val (onCard, onPhone) = books
+            val marked = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).markFinished(onCard, NOW + 7, both)
+            val reads = listOf(0L, 600L).flatMap { ms ->
+                val queues = QueueBook().play(onCard.parts.map { it.ref }, 0, bookSource(onCard), now = NOW + 8).book.place(0, ms)
+                val state = marked.keptFor(queues, both, NOW + 9)
+                listOf(state, state.settled(out)).map { Triple(it.playPlaceOf(out.only(), out), it.readOf(out.only(), out).finished, it.readOf(out.only(), out).playedAt) }
+            }
+            assertEquals(List(4) { Triple(BookPlace(), true, NOW + 5) }, reads)
         }
     }
 

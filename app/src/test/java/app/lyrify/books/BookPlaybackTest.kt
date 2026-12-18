@@ -419,6 +419,27 @@ class BookPlaybackTest {
         }
     }
 
+    // A place the player writes with nothing heard since its last write is kept, as the paused player stands there, but is
+    // no play: the played time, which orders Continue, stays the last real listen's.
+    @Test
+    fun `a seek and a stop with nothing heard keep the place but not the played time`() = runTest {
+        val run = driving()
+        run.driver.playingChanged(true)
+        run.port.positionMs = 60_000
+        advanceTimeBy(5_100)
+        run.driver.playingChanged(false)
+        runCurrent()
+        val playedAt = testScheduler.currentTime
+        advanceTimeBy(1_000)
+        run.driver.seeked(180_000)
+        advanceTimeBy(1_000)
+        run.port.positionMs = 180_000
+        run.driver.stopped()
+        runCurrent()
+        val entry = run.store.state.value.entryOf(book, library)
+        assertEquals(Triple(BookPlace(0, 180_000), false, playedAt), Triple(run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt))
+    }
+
     // G12 after a mark: Play heard past the book's start is Listening again, with its place and played time. A pause within
     // the first second of part 1 is at the book's start, so no play: the mark and its played time stay.
     @Test
