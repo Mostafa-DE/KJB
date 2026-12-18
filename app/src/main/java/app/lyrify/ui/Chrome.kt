@@ -155,36 +155,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// Glass
-
-/** What glass chrome blurs: the screen's content, recorded by [glassSource]. */
-@Stable
-class GlassBackdrop internal constructor(internal val layer: GraphicsLayer) {
-    internal var origin by mutableStateOf(Offset.Zero)
-}
-
-@Composable
-fun rememberGlassBackdrop(): GlassBackdrop {
-    val layer = rememberGraphicsLayer()
-    return remember(layer) { GlassBackdrop(layer) }
-}
-
-/**
- * Records this content for the glass over it, and draws it as usual. On Android 12 and later the layer is a RenderNode,
- * so a scrolling list updates the glass without the glass recording again. Without blur ([enabled] false: Android 11,
- * Battery Saver, raised contrast) nothing is recorded: the glass is solid then and the content draws directly.
- */
-fun Modifier.glassSource(backdrop: GlassBackdrop, enabled: Boolean): Modifier = if (!enabled) {
-    this
-} else {
-    this
-        .onGloballyPositioned { backdrop.origin = it.positionInRoot() }
-        .drawWithContent {
-            backdrop.layer.record { this@drawWithContent.drawContent() }
-            drawLayer(backdrop.layer)
-        }
-}
-
 /**
  * Frosted glass: the content under it blurred (when [LocalGlassBlur]) under the translucent glass tint, a hairline and a
  * soft shadow; without blur the tint is nearly opaque, so text on it always has its contrast. [solid] (the Now bar and
@@ -233,9 +203,6 @@ fun GlassSurface(
 
 // The dock
 
-/** The dock's destinations by default, in order: Library, Playlists, Search and Tools (the user can change them, BottomBar.kt). */
-val DOCK_TABS: List<DockTab> = listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
-
 @get:StringRes
 val DockTab.label: Int
     get() = when (this) {
@@ -279,15 +246,6 @@ private val DockTab.selectedIcon: Int
 
 /** The dot on Tools: songs to check, duplicate groups not opened yet, or the AI needing the user. */
 fun toolsDot(checks: Int, duplicates: Int, aiAttention: Boolean): Boolean = checks > 0 || duplicates > 0 || aiAttention
-
-/**
- * Which side a new tab comes from on the bar ([order]): 1 from the end (a tab after the one shown), -1 from the start, 0
- * for the same tab. A tab off the bar (Search or Tools opened from Library's top bar) sits after its end.
- */
-fun tabSlide(from: DockTab, to: DockTab, order: List<DockTab> = DOCK_TABS): Int {
-    fun place(tab: DockTab) = order.indexOf(tab).takeIf { it >= 0 } ?: order.size
-    return place(to).compareTo(place(from)).coerceIn(-1, 1)
-}
 
 /**
  * The dot on a dock item: it pops in and out, never appearing at once. [ping]: a ring spreads from it and fades, again
@@ -632,19 +590,6 @@ fun TopBand(under: Boolean, backdrop: GlassBackdrop?, modifier: Modifier = Modif
 }
 
 /**
- * Whether the list has scrolled under the top bar. The bar keeps the scroll state's limit, as Material's bar does: it is
- * what lets the state say how much content is under it. Changes only when the answer does, not on every scrolled pixel.
- */
-@ExperimentalMaterial3Api
-@Composable
-fun TopAppBarScrollBehavior.contentUnder(): Boolean {
-    val limit = with(LocalDensity.current) { -BAR_HEIGHT.toPx() }
-    SideEffect { if (state.heightOffsetLimit != limit) state.heightOffsetLimit = limit }
-    val under by remember(state) { derivedStateOf { state.overlappedFraction > 0.01f } }
-    return under
-}
-
-/**
  * A round icon button: a 40 dp glass circle in top bars (back, close, actions), or with [glass] false a plain one
  * (inside a field, on a row). The tap, and what TalkBack outlines, take a target of at least 48 dp round it; the press
  * shows on the circle.
@@ -748,21 +693,6 @@ fun LyrifySearchField(
 }
 
 // Menus
-
-/** KJB's menu: DropdownMenu (its anchoring, dismiss and focus) as a 20 dp card with a hairline and a soft shadow. */
-@Composable
-fun LyrifyMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 0.dp,
-        shadowElevation = 16.dp,
-        border = BorderStroke(1.dp, LocalChromeColors.current.glassEdge),
-        content = content,
-    )
-}
 
 /**
  * A menu item: 48 dp, inset from the menu's edge; the selected one on the brand's container with a check, a destructive
@@ -1099,7 +1029,6 @@ private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) 
 
 private val GLASS_BLUR = 24.dp
 private val GLASS_SHADOW = 16.dp
-private val BAR_HEIGHT = 64.dp
 private const val BAND_FADE_MS = 180
 
 /** One spread of the live dot's ring (the mockup's ping). */

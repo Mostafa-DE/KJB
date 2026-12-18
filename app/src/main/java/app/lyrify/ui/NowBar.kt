@@ -487,9 +487,6 @@ private fun Orb(cover: Any?, status: LyricsStatus?, ring: () -> Float, shared: M
 /** The bar's second line (.nowbar .s): 13/18. */
 private val BarLineStyle = body(13f, 18)
 
-/** The cover in the orb: the size the player's cover shrinks to, round, as it closes into the bar ([CoverShape]). */
-internal val ORB_COVER = 38.dp
-
 private val RING_STROKE = 2.5.dp
 private const val RING_TRACK_ALPHA = 0.2f
 private const val RING_TICK_MS = 500L

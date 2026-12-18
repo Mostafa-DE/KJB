@@ -1,5 +1,9 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -24,7 +28,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.activity.BackEventCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
@@ -81,6 +84,31 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lyrify.settings.DockTab
 import kotlin.math.abs
+
+/** The cover in the orb: the size the player's cover shrinks to, round, as it closes into the bar ([CoverShape]). */
+@HiddenFromObjC
+val ORB_COVER = 38.dp
+
+/**
+ * Where a row held [offset] px from its place at [index] (of [size] rows, each [row] px tall) belongs: past half a
+ * neighbour it takes that neighbour's place, as often as it has passed one; the offset left is from its new place. At
+ * either end it stays, the finger's offset with it.
+ */
+@HiddenFromObjC
+fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Float> {
+    var at = index
+    var left = offset
+    while (left > row / 2 && at < size - 1) {
+        at++
+        left -= row
+    }
+    while (left < -row / 2 && at > 0) {
+        at--
+        left += row
+    }
+    return at to left
+}
+
 
 // How KJB's screens change, after the motion spec (handoff/motion-spec.md): the pure decisions first (what changed,
 // which way it moves, how far a drag or a back swipe has gone), tested on the JVM, then the transitions they pick. The
@@ -255,9 +283,9 @@ class BackSwipe {
         gone = 0f
     }
 
-    fun follow(event: BackEventCompat) {
+    fun follow(event: BackProgress) {
         progress = event.progress
-        fromLeft = event.swipeEdge == BackEventCompat.EDGE_LEFT
+        fromLeft = event.fromLeft
     }
 
     /** [owner]'s swipe given up: the layer springs back to rest; a newer swipe is never touched. Clearing is the caller's. */
@@ -345,10 +373,12 @@ class Container(
      * The scale the player's frame draws its content at, its drag's shrink (PlayerFrame sets it): the cover, drawn above
      * everything while the transform runs, misses the frame's layer and takes it from here ([overlayCoverScale]).
      */
-    internal var frameScale: () -> Float = { 1f }
+    @HiddenFromObjC
+    var frameScale: () -> Float = { 1f }
 
     /** The scale a back swipe draws the player's layer at ([BackSwipe.scaleOf]; the shell's views set it), which the cover misses too. */
-    internal var swipeScale: () -> Float = { 1f }
+    @HiddenFromObjC
+    var swipeScale: () -> Float = { 1f }
 
     /**
      * The scale the layers the cover misses above everything draw the player's content at, read while drawing: its
@@ -368,7 +398,8 @@ class Container(
     private var height = 0f
 
     /** This end laid out at [top] in the window, [height] tall, px ([containerBounds]): the bar's top is where the card's way ends. */
-    internal fun placed(top: Float, height: Float) {
+    @HiddenFromObjC
+    fun placed(top: Float, height: Float) {
         if (bar) {
             barTop.value = top
         } else {

@@ -44,11 +44,12 @@ class PlatformUiTest {
         )
     }
 
-    /** The iPhone reads this folder as its compose resources (build.gradle.kts), where anything but fonts fails or ships twice. */
+    /** The iPhone reads only the font folder (build.gradle.kts). Icons and the group strings are Android resources beside it. */
     @Test
-    fun `the Android resources are the two fonts and nothing else`() {
-        assertEquals(listOf("font"), File("src/androidMain/res").list()?.sorted())
+    fun `the iPhone reads the font folder and the other Android resources stay off it`() {
+        assertEquals(listOf("drawable", "font", "values"), File("src/androidMain/res").list()?.sorted())
         assertEquals(listOf("bricolage_grotesque.ttf", "roboto_flex.ttf"), File("src/androidMain/res/font").list()?.sorted())
+        assertEquals(true, File("build.gradle.kts").readText().contains("src/iosFont"))
     }
 
     @Test(timeout = 60_000)

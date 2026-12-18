@@ -5,8 +5,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import androidx.compose.animation.EnterExitState
-import androidx.activity.BackEventCompat
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -569,7 +567,7 @@ internal fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>
         val target = resting ?: return@LaunchedEffect
         if (pages.currentState != target || pages.targetState != target) pages.animateTo(target)
     }
-    PredictiveBackHandler(enabled = state.views.isEmpty() && (state.pages.isNotEmpty() || state.history.isNotEmpty())) { events ->
+    PredictiveBack(enabled = state.views.isEmpty() && (state.pages.isNotEmpty() || state.history.isNotEmpty())) { events ->
         // One swipe at a time: a new one waits for the last one's ending, so two never pull the layers two ways.
         swipe.serial.withLock {
             val back = backFromPages(nav, pages, swipe, reduced)
@@ -721,7 +719,7 @@ internal fun ViewsBack(nav: Navigator, swipe: BackSwipe, reduced: Boolean) {
     val views = nav.state.views
     if (views.isEmpty()) return
     key(views.size) {
-        PredictiveBackHandler(enabled = views.last() !is FullScreen.EditTags && views.last() !is FullScreen.EditAlbum) { events ->
+        PredictiveBack(enabled = views.last() !is FullScreen.EditTags && views.last() !is FullScreen.EditAlbum) { events ->
             swipe.serial.withLock {
                 val back = backFromView(nav, swipe, reduced)
                 try {
@@ -835,7 +833,7 @@ internal fun SharedTransitionScope.ViewLayers(
  * given up, both run to their end in the swipe's own handler. Each cleans up only after itself ([BackSwipe.owns]).
  */
 private interface ShellBack {
-    suspend fun follow(event: BackEventCompat)
+    suspend fun follow(event: BackProgress)
 
     suspend fun commit()
 
@@ -844,7 +842,7 @@ private interface ShellBack {
 
 /** Back with nothing following the finger (reduced motion): it just goes back, with the move's own fade. */
 private class PlainBack(private val nav: Navigator) : ShellBack {
-    override suspend fun follow(event: BackEventCompat) = Unit
+    override suspend fun follow(event: BackProgress) = Unit
 
     override suspend fun commit() {
         nav.back()
@@ -875,7 +873,7 @@ private fun backFromPages(nav: Navigator, pages: SeekableTransitionState<PageLay
     var layers = PageSwipe(origin).started(dest)
     swipe.start(taking)
     return object : ShellBack {
-        override suspend fun follow(event: BackEventCompat) {
+        override suspend fun follow(event: BackProgress) {
             swipe.follow(event)
             layers = layers.moved(event.progress)
             if (!intoViews) pages.seekTo(layers.progress, dest)
@@ -921,7 +919,7 @@ private fun backFromView(nav: Navigator, swipe: BackSwipe, reduced: Boolean): Sh
     val taking = BackTaking.View(view)
     swipe.start(taking)
     return object : ShellBack {
-        override suspend fun follow(event: BackEventCompat) = swipe.follow(event)
+        override suspend fun follow(event: BackProgress) = swipe.follow(event)
 
         override suspend fun commit() {
             nav.back()

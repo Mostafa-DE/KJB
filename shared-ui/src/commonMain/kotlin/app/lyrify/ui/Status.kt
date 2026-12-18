@@ -1,43 +1,91 @@
 package app.lyrify.ui
 
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
-import app.lyrify.R
 import app.lyrify.data.LyricsStatus
+import app.lyrify.sharedui.*
+import org.jetbrains.compose.resources.StringResource
+
+/** Whether plain lyrics picked on the check list get synced: the AI syncs them when it is on, a phone it does not run on never. */
+enum class PlainTiming {
+    AI_ON,
+    AI_OFF,
+    NO_AI,
+    ;
+
+    companion object {
+        /** [supported]: the AI runs on this phone (its chip and Android version, as the AI tab says); [enabled]: AI lyrics are on. */
+        fun of(supported: Boolean, enabled: Boolean): PlainTiming = when {
+            !supported -> NO_AI
+            enabled -> AI_ON
+            else -> AI_OFF
+        }
+    }
+}
+
+/** The four groups of the status bar, the Library and the Now tiles, in the order they show. */
+enum class SongGroup(val label: Int, val statuses: List<LyricsStatus>, val tone: Tone, val icon: Int) {
+    HAS_LYRICS(
+        groupWords(GroupWords.HAS_LYRICS),
+        listOf(LyricsStatus.SYNCED, LyricsStatus.EXISTING, LyricsStatus.EXISTING_PLAIN, LyricsStatus.AI_ALIGNED, LyricsStatus.AI_TRANSCRIBED),
+        Tone.SYNCED,
+        glyph(Glyph.LYRICS_FILL),
+    ),
+    TO_CHECK(groupWords(GroupWords.TO_CHECK), listOf(LyricsStatus.NEEDS_CHECK), Tone.CHECK, glyph(Glyph.HELP_FILL)),
+    WAITING(
+        groupWords(GroupWords.WAITING),
+        listOf(LyricsStatus.PLAIN_ONLY, LyricsStatus.ERROR, LyricsStatus.AI_FAILED, LyricsStatus.WRITING),
+        Tone.PLAIN,
+        glyph(Glyph.HOURGLASS_TOP_FILL),
+    ),
+    NO_LYRICS(
+        groupWords(GroupWords.NO_LYRICS),
+        listOf(
+            LyricsStatus.NOT_FOUND,
+            LyricsStatus.INSTRUMENTAL,
+            LyricsStatus.AI_INSTRUMENTAL,
+            LyricsStatus.AI_REJECTED,
+            LyricsStatus.DURATION_MISMATCH,
+            LyricsStatus.UNIDENTIFIED,
+            LyricsStatus.REMOVED,
+        ),
+        Tone.NONE,
+        glyph(Glyph.SEARCH_OFF),
+    ),
+}
+
+val LyricsStatus.group: SongGroup get() = SongGroup.entries.first { this in it.statuses }
 
 /**
  * How [status] reads everywhere: a short [label] on pills, badges and chips, an [icon] and a [tone]; its [sentence]
  * only in the song sheet. The same words wherever the status shows.
  */
 @Immutable
-data class StatusStyle(val status: LyricsStatus, @StringRes val label: Int, @DrawableRes val icon: Int, val tone: Tone) {
+data class StatusStyle(val status: LyricsStatus, val label: StringResource, val icon: Int, val tone: Tone) {
     val group: SongGroup get() = status.group
 
     /** The sheet's sentence; for plain lyrics and songs with none online it says what the AI does ([timing]). */
-    @StringRes
-    fun sentence(timing: PlainTiming): Int = when (status) {
-        LyricsStatus.SYNCED -> R.string.status_synced_sentence
-        LyricsStatus.EXISTING -> R.string.status_existing_sentence
-        LyricsStatus.EXISTING_PLAIN -> R.string.status_existing_plain_sentence
-        LyricsStatus.AI_ALIGNED -> R.string.status_ai_aligned_sentence
-        LyricsStatus.AI_TRANSCRIBED -> R.string.status_ai_transcribed_sentence
-        LyricsStatus.NEEDS_CHECK -> R.string.status_needs_check_sentence
+    fun sentence(timing: PlainTiming): StringResource = when (status) {
+        LyricsStatus.SYNCED -> Res.string.status_synced_sentence
+        LyricsStatus.EXISTING -> Res.string.status_existing_sentence
+        LyricsStatus.EXISTING_PLAIN -> Res.string.status_existing_plain_sentence
+        LyricsStatus.AI_ALIGNED -> Res.string.status_ai_aligned_sentence
+        LyricsStatus.AI_TRANSCRIBED -> Res.string.status_ai_transcribed_sentence
+        LyricsStatus.NEEDS_CHECK -> Res.string.status_needs_check_sentence
         LyricsStatus.PLAIN_ONLY -> when (timing) {
-            PlainTiming.AI_ON -> R.string.status_plain_only_sentence
-            PlainTiming.AI_OFF -> R.string.status_plain_only_sentence_ai_off
-            PlainTiming.NO_AI -> R.string.status_plain_only_sentence_no_ai
+            PlainTiming.AI_ON -> Res.string.status_plain_only_sentence
+            PlainTiming.AI_OFF -> Res.string.status_plain_only_sentence_ai_off
+            PlainTiming.NO_AI -> Res.string.status_plain_only_sentence_no_ai
         }
-        LyricsStatus.ERROR -> R.string.status_error_sentence
-        LyricsStatus.AI_FAILED -> R.string.status_ai_failed_sentence
-        LyricsStatus.WRITING -> R.string.status_writing_sentence
-        LyricsStatus.NOT_FOUND -> if (timing == PlainTiming.AI_ON) R.string.status_not_found_sentence_ai_on else R.string.status_not_found_sentence
-        LyricsStatus.INSTRUMENTAL -> R.string.status_instrumental_sentence
-        LyricsStatus.AI_INSTRUMENTAL -> R.string.status_ai_instrumental_sentence
-        LyricsStatus.AI_REJECTED -> R.string.status_ai_rejected_sentence
-        LyricsStatus.DURATION_MISMATCH -> R.string.status_duration_mismatch_sentence
-        LyricsStatus.UNIDENTIFIED -> R.string.status_unidentified_sentence
-        LyricsStatus.REMOVED -> R.string.status_removed_sentence
+        LyricsStatus.ERROR -> Res.string.status_error_sentence
+        LyricsStatus.AI_FAILED -> Res.string.status_ai_failed_sentence
+        LyricsStatus.WRITING -> Res.string.status_writing_sentence
+        LyricsStatus.NOT_FOUND -> if (timing == PlainTiming.AI_ON) Res.string.status_not_found_sentence_ai_on else Res.string.status_not_found_sentence
+        LyricsStatus.INSTRUMENTAL -> Res.string.status_instrumental_sentence
+        LyricsStatus.AI_INSTRUMENTAL -> Res.string.status_ai_instrumental_sentence
+        LyricsStatus.AI_REJECTED -> Res.string.status_ai_rejected_sentence
+        LyricsStatus.DURATION_MISMATCH -> Res.string.status_duration_mismatch_sentence
+        LyricsStatus.UNIDENTIFIED -> Res.string.status_unidentified_sentence
+        LyricsStatus.REMOVED -> Res.string.status_removed_sentence
     }
 }
 
@@ -47,21 +95,21 @@ data class StatusStyle(val status: LyricsStatus, @StringRes val label: Int, @Dra
  */
 val LyricsStatus.style: StatusStyle
     get() = when (this) {
-        LyricsStatus.SYNCED -> StatusStyle(this, R.string.status_synced, R.drawable.ic_lyrics_fill, Tone.SYNCED)
-        LyricsStatus.EXISTING -> StatusStyle(this, R.string.status_synced, R.drawable.ic_lyrics_fill, Tone.SYNCED)
-        LyricsStatus.EXISTING_PLAIN -> StatusStyle(this, R.string.status_existing_plain, R.drawable.ic_lyrics, Tone.SYNCED)
-        LyricsStatus.AI_ALIGNED -> StatusStyle(this, R.string.status_ai_aligned, R.drawable.ic_auto_awesome_fill, Tone.AI_SYNCED)
-        LyricsStatus.AI_TRANSCRIBED -> StatusStyle(this, R.string.status_ai_transcribed, R.drawable.ic_hearing_fill, Tone.AI_WRITTEN)
-        LyricsStatus.NEEDS_CHECK -> StatusStyle(this, R.string.status_needs_check, R.drawable.ic_help_fill, Tone.CHECK)
-        LyricsStatus.PLAIN_ONLY -> StatusStyle(this, R.string.status_plain_only, R.drawable.ic_hourglass_top_fill, Tone.PLAIN)
-        LyricsStatus.ERROR -> StatusStyle(this, R.string.status_error, R.drawable.ic_sync_problem, Tone.ERROR)
-        LyricsStatus.AI_FAILED -> StatusStyle(this, R.string.status_ai_failed, R.drawable.ic_replay, Tone.ERROR)
-        LyricsStatus.WRITING -> StatusStyle(this, R.string.status_writing, R.drawable.ic_save, Tone.NONE)
-        LyricsStatus.NOT_FOUND -> StatusStyle(this, R.string.status_not_found, R.drawable.ic_search_off, Tone.NONE)
-        LyricsStatus.INSTRUMENTAL -> StatusStyle(this, R.string.status_instrumental, R.drawable.ic_piano, Tone.INSTRUMENTAL)
-        LyricsStatus.AI_INSTRUMENTAL -> StatusStyle(this, R.string.status_ai_instrumental, R.drawable.ic_voice_over_off, Tone.INSTRUMENTAL)
-        LyricsStatus.AI_REJECTED -> StatusStyle(this, R.string.status_ai_rejected, R.drawable.ic_do_not_disturb_on, Tone.NONE)
-        LyricsStatus.DURATION_MISMATCH -> StatusStyle(this, R.string.status_duration_mismatch, R.drawable.ic_difference, Tone.NONE)
-        LyricsStatus.UNIDENTIFIED -> StatusStyle(this, R.string.status_unidentified, R.drawable.ic_person_off, Tone.NONE)
-        LyricsStatus.REMOVED -> StatusStyle(this, R.string.status_removed, R.drawable.ic_delete, Tone.NONE)
+        LyricsStatus.SYNCED -> StatusStyle(this, Res.string.status_synced, glyph(Glyph.LYRICS_FILL), Tone.SYNCED)
+        LyricsStatus.EXISTING -> StatusStyle(this, Res.string.status_synced, glyph(Glyph.LYRICS_FILL), Tone.SYNCED)
+        LyricsStatus.EXISTING_PLAIN -> StatusStyle(this, Res.string.status_existing_plain, glyph(Glyph.LYRICS), Tone.SYNCED)
+        LyricsStatus.AI_ALIGNED -> StatusStyle(this, Res.string.status_ai_aligned, glyph(Glyph.AUTO_AWESOME_FILL), Tone.AI_SYNCED)
+        LyricsStatus.AI_TRANSCRIBED -> StatusStyle(this, Res.string.status_ai_transcribed, glyph(Glyph.HEARING_FILL), Tone.AI_WRITTEN)
+        LyricsStatus.NEEDS_CHECK -> StatusStyle(this, Res.string.status_needs_check, glyph(Glyph.HELP_FILL), Tone.CHECK)
+        LyricsStatus.PLAIN_ONLY -> StatusStyle(this, Res.string.status_plain_only, glyph(Glyph.HOURGLASS_TOP_FILL), Tone.PLAIN)
+        LyricsStatus.ERROR -> StatusStyle(this, Res.string.status_error, glyph(Glyph.SYNC_PROBLEM), Tone.ERROR)
+        LyricsStatus.AI_FAILED -> StatusStyle(this, Res.string.status_ai_failed, glyph(Glyph.REPLAY), Tone.ERROR)
+        LyricsStatus.WRITING -> StatusStyle(this, Res.string.status_writing, glyph(Glyph.SAVE), Tone.NONE)
+        LyricsStatus.NOT_FOUND -> StatusStyle(this, Res.string.status_not_found, glyph(Glyph.SEARCH_OFF), Tone.NONE)
+        LyricsStatus.INSTRUMENTAL -> StatusStyle(this, Res.string.status_instrumental, glyph(Glyph.PIANO), Tone.INSTRUMENTAL)
+        LyricsStatus.AI_INSTRUMENTAL -> StatusStyle(this, Res.string.status_ai_instrumental, glyph(Glyph.VOICE_OVER_OFF), Tone.INSTRUMENTAL)
+        LyricsStatus.AI_REJECTED -> StatusStyle(this, Res.string.status_ai_rejected, glyph(Glyph.DO_NOT_DISTURB_ON), Tone.NONE)
+        LyricsStatus.DURATION_MISMATCH -> StatusStyle(this, Res.string.status_duration_mismatch, glyph(Glyph.DIFFERENCE), Tone.NONE)
+        LyricsStatus.UNIDENTIFIED -> StatusStyle(this, Res.string.status_unidentified, glyph(Glyph.PERSON_OFF), Tone.NONE)
+        LyricsStatus.REMOVED -> StatusStyle(this, Res.string.status_removed, glyph(Glyph.DELETE), Tone.NONE)
     }

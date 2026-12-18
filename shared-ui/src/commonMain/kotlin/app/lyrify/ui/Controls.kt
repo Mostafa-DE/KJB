@@ -1,6 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -72,7 +73,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.takeOrElse
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -83,11 +83,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.lyrify.R
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.math.PI
+import kotlin.native.HiddenFromObjC
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** The sung part of a glyph at rest, and its still frame while the phone's animations are off. */
+@HiddenFromObjC
+const val RESTING_FILL = 0.65f
+
 // Buttons
+
 
 /**
  * What a button does: [PRIMARY] acts (ink; lilac in dark), [SECONDARY] the quieter choice, [DESTRUCTIVE] removes or
@@ -106,7 +113,7 @@ fun LyrifyButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     kind: ButtonKind = ButtonKind.PRIMARY,
-    @DrawableRes icon: Int? = null,
+    icon: Int? = null,
     enabled: Boolean = true,
     compact: Boolean = false,
     contentColor: Color = Color.Unspecified,
@@ -142,7 +149,7 @@ fun LyrifyButton(
             .heightIn(min = if (compact) 40.dp else 52.dp)
             .padding(horizontal = if (kind == ButtonKind.GHOST) 12.dp else 16.dp, vertical = 6.dp),
     ) {
-        if (icon != null) Icon(painterResource(icon), contentDescription = null, tint = content, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+        if (icon != null) Icon(painterOf(icon), contentDescription = null, tint = content, modifier = Modifier.padding(end = 8.dp).size(18.dp))
         Text(
             text,
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
@@ -170,7 +177,7 @@ fun LyrifyChip(
     role: Role,
     modifier: Modifier = Modifier,
     tone: Tone? = null,
-    @DrawableRes icon: Int? = null,
+    icon: Int? = null,
     iconTint: Color = Color.Unspecified,
     count: Int? = null,
     chevron: Boolean = false,
@@ -220,7 +227,7 @@ fun LyrifyChip(
             .padding(start = if (icon != null || leading != null) 11.dp else 14.dp, end = if (count != null || chevron) 6.dp else 14.dp),
     ) {
         CompositionLocalProvider(LocalContentColor provides contentColor, LocalTextStyle provides MaterialTheme.typography.labelLarge) {
-            if (icon != null) Icon(painterResource(icon), contentDescription = null, tint = iconTint.takeOrElse { contentColor }, modifier = Modifier.size(18.dp))
+            if (icon != null) Icon(painterOf(icon), contentDescription = null, tint = iconTint.takeOrElse { contentColor }, modifier = Modifier.size(18.dp))
             leading?.invoke()
             content()
             if (count != null) {
@@ -233,7 +240,7 @@ fun LyrifyChip(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
-            if (chevron) Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.padding(end = 4.dp).size(16.dp))
+            if (chevron) Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, modifier = Modifier.padding(end = 4.dp).size(16.dp))
         }
     }
 }
@@ -509,7 +516,7 @@ fun SungRing(fill: Float, color: Color, modifier: Modifier = Modifier, stroke: D
         if (glow) drawArc(color.copy(alpha = GLOW_ALPHA), -90f, sweep, false, topLeft, arc, style = Stroke(width * 2, cap = StrokeCap.Round))
         drawArc(color, -90f, sweep, false, topLeft, arc, style = Stroke(width, cap = StrokeCap.Round))
         if (decorated && sweep < 360f) {
-            val angle = Math.toRadians((sweep - 90f).toDouble())
+            val angle = (sweep - 90f).toDouble() * PI / 180.0
             val r = diameter / 2
             val centre = Offset(size.width / 2 + r * cos(angle).toFloat(), size.height / 2 + r * sin(angle).toFloat())
             drawCircle(brand.onHighlight, radius = 3.dp.toPx(), center = centre)
@@ -595,6 +602,6 @@ private const val SWEEP_MS = 1_400
 fun PlayPauseIcon(playing: Boolean, tint: Color, modifier: Modifier = Modifier) {
     val reduced = LocalReducedMotion.current
     AnimatedContent(playing, modifier, transitionSpec = { playPauseSwap(reduced) }, contentAlignment = Alignment.Center, label = "play pause") { shown ->
-        Icon(painterResource(if (shown) R.drawable.ic_pause_fill else R.drawable.ic_play_arrow_fill), contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize())
+        Icon(painterOf(if (shown) glyph(Glyph.PAUSE_FILL) else glyph(Glyph.PLAY_ARROW_FILL)), contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize())
     }
 }

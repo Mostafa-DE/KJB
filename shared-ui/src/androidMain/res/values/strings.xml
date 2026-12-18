@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_has_lyrics">Has lyrics</string>
+    <string name="group_to_check">To check</string>
+    <string name="group_waiting">Waiting</string>
+    <string name="group_no_lyrics">No lyrics</string>
+</resources>

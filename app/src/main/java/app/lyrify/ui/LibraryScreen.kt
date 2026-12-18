@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource as sharedString
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -230,24 +231,6 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
 /** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books only with a book); Songs at least. */
 fun shownLibraryTabs(settings: LibrarySettings, library: Library?): List<LibraryTab> =
     settings.tabs.filter { it.shown && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
-
-/**
- * The tab Library opens on (user feedback 2026-11-17, item 1): the one the user [chosen] by holding it ("Open here
- * first") while it is among the [shown] tabs, else the first of them in their order. [shown] is never empty.
- */
-fun libraryOpensOn(shown: List<LibraryTab>, chosen: LibraryTab?): LibraryTab = chosen?.takeIf { it in shown } ?: shown.first()
-
-/**
- * What the navigator keeps for [tab] chosen in Library's tabs: nothing (null) for the tab Library opens on, so the
- * Library icon there goes straight to the top of its list, as it went on Songs before.
- */
-fun libraryTabPicked(tab: LibraryTab, opensOn: LibraryTab): LibraryTab? = tab.takeUnless { it == opensOn }
-
-/** Tells [nav] the tab Library's pages are on now ([libraryTabPicked]), only when that changes what it keeps. */
-internal fun pickLibraryTabAt(nav: Navigator, tab: LibraryTab, opensOn: LibraryTab) {
-    val kept = libraryTabPicked(tab, opensOn)
-    if (kept != nav.state.libraryTab) nav.pickLibraryTab(kept)
-}
 
 /**
  * Playlists, the second tab, at its root: the same list as Library's Playlists tab ([PlaylistsTab]) and the same "⋯",
@@ -972,7 +955,9 @@ fun SongsPage(page: Page.Songs) {
     val nav = LocalNavigator.current
     val ui = rememberLibraryUi() ?: return
     val library = ui.library
-    val title = stringResource(page.status?.style?.label ?: page.group?.label ?: R.string.songs_title)
+    val title = page.status?.style?.let { sharedString(it.label) }
+        ?: page.group?.let { stringResource(it.label) }
+        ?: stringResource(R.string.songs_title)
     val settings = ui.settings.library
     // By title once, off the main thread; each ledger write (the AI's run or a sweep this page was opened from) filters
     // that again there, and the list changes only when its songs do (area council u4).

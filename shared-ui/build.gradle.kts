@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.android.kotlin.multiplatform.library)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.jetbrains.compose)
+    alias(libs.plugins.kotlin.serialization)
     // Android lint, as :shared.
     id("com.android.lint")
 }
@@ -39,12 +40,15 @@ kotlin {
     }
 
     sourceSets {
+        androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
+        }
         commonMain.dependencies {
             api(project(":shared"))
             implementation(libs.jetbrains.compose.foundation)
             implementation(libs.jetbrains.compose.ui)
             implementation(libs.jetbrains.compose.material3)
-            implementation(libs.jetbrains.compose.components.resources)
+            api(libs.jetbrains.compose.components.resources)
             implementation(libs.jetbrains.lifecycle.runtime.compose)
         }
         commonTest.dependencies {
@@ -60,6 +64,7 @@ kotlin {
             implementation(project.dependencies.platform(libs.androidx.compose.bom))
             implementation(libs.androidx.compose.ui.test.junit4)
             implementation(libs.androidx.compose.ui.test.manifest)
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 }
@@ -67,7 +72,8 @@ kotlin {
 compose.resources {
     packageOfResClass = "app.lyrify.sharedui"
     // The fonts are Android resources, which :app shares in memory between every weight and size; the iPhone bundles the same files.
-    customDirectory("iosMain", provider { layout.projectDirectory.dir("src/androidMain/res") })
+    // iosFont/font is that folder. The icons and group strings beside it are Android resources, and would ship again as compose resources.
+    customDirectory("iosMain", provider { layout.projectDirectory.dir("src/iosFont") })
 }
 
 // :shared's model classes stay stable for the screens here, as for :app's: one file for both (compose-stability.conf).

@@ -5,12 +5,27 @@ import android.app.UiModeManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import android.view.accessibility.AccessibilityManager
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler as AndroidBackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.foundation.systemGestureExclusion as excludeSystemGesture
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import app.lyrify.sharedui.R
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 internal actual fun font(file: FontFile, weight: FontWeight, settings: FontVariation.Settings): Font = Font(
     when (file) {
@@ -38,3 +53,74 @@ private fun glassOn(context: Context): Boolean {
     val contrast = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) context.getSystemService(UiModeManager::class.java)?.contrast ?: 0f else 0f
     return glassBlurs(Build.VERSION.SDK_INT, powerSave, contrast)
 }
+
+@Composable
+actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>) -> Unit) {
+    PredictiveBackHandler(enabled) { events ->
+        onBack(events.map { BackProgress(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT) })
+    }
+}
+
+@Composable
+actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
+    AndroidBackHandler(enabled, onBack)
+}
+
+internal actual fun glyph(which: Glyph): Int = when (which) {
+    Glyph.CHEVRON_RIGHT -> R.drawable.ic_chevron_right
+    Glyph.PAUSE_FILL -> R.drawable.ic_pause_fill
+    Glyph.PLAY_ARROW_FILL -> R.drawable.ic_play_arrow_fill
+    Glyph.FAVORITE_FILL -> R.drawable.ic_favorite_fill
+    Glyph.LYRICS_FILL -> R.drawable.ic_lyrics_fill
+    Glyph.LYRICS -> R.drawable.ic_lyrics
+    Glyph.AUTO_AWESOME_FILL -> R.drawable.ic_auto_awesome_fill
+    Glyph.HEARING_FILL -> R.drawable.ic_hearing_fill
+    Glyph.HELP_FILL -> R.drawable.ic_help_fill
+    Glyph.HOURGLASS_TOP_FILL -> R.drawable.ic_hourglass_top_fill
+    Glyph.SYNC_PROBLEM -> R.drawable.ic_sync_problem
+    Glyph.REPLAY -> R.drawable.ic_replay
+    Glyph.SAVE -> R.drawable.ic_save
+    Glyph.SEARCH_OFF -> R.drawable.ic_search_off
+    Glyph.PIANO -> R.drawable.ic_piano
+    Glyph.VOICE_OVER_OFF -> R.drawable.ic_voice_over_off
+    Glyph.DO_NOT_DISTURB_ON -> R.drawable.ic_do_not_disturb_on
+    Glyph.DIFFERENCE -> R.drawable.ic_difference
+    Glyph.PERSON_OFF -> R.drawable.ic_person_off
+    Glyph.DELETE -> R.drawable.ic_delete
+}
+
+internal actual fun groupWords(which: GroupWords): Int = when (which) {
+    GroupWords.HAS_LYRICS -> R.string.group_has_lyrics
+    GroupWords.TO_CHECK -> R.string.group_to_check
+    GroupWords.WAITING -> R.string.group_waiting
+    GroupWords.NO_LYRICS -> R.string.group_no_lyrics
+}
+
+@Composable
+internal actual fun painterOf(icon: Int): Painter = painterResource(icon)
+
+internal actual fun nameScript(codePoint: Int): NameScript = when (Character.UnicodeScript.of(codePoint)) {
+    Character.UnicodeScript.GREEK -> NameScript.GREEK
+    Character.UnicodeScript.CYRILLIC -> NameScript.CYRILLIC
+    Character.UnicodeScript.ARABIC -> NameScript.ARABIC
+    Character.UnicodeScript.HANGUL -> NameScript.HANGUL
+    Character.UnicodeScript.HIRAGANA -> NameScript.HIRAGANA
+    Character.UnicodeScript.KATAKANA -> NameScript.KATAKANA
+    Character.UnicodeScript.HAN -> NameScript.HAN
+    else -> NameScript.OTHER
+}
+
+@Composable
+internal actual fun touchExploring(): Boolean {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var exploring by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+    DisposableEffect(manager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { exploring = it }
+        manager?.addTouchExplorationStateChangeListener(listener)
+        onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return exploring
+}
+
+internal actual fun Modifier.systemGestureExclusion(): Modifier = excludeSystemGesture()

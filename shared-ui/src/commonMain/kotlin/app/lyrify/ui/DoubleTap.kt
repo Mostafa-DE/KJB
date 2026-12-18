@@ -1,7 +1,10 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,24 +44,17 @@ import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.node.findNearestAncestor
 import androidx.compose.ui.node.requireLayoutCoordinates
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
-import app.lyrify.library.LibraryGraph
-import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -85,7 +81,7 @@ sealed interface FavouriteTarget {
      * no heart and says [reason] with its [icon], as the Camp's heart does then; with [ask] (a temporary copy the host lets
      * this phone keep, fx14), it asks that instead: "Save this song to keep it?".
      */
-    data class Unavailable(val reason: String, @DrawableRes val icon: Int, val ask: (() -> Unit)? = null) : FavouriteTarget
+    data class Unavailable(val reason: String, val icon: Int, val ask: (() -> Unit)? = null) : FavouriteTarget
 
     companion object {
         /** An album, by its key in the library. */
@@ -248,7 +244,8 @@ class DoubleTaps(internal val timing: TapTiming, private val scope: CoroutineSco
     }
 
     /** [target] made a favourite as a double tap on this host makes it, with its message and Undo. */
-    internal fun favourite(target: FavouriteTarget) = onDouble(target)
+    @HiddenFromObjC
+    fun favourite(target: FavouriteTarget) = onDouble(target)
 
     /**
      * The system took the touch away (another window, a gesture of its own, a second finger): the host watches nothing,
@@ -402,22 +399,15 @@ class TapWatch(private val timing: TapTiming) {
  */
 @Composable
 fun rememberDoubleTaps(): DoubleTaps {
-    val context = LocalContext.current
-    val resources = LocalResources.current
-    val toasts = LocalToasts.current
+    val graph = LocalUiGraph.current
     val scope = rememberCoroutineScope()
-    val actions = rememberSongActions()
     val config = LocalViewConfiguration.current
-    val exploring = rememberTouchExploring()
-    val timing = remember(context, config) {
+    val exploring = touchExploring()
+    val timing = remember(config) {
         TapTiming(config.doubleTapTimeoutMillis, config.doubleTapMinTimeMillis, config.touchSlop, config.longPressTimeoutMillis)
     }
     val own: (FavouriteTarget) -> Unit = { target ->
-        scope.launch {
-            val now = LibraryGraph.playlists(context).state.first()
-            val library = (LibraryGraph.repository(context).state.value as? LibraryState.Ready)?.library
-            toasts.say(resources, actions.addFavourite(target, now, library))
-        }
+        scope.launch { graph.addFavourite(target) }
     }
     val favourite by rememberUpdatedState(favouriteThrough(LocalDoubleTaps.current, own))
     val taps = remember(timing) { DoubleTaps(timing, scope) { favourite(it) }.also { it.enabled = !exploring } }
@@ -510,8 +500,8 @@ private fun Heart(reduced: Boolean, modifier: Modifier, onDone: () -> Unit) {
             translationY = -lift * rise.value
         },
     ) {
-        Icon(painterResource(R.drawable.ic_favorite_fill), contentDescription = null, tint = rim, modifier = Modifier.fillMaxSize())
-        Icon(painterResource(R.drawable.ic_favorite_fill), contentDescription = null, tint = brand.highlight, modifier = Modifier.fillMaxSize().padding(HEART_RIM))
+        Icon(painterOf(glyph(Glyph.FAVORITE_FILL)), contentDescription = null, tint = rim, modifier = Modifier.fillMaxSize())
+        Icon(painterOf(glyph(Glyph.FAVORITE_FILL)), contentDescription = null, tint = brand.highlight, modifier = Modifier.fillMaxSize().padding(HEART_RIM))
     }
 }
 
