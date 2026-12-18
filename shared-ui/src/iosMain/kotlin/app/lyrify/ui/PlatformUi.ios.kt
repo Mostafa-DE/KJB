@@ -39,8 +39,10 @@ import platform.UIKit.UIAccessibilityDarkerSystemColorsEnabled
 import platform.UIKit.UIAccessibilityDarkerSystemColorsStatusDidChangeNotification
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIAccessibilityIsReduceTransparencyEnabled
+import platform.UIKit.UIAccessibilityIsVoiceOverRunning
 import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIAccessibilityReduceTransparencyStatusDidChangeNotification
+import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
 
 /** Each font's file, read once for all its weights and sizes. */
 private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocking { Res.readBytes("font/${file.name.lowercase()}.ttf") } } }
@@ -76,9 +78,12 @@ internal actual fun glassBlur(): Boolean = phoneSetting(
     onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification),
 ) { glassOn() }
 
+/** VoiceOver as the phone has it; PlatformUiIosTest puts in its own, as the simulator can't switch it. */
+internal var voiceOverOn: () -> Boolean = { UIAccessibilityIsVoiceOverRunning() }
+
 @Composable
 @HiddenFromObjC
-actual fun rememberTouchExploring(): Boolean = false
+actual fun rememberTouchExploring(): Boolean = phoneSetting(onPhoneChange(UIAccessibilityVoiceOverStatusDidChangeNotification)) { voiceOverOn() }
 
 internal actual fun glyph(which: Glyph): Int = 0
 
@@ -91,7 +96,8 @@ internal actual fun Modifier.systemGestureExclusion(): Modifier = this
 
 /**
  * The back swipe CMP reports on the iPhone, handed to [PredictiveBack]'s collector as Android's PredictiveBackHandler
- * hands it: a flow per swipe that ends when it completes and fails with a cancellation when it is given up.
+ * hands it: a flow per swipe of its moves, which ends when it completes and fails with a cancellation when it is given
+ * up. A back with no swipe before it (a key, an accessibility action) is a back too, with an empty flow.
  */
 private class PredictiveHandler(
     private val scope: CoroutineScope,
@@ -101,11 +107,22 @@ private class PredictiveHandler(
 
     private fun progress(event: NavigationEvent) = BackProgress(event.progress, event.swipeEdge == NavigationEvent.EDGE_LEFT)
 
-    override fun onBackStarted(event: NavigationEvent) {
-        channel?.cancel()
+    private fun begin(): Channel<BackProgress> {
+        drop()
         val next = Channel<BackProgress>(Channel.BUFFERED)
         channel = next
         scope.launch { onBack()(next.receiveAsFlow()) }
+        return next
+    }
+
+    /** The swipe given up, or the handler gone: its collector fails with a cancellation, never left waiting. */
+    fun drop() {
+        channel?.cancel()
+        channel = null
+    }
+
+    override fun onBackStarted(event: NavigationEvent) {
+        begin()
     }
 
     override fun onBackProgressed(event: NavigationEvent) {
@@ -113,26 +130,30 @@ private class PredictiveHandler(
     }
 
     override fun onBackCompleted() {
-        channel?.close()
+        (channel ?: begin()).close()
         channel = null
     }
 
-    override fun onBackCancelled() {
-        channel?.cancel()
-        channel = null
-    }
+    override fun onBackCancelled() = drop()
 }
 
+/**
+ * ComposeUIViewController provides the dispatcher, its back swipe being on by default; without one this fails, as a
+ * missing UiGraph does, never a back that silently does nothing.
+ */
 @Composable
 @HiddenFromObjC
 actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>) -> Unit) {
     val current = rememberUpdatedState(onBack)
     val scope = rememberCoroutineScope()
-    val owner = LocalNavigationEventDispatcherOwner.current
+    val owner = checkNotNull(LocalNavigationEventDispatcherOwner.current) { "No NavigationEventDispatcherOwner above PredictiveBack." }
     val handler = remember(scope) { PredictiveHandler(scope) { current.value } }
     SideEffect { handler.isBackEnabled = enabled }
     DisposableEffect(owner, handler) {
-        owner?.navigationEventDispatcher?.addHandler(handler)
-        onDispose { handler.remove() }
+        owner.navigationEventDispatcher.addHandler(handler)
+        onDispose {
+            handler.remove()
+            handler.drop()
+        }
     }
 }

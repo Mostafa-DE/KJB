@@ -51,6 +51,9 @@ kotlin {
             api(libs.jetbrains.compose.components.resources)
             implementation(libs.jetbrains.lifecycle.runtime.compose)
         }
+        iosMain.dependencies {
+            implementation(libs.jetbrains.navigationevent.compose)
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }

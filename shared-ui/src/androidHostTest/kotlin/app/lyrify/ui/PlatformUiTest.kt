@@ -85,8 +85,11 @@ class PlatformUiTest {
         }
         swipe(BackEventCompat.EDGE_LEFT, commit = true)
         swipe(BackEventCompat.EDGE_RIGHT, commit = false)
+        // A Back with no swipe before it (a key, a three-button press): a back with no moves.
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         assertEquals(listOf(BackProgress(0.5f, true), BackProgress(0.5f, false)), seen)
-        assertEquals(listOf("back", "cancelled"), ends)
+        assertEquals(listOf("back", "cancelled", "back"), ends)
     }
 
     @Test(timeout = 60_000)
