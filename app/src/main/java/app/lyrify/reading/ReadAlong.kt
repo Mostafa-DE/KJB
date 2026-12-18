@@ -463,6 +463,7 @@ object ReadAlong {
      * OCR) or no text layer is refused on a job of its own, which stands until the pairing or the text hash changes.
      */
     internal suspend fun make(context: Context, book: ShelfId, playing: Int): Pair<ReadAlongJob, IntRange?>? {
+        unread -= book.hex
         val shelf = ShelfGraph.shelf.value ?: return null.also { log(context, "read-along: the shelf is not read yet") }
         val members = shelf.identity().groupOf(book)
         if (shelf.shownRemoved(book)) return null.also { log(context, "read-along: the book was removed") }
@@ -494,7 +495,10 @@ object ReadAlong {
         val first = BookText.firstPage(pages, lengths, playing)
         val out = File(context.filesDir, "shelf/text/${pdf.key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
         val failed = readText(context, File(pdfPath), out, first, pages)
-        if (failed != null) return null.also { log(context, "read-along: the text was not read ($failed); trying again later") }
+        if (failed != null) {
+            unread += book.hex
+            return null.also { log(context, "read-along: the text was not read ($failed); trying again later") }
+        }
         val read = withContext(Dispatchers.IO) { ReadingService.cached(out).sortedBy { it.page } }
         // 3.2's text hash, made once the whole text is read and written to the shelf for the reader (r1 B1).
         val hash = known ?: run {
@@ -657,6 +661,7 @@ object ReadAlong {
         !modelFile(context).isFile -> Hold.MODEL
         modelFailed.value -> Hold.UNABLE
         members.any { readJob(context, it.hex)?.stuck != null } -> Hold.STUCK
+        members.any { it.hex in unread } -> Hold.TEXT
         held.value -> Hold.BATTERY
         AiLyrics.limitHolds(context, System.currentTimeMillis()) -> Hold.LIMIT
         else -> null
