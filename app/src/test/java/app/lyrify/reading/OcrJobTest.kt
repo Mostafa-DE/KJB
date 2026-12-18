@@ -322,9 +322,9 @@ class OcrJobTest {
     }
 
     @Test
-    fun `the background reading's client is a background one, so it never stops a reader's read`() {
+    fun `the background reading's client is a background one, so it never stops a reader's read, and yields to a read-along user run`() {
         val work = File("src/main/java/app/lyrify/reading/ReadingWork.kt").readText().substringAfter("class ReadingWorker").substringBefore("companion object")
-        assertEquals(listOf("val client = ReadingClient(app, background = true)"), work.lines().map { it.trim() }.filter { "ReadingClient(" in it })
+        assertEquals(listOf("val client = ReadingClient(app, background = true, yields = { synchronized(ReadAlong.gate) { ReadAlong.userRun != null } })"), work.lines().map { it.trim() }.filter { "ReadingClient(" in it })
     }
 
     private fun service(): ReadingService = Robolectric.buildService(ReadingService::class.java).create().get().apply {
