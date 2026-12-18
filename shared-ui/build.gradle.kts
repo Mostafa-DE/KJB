@@ -75,7 +75,7 @@ kotlin {
 compose.resources {
     packageOfResClass = "app.lyrify.sharedui"
     // The fonts are Android resources, which :app shares in memory between every weight and size; the iPhone bundles the same files.
-    // iosFont/font is that folder. The icons and group strings beside it are Android resources, and would ship again as compose resources.
+    // iosFont/font is that folder. The icons beside it are Android resources, and would ship again as compose resources.
     customDirectory("iosMain", provider { layout.projectDirectory.dir("src/iosFont") })
 }
 
