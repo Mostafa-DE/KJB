@@ -42,6 +42,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.lyrify.BuildConfig
 import app.lyrify.LOG_TAG
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.addon.ADDON_BIND_FLAGS
 import app.lyrify.ai.BookText
@@ -95,6 +96,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -1333,6 +1335,8 @@ class ReadAlongRun : Service() {
                             ReadAlong.wantsModels.value = false
                         }
                     }
+                    // A background reading that waited for this run at its start goes now, not after its backoff.
+                    Lyrify.background.launch { StateFiles.read(StateFiles.readingBook(filesDir), String.serializer())?.let { ReadingWork.settle(applicationContext, it, Trigger.ReadAlongEnd) } }
                     stopSelf(latest)
                 }
             }

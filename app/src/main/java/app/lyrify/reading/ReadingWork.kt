@@ -57,7 +57,8 @@ import kotlin.coroutines.resume
  * It waits, retried later, while the sound analysis runs, so two runtimes never load together, and while a read-along
  * run started on the phone goes, as its READ would stop that run's read: checked at its start and again on the main
  * thread as its READ is sent, where the user run marks itself before its own READ. A user run that starts after the
- * READ stops this read instead, which then retries.
+ * READ stops this read instead, which then retries. A run that waited at its start goes again at the user run's end
+ * ([Trigger.ReadAlongEnd]), not after WorkManager's backoff.
  */
 class ReadingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -190,7 +191,7 @@ internal sealed interface Trigger {
     /** `MainActivity`'s start cleared a spent window. */
     data object Window : Trigger
 
-    /** A read-along user run's end. */
+    /** A read-along user run's end: the background book's work that waited for it at its start (retried, never run) goes at once. */
     data object ReadAlongEnd : Trigger
 }
 
@@ -351,7 +352,7 @@ internal object ReadingWork {
         // An open always comes with its shown key, so it asks for nothing, also when its reader has already left.
         if (StateFiles.read(StateFiles.readingBook(filesDir), String.serializer()) != key || shown.isNotEmpty() || trigger is Trigger.Open) return
         val delay = when {
-            trigger is Trigger.Leave -> 0L
+            trigger is Trigger.Leave || trigger is Trigger.ReadAlongEnd -> 0L
             book.emptyRuns < CAP_RUNS -> minOf(ReadingWorker.RETRY_MINUTES shl book.emptyRuns, CAP_MINUTES) * MINUTE_MS
             else -> StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())?.firstStartTry?.let { it + DAY_MS - now }?.takeIf { it > 0 } ?: return
         }
@@ -364,6 +365,8 @@ internal object ReadingWork {
             // Its own work later than at once was asked by a run end, with a delay the leave does not owe.
             trigger is Trigger.Leave -> if (found.any { it.key == key && (it.running || it.starts <= now) }) return else if (listed.isEmpty()) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
             found.any { it.key != key || it.running } -> return
+            // Only works noted as going are listed once this end has replaced the one that waited.
+            trigger is Trigger.ReadAlongEnd -> if (found.any { it.attempts > 0 } || found.isEmpty() && listed.isNotEmpty()) ExistingWorkPolicy.REPLACE else return
             listed.isEmpty() -> ExistingWorkPolicy.KEEP
             // A work found ENQUEUED after a run was put back by a system stop (work-runtime 2.12.0's resetWorkerStatus).
             found.isEmpty() || found.any { it.attempts > 0 } || trigger is Trigger.Window -> ExistingWorkPolicy.REPLACE

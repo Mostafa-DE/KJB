@@ -603,6 +603,8 @@ class SettleTest {
         assertEquals(emptyList<Asked>(), settled(Trigger.ReadAlongEnd, Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0, starts = NOW + 15 * MINUTE))))
         assertEquals(emptyList<Asked>(), settled(Trigger.ReadAlongEnd, Fake(Found(UUID.randomUUID(), KEY, running = true, attempts = 1, starts = NOW))))
         assertEquals(emptyList<Asked>(), settled(Trigger.ReadAlongEnd, Fake(Found(UUID.randomUUID(), OTHER, running = false, attempts = 1, starts = NOW + 15 * MINUTE))))
+        // With no work listed there was none that waited.
+        assertEquals(emptyList<Asked>(), settled(Trigger.ReadAlongEnd))
         // At the end of a user run's loop (ReadAlongRun), as WorkManager does not run in these tests.
         val end = File("src/main/java/app/lyrify/reading/ReadAlong.kt").readText().substringAfter("class ReadAlongRun", "").substringAfter("                } finally {\n                    lock.release()", "").substringBefore("stopSelf(latest)")
         assertTrue(end, end.contains("ReadingWork.settle(applicationContext, it, Trigger.ReadAlongEnd)"))
