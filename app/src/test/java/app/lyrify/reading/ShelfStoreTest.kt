@@ -533,10 +533,11 @@ class ShelfStoreTest {
 
     @Test
     fun `a shelf bigger than one part splits into parts of at most 16 MB and imports back whole`() {
-        val shelf = Shelf(records = mapOf(
-            BOOK to ShelfRecord(BOOK, JsonObject(mapOf("title" to JsonPrimitive("a".repeat(9_000_000)))), mapOf("title" to Stamp(T0, PHONE))),
-            OTHER to ShelfRecord(OTHER, JsonObject(mapOf("title" to JsonPrimitive("b".repeat(9_000_000)))), mapOf("title" to Stamp(T0, PHONE))),
-        ))
+        // Each title stays under SQLite's cursor window; together the JSON is over one 16 MB part.
+        val shelf = Shelf(records = (1..180).associate { n ->
+            val id = ShelfId("%032x".format(n))
+            id to ShelfRecord(id, JsonObject(mapOf("title" to JsonPrimitive("x".repeat(100_000)))), mapOf("title" to Stamp(T0, PHONE)))
+        })
         val source = ShelfStore(folder("split-source"))
         assertTrue(source.save(shelf, clock))
         val parts = source.export()

@@ -5,6 +5,7 @@ import android.database.Cursor
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.Build
 import androidx.core.database.sqlite.transaction
 import app.lyrify.SecureRandom
 import app.lyrify.backup.BackupBundle
@@ -186,23 +187,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         db.writableDatabase.transaction {
             meta(this, HLC)?.toLongOrNull()?.let(clock::saw)
             val before = read(this)
-            change(before).also { after ->
-                val changed = Shelf(
-                    records = after.records.changedFrom(before.records),
-                    places = after.places.changedFrom(before.places),
-                    devices = after.devices.changedFrom(before.devices),
-                    parts = after.parts.changedFrom(before.parts),
-                    annotations = after.annotations.changedFrom(before.annotations),
-                    ink = after.ink.changedFrom(before.ink),
-                    sessions = after.sessions.changedFrom(before.sessions),
-                    tombstones = after.tombstones.changedFrom(before.tombstones),
-                    aliases = after.aliases.changedFrom(before.aliases),
-                    textHashes = after.textHashes - before.textHashes,
-                    pairs = after.pairs.changedFrom(before.pairs),
-                    opaque = after.opaque.changedFrom(before.opaque),
-                )
-                write(this, changed, clock)
-            }
+            change(before).also { after -> write(this, changed(before, after), clock) }
         }
     } catch (e: Exception) {
         log("shelf: not updated (${e.javaClass.simpleName})")
@@ -221,14 +206,151 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         false
     }
 
-    /** Shelf rows as JSON parts of at most [partBytes]. Stub until export is written. */
-    fun export(partBytes: Int = BackupBundle.PART_BYTES): List<String>? = emptyList()
+    /**
+     * The synced rows and the covers a record or an `opaque` row names, as JSON parts of at most [partBytes]. One read
+     * transaction, so the parts are one snapshot while another writer keeps going (WAL). Null when the file cannot be read.
+     */
+    fun export(partBytes: Int = BackupBundle.PART_BYTES): List<String>? = try {
+        val path = db.readableDatabase.path
+        val file = path?.let(::File)
+        // A second connection sees committed rows only; before API 35 the helper's reserved lock is the snapshot Android offers.
+        if (file != null && file.isFile && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { read ->
+                read.beginTransactionReadOnly()
+                try {
+                    val shelf = read(read)
+                    val covers = coversOf(read, shelf)
+                    read.setTransactionSuccessful()
+                    ShelfJson.parts(shelf, covers, partBytes)
+                } finally {
+                    read.endTransaction()
+                }
+            }
+        } else {
+            val database = db.readableDatabase
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) database.beginTransactionReadOnly() else database.beginTransactionNonExclusive()
+            try {
+                val shelf = read(database)
+                val covers = coversOf(database, shelf)
+                database.setTransactionSuccessful()
+                ShelfJson.parts(shelf, covers, partBytes)
+            } finally {
+                database.endTransaction()
+            }
+        }
+    } catch (e: Exception) {
+        log("shelf: not exported (${e.javaClass.simpleName})")
+        null
+    }
 
-    /** Merges [part] into the stored rows it names. Stub until import is written. */
-    fun import(part: String, clock: ShelfClock): Boolean = false
+    /**
+     * Merges the rows [part] names into the stored copies of those rows, writes what changed, and lets [clock] see the
+     * part's stamps. Writes no stamp of its own. False when [part] is not read or not written.
+     */
+    fun import(part: String, clock: ShelfClock): Boolean = try {
+        val incoming = ShelfJson.decode(part)?.shelf ?: return false
+        incoming.stamps().forEach { clock.saw(it.at) }
+        db.writableDatabase.transaction {
+            val stored = readNamed(this, incoming)
+            write(this, changed(stored, stored.mergedWith(incoming)), clock)
+        }
+        true
+    } catch (e: Exception) {
+        log("shelf: not imported (${e.javaClass.simpleName})")
+        false
+    }
 
-    /** [storeCover], for a cover that arrived with a backup. Stub until import is written. */
-    fun importCover(coverSha: String, bytes: ByteArray, now: Long): String? = null
+    /** [storeCover]: the bytes under their own sha, and the `cover_files` row under [coverSha]. */
+    fun importCover(coverSha: String, bytes: ByteArray, now: Long): String? = storeCover(bytes, coverSha, now)
+
+    /** The stored copies of the rows [named] holds, and no others. */
+    private fun readNamed(database: SQLiteDatabase, named: Shelf): Shelf = Shelf(
+        records = whereIds(database, "records", "id", named.records.keys.map { it.hex }) {
+            stampedOf(it, ShelfSchema.RECORD_COLUMNS) { fields, stamps, format -> ShelfRecord(ShelfId(it.text("id").orEmpty()), fields, stamps, format) }
+        }.associateBy { it.id },
+        places = whereAll(database, "places", listOf("record_id", "device"), named.places.keys.map { listOf(it.first.hex, it.second.hex) }, ::placeOf).associateBy { it.recordId to it.device },
+        devices = whereIds(database, "devices", "device", named.devices.keys.map { it.hex }) {
+            ShelfDevice(ShelfId(it.text("device").orEmpty()), it.text("name").orEmpty(), it.text("kind").orEmpty(), stampOf(it.text("stamp").orEmpty()), it.int("format"), extraOf(it))
+        }.associateBy { it.device },
+        parts = whereAll(database, "parts", listOf("record_id", "key"), named.parts.keys.map { listOf(it.first.hex, it.second) }) {
+            stampedOf(it, ShelfSchema.PART_COLUMNS) { fields, stamps, format -> RecordPart(ShelfId(it.text("record_id").orEmpty()), it.text("key").orEmpty(), fields, stamps, format) }
+        }.associateBy { it.recordId to it.key },
+        annotations = whereIds(database, "annotations", "id", named.annotations.keys.map { it.hex }) {
+            stampedOf(it, ShelfSchema.ANNOTATION_COLUMNS) { fields, stamps, format -> Annotation(ShelfId(it.text("id").orEmpty()), ShelfId(it.text("record_id").orEmpty()), fields, stamps, format) }
+        }.associateBy { it.id },
+        ink = whereIds(database, "ink", "id", named.ink.keys.map { it.hex }) {
+            InkStroke(ShelfId(it.text("id").orEmpty()), ShelfId(it.text("record_id").orEmpty()), it.number("page")?.toInt() ?: 0, it.number("created_at") ?: 0, it.getBlob(it.getColumnIndexOrThrow("stroke")), it.number("deleted") != 0L, stampOf(it.text("stamp").orEmpty()), it.int("format"), extraOf(it))
+        }.associateBy { it.id },
+        sessions = whereIds(database, "sessions", "id", named.sessions.keys.map { it.hex }) {
+            ReadSession(ShelfId(it.text("id").orEmpty()), ShelfId(it.text("record_id").orEmpty()), ShelfId(it.text("device").orEmpty()), it.number("start") ?: 0, it.number("end") ?: 0, it.number("active_ms") ?: 0, it.number("from_ms"), it.number("to_ms"), stampOf(it.text("stamp").orEmpty()), it.int("format"), extraOf(it), it.text("pages")?.let(::pagesOf))
+        }.associateBy { it.id },
+        tombstones = whereIds(database, "tombstones", "key", named.tombstones.keys) {
+            RecordTombstone(it.text("key").orEmpty(), it.number("removed") != 0L, stampOf(it.text("stamp").orEmpty()), it.int("format"), extraOf(it))
+        }.associateBy { it.key },
+        aliases = whereIds(database, "key_aliases", "old_key", named.aliases.keys) {
+            KeyAlias(it.text("old_key").orEmpty(), it.text("new_key").orEmpty(), stampOf(it.text("stamp").orEmpty()), it.int("format"), extraOf(it))
+        }.associateBy { it.oldKey },
+        textHashes = whereAll(database, "text_hashes", listOf("part_key", "layer", "hash"), named.textHashes.map { listOf(it.partKey, it.layer, it.hash) }) {
+            TextHash(it.text("part_key").orEmpty(), it.text("layer").orEmpty(), it.text("hash").orEmpty(), it.number("letters") ?: 0)
+        }.toSet(),
+        pairs = whereAll(database, "pairs", listOf("a", "b"), named.pairs.keys.map { listOf(it.first.hex, it.second.hex) }) {
+            stampedOf(it, ShelfSchema.PAIR_COLUMNS) { fields, stamps, format -> RecordPair(ShelfId(it.text("a").orEmpty()), ShelfId(it.text("b").orEmpty()), fields, stamps, format) }
+        }.associateBy { it.a to it.b }.ordered(),
+        opaque = whereAll(database, "opaque", listOf("type", "id"), named.opaque.keys.map { listOf(it.first, it.second) }) {
+            OpaqueRow(it.text("type").orEmpty(), it.text("id").orEmpty(), it.int("format"), it.text("json").orEmpty())
+        }.associateBy { it.type to it.id },
+    )
+
+    /** Covers named by a record's or an `opaque` row's `coverSha`, read through `cover_files`. */
+    private fun coversOf(database: SQLiteDatabase, shelf: Shelf): List<ShelfJson.Cover> {
+        val named = shelf.records.values.mapNotNull { (it.fields["coverSha"] as? JsonPrimitive)?.contentOrNull } +
+            shelf.opaque.values.mapNotNull { row ->
+                try {
+                    ((Json.parseToJsonElement(row.json) as? JsonObject)?.get("coverSha") as? JsonPrimitive)?.contentOrNull
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        return named.distinct().mapNotNull { sha ->
+            val fileSha = database.rawQuery("SELECT file_sha FROM cover_files WHERE cover_sha = ?", arrayOf(sha)).use { if (it.moveToFirst()) it.getString(0) else null } ?: return@mapNotNull null
+            val file = File(db.covers, "$fileSha.jpg").takeIf(File::isFile) ?: return@mapNotNull null
+            ShelfJson.Cover(sha, file.readBytes())
+        }
+    }
+
+    private fun changed(before: Shelf, after: Shelf) = Shelf(
+        records = after.records.changedFrom(before.records),
+        places = after.places.changedFrom(before.places),
+        devices = after.devices.changedFrom(before.devices),
+        parts = after.parts.changedFrom(before.parts),
+        annotations = after.annotations.changedFrom(before.annotations),
+        ink = after.ink.changedFrom(before.ink),
+        sessions = after.sessions.changedFrom(before.sessions),
+        tombstones = after.tombstones.changedFrom(before.tombstones),
+        aliases = after.aliases.changedFrom(before.aliases),
+        textHashes = after.textHashes - before.textHashes,
+        pairs = after.pairs.changedFrom(before.pairs),
+        opaque = after.opaque.changedFrom(before.opaque),
+    )
+
+    private fun <T> whereIds(database: SQLiteDatabase, table: String, column: String, ids: Collection<String>, map: (Cursor) -> T): List<T> {
+        if (ids.isEmpty()) return emptyList()
+        return ids.chunked(500).flatMap { chunk ->
+            database.rawQuery("SELECT * FROM $table WHERE $column IN (${chunk.joinToString(",") { "?" }})", chunk.toTypedArray()).use { rows ->
+                buildList { while (rows.moveToNext()) add(map(rows)) }
+            }
+        }
+    }
+
+    private fun <T> whereAll(database: SQLiteDatabase, table: String, columns: List<String>, keys: List<List<String>>, map: (Cursor) -> T): List<T> {
+        if (keys.isEmpty()) return emptyList()
+        val clause = columns.joinToString(" AND ") { "$it = ?" }
+        return keys.chunked(500 / columns.size).flatMap { chunk ->
+            database.rawQuery("SELECT * FROM $table WHERE " + chunk.joinToString(" OR ") { "($clause)" }, chunk.flatten().toTypedArray()).use { rows ->
+                buildList { while (rows.moveToNext()) add(map(rows)) }
+            }
+        }
+    }
 
     private fun read(database: SQLiteDatabase): Shelf = Shelf(
             records = rows(database, "SELECT * FROM records") { stampedOf(it, ShelfSchema.RECORD_COLUMNS) { fields, stamps, format -> ShelfRecord(ShelfId(it.text("id")!!), fields, stamps, format) } }.associateBy { it.id },
