@@ -1,4 +1,4 @@
-@file:kotlin.jvm.JvmName("FavouritesShared")
+@file:kotlin.jvm.JvmName("FavouritesPortShared")
 
 package app.lyrify.library
 
