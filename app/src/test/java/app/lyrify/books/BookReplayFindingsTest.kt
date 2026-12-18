@@ -1952,6 +1952,25 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    // A pause at 0, or a seek to chapter 1, writes BookPlace() and keeps finished. That is not listening, so the card's
+    // Mark finished still covers 03, which only the phone's copy holds (G1 (e)).
+    @Test
+    fun `R16 a place at 0_00 after Mark finished on a copy keeps the book Finished with the card out, before and after settle`() {
+        val sets = listOf(
+            (1..3).map { song("Audiobooks/Harbour Steps/Harbour Steps Part $it.m4b", album = "Harbour Steps", id = it.toLong(), durationMs = 1_200_000) },
+            (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = if (it < 3) "Harbour Steps" else null, track = it, id = it.toLong(), durationMs = 1_200_000) },
+        )
+        for (files in sets) {
+            val (both, out, books) = harbourSteps(files)
+            val (onCard, onPhone) = books
+            val state = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
+                .markFinished(onCard, NOW + 7, both).withPlace(onCard, BookPlace(), NOW + 9, both)
+            val reads = listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }
+            assertEquals(3, out.only().parts.size)
+            assertEquals(List(2) { BookPlace() to true }, reads)
+        }
+    }
+
     // Council r6 (Grok B1): the card's copy played to its end after its Start over was read as a Mark finished, so G1 (e)
     // covered 03, never heard since. The overrule stands; 03 is read from its start and the book stays in Continue.
     @Test
