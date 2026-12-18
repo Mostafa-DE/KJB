@@ -1,6 +1,7 @@
 package app.lyrify.reading
 
 import android.database.sqlite.SQLiteDatabase
+import androidx.core.database.sqlite.transaction
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.SecureRandom
 import app.lyrify.backup.BackupBundle
@@ -23,6 +24,8 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /** `shelf.db` (reader-design-r12a.md 2.5, 13.1, 13.6): what a store writes reads back unchanged, a newer KJB's fields included. */
@@ -529,6 +532,9 @@ class ShelfStoreTest {
         assertEquals(far, read?.records?.get(BOOK)?.stamps?.get("title")?.at)
         assertEquals(T0 + DAY_MS, clock.highest)
         assertTrue(read?.records?.get(BOOK)?.stamps?.values?.none { it.device == local } == true)
+        val mine = dest.update(clock) { it.edited(listOf(BOOK), "title", JsonPrimitive("Mine"), clock) }
+        assertEquals(Stamp(far + 1, local ?: PHONE), mine?.records?.get(BOOK)?.stamps?.get("title"))
+        assertEquals("Mine", mine?.mergedWith(read ?: Shelf())?.records?.get(BOOK)?.title)
     }
 
     @Test
@@ -567,7 +573,6 @@ class ShelfStoreTest {
 
         val dest = ShelfStore(folder("cover-dest"))
         imported(dest, parts, clock)
-        covers.forEach { assertEquals(coverSha, dest.importCover(it.coverSha, it.bytes, T0)) }
 
         assertArrayEquals(bytes, dest.coverOf(coverSha)?.readBytes())
         assertEquals(fileSha to T0, dest.coverFile(coverSha))
@@ -609,6 +614,83 @@ class ShelfStoreTest {
         assertEquals("Before", exported.records.get(BOOK)?.title)
         assertEquals("After", store.load()?.records?.get(BOOK)?.title)
         assertEquals("Added", store.load()?.records?.get(OTHER)?.title)
+    }
+
+    @Test
+    fun `an export while commits land reads one snapshot`() = snapshotUnderCommits("commits")
+
+    @Test
+    @Config(sdk = [34])
+    fun `an export while commits land reads one snapshot on API 34`() = snapshotUnderCommits("commits-34")
+
+    @Test
+    fun `an export that meets a corrupt page is null and keeps the file aside, never deleting it`() {
+        val dir = File(context.filesDir, "shelf-u1/corrupt-export").also { it.mkdirs() }
+        val path = File(dir, "shelf.db")
+        val first = ShelfDb(context, path.path, clock = { T0 }, covers = File(dir, "covers"))
+        assertTrue(ShelfStore(first).save(Shelf(records = (1..300).associate { n -> ShelfId("%032x".format(n)).let { it to record(it, "title" to "x".repeat(2_000)) } }), clock))
+        first.close()
+        listOf("-wal", "-shm", "-journal").forEach { File(path.path + it).delete() }
+        val good = path.readBytes()
+        path.writeBytes(good.copyOf(good.size / 2) + ByteArray(good.size - good.size / 2) { 0x5a })
+        val store = ShelfStore(ShelfDb(context, path.path, clock = { T0 }, covers = File(dir, "covers")).also(opened::add))
+
+        assertNull(store.export())
+        val kept = dir.listFiles().orEmpty().filter { it.name == "shelf.db" || it.name.startsWith("shelf-unreadable-") && it.name.endsWith(".db") }
+        assertTrue(kept.map { it.name }.toString(), kept.any { it.length() == good.size.toLong() })
+    }
+
+    @Test
+    fun `parts at a limit count the comma between two tables`() {
+        val store = ShelfStore(folder("comma"))
+        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice")), devices = mapOf(TABLET to ShelfDevice(TABLET, "Auk's tablet", "TABLET", Stamp(T0, TABLET)))), clock))
+        val whole = store.export(Int.MAX_VALUE)?.single().orEmpty()
+        val limit = whole.encodeToByteArray().size - 1
+        val parts = store.export(limit)
+
+        parts.orEmpty().forEach { assertTrue("${it.encodeToByteArray().size} over $limit", it.encodeToByteArray().size <= limit) }
+        assertEquals(store.load(), imported(ShelfStore(folder("comma-dest")), parts, clock))
+    }
+
+    @Test
+    fun `a row too big for SQLite's cursor window fails the export, logged, and never leaves the row out`() {
+        val logged = mutableListOf<String>()
+        val store = ShelfStore(folder("window"), logged::add)
+        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "x".repeat(3 * 1024 * 1024)), OTHER to record(OTHER, "title" to "Kept"))), clock))
+
+        assertNull(store.export())
+        assertTrue(logged.toString(), logged.any { it.startsWith("shelf: not exported") })
+    }
+
+    /** A writer commits a title and a session together, again and again, while the store exports: each export holds as many sessions as its title says. */
+    private fun snapshotUnderCommits(name: String) {
+        val db = folder(name)
+        val store = ShelfStore(db)
+        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "0")), parts = (1..2_000).associate { n -> (BOOK to "audio:$n") to part(BOOK, "audio:$n", n, 600_000L) }), clock))
+        val stop = AtomicBoolean(false)
+        val committed = AtomicInteger()
+        val writer = thread {
+            while (!stop.get()) {
+                val n = committed.get() + 1
+                db.writableDatabase.transaction {
+                    execSQL("UPDATE records SET title = ? WHERE id = ?", arrayOf<Any?>("$n", BOOK.hex))
+                    execSQL("INSERT INTO sessions (id, record_id, device, start, end, active_ms, stamp, format, extra) VALUES (?, ?, ?, 0, 1, 1, ?, 1, '{}')", arrayOf<Any?>("%032x".format(n), BOOK.hex, PHONE.hex, "$T0:${PHONE.hex}"))
+                }
+                committed.set(n)
+            }
+        }
+        val exports = try {
+            (1..5).map {
+                val seen = committed.get()
+                while (committed.get() == seen) Thread.yield()
+                shelfOf(store.export())
+            }
+        } finally {
+            stop.set(true)
+            writer.join(10_000)
+        }
+
+        exports.forEach { assertEquals(it.records.getValue(BOOK).title, it.sessions.size.toString()) }
     }
 
     private fun everyRow(): Shelf {
