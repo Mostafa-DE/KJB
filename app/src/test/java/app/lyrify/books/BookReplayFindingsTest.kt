@@ -2015,7 +2015,8 @@ class BookReplayFindingsTest : BookMergeRows() {
     }
 
     // What a 0:00 place after a mark leaves as it was: a Start over covers nothing, the overruled copy's own 0:00 place keeps the
-    // book Finished, books.json keeps the cover; a copy played to its end, or past the start, before it covers nothing.
+    // book Finished, books.json keeps the cover; a copy played to its end, or past the start, before it covers nothing. Only
+    // on a book Mark finished with nothing played since is it no play: the played time stays the phone's.
     @Test
     fun `R16 a 0_00 place after a mark changes no cover, a Start over, the overruled copy, books_json, a copy played since`() {
         val sets = listOf(
@@ -2039,8 +2040,11 @@ class BookReplayFindingsTest : BookMergeRows() {
                 marked.withPlace(onCard, BookPlace(1, 30_000), NOW + 9, both).withPlace(onCard, BookPlace(), NOW + 10, both),
                 marked.withPlace(onCard, BookPlace(1, 0), NOW + 9, both),
             )
-            val reads = states.map { state -> listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }.distinct() }
-            val want = listOf(BookPlace() to false, BookPlace() to false, BookPlace() to true, BookPlace() to true, BookPlace(2) to false, BookPlace(2) to false, BookPlace() to false, BookPlace(1) to false)
+            val reads = states.map { state -> listOf(state, state.settled(out)).map { Triple(it.playPlaceOf(out.only(), out), it.readOf(out.only(), out).finished, it.readOf(out.only(), out).playedAt) }.distinct() }
+            val want = listOf(
+                Triple(BookPlace(), false, NOW + 5), Triple(BookPlace(), false, NOW + 9), Triple(BookPlace(), true, NOW + 5), Triple(BookPlace(), true, NOW + 5),
+                Triple(BookPlace(2), false, NOW + 11), Triple(BookPlace(2), false, NOW + 11), Triple(BookPlace(), false, NOW + 10), Triple(BookPlace(1), false, NOW + 9),
+            )
             assertEquals(want.map(::listOf), reads)
         }
     }
