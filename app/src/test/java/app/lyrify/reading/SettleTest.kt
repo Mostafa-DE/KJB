@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -30,12 +31,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
 
 /**
  * Design F's settle(book), the one scheduler of the background reading: what a book owes from its state on disk, the
  * delays and the policy, each row settled twice from the same state with the same result. WorkManager does not run in
- * these JVM tests (SimilarArtistsTest), so its side is faked through [Works].
+ * these JVM tests (SimilarArtistsTest), so its side is faked through [Works], but for the row that holds its steps to
+ * see settle wait for its enqueue.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -190,6 +195,45 @@ class SettleTest {
         assertEquals(setOf(other), ReadingWork.appCancels.keys)
         assertEquals(emptyList<Asked>(), settled(leave(), Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0, starts = NOW))))
         assertEquals("its own work due later", listOf(Asked(KEY, 0, ExistingWorkPolicy.REPLACE)), settled(leave(), Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0, starts = NOW + 15 * MINUTE))))
+    }
+
+    @Test
+    fun `a leave keeps its own work while it runs, which WorkManager lists with no next start`() {
+        book(stored = 1)
+        assertEquals(emptyList<Asked>(), settled(leave(), Fake(Found(UUID.randomUUID(), KEY, running = true, attempts = 0, starts = Long.MAX_VALUE))))
+        assertEquals(emptySet<UUID>(), ReadingWork.appCancels.keys)
+    }
+
+    @Test
+    fun `settle returns once WorkManager lists the run it asked for, so the next settle finds it`() {
+        book(stored = 1)
+        val real = Works.of(context)
+        val holding = CountDownLatch(1)
+        val held = CountDownLatch(1)
+        // WorkManager runs its steps one at a time: a listener that waits on its thread holds the steps after it.
+        fun hold() {
+            val caller = Thread.currentThread()
+            WorkManager.getInstance(context).cancelAllWorkByTag(HOLD).result.addListener({
+                if (Thread.currentThread() === caller) hold() else {
+                    holding.countDown()
+                    held.await(WAIT_S, TimeUnit.SECONDS)
+                }
+            }, Executor(Runnable::run))
+        }
+        val works = Works({ real.found().also { hold(); assertTrue(holding.await(WAIT_S, TimeUnit.SECONDS)) } }, real.enqueue, real.cancel)
+        try {
+            runBlocking { real.cancel() }
+            runBlocking(Dispatchers.IO) {
+                val settled = launch { ReadingWork.settle(context, KEY, Trigger.Start, works, NOW) }
+                assertNull("settle waits for WorkManager to take its run", withTimeoutOrNull(WAIT_MS) { settled.join() })
+                held.countDown()
+                settled.join()
+            }
+            assertEquals(listOf(KEY to false), runBlocking { real.found() }.map { it.key to it.running })
+        } finally {
+            held.countDown()
+            runBlocking { real.cancel() }
+        }
     }
 
     @Test
@@ -629,6 +673,8 @@ class SettleTest {
         const val DONE = "4567"
         const val OTHER = "89ab"
         const val WAIT_MS = 500L
+        const val WAIT_S = 30L
+        const val HOLD = "settle-test-hold"
         const val PAGES = 3
         const val PDF_BYTES = 10
         const val UPDATES = 40
