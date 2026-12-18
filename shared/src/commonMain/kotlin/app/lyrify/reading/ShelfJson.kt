@@ -1,14 +1,318 @@
 package app.lyrify.reading
 
-/** Shelf rows as JSON (S7). Stub until the codec is written. */
+import app.lyrify.backup.JsonFields.flag
+import app.lyrify.backup.JsonFields.int
+import app.lyrify.backup.JsonFields.jsonObject
+import app.lyrify.backup.JsonFields.long
+import app.lyrify.backup.JsonFields.text
+import kotlin.io.encoding.Base64
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+
+/**
+ * Every shelf row as JSON and back (S7): `format`, `extra` and stamps as stored, ink points and cover bytes as base64,
+ * `opaque` rows verbatim. A row whose `format` this KJB does not know becomes an `OpaqueRow` (13.6).
+ */
 object ShelfJson {
     class Cover(val coverSha: String, val bytes: ByteArray)
 
     class Part(val shelf: Shelf, val covers: List<Cover>)
 
-    fun encode(shelf: Shelf, covers: List<Cover> = emptyList()): String = "{}"
+    fun encode(shelf: Shelf, covers: List<Cover> = emptyList()): String = parts(shelf, covers, Int.MAX_VALUE).single()
 
-    fun parts(shelf: Shelf, covers: List<Cover>, partBytes: Int): List<String> = listOf(encode(shelf, covers))
+    /** JSON parts of at most [partBytes] each (UTF-8), table by table; one row bigger alone has a part of its own. */
+    fun parts(shelf: Shelf, covers: List<Cover>, partBytes: Int): List<String> {
+        val rows = rowsOf(shelf, covers)
+        if (rows.isEmpty()) return listOf("{}")
+        val parts = mutableListOf<LinkedHashMap<String, MutableList<JsonElement>>>()
+        var current = linkedMapOf<String, MutableList<JsonElement>>()
+        parts += current
+        var size = 2
+        for ((table, row) in rows) {
+            fun cost(dest: Map<String, *>): Int {
+                val rowBytes = row.toString().encodeToByteArray().size
+                return if (table in dest) 1 + rowBytes else table.encodeToByteArray().size + rowBytes + 5
+            }
+            if (current.isNotEmpty() && size + cost(current) > partBytes) {
+                current = linkedMapOf()
+                parts += current
+                size = 2
+            }
+            val add = cost(current)
+            current.getOrPut(table) { mutableListOf() }.add(row)
+            size += add
+        }
+        return parts.map { map -> JsonObject(map.mapValues { (_, list) -> JsonArray(list) }).toString() }
+    }
 
-    fun decode(text: String): Part? = Part(Shelf(), emptyList())
+    fun decode(text: String): Part? = try {
+        val root = jsonObject(text) ?: return null
+        val opaque = mutableMapOf<Pair<String, String>, OpaqueRow>()
+        val records = mutableMapOf<ShelfId, ShelfRecord>()
+        objects(root, "records").forEach { obj ->
+            val id = obj.text("id") ?: bad()
+            if (formatOf(obj) != FORMAT) opaque["record" to id] = opaqueOf("record", id, formatOf(obj), obj)
+            else records[ShelfId(id)] = ShelfRecord(ShelfId(id), fields(obj, RECORD_KEYS), stamps(obj["stamps"]), formatOf(obj))
+        }
+        val parts = mutableMapOf<Pair<ShelfId, String>, RecordPart>()
+        objects(root, "parts").forEach { obj ->
+            val recordId = obj.text("recordId") ?: bad()
+            val key = obj.text("key") ?: bad()
+            val id = "${recordId.length}:$recordId$key"
+            if (formatOf(obj) != FORMAT) opaque["part" to id] = opaqueOf("part", id, formatOf(obj), obj)
+            else parts[ShelfId(recordId) to key] = RecordPart(ShelfId(recordId), key, fields(obj, PART_KEYS, PART_DROP), stamps(obj["stamps"]), formatOf(obj))
+        }
+        val places = mutableMapOf<Pair<ShelfId, ShelfId>, DevicePlace>()
+        objects(root, "places").forEach { obj ->
+            val recordId = obj.text("recordId") ?: bad()
+            val device = obj.text("device") ?: bad()
+            val id = "$recordId:$device"
+            if (formatOf(obj) != FORMAT) opaque["place" to id] = opaqueOf("place", id, formatOf(obj), obj)
+            else places[ShelfId(recordId) to ShelfId(device)] = DevicePlace(
+                ShelfId(recordId), ShelfId(device), place(obj["place"]), stampOrNull(obj["savedAt"]),
+                obj.flag("fileHere") ?: bad(), obj.long("reportedAt") ?: bad(), stamp(obj.text("stamp") ?: bad()), formatOf(obj), extra(obj, PLACE_KEYS),
+            )
+        }
+        val devices = mutableMapOf<ShelfId, ShelfDevice>()
+        objects(root, "devices").forEach { obj ->
+            val device = obj.text("device") ?: bad()
+            if (formatOf(obj) != FORMAT) opaque["device" to device] = opaqueOf("device", device, formatOf(obj), obj)
+            else devices[ShelfId(device)] = ShelfDevice(ShelfId(device), obj.text("name") ?: bad(), obj.text("kind") ?: bad(), stamp(obj.text("stamp") ?: bad()), formatOf(obj), extra(obj, DEVICE_KEYS))
+        }
+        val annotations = mutableMapOf<ShelfId, Annotation>()
+        objects(root, "annotations").forEach { obj ->
+            val id = obj.text("id") ?: bad()
+            val recordId = obj.text("recordId") ?: bad()
+            if (formatOf(obj) != FORMAT) opaque["annotation" to id] = opaqueOf("annotation", id, formatOf(obj), obj)
+            else annotations[ShelfId(id)] = Annotation(ShelfId(id), ShelfId(recordId), fields(obj, ANNOTATION_KEYS), stamps(obj["stamps"]), formatOf(obj))
+        }
+        val ink = mutableMapOf<ShelfId, InkStroke>()
+        objects(root, "ink").forEach { obj ->
+            val id = obj.text("id") ?: bad()
+            val recordId = obj.text("recordId") ?: bad()
+            if (formatOf(obj) != FORMAT) opaque["ink" to id] = opaqueOf("ink", id, formatOf(obj), obj)
+            else ink[ShelfId(id)] = InkStroke(
+                ShelfId(id), ShelfId(recordId), obj.int("page") ?: bad(), obj.long("createdAt") ?: bad(), Base64.decode(obj.text("points") ?: bad()),
+                obj.flag("deleted") ?: bad(), stamp(obj.text("stamp") ?: bad()), formatOf(obj), extra(obj, INK_KEYS),
+            )
+        }
+        val sessions = mutableMapOf<ShelfId, ReadSession>()
+        objects(root, "sessions").forEach { obj ->
+            val id = obj.text("id") ?: bad()
+            val recordId = obj.text("recordId") ?: bad()
+            val device = obj.text("device") ?: bad()
+            if (formatOf(obj) != FORMAT) opaque["session" to id] = opaqueOf("session", id, formatOf(obj), obj)
+            else sessions[ShelfId(id)] = ReadSession(
+                ShelfId(id), ShelfId(recordId), ShelfId(device), obj.long("start") ?: bad(), obj.long("end") ?: bad(), obj.long("activeMs") ?: bad(),
+                longOrNull(obj["fromMs"]), longOrNull(obj["toMs"]), stamp(obj.text("stamp") ?: bad()), formatOf(obj), extra(obj, SESSION_KEYS), pages(obj["pages"]),
+            )
+        }
+        val tombstones = mutableMapOf<String, RecordTombstone>()
+        objects(root, "tombstones").forEach { obj ->
+            val key = obj.text("key") ?: bad()
+            if (formatOf(obj) != FORMAT) opaque["tombstone" to key] = opaqueOf("tombstone", key, formatOf(obj), obj)
+            else tombstones[key] = RecordTombstone(key, obj.flag("removed") ?: bad(), stamp(obj.text("stamp") ?: bad()), formatOf(obj), extra(obj, TOMBSTONE_KEYS))
+        }
+        val aliases = mutableMapOf<String, KeyAlias>()
+        objects(root, "aliases").forEach { obj ->
+            val oldKey = obj.text("oldKey") ?: bad()
+            if (formatOf(obj) != FORMAT) opaque["alias" to oldKey] = opaqueOf("alias", oldKey, formatOf(obj), obj)
+            else aliases[oldKey] = KeyAlias(oldKey, obj.text("newKey") ?: bad(), stamp(obj.text("stamp") ?: bad()), formatOf(obj), extra(obj, ALIAS_KEYS))
+        }
+        val pairs = mutableMapOf<Pair<ShelfId, ShelfId>, RecordPair>()
+        objects(root, "pairs").forEach { obj ->
+            val a = obj.text("a") ?: bad()
+            val b = obj.text("b") ?: bad()
+            val id = "$a:$b"
+            if (formatOf(obj) != FORMAT) opaque["pair" to id] = opaqueOf("pair", id, formatOf(obj), obj)
+            else {
+                val left = ShelfId(a)
+                val right = ShelfId(b)
+                val pair = if (left < right) RecordPair(left, right, fields(obj, PAIR_KEYS), stamps(obj["stamps"]), formatOf(obj))
+                else RecordPair(right, left, fields(obj, PAIR_KEYS), stamps(obj["stamps"]), formatOf(obj))
+                pairs[pair.a to pair.b] = pair
+            }
+        }
+        objects(root, "opaque").forEach { obj ->
+            val row = OpaqueRow(obj.text("type") ?: bad(), obj.text("id") ?: bad(), obj.int("format") ?: bad(), obj.text("json") ?: bad())
+            opaque[row.type to row.id] = row
+        }
+        val textHashes = objects(root, "textHashes").map { obj ->
+            TextHash(obj.text("partKey") ?: bad(), obj.text("layer") ?: bad(), obj.text("hash") ?: bad(), obj.long("letters") ?: bad())
+        }.toSet()
+        val covers = objects(root, "covers").map { obj -> Cover(obj.text("coverSha") ?: bad(), Base64.decode(obj.text("bytes") ?: bad())) }
+        Part(
+            Shelf(records, places, devices, parts, annotations, ink, sessions, tombstones, aliases, textHashes, pairs, opaque),
+            covers,
+        )
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: SerializationException) {
+        null
+    }
+
+    private fun rowsOf(shelf: Shelf, covers: List<Cover>): List<Pair<String, JsonObject>> = buildList {
+        shelf.records.values.forEach { add("records" to stamped(listOf("id" to it.id.hex), it.fields, it.stamps, it.format)) }
+        shelf.places.values.forEach {
+            add("places" to row(
+                "recordId" to JsonPrimitive(it.recordId.hex), "device" to JsonPrimitive(it.device.hex),
+                "place" to it.place?.toJson(), "savedAt" to it.savedAt?.let(::stampText),
+                "fileHere" to JsonPrimitive(it.fileHere), "reportedAt" to JsonPrimitive(it.reportedAt),
+                "stamp" to stampText(it.stamp), "format" to JsonPrimitive(it.format), "extra" to it.extra,
+            ))
+        }
+        shelf.devices.values.forEach {
+            add("devices" to row(
+                "device" to JsonPrimitive(it.device.hex), "name" to JsonPrimitive(it.name), "kind" to JsonPrimitive(it.kind),
+                "stamp" to stampText(it.stamp), "format" to JsonPrimitive(it.format), "extra" to it.extra,
+            ))
+        }
+        shelf.parts.values.forEach { add("parts" to stamped(listOf("recordId" to it.recordId.hex, "key" to it.key), it.fields, it.stamps, it.format)) }
+        shelf.annotations.values.forEach { add("annotations" to stamped(listOf("id" to it.id.hex, "recordId" to it.recordId.hex), it.fields, it.stamps, it.format)) }
+        shelf.ink.values.forEach {
+            add("ink" to row(
+                "id" to JsonPrimitive(it.id.hex), "recordId" to JsonPrimitive(it.recordId.hex), "page" to JsonPrimitive(it.page),
+                "createdAt" to JsonPrimitive(it.createdAt), "points" to JsonPrimitive(Base64.encode(it.points)),
+                "deleted" to JsonPrimitive(it.deleted), "stamp" to stampText(it.deletedStamp), "format" to JsonPrimitive(it.format), "extra" to it.extra,
+            ))
+        }
+        shelf.sessions.values.forEach {
+            add("sessions" to row(
+                "id" to JsonPrimitive(it.id.hex), "recordId" to JsonPrimitive(it.recordId.hex), "device" to JsonPrimitive(it.device.hex),
+                "start" to JsonPrimitive(it.start), "end" to JsonPrimitive(it.end), "activeMs" to JsonPrimitive(it.activeMs),
+                "fromMs" to it.fromMs?.let(::JsonPrimitive), "toMs" to it.toMs?.let(::JsonPrimitive),
+                "pages" to it.pages?.let { pages -> JsonArray(pages.map(::JsonPrimitive)) },
+                "stamp" to stampText(it.stamp), "format" to JsonPrimitive(it.format), "extra" to it.extra,
+            ))
+        }
+        shelf.tombstones.values.forEach {
+            add("tombstones" to row(
+                "key" to JsonPrimitive(it.key), "removed" to JsonPrimitive(it.removed), "stamp" to stampText(it.stamp),
+                "format" to JsonPrimitive(it.format), "extra" to it.extra,
+            ))
+        }
+        shelf.aliases.values.forEach {
+            add("aliases" to row(
+                "oldKey" to JsonPrimitive(it.oldKey), "newKey" to JsonPrimitive(it.newKey), "stamp" to stampText(it.stamp),
+                "format" to JsonPrimitive(it.format), "extra" to it.extra,
+            ))
+        }
+        shelf.textHashes.forEach {
+            add("textHashes" to row(
+                "partKey" to JsonPrimitive(it.partKey), "layer" to JsonPrimitive(it.layer), "hash" to JsonPrimitive(it.hash), "letters" to JsonPrimitive(it.letters),
+            ))
+        }
+        shelf.pairs.values.forEach { add("pairs" to stamped(listOf("a" to it.a.hex, "b" to it.b.hex), it.fields, it.stamps, it.format)) }
+        shelf.opaque.values.forEach {
+            add("opaque" to row(
+                "type" to JsonPrimitive(it.type), "id" to JsonPrimitive(it.id), "format" to JsonPrimitive(it.format), "json" to JsonPrimitive(it.json),
+            ))
+        }
+        covers.forEach { add("covers" to row("coverSha" to JsonPrimitive(it.coverSha), "bytes" to JsonPrimitive(Base64.encode(it.bytes)))) }
+    }
+
+    private fun stamped(ids: List<Pair<String, String>>, fields: JsonObject, stamps: Map<String, Stamp>, format: Int): JsonObject =
+        JsonObject(ids.associate { it.first to JsonPrimitive(it.second) } + mapOf("format" to JsonPrimitive(format), "fields" to fields, "stamps" to stampsJson(stamps)))
+
+    private fun row(vararg fields: Pair<String, JsonElement?>): JsonObject = JsonObject(fields.mapNotNull { (key, value) -> value?.let { key to it } }.toMap())
+
+    private fun stampsJson(stamps: Map<String, Stamp>): JsonObject = JsonObject(stamps.mapValues { stampText(it.value) })
+
+    private fun stampText(stamp: Stamp): JsonPrimitive = JsonPrimitive("${stamp.at}:${stamp.device.hex}")
+
+    private fun objects(root: JsonObject, key: String): List<JsonObject> {
+        val value = root[key] ?: return emptyList()
+        val array = value as? JsonArray ?: bad()
+        return array.map { it as? JsonObject ?: bad() }
+    }
+
+    private fun fields(obj: JsonObject, known: Set<String>, drop: Set<String> = emptySet()): JsonObject {
+        val stored = when (val value = obj["fields"]) {
+            null -> JsonObject(emptyMap())
+            is JsonObject -> value
+            else -> bad()
+        }
+        val extra = when (val value = obj["extra"]) {
+            null -> JsonObject(emptyMap())
+            is JsonObject -> value
+            else -> bad()
+        }
+        return JsonObject(stored + extra + obj.filterKeys { it !in known && it !in drop })
+    }
+
+    private fun extra(obj: JsonObject, known: Set<String>): JsonObject {
+        val stored = when (val value = obj["extra"]) {
+            null -> JsonObject(emptyMap())
+            is JsonObject -> value
+            else -> bad()
+        }
+        val rest = obj.filterKeys { it !in known }
+        return if (rest.isEmpty()) stored else JsonObject(stored + rest)
+    }
+
+    private fun stamps(value: JsonElement?): Map<String, Stamp> {
+        if (value == null) return emptyMap()
+        val obj = value as? JsonObject ?: bad()
+        return obj.mapValues { (_, element) -> stamp((element as? JsonPrimitive)?.contentOrNull ?: bad()) }
+    }
+
+    private fun stamp(text: String): Stamp {
+        val at = text.substringBefore(':').toLongOrNull() ?: bad()
+        val device = text.substringAfter(':', missingDelimiterValue = "")
+        if (device.isEmpty()) bad()
+        return Stamp(at, ShelfId(device))
+    }
+
+    private fun stampOrNull(value: JsonElement?): Stamp? = when (value) {
+        null, is JsonNull -> null
+        is JsonPrimitive -> stamp(value.contentOrNull ?: bad())
+        else -> bad()
+    }
+
+    private fun place(value: JsonElement?): Place? = when (value) {
+        null, is JsonNull -> null
+        is JsonObject -> Place.of(value)
+        else -> bad()
+    }
+
+    private fun pages(value: JsonElement?): List<Int>? = when (value) {
+        null, is JsonNull -> null
+        is JsonArray -> value.map { (it as? JsonPrimitive)?.intOrNull ?: bad() }
+        else -> bad()
+    }
+
+    private fun longOrNull(value: JsonElement?): Long? = when (value) {
+        null, is JsonNull -> null
+        is JsonPrimitive -> value.longOrNull ?: bad()
+        else -> bad()
+    }
+
+    private fun formatOf(obj: JsonObject): Int {
+        val value = obj["format"] ?: return FORMAT
+        return (value as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: Int.MIN_VALUE
+    }
+
+    private fun opaqueOf(type: String, id: String, format: Int, obj: JsonObject) = OpaqueRow(type, id, format, obj.toString())
+
+    private fun bad(): Nothing = throw IllegalArgumentException()
+
+    private const val FORMAT = 1
+    private val RECORD_KEYS = setOf("id", "format", "fields", "stamps", "extra")
+    private val PART_KEYS = setOf("recordId", "key", "format", "fields", "stamps", "extra")
+    private val PART_DROP = setOf("paths", "sketch")
+    private val ANNOTATION_KEYS = setOf("id", "recordId", "format", "fields", "stamps", "extra")
+    private val PAIR_KEYS = setOf("a", "b", "format", "fields", "stamps", "extra")
+    private val PLACE_KEYS = setOf("recordId", "device", "place", "savedAt", "fileHere", "reportedAt", "stamp", "format", "extra")
+    private val DEVICE_KEYS = setOf("device", "name", "kind", "stamp", "format", "extra")
+    private val INK_KEYS = setOf("id", "recordId", "page", "createdAt", "points", "deleted", "stamp", "format", "extra")
+    private val SESSION_KEYS = setOf("id", "recordId", "device", "start", "end", "activeMs", "fromMs", "toMs", "pages", "stamp", "format", "extra")
+    private val TOMBSTONE_KEYS = setOf("key", "removed", "stamp", "format", "extra")
+    private val ALIAS_KEYS = setOf("oldKey", "newKey", "stamp", "format", "extra")
 }
