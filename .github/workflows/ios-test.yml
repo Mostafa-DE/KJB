@@ -61,7 +61,7 @@ jobs:
         run: ./gradlew :shared:iosSimulatorArm64Test --device "$SIMULATOR" :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR"
       - name: Simulator test cases
         # Each Kotlin test by name and result, from the XML Gradle writes, so the log shows which ran.
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           python3 - shared/build/test-results/iosSimulatorArm64Test shared-ui/build/test-results/iosSimulatorArm64Test <<'PY'
           import glob, sys, xml.etree.ElementTree as ET

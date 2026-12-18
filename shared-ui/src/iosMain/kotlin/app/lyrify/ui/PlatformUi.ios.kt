@@ -105,8 +105,6 @@ private class PredictiveHandler(
 ) : NavigationEventHandler<NavigationEventInfo>(NavigationEventInfo.None, true, false) {
     private var channel: Channel<BackProgress>? = null
 
-    private fun progress(event: NavigationEvent) = BackProgress(event.progress, event.swipeEdge == NavigationEvent.EDGE_LEFT)
-
     private fun begin(): Channel<BackProgress> {
         drop()
         val next = Channel<BackProgress>(Channel.BUFFERED)
@@ -126,7 +124,7 @@ private class PredictiveHandler(
     }
 
     override fun onBackProgressed(event: NavigationEvent) {
-        channel?.trySend(progress(event))
+        channel?.trySend(BackProgress(event.progress, event.swipeEdge == NavigationEvent.EDGE_LEFT))
     }
 
     override fun onBackCompleted() {
