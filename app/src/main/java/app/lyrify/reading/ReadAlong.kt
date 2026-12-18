@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -106,7 +107,6 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -294,7 +294,7 @@ object ReadAlong {
      * The books whose user run ended before their PDF's text was read (RETRY): the sheet says so until their next run's
      * make. Kept in memory, as the run that would read it again starts only with a play.
      */
-    internal val unread: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    internal val unread = MutableStateFlow<Map<String, PdfText.Refusal>>(emptyMap())
 
     /** The book whose run waits for the model's download, started when it lands (the download-ended trigger). */
     @Volatile private var waiting: Pair<ShelfId, Int>? = null
@@ -463,7 +463,7 @@ object ReadAlong {
      * OCR) or no text layer is refused on a job of its own, which stands until the pairing or the text hash changes.
      */
     internal suspend fun make(context: Context, book: ShelfId, playing: Int): Pair<ReadAlongJob, IntRange?>? {
-        unread -= book.hex
+        unread.update { it - book.hex }
         val shelf = ShelfGraph.shelf.value ?: return null.also { log(context, "read-along: the shelf is not read yet") }
         val members = shelf.identity().groupOf(book)
         if (shelf.shownRemoved(book)) return null.also { log(context, "read-along: the book was removed") }
@@ -496,7 +496,7 @@ object ReadAlong {
         val out = File(context.filesDir, "shelf/text/${pdf.key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
         val failed = readText(context, File(pdfPath), out, first, pages)
         if (failed != null) {
-            unread += book.hex
+            unread.update { it + (book.hex to PdfText.Refusal.RETRY) }
             return null.also { log(context, "read-along: the text was not read ($failed); trying again later") }
         }
         val read = withContext(Dispatchers.IO) { ReadingService.cached(out).sortedBy { it.page } }
@@ -657,14 +657,14 @@ object ReadAlong {
      * Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, the book stuck, its
      * PDF not read, battery settings, the day's cap.
      */
-    enum class Hold { MODEL, UNABLE, STUCK, TEXT, BATTERY, LIMIT }
+    enum class Hold { MODEL, UNABLE, STUCK, TEXT, LOCKED, TOO_BIG, UNREADABLE, BATTERY, LIMIT }
 
     /** The first reason of [Hold] that holds now for [members]'s book; null while none does. It reads files: off the main thread. */
     fun hold(context: Context, members: Collection<ShelfId>): Hold? = when {
         !modelFile(context).isFile -> Hold.MODEL
         modelFailed.value -> Hold.UNABLE
         members.any { readJob(context, it.hex)?.stuck != null } -> Hold.STUCK
-        members.any { it.hex in unread } -> Hold.TEXT
+        members.any { it.hex in unread.value } -> Hold.TEXT
         held.value -> Hold.BATTERY
         AiLyrics.limitHolds(context, System.currentTimeMillis()) -> Hold.LIMIT
         else -> null

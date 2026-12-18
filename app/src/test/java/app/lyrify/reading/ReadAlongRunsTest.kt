@@ -506,9 +506,9 @@ class ReadAlongRunsTest {
         // MainActivity.onStart, as KJB comes to the front.
         val front = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("override fun onStart() {", "").substringBefore("\n    }\n")
         assertTrue(front, front.contains("ReadAlong.modelFailed.value = false"))
-        // An open read-along sheet reads its hold again as that clears it.
+        // An open read-along sheet reads its hold again as that clears it, and as a run's end or start changes the rest.
         val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("internal fun BookActionsSheet(", "").substringBefore("\n}\n")
-        assertTrue(sheet.contains("hold = produceState<ReadAlong.Hold?>(null, ReadAlong.modelFailed.collectAsStateWithLifecycle().value)"))
+        assertTrue(sheet.contains("hold = produceState<ReadAlong.Hold?>(null, ReadAlong.modelFailed.collectAsStateWithLifecycle().value, ReadAlong.held.collectAsStateWithLifecycle().value, ReadAlong.unread.collectAsStateWithLifecycle().value)"))
     }
 
     @Test

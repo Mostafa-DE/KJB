@@ -597,6 +597,18 @@ class SettleTest {
     }
 
     @Test
+    fun `a read-along run's end asks at once for the background book's run that waited for it, and leaves one that never ran, a running one and another book's`() {
+        book(stored = 1)
+        assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.REPLACE)), settled(Trigger.ReadAlongEnd, Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 1, starts = NOW + 15 * MINUTE))))
+        assertEquals(emptyList<Asked>(), settled(Trigger.ReadAlongEnd, Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0, starts = NOW + 15 * MINUTE))))
+        assertEquals(emptyList<Asked>(), settled(Trigger.ReadAlongEnd, Fake(Found(UUID.randomUUID(), KEY, running = true, attempts = 1, starts = NOW))))
+        assertEquals(emptyList<Asked>(), settled(Trigger.ReadAlongEnd, Fake(Found(UUID.randomUUID(), OTHER, running = false, attempts = 1, starts = NOW + 15 * MINUTE))))
+        // At the end of a user run's loop (ReadAlongRun), as WorkManager does not run in these tests.
+        val end = File("src/main/java/app/lyrify/reading/ReadAlong.kt").readText().substringAfter("class ReadAlongRun", "").substringAfter("                } finally {\n                    lock.release()", "").substringBefore("stopSelf(latest)")
+        assertTrue(end, end.contains("ReadingWork.settle(applicationContext, it, Trigger.ReadAlongEnd)"))
+    }
+
+    @Test
     fun `settle runs at the main process's start, at KJB's start and at the reader's leave, after the open's noted cancel`() {
         val app = File("src/main/java/app/lyrify/Lyrify.kt").readText()
         assertTrue(app.substringAfter("if (getProcessName() == packageName) {").substringBefore("\n        }\n").contains("ReadingWork.processStarted(this@LyrifyApplication)"))

@@ -4,7 +4,10 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -20,17 +23,20 @@ import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.models.NpuChips
+import app.lyrify.reading.PdfText
 import app.lyrify.reading.ReadAlong
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.reading.Shelf
 import app.lyrify.reading.ShelfClock
+import app.lyrify.reading.ShelfGraph
 import app.lyrify.reading.ShelfId
 import app.lyrify.reading.ShelfRecord
 import app.lyrify.reading.ShelfView
 import app.lyrify.reading.Stamp
 import app.lyrify.reading.answered
 import app.lyrify.reading.groupField
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -84,7 +90,7 @@ class ReadAlongSheetTest {
     @After
     fun cleanUp() {
         ReadAlong.on = BuildConfig.READ_ALONG
-        ReadAlong.unread.clear()
+        ReadAlong.unread.value = emptyMap()
         ReadAlong.modelFile(ApplicationProvider.getApplicationContext()).delete()
     }
 
@@ -179,13 +185,69 @@ class ReadAlongSheetTest {
         val paired = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)
         ReadAlong.modelFile(context).apply { parentFile?.mkdirs() }.writeText("model")
         // As the run's make leaves the book when its PDF's read ended to try again.
-        ReadAlong.unread += BOOK.hex
+        ReadAlong.unread.value = mapOf(BOOK.hex to PdfText.Refusal.RETRY)
         // The hold the book's sheet reads (BookActionsSheet).
         val hold = ReadAlong.hold(context, members)
         compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = hold, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }
-        compose.onNodeWithText("Waiting to read the PDF").assertIsDisplayed()
-        compose.onNodeWithText("KJB couldn't read the PDF just now. Read-along tries again when you play the book.").assertIsDisplayed()
+        compose.onNodeWithText("PDF not read yet").assertIsDisplayed()
+        compose.onNodeWithText("KJB couldn't read the PDF last time. Read-along tries again when you play the book.").assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Open App info").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `a PDF KJB can't read says why and that Change PDF picks another, never that a play tries again`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val paired = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)
+        ReadAlong.modelFile(context).apply { parentFile?.mkdirs() }.writeText("model")
+        var hold by mutableStateOf<ReadAlong.Hold?>(null)
+        compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = hold, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }
+        for ((refusal, why) in listOf(
+            PdfText.Refusal.LOCKED to "This PDF is locked. Choose another PDF with Change PDF.",
+            PdfText.Refusal.DRM to "This PDF is locked. Choose another PDF with Change PDF.",
+            PdfText.Refusal.TOO_BIG to "This PDF is too big for KJB to read its words. Choose another PDF with Change PDF.",
+            PdfText.Refusal.UNREADABLE to "KJB couldn't open this PDF. Choose another PDF with Change PDF.",
+        )) {
+            // As the run's make leaves the book when its PDF was refused.
+            ReadAlong.unread.value = mapOf(BOOK.hex to refusal)
+            hold = ReadAlong.hold(context, members)
+            compose.waitForIdle()
+
+            compose.onNodeWithText("KJB can't read this PDF").assertIsDisplayed()
+            compose.onNodeWithText(why).assertIsDisplayed()
+            assertEquals(0, compose.onAllNodesWithText("PDF not read yet").fetchSemanticsNodes().size)
+        }
+    }
+
+    @Test
+    fun `the open sheet says so when the book's run ends before its PDF was read`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ReadAlong.on = true
+        ReadAlong.modelFile(context).apply { parentFile?.mkdirs() }.writeText("model")
+        // The shelf's view as its pass shows it, which no pass in this test makes.
+        val shown = ShelfGraph::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(ShelfGraph) as MutableStateFlow<*>
+        val show = MutableStateFlow::class.java.getMethod("setValue", Any::class.java)
+        show.invoke(shown, view(shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)))
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }) {
+                    Toasts { BookActionsSheet(Book(PATH, BookKind.SINGLE, "Salt Lattice", null, listOf(song(PATH, isAudiobook = true))), BookState(), Library.of(listOf(song(PATH, isAudiobook = true)), Settings()), members, onBookPage = null) {} }
+                }
+            }
+            compose.onNodeWithText("Read along · apple orchard").performClick()
+            compose.onNodeWithText("Change PDF").assertIsDisplayed()
+            assertEquals(0, compose.onAllNodesWithText("PDF not read yet").fetchSemanticsNodes().size)
+            // As the run's make leaves the book when its read ends to try again.
+            ReadAlong.unread.value = mapOf(BOOK.hex to PdfText.Refusal.RETRY)
+            val until = System.currentTimeMillis() + 10_000
+            while (compose.onAllNodesWithText("PDF not read yet").fetchSemanticsNodes().isEmpty() && System.currentTimeMillis() < until) {
+                compose.waitForIdle()
+                Thread.sleep(10)
+            }
+
+            assertEquals(1, compose.onAllNodesWithText("PDF not read yet").fetchSemanticsNodes().size)
+        } finally {
+            show.invoke(shown, null)
+        }
     }
 
     @Test

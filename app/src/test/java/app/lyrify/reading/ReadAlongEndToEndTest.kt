@@ -26,10 +26,13 @@ import app.lyrify.ai.Emissions
 import app.lyrify.ai.MixSource
 import app.lyrify.ai.Rates
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -230,11 +233,13 @@ class ReadAlongEndToEndTest {
 
     /**
      * `:reading` as Binder gives it: its own copy of the PDF's descriptor (the file [pdfOf] names for the read's out),
-     * since in one process the client's close would close it; it counts the reads, [onRead] told of each.
+     * since in one process the client's close would close it, and the OCR [models] folder when given; it counts the reads,
+     * [onRead] told of each.
      */
     private fun reading(
         service: ReadingService = Robolectric.buildService(ReadingService::class.java).create().get(),
         pdfOf: (out: String) -> File = { File(app.cacheDir, "Salt Lattice.pdf") },
+        models: File? = null,
         onRead: () -> Unit = {},
     ): java.util.concurrent.atomic.AtomicInteger {
         val reads = java.util.concurrent.atomic.AtomicInteger()
@@ -246,7 +251,12 @@ class ReadAlongEndToEndTest {
             }
             reading.send(
                 Message.obtain(message).apply {
-                    if (what == ReadingService.READ) data = Bundle(data).apply { putParcelable(ReadingService.FD, ParcelFileDescriptor.open(pdfOf(getString(ReadingService.OUT).orEmpty()), ParcelFileDescriptor.MODE_READ_ONLY)) }
+                    if (what == ReadingService.READ) {
+                        data = Bundle(data).apply {
+                            putParcelable(ReadingService.FD, ParcelFileDescriptor.open(pdfOf(getString(ReadingService.OUT).orEmpty()), ParcelFileDescriptor.MODE_READ_ONLY))
+                            models?.let { putString(ReadingService.MODELS, it.path) }
+                        }
+                    }
                 },
             )
             true
@@ -257,10 +267,11 @@ class ReadAlongEndToEndTest {
 
     /**
      * `:reading` with the background reading's own client and read (the worker's call, with the OCR models) on Scan.pdf's
-     * picture page, held at its drawing until [drawn] opens; read-along reads Salt Lattice.pdf. Returns once the page is
-     * being drawn: the client, whose ends go to [stopped], and the reads counted.
+     * picture page, or [read]'s read of it given the models as the worker gives them once they are here, held at its
+     * drawing until [drawn] opens; read-along reads Salt Lattice.pdf. Returns once the page is being drawn: the client,
+     * whose ends go to [stopped], and the reads counted.
      */
-    private fun drawing(drawn: CountDownLatch, stopped: MutableList<PdfText.Refusal?>): Pair<ReadingClient, AtomicInteger> {
+    private fun drawing(drawn: CountDownLatch, stopped: MutableList<PdfText.Refusal?>, read: (() -> Unit)? = null): Pair<ReadingClient, AtomicInteger> {
         File(app.cacheDir, "Scan.pdf").writeBytes(pdf(words.take(10), picture = true))
         val drawing = CountDownLatch(1)
         val service = Robolectric.buildService(ReadingService::class.java).create().get().apply {
@@ -277,9 +288,9 @@ class ReadAlongEndToEndTest {
                 }
             }
         }
-        val reads = reading(service, pdfOf = { out -> File(app.cacheDir, if (out == ReadingService.textFile(app.filesDir, SCAN).path) "Scan.pdf" else "Salt Lattice.pdf") })
+        val reads = reading(service, pdfOf = { out -> File(app.cacheDir, if (out == ReadingService.textFile(app.filesDir, SCAN).path) "Scan.pdf" else "Salt Lattice.pdf") }, models = File(app.filesDir, "shelf/ocr-models").takeIf { read != null })
         val background = ReadingClient(app, background = true)
-        background.read(File(app.cacheDir, "Scan.pdf"), ReadingService.textFile(app.filesDir, SCAN), 0, true, object : ReadingClient.Reader {
+        if (read != null) read() else background.read(File(app.cacheDir, "Scan.pdf"), ReadingService.textFile(app.filesDir, SCAN), 0, true, object : ReadingClient.Reader {
             override fun contents(entries: List<Contents>) = Unit
 
             override fun page(text: PageText) = Unit
@@ -528,6 +539,108 @@ class ReadAlongEndToEndTest {
             assertEquals("the run reached its job; log: ${log()}", 1, steps.get())
             assertEquals("the background run sent no READ", 2, reads.get())
             assertEquals(ListenableWorker.Result.retry(), result.get(1, TimeUnit.SECONDS))
+            assertFalse("a run that waited is not counted", StateFiles.book(ReadingService.textFile(app.filesDir, LEFT)).exists())
+        } finally {
+            result?.cancel(true)
+            drawn.countDown()
+            background.close()
+            run?.destroy()
+            ended()
+        }
+    }
+
+    @Test
+    fun `a background reading run that passed its start before the user run began sends no READ after it, so the user run's read goes on`() {
+        val (book, pdf, _) = seed()
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        val steps = silent()
+        val drawn = CountDownLatch(1)
+        val (background, reads) = drawing(drawn, mutableListOf())
+        val until = System.currentTimeMillis() + TIMEOUT_MS
+        val foregroundAsked = CountDownLatch(1)
+        val foreground = SettableFuture.create<Void?>()
+        var run: ServiceController<ReadAlongRun>? = null
+        var result: ListenableFuture<ListenableWorker.Result>? = null
+        try {
+            // The worker passes its start's check with no user run, then waits at its foreground start.
+            result = TestListenableWorkerBuilder.from(app, ReadingWorker::class.java)
+                .setInputData(workDataOf("file" to File(app.cacheDir, "Scan.pdf").path, "key" to LEFT, "title" to "Scan", "record" to "", "pages" to 2))
+                .setForegroundUpdater { _, _, _ -> foregroundAsked.countDown(); foreground }
+                .build()
+                .startWork()
+            while (foregroundAsked.count > 0 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            assertEquals("the worker did not reach its foreground start", 0L, foregroundAsked.count)
+            runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
+            run = Robolectric.buildService(ReadAlongRun::class.java, generateSequence { shadowOf(app).nextStartedService }.first { it.component?.className == ReadAlongRun::class.java.name }).create().startCommand(0, 1)
+            while (reads.get() < 2 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            assertEquals("log: ${log()}", 2, reads.get())
+            foreground.set(null)
+            while (!result.isDone && reads.get() < 3 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(45))
+            drawn.countDown()
+            while (steps.get() == 0 && !shadowOf(run.get()).isStoppedBySelf && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+
+            assertTrue(log().toString(), log().none { "trying again later" in it })
+            assertEquals("the run reached its job; log: ${log()}", 1, steps.get())
+            assertEquals("the background run sent no READ", 2, reads.get())
+            assertEquals(ListenableWorker.Result.retry(), result.get(1, TimeUnit.SECONDS))
+        } finally {
+            result?.cancel(true)
+            foreground.set(null)
+            drawn.countDown()
+            background.close()
+            run?.destroy()
+            ended()
+        }
+    }
+
+    @Test
+    fun `a user run started while the background reading run's READ is out stops that read, which tries again, and its own read goes on`() {
+        val (book, pdf, _) = seed()
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        val steps = silent()
+        val drawn = CountDownLatch(1)
+        var result: ListenableFuture<ListenableWorker.Result>? = null
+        val (background, reads) = drawing(drawn, mutableListOf()) {
+            result = TestListenableWorkerBuilder.from(app, ReadingWorker::class.java)
+                .setInputData(workDataOf("file" to File(app.cacheDir, "Scan.pdf").path, "key" to SCAN, "title" to "Scan", "record" to "", "pages" to 2))
+                .build()
+                .startWork()
+        }
+        val until = System.currentTimeMillis() + TIMEOUT_MS
+        var run: ServiceController<ReadAlongRun>? = null
+        try {
+            assertEquals(1, reads.get())
+            runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
+            run = Robolectric.buildService(ReadAlongRun::class.java, generateSequence { shadowOf(app).nextStartedService }.first { it.component?.className == ReadAlongRun::class.java.name }).create().startCommand(0, 1)
+            while (reads.get() < 2 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            assertEquals("log: ${log()}", 2, reads.get())
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(45))
+            drawn.countDown()
+            while ((steps.get() == 0 && !shadowOf(run.get()).isStoppedBySelf || result?.isDone != true) && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+
+            assertTrue(log().toString(), log().none { "trying again later" in it })
+            assertEquals("the run reached its job; log: ${log()}", 1, steps.get())
+            assertEquals(2, reads.get())
+            assertEquals(ListenableWorker.Result.retry(), result?.get(1, TimeUnit.SECONDS))
         } finally {
             result?.cancel(true)
             drawn.countDown()
@@ -579,6 +692,78 @@ class ReadAlongEndToEndTest {
             runs.forEach { it.destroy() }
             ended()
         }
+    }
+
+    /** A PDF only its owner's password opens. */
+    private fun locked(): ByteArray {
+        PDFBoxResourceLoader.init(app)
+        return java.io.ByteArrayOutputStream().also { bytes ->
+            PDDocument().use { document ->
+                document.addPage(PDPage())
+                document.protect(StandardProtectionPolicy("kit-owner", "wren-reader", AccessPermission()))
+                document.save(bytes)
+            }
+        }.toByteArray()
+    }
+
+    /** The user run [pair] started, driven until it stops itself, then destroyed and its end run. */
+    private fun ran() {
+        val run = Robolectric.buildService(ReadAlongRun::class.java, generateSequence { shadowOf(app).nextStartedService }.first { it.component?.className == ReadAlongRun::class.java.name }).create().startCommand(0, 1)
+        val until = System.currentTimeMillis() + TIMEOUT_MS
+        while (!shadowOf(run.get()).isStoppedBySelf && System.currentTimeMillis() < until) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertTrue("the run did not end; log ${log()}", shadowOf(run.get()).isStoppedBySelf)
+        run.destroy()
+        ended()
+    }
+
+    @Test
+    fun `a PDF KJB can't read, locked, protected, too big or broken, ends the user run with why on its sheet, never that a play tries again`() {
+        PDFBoxResourceLoader.init(app)
+        val big = java.io.ByteArrayOutputStream().also { bytes ->
+            PDDocument().use { document ->
+                repeat(3_001) { document.addPage(PDPage()) }
+                document.save(bytes)
+            }
+        }.toByteArray()
+        val drm = checkNotNull(javaClass.getResource("/reading/drm.pdf")).readBytes()
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        val steps = silent()
+        for ((bytes, hold) in listOf(locked() to ReadAlong.Hold.LOCKED, drm to ReadAlong.Hold.LOCKED, big to ReadAlong.Hold.TOO_BIG, "not a PDF".toByteArray() to ReadAlong.Hold.UNREADABLE)) {
+            val (book, pdf, _) = seed(bytes)
+            reading()
+            runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
+            ran()
+
+            assertEquals(log().toString(), hold, ReadAlong.hold(app, members(book)))
+            assertTrue(log().toString(), log().none { "trying again later" in it })
+        }
+        assertEquals(0, steps.get())
+    }
+
+    @Test
+    fun `Stop read-along and Change PDF take back the sheet's line about the PDF`() {
+        val (book, pdf, _) = seed(locked())
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        silent()
+        reading()
+        runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
+        ran()
+        assertNotNull(ReadAlong.hold(app, members(book)))
+
+        runBlocking { ReadAlong.pair(app, book.hex, members(book), null, 0) }
+        assertNull(ReadAlong.hold(app, members(book)))
+
+        runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
+        ran()
+        assertNotNull(ReadAlong.hold(app, members(book)))
+        val other = File(app.cacheDir, "Mango Grove.pdf").apply { writeBytes(pdf()) }
+        val mango = checkNotNull(runBlocking { ShelfGraph.openPdf(app, Uri.fromFile(other)) })
+        // Before the new pairing's run makes its job.
+        runBlocking { ReadAlong.pair(app, book.hex, members(book), mango, 0) }
+        assertNull(ReadAlong.hold(app, members(book)))
     }
 
     @Test

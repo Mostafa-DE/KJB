@@ -186,6 +186,9 @@ internal sealed interface Trigger {
 
     /** `MainActivity`'s start cleared a spent window. */
     data object Window : Trigger
+
+    /** A read-along user run's end. */
+    data object ReadAlongEnd : Trigger
 }
 
 /** An unfinished `reading` work: its id, the book its tag names, whether it runs, WorkManager's run attempts and when it [starts]. */
