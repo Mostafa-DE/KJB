@@ -17,7 +17,7 @@ class ShelfJsonTest {
     @Test
     fun `one row of every shelf field round-trips equal, including a part title, a not-the-same pair, letters, extra, ink bytes and session pages`() {
         val shelf = full()
-        val back = ShelfJson.decode(ShelfJson.encode(shelf))
+        val back = ShelfJson.decode(ShelfJson.parts(shelf, emptyList(), Int.MAX_VALUE).single())
 
         assertEquals(shelf, back?.shelf)
         val ink = back?.shelf?.ink?.getValue(STROKE)
@@ -33,7 +33,7 @@ class ShelfJsonTest {
     fun `a guard counts Shelf fields so a new row type fails until the codec covers it`() {
         val expected = setOf("records", "places", "devices", "parts", "annotations", "ink", "sessions", "tombstones", "aliases", "textHashes", "pairs", "opaque")
         val declared = Shelf::class.java.declaredFields.map { it.name }.filter { '$' !in it }.toSet()
-        val encoded = Json.parseToJsonElement(ShelfJson.encode(full())).jsonObject.keys
+        val encoded = Json.parseToJsonElement(ShelfJson.parts(full(), emptyList(), Int.MAX_VALUE).single()).jsonObject.keys
 
         assertEquals(expected, declared)
         assertEquals(expected, encoded)
@@ -57,7 +57,7 @@ class ShelfJsonTest {
         val opaque = decoded?.shelf?.opaque?.values?.singleOrNull()
         val raw = """{"type":"annotation","format":2,"spot":{"type":"glyph","n":4}}"""
         val kept = OpaqueRow("annotation", "5".repeat(32), 2, raw)
-        val round = ShelfJson.decode(ShelfJson.encode(Shelf(opaque = mapOf((kept.type to kept.id) to kept))))
+        val round = ShelfJson.decode(ShelfJson.parts(Shelf(opaque = mapOf((kept.type to kept.id) to kept)), emptyList(), Int.MAX_VALUE).single())
 
         assertTrue(decoded?.shelf?.records?.isEmpty() == true)
         assertEquals(2, opaque?.format)
@@ -82,7 +82,7 @@ class ShelfJsonTest {
     @Test
     fun `a cover row round-trips its sha and its bytes`() {
         val cover = ShelfJson.Cover("ab".repeat(32), byteArrayOf(1, 2, 3, -4))
-        val back = ShelfJson.decode(ShelfJson.encode(Shelf(), listOf(cover)))
+        val back = ShelfJson.decode(ShelfJson.parts(Shelf(), listOf(cover), Int.MAX_VALUE).single())
 
         assertEquals(1, back?.covers?.size)
         assertEquals(cover.coverSha, back?.covers?.singleOrNull()?.coverSha)

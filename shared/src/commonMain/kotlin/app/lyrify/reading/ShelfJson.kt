@@ -25,31 +25,31 @@ object ShelfJson {
 
     class Part(val shelf: Shelf, val covers: List<Cover>)
 
-    fun encode(shelf: Shelf, covers: List<Cover> = emptyList()): String = parts(shelf, covers, Int.MAX_VALUE).single()
-
-    /** JSON parts of at most [partBytes] each (UTF-8), table by table; one row bigger alone has a part of its own. */
+    /**
+     * JSON parts of at most [partBytes] each (UTF-8; one row bigger alone has a part of its own), table by table, packed as
+     * BackupSections.plays packs its parts: each made as it is asked for, so the shelf never stands in memory whole as JSON.
+     */
     fun parts(shelf: Shelf, covers: List<Cover>, partBytes: Int): List<String> {
         val rows = rowsOf(shelf, covers)
-        if (rows.isEmpty()) return listOf("{}")
-        val parts = mutableListOf<LinkedHashMap<String, MutableList<JsonElement>>>()
-        var current = linkedMapOf<String, MutableList<JsonElement>>()
-        parts += current
-        var size = 2
-        for ((table, row) in rows) {
-            fun cost(dest: Map<String, *>): Int {
-                val rowBytes = row.toString().encodeToByteArray().size
-                return if (table in dest) 1 + rowBytes else table.encodeToByteArray().size + rowBytes + 5
+        val partOf = IntArray(rows.size)
+        var parts = 1
+        var used = 0L
+        rows.forEachIndexed { index, (_, json) ->
+            // Its JSON and the comma before it.
+            val size = json().toString().encodeToByteArray().size + 1L
+            if (used > 0 && used + size > partBytes - PART_FRAME_BYTES) {
+                parts++
+                used = 0
             }
-            if (current.isNotEmpty() && size + cost(current) > partBytes) {
-                current = linkedMapOf()
-                parts += current
-                size = 2
-            }
-            val add = cost(current)
-            current.getOrPut(table) { mutableListOf() }.add(row)
-            size += add
+            used += size
+            partOf[index] = parts - 1
         }
-        return parts.map { map -> JsonObject(map.mapValues { (_, list) -> JsonArray(list) }).toString() }
+        return object : AbstractList<String>() {
+            override val size: Int = parts
+
+            override fun get(index: Int): String =
+                JsonObject(rows.indices.filter { partOf[it] == index }.groupBy({ rows[it].first }, { rows[it].second() }).mapValues { JsonArray(it.value) }).toString()
+        }
     }
 
     fun decode(text: String): Part? = try {
@@ -158,64 +158,65 @@ object ShelfJson {
         null
     }
 
-    private fun rowsOf(shelf: Shelf, covers: List<Cover>): List<Pair<String, JsonObject>> = buildList {
-        shelf.records.values.forEach { add("records" to stamped(listOf("id" to it.id.hex), it.fields, it.stamps, it.format)) }
+    /** Each row's table and its JSON, made when asked for. */
+    private fun rowsOf(shelf: Shelf, covers: List<Cover>): List<Pair<String, () -> JsonObject>> = buildList {
+        shelf.records.values.forEach { add("records" to { stamped(listOf("id" to it.id.hex), it.fields, it.stamps, it.format) }) }
         shelf.places.values.forEach {
-            add("places" to row(
+            add("places" to { row(
                 "recordId" to JsonPrimitive(it.recordId.hex), "device" to JsonPrimitive(it.device.hex),
                 "place" to it.place?.toJson(), "savedAt" to it.savedAt?.let(::stampText),
                 "fileHere" to JsonPrimitive(it.fileHere), "reportedAt" to JsonPrimitive(it.reportedAt),
                 "stamp" to stampText(it.stamp), "format" to JsonPrimitive(it.format), "extra" to it.extra,
-            ))
+            ) })
         }
         shelf.devices.values.forEach {
-            add("devices" to row(
+            add("devices" to { row(
                 "device" to JsonPrimitive(it.device.hex), "name" to JsonPrimitive(it.name), "kind" to JsonPrimitive(it.kind),
                 "stamp" to stampText(it.stamp), "format" to JsonPrimitive(it.format), "extra" to it.extra,
-            ))
+            ) })
         }
-        shelf.parts.values.forEach { add("parts" to stamped(listOf("recordId" to it.recordId.hex, "key" to it.key), it.fields, it.stamps, it.format)) }
-        shelf.annotations.values.forEach { add("annotations" to stamped(listOf("id" to it.id.hex, "recordId" to it.recordId.hex), it.fields, it.stamps, it.format)) }
+        shelf.parts.values.forEach { add("parts" to { stamped(listOf("recordId" to it.recordId.hex, "key" to it.key), it.fields, it.stamps, it.format) }) }
+        shelf.annotations.values.forEach { add("annotations" to { stamped(listOf("id" to it.id.hex, "recordId" to it.recordId.hex), it.fields, it.stamps, it.format) }) }
         shelf.ink.values.forEach {
-            add("ink" to row(
+            add("ink" to { row(
                 "id" to JsonPrimitive(it.id.hex), "recordId" to JsonPrimitive(it.recordId.hex), "page" to JsonPrimitive(it.page),
                 "createdAt" to JsonPrimitive(it.createdAt), "points" to JsonPrimitive(Base64.encode(it.points)),
                 "deleted" to JsonPrimitive(it.deleted), "stamp" to stampText(it.deletedStamp), "format" to JsonPrimitive(it.format), "extra" to it.extra,
-            ))
+            ) })
         }
         shelf.sessions.values.forEach {
-            add("sessions" to row(
+            add("sessions" to { row(
                 "id" to JsonPrimitive(it.id.hex), "recordId" to JsonPrimitive(it.recordId.hex), "device" to JsonPrimitive(it.device.hex),
                 "start" to JsonPrimitive(it.start), "end" to JsonPrimitive(it.end), "activeMs" to JsonPrimitive(it.activeMs),
                 "fromMs" to it.fromMs?.let(::JsonPrimitive), "toMs" to it.toMs?.let(::JsonPrimitive),
                 "pages" to it.pages?.let { pages -> JsonArray(pages.map(::JsonPrimitive)) },
                 "stamp" to stampText(it.stamp), "format" to JsonPrimitive(it.format), "extra" to it.extra,
-            ))
+            ) })
         }
         shelf.tombstones.values.forEach {
-            add("tombstones" to row(
+            add("tombstones" to { row(
                 "key" to JsonPrimitive(it.key), "removed" to JsonPrimitive(it.removed), "stamp" to stampText(it.stamp),
                 "format" to JsonPrimitive(it.format), "extra" to it.extra,
-            ))
+            ) })
         }
         shelf.aliases.values.forEach {
-            add("aliases" to row(
+            add("aliases" to { row(
                 "oldKey" to JsonPrimitive(it.oldKey), "newKey" to JsonPrimitive(it.newKey), "stamp" to stampText(it.stamp),
                 "format" to JsonPrimitive(it.format), "extra" to it.extra,
-            ))
+            ) })
         }
         shelf.textHashes.forEach {
-            add("textHashes" to row(
+            add("textHashes" to { row(
                 "partKey" to JsonPrimitive(it.partKey), "layer" to JsonPrimitive(it.layer), "hash" to JsonPrimitive(it.hash), "letters" to JsonPrimitive(it.letters),
-            ))
+            ) })
         }
-        shelf.pairs.values.forEach { add("pairs" to stamped(listOf("a" to it.a.hex, "b" to it.b.hex), it.fields, it.stamps, it.format)) }
+        shelf.pairs.values.forEach { add("pairs" to { stamped(listOf("a" to it.a.hex, "b" to it.b.hex), it.fields, it.stamps, it.format) }) }
         shelf.opaque.values.forEach {
-            add("opaque" to row(
+            add("opaque" to { row(
                 "type" to JsonPrimitive(it.type), "id" to JsonPrimitive(it.id), "format" to JsonPrimitive(it.format), "json" to JsonPrimitive(it.json),
-            ))
+            ) })
         }
-        covers.forEach { add("covers" to row("coverSha" to JsonPrimitive(it.coverSha), "bytes" to JsonPrimitive(Base64.encode(it.bytes)))) }
+        covers.forEach { add("covers" to { row("coverSha" to JsonPrimitive(it.coverSha), "bytes" to JsonPrimitive(Base64.encode(it.bytes))) }) }
     }
 
     private fun stamped(ids: List<Pair<String, String>>, fields: JsonObject, stamps: Map<String, Stamp>, format: Int): JsonObject =
@@ -304,6 +305,9 @@ object ShelfJson {
     private fun bad(): Nothing = throw IllegalArgumentException()
 
     private const val FORMAT = 1
+
+    /** A part's braces and every table's name with its brackets, at most. */
+    private const val PART_FRAME_BYTES: Int = 256
     private val RECORD_KEYS = setOf("id", "format", "fields", "stamps", "extra")
     private val PART_KEYS = setOf("recordId", "key", "format", "fields", "stamps", "extra")
     private val PART_DROP = setOf("paths", "sketch")
