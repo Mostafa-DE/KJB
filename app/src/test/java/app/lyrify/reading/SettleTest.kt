@@ -693,7 +693,8 @@ class SettleTest {
         const val KEY = "0123"
         const val DONE = "4567"
         const val OTHER = "89ab"
-        const val WAIT_MS = 500L
+        // A settle that does not wait ends in milliseconds, so 2 s still tells the two apart on a loaded host.
+        const val WAIT_MS = 2_000L
         const val WAIT_S = 30L
         const val HOLD = "settle-test-hold"
         const val PAGES = 3

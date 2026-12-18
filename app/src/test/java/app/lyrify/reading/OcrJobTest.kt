@@ -33,8 +33,10 @@ import java.util.concurrent.TimeUnit
  * 5.4's OCR jobs in `:reading`: kinds.pdf's scan and picture pages are read by OCR in the reader's order once KJB gives
  * the models; without them an OCR page waits in the cache, and a page read by other models is kept (one copy per
  * book); the layer check's decision is kept in `.layercheck`, and any record decides; a page that ended `:reading` is
- * not reached again; a book that overflowed the stack ends `:reading`; a read sent while an OCR page stops hears
- * PROGRESS until its own read starts; the background reading waits while the sound analysis runs. The nets and the page drawing are fakes: no box is found, so each OCR page is read with no lines.
+ * not reached again; a book that overflowed the stack ends `:reading`; a read hears PROGRESS while an OCR page before
+ * it stops and while its own page runs long, up to 3 minutes with no other reply; the background reading waits while
+ * the sound analysis runs. The nets and the page drawing are fakes: no box is found, so each OCR page is read with no
+ * lines.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -241,6 +243,7 @@ class OcrJobTest {
             assertEquals(listOf(ReadingService.PAGE to 1, ReadingService.PAGE to 2, ReadingService.PAGE to 0, ReadingService.DONE to 0), answers(waiting))
             assertEquals("a READ with no page before it hears none", 0 to answers(waiting), progress(after) to answers(after))
             assertEquals("the stopped read hears its page, then nothing", listOf(ReadingService.PAGE to 1), answers(stopping))
+            assertEquals(0, progress(stopping))
             assertEquals(emptyList<Pair<Int, Int>>(), answers(replaced))
         } finally {
             drawn.countDown()

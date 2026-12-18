@@ -110,8 +110,8 @@ class ReadingService : Service() {
                     return fd.close()
                 }
                 Handler(worker.looper).post { next.read() }
-                // The page before it or its own (OCR, the layer check) may outlast the client's silence; a hung `:reading` still
-                // ends at that silence once 3 minutes passed with no other reply.
+                // The page before it or its own (OCR, the layer check) may outlast the client's silence; a hung
+                // `:reading` still ends at that silence once 3 minutes passed with no other reply.
                 main.postDelayed(object : Runnable {
                     override fun run() {
                         if (book !== next || next.stop || next.finished || SystemClock.uptimeMillis() - next.heard >= STOPPING_MS) return
@@ -600,8 +600,8 @@ internal data class LayerCheck(val kept: Boolean, val layer: String)
  * own replyTo, an ended read takes nothing, and a PART no pull of the read asked for is dropped, as the service
  * answers a PART from the book it read last. The service gone (disconnected, its binding dead) or silent for [silenceMs]
  * while a read or a pull is out ends the read with [PdfText.Refusal.RETRY] (S2a carry item e); any reply, PROGRESS
- * too, breaks the silence, so a read behind a hung `:reading` page ends after about 3.5 minutes (the service's 3 minutes
- * of PROGRESS, then the silence), not 30 seconds. [close] unbinds.
+ * too, breaks the silence, so a read behind a hung `:reading` page ends after about 3.5 minutes (the service's 3
+ * minutes of PROGRESS, then the silence), not 30 seconds. [close] unbinds.
  * A [background] client (read-along's) never stops a reader's read: its READ, when it would be sent while a reader's
  * client is open ([readers]), is not sent and ends with RETRY.
  */

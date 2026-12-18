@@ -653,7 +653,10 @@ object ReadAlong {
         }
     }
 
-    /** Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, the book stuck, its PDF not read, battery settings, the day's cap. */
+    /**
+     * Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, the book stuck, its
+     * PDF not read, battery settings, the day's cap.
+     */
     enum class Hold { MODEL, UNABLE, STUCK, TEXT, BATTERY, LIMIT }
 
     /** The first reason of [Hold] that holds now for [members]'s book; null while none does. It reads files: off the main thread. */
