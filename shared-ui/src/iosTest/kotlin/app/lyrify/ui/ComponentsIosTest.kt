@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,10 +18,12 @@ class ComponentsIosTest {
     fun `a sheet opens and closes`() = runComposeUiTest {
         var open by mutableStateOf(true)
         setContent {
-            LyrifyTheme {
-                if (open) {
-                    LyrifySheet(onDismiss = { open = false }) {
-                        LyrifyButton("Close", { open = false })
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme {
+                    if (open) {
+                        LyrifySheet(onDismiss = { open = false }) {
+                            LyrifyButton("Close", { open = false })
+                        }
                     }
                 }
             }
