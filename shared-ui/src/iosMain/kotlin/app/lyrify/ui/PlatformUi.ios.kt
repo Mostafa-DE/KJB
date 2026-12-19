@@ -12,12 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
@@ -156,8 +156,7 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
 }
 
 @Composable
-@HiddenFromObjC
-actual fun SheetWindowExit() = Unit
+internal actual fun SheetWindowExit() = Unit
 
 @Composable
 @HiddenFromObjC

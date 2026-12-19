@@ -58,12 +58,11 @@ internal enum class Glyph {
 }
 
 /**
- * Inside a sheet's content: its window's exit (the SheetWindow style in androidMain res). A sheet its own button closes leaves the
- * composition at once, so the window slides a little and fades away with its scrim instead of vanishing.
+ * Inside a sheet's content: its window's exit (the SheetWindow style in androidMain res). A sheet its own button closes
+ * leaves the composition at once, so the window slides a little and fades away with its scrim instead of vanishing.
  */
 @Composable
-@HiddenFromObjC
-expect fun SheetWindowExit()
+internal expect fun SheetWindowExit()
 
 /** A dialog window that draws its own scrim: no platform dim; the system bars' icons follow the theme. */
 @Composable

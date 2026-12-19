@@ -104,8 +104,8 @@ class SharedSourceRulesTest {
             |}
         """.trimMargin()
         // A local (a function's, a lambda's even after a ::class, a brace-less class or a string saying class, init's, a
-        // getter's, a local class's) reaches no header; a member, a companion's, one after a brace in a string or a char,
-        // and the members of a class whose header wraps are still found.
+        // getter's, a local class's) reaches no header; a member, a companion's, one after a brace in a string or a
+        // char, and the members of a class whose header wraps are still found.
         assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG", "LINE_MAX", "YES", "NULL", "nil"), macroNames(probe))
     }
 
