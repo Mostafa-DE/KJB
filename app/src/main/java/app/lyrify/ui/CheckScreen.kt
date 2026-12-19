@@ -77,23 +77,6 @@ import java.io.File
 import java.io.Serializable
 import kotlin.math.roundToLong
 
-/** Whether plain lyrics picked on the check list get synced: the AI syncs them when it is on, a phone it does not run on never. */
-enum class PlainTiming {
-    AI_ON,
-    AI_OFF,
-    NO_AI,
-    ;
-
-    companion object {
-        /** [supported]: the AI runs on this phone (its chip and Android version, as the AI tab says); [enabled]: AI lyrics are on. */
-        fun of(supported: Boolean, enabled: Boolean): PlainTiming = when {
-            !supported -> NO_AI
-            enabled -> AI_ON
-            else -> AI_OFF
-        }
-    }
-}
-
 /** What the "Check these" screen can do (the app's pipeline); each one asks LRCLIB once. */
 @Immutable
 data class CheckActions(

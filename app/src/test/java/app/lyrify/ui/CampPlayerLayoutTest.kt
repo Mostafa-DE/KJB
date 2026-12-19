@@ -1854,6 +1854,7 @@ class CampPlayerLayoutTest {
         // Saved: the love the tap asked for lands on the saved song, never the temporary address.
         incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.SAVED, saved = saved)))
         compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == saved } }
+        compose.waitUntil(5_000) { toasts.current?.toast?.text == activity.getString(R.string.lib_favourites_added) }
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
         compose.runOnIdle { assertNull("the heart's Save opens no More", more) }
     }
@@ -4664,7 +4665,7 @@ class CampPlayerLayoutTest {
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             // The shell's double taps, whose favourite a Camp's Save hands its love to (fx14).
             CompositionLocalProvider(LocalDoubleTaps provides rememberDoubleTaps()) {
                 LyrifyTheme(content = content)

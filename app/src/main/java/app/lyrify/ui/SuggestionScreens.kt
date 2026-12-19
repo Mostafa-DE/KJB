@@ -111,9 +111,6 @@ import kotlinx.datetime.toKotlinDayOfWeek
 // and the Insights section), More like this, Settings > Suggestions, Never suggest and Suggestions health. The mark, the
 // reasons, Why this? and the player's and Up next's parts are in SuggestionSheets.kt.
 
-/** What More like this starts from ([Page.MoreLike]): a song by its path, an album by its key, an artist by name. */
-enum class SeedKind { SONG, ALBUM, ARTIST }
-
 /** The app's one [Suggestions]. */
 @Composable
 internal fun rememberSuggestions(): Suggestions {

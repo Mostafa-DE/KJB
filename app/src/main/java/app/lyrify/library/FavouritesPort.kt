@@ -3,12 +3,6 @@ package app.lyrify.library
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
-/** A collection whose page has a heart: favouriting it is apart from favouriting its songs. */
-enum class CollectionKind { ALBUM, ARTIST, FOLDER, PLAYLIST }
-
-/** A favourite collection; [key] is its key in the library (an album's, an artist's name, a folder's path, a playlist's id). */
-data class FavouriteCollection(val kind: CollectionKind, val key: String)
-
 /**
  * Favourites, for everything with a heart: the player, the song sheet, Add to, collection pages and the widget.
  * library/Playlists.kt keeps them in `playlists.json` ([LibraryGraph.favourites]); [NoFavourites] stores nothing.

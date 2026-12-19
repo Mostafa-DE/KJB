@@ -409,7 +409,7 @@ class ChromeTest {
         assertTrue("internal fun huddleMoves(): Boolean = !LocalReducedMotion.current && LocalLayerHeaded.current" in java.io.File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText())
         assertFalse(header, "fontScale" in header)
         // The glyph alone keeps the chip's tap of at least 48 dp.
-        val chip = java.io.File("src/main/java/app/lyrify/ui/Controls.kt").readText().substringAfter("fun LyrifyChip(").substringBefore("\n}\n")
+        val chip = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Controls.kt").readText().substringAfter("fun LyrifyChip(").substringBefore("\n}\n")
         assertTrue(chip, ".minimumInteractiveComponentSize()" in chip)
     }
 
@@ -440,7 +440,7 @@ class ChromeTest {
         val button = huddleButton()
         val parts = java.io.File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
         val chrome = java.io.File("src/main/java/app/lyrify/ui/Chrome.kt").readText()
-        val chip = java.io.File("src/main/java/app/lyrify/ui/Controls.kt").readText().substringAfter("fun LyrifyChip(").substringBefore("\n}\n")
+        val chip = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Controls.kt").readText().substringAfter("fun LyrifyChip(").substringBefore("\n}\n")
         val sort = java.io.File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("private fun SortChip(").substringBefore("\n}\n")
         // The user's pick (2026-11-24): a tonal pill like Library's "Title" sort chip, the same LyrifyChip at rest, the glyph
         // (idea B: two friends round a note) where its icon goes, padded as one, the sort icon's ink, and the word Huddle

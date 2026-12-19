@@ -1,5 +1,9 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -24,7 +28,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.activity.BackEventCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
@@ -255,9 +258,9 @@ class BackSwipe {
         gone = 0f
     }
 
-    fun follow(event: BackEventCompat) {
+    fun follow(event: BackProgress) {
         progress = event.progress
-        fromLeft = event.swipeEdge == BackEventCompat.EDGE_LEFT
+        fromLeft = event.fromLeft
     }
 
     /** [owner]'s swipe given up: the layer springs back to rest; a newer swipe is never touched. Clearing is the caller's. */
@@ -345,10 +348,12 @@ class Container(
      * The scale the player's frame draws its content at, its drag's shrink (PlayerFrame sets it): the cover, drawn above
      * everything while the transform runs, misses the frame's layer and takes it from here ([overlayCoverScale]).
      */
-    internal var frameScale: () -> Float = { 1f }
+    @HiddenFromObjC
+    var frameScale: () -> Float = { 1f }
 
     /** The scale a back swipe draws the player's layer at ([BackSwipe.scaleOf]; the shell's views set it), which the cover misses too. */
-    internal var swipeScale: () -> Float = { 1f }
+    @HiddenFromObjC
+    var swipeScale: () -> Float = { 1f }
 
     /**
      * The scale the layers the cover misses above everything draw the player's content at, read while drawing: its
@@ -368,7 +373,8 @@ class Container(
     private var height = 0f
 
     /** This end laid out at [top] in the window, [height] tall, px ([containerBounds]): the bar's top is where the card's way ends. */
-    internal fun placed(top: Float, height: Float) {
+    @HiddenFromObjC
+    fun placed(top: Float, height: Float) {
         if (bar) {
             barTop.value = top
         } else {
@@ -608,6 +614,10 @@ fun coverCorner(side: Float, full: Float, small: Float, corner: Float): Float {
     val toOrb = ((full - side) / (full - small)).coerceIn(0f, 1f)
     return minOf(corner + (side / 2 - corner) * toOrb, side / 2)
 }
+
+/** The cover in the orb: the size the player's cover shrinks to, round, as it closes into the bar ([CoverShape]). */
+@HiddenFromObjC
+val ORB_COVER = 38.dp
 
 /** The player's cover at whatever size it is drawn: [corner] at its [full] side, round at the orb's ([coverCorner]). */
 data class CoverShape(val corner: Dp, val full: Dp) : Shape {

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Box
@@ -25,11 +27,15 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LyricsStatus
+import app.lyrify.huddle.CardKind
 import app.lyrify.library.SongRef
+import app.lyrify.player.QueueSource
 import app.lyrify.settings.DockTab
 import app.lyrify.stats.ListeningPeriod
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.SettingsSection
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -248,6 +254,9 @@ enum class BuiltInList { FAVOURITES, MOST_PLAYED, RECENTLY_PLAYED, RECENTLY_ADDE
 
 enum class TopKind { SONGS, ARTISTS, ALBUMS, GENRES }
 
+/** What More like this starts from ([Page.MoreLike]): a song by its path, an album by its key, an artist by name. */
+enum class SeedKind { SONG, ALBUM, ARTIST }
+
 enum class SearchGroup { SONGS, ARTISTS, ALBUMS, FOLDERS, PLAYLISTS, LYRICS }
 
 /** A full-screen view over the tabs, the dock and the Now bar; each has its entry composable in its owner's file. */
@@ -312,6 +321,151 @@ data class Origin(
     val views: List<FullScreen> = emptyList(),
     val sheet: SheetReturn? = null,
 )
+
+/**
+ * Every row of Settings, in the order Settings draws them. [section] is none for Advanced. [page] is set for a row on
+ * one of Settings' own pages, which search opens at the row. The icon and the words stay with Settings' search, which
+ * draws them.
+ */
+@HiddenFromObjC
+enum class SettingItem(val section: SettingsSection?, val page: ((SettingItem) -> Page)? = null) {
+    REMEMBER(SettingsSection.PLAYBACK),
+    HEADSET(SettingsSection.PLAYBACK),
+    AUTOSTART(SettingsSection.PLAYBACK),
+    CLIPS(SettingsSection.PLAYBACK),
+    PLAY_SHARE(SettingsSection.PLAYBACK),
+    SKIPS(SettingsSection.PLAYBACK),
+    LEVELLING(SettingsSection.PLAYBACK),
+    CROSSFADE(SettingsSection.PLAYBACK),
+    AUTOPLAY(SettingsSection.SUGGESTIONS),
+    SMART_SHUFFLE(SettingsSection.SUGGESTIONS),
+    ADVENTURE(SettingsSection.SUGGESTIONS),
+    REASONS(SettingsSection.SUGGESTIONS),
+    WEEKLY_MIX(SettingsSection.SUGGESTIONS),
+    WEEKLY_DAY(SettingsSection.SUGGESTIONS),
+    WEEKLY_NOTIFY(SettingsSection.SUGGESTIONS),
+    SOUND_PAUSE(SettingsSection.SUGGESTIONS),
+    NEVER(SettingsSection.SUGGESTIONS),
+    HEALTH(SettingsSection.SUGGESTIONS),
+    TABS(SettingsSection.LIBRARY),
+    SKIP_FOLDERS(SettingsSection.LIBRARY),
+    HIDDEN(SettingsSection.LIBRARY),
+    SPLIT_ARTISTS(SettingsSection.LIBRARY),
+    FILE_NAMES(SettingsSection.LIBRARY),
+    SIMILAR(SettingsSection.LIBRARY),
+    THEME(SettingsSection.DISPLAY),
+    PURE_BLACK(SettingsSection.DISPLAY),
+    BAR(SettingsSection.DISPLAY),
+    WIDGET(SettingsSection.DISPLAY),
+    NOTIFICATIONS(SettingsSection.LYRICS),
+    FILES(SettingsSection.LYRICS),
+    BATTERY(SettingsSection.LYRICS),
+    LOCK(SettingsSection.LYRICS),
+    AI(SettingsSection.AI),
+    AI_DOWNLOAD(SettingsSection.AI),
+    DL_QUALITY(SettingsSection.DOWNLOADS),
+    DL_LANGUAGE(SettingsSection.DOWNLOADS),
+    DL_AUDIO_FOLDER(SettingsSection.DOWNLOADS),
+    DL_VIDEO_FOLDER(SettingsSection.DOWNLOADS),
+    DL_COPIES(SettingsSection.DOWNLOADS),
+    DL_CLIPBOARD(SettingsSection.DOWNLOADS),
+    DL_UPDATE(SettingsSection.DOWNLOADS),
+    HUDDLE_WIFI(SettingsSection.HUDDLE),
+    HUDDLE_DOWNLOAD(SettingsSection.HUDDLE),
+    HUDDLE_OPEN_CAMPS(SettingsSection.HUDDLE),
+    HUDDLE_ASK(SettingsSection.HUDDLE),
+    BACKUP_NOW(SettingsSection.BACKUP),
+    RESTORE(SettingsSection.BACKUP),
+    IMPORT(SettingsSection.BACKUP),
+    AUTO_BACKUP(SettingsSection.BACKUP),
+    TOUR(SettingsSection.ABOUT),
+    WHATS_NEW(SettingsSection.ABOUT),
+    UPDATES(SettingsSection.ABOUT),
+    CRASHES(SettingsSection.ABOUT),
+    LICENCES(SettingsSection.ABOUT),
+    GAPLESS(null),
+    OFFLOAD(null),
+    NOTIFICATION_BUTTONS(null),
+    BOOST(null),
+    ALBUMS_GAPLESS(null),
+    BAR_HIDE(SettingsSection.DISPLAY, Page::BottomBar),
+    WIDGET_TRANSPARENCY(SettingsSection.DISPLAY, Page::WidgetSettings),
+    WIDGET_COVER(SettingsSection.DISPLAY, Page::WidgetSettings),
+}
+
+/** Where the song sheet was opened: its rows that only fit there (Remove from playlist, Remove from queue) follow it. */
+@Serializable
+sealed interface SheetPlace {
+    /** Any list of songs. */
+    @Serializable @SerialName("list")
+    data object List : SheetPlace
+
+    /** One of the user's playlists, the song at [position] in it (a playlist may hold a song twice). */
+    @Serializable @SerialName("playlist")
+    data class Playlist(val id: String, val position: Int) : SheetPlace
+
+    /** A queue's page or the Queue sheet (P1), the song of row [uid] in queue [id]. */
+    @Serializable @SerialName("queue")
+    data class Queue(val id: String, val uid: Long) : SheetPlace
+
+    /** A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons. */
+    @Serializable @SerialName("suggestion")
+    data object Suggestion : SheetPlace
+}
+
+// The sheets a page opens
+
+/** The sheet or dialog a page has open on songs. Stored by its type name and fields, so it survives a turn of the phone. */
+@Serializable
+sealed interface OpenSheet {
+    /** The song sheet ("⋯"), opened at [place]. */
+    @Serializable @SerialName("song")
+    data class Menu(val song: SongRef, val place: SheetPlace = SheetPlace.List) : OpenSheet
+
+    /** Why this? for a suggested song (SG1), from the song sheet at [place]: a queue's song is asked after the song before it. */
+    @Serializable @SerialName("why")
+    data class Why(val song: SongRef, val place: SheetPlace = SheetPlace.Suggestion) : OpenSheet
+
+    /** Add to, for [songs] from [source]; [name] is where a new queue's name starts. */
+    @Serializable @SerialName("addTo")
+    data class AddTo(val songs: List<SongRef>, val source: QueueSource?, val name: String) : OpenSheet
+
+    @Serializable @SerialName("lyrics")
+    data class Lyrics(val song: SongRef) : OpenSheet
+
+    @Serializable @SerialName("info")
+    data class Info(val song: SongRef) : OpenSheet
+
+    /** The selection's More: Song info (one song), Edit tags, Hide, Move to trash. */
+    @Serializable @SerialName("more")
+    data class More(val songs: List<SongRef>) : OpenSheet
+
+    @Serializable @SerialName("newQueue")
+    data class NewQueue(val songs: List<SongRef>, val source: QueueSource?, val name: String) : OpenSheet
+
+    @Serializable @SerialName("newPlaylist")
+    data class NewPlaylist(val songs: List<SongRef>) : OpenSheet
+
+    /** KJB's "Move to trash?"; the phone's own dialog follows. */
+    @Serializable @SerialName("trash")
+    data class Trash(val songs: List<SongRef>) : OpenSheet
+
+    /** Today's Tone editor with the song. */
+    @Serializable @SerialName("tone")
+    data class MakeTone(val song: SongRef) : OpenSheet
+
+    /** The cutter with the song. */
+    @Serializable @SerialName("cut")
+    data class Cut(val song: SongRef) : OpenSheet
+
+    /** Share lyrics: as text, and as the `.lrc` for [synced] lyrics. */
+    @Serializable @SerialName("shareLyrics")
+    data class ShareLyrics(val song: SongRef, val synced: Boolean) : OpenSheet
+
+    /** Huddle's Send to a friend for [songs]: a song, or an album's or a playlist's ([kind]) with its [name] (HuddleSheets.kt). */
+    @Serializable @SerialName("sendTo")
+    data class SendTo(val songs: List<SongRef>, val kind: CardKind, val name: String? = null) : OpenSheet
+}
 
 /**
  * The song sheet a page was opened from (Go to album, Go to artist): Back from that page shows [sheet] again, from the
@@ -584,6 +738,20 @@ const val DESTINATION_PLAYER: String = "player"
 /** The full-screen view [destination] names; null for none. */
 fun destinationView(destination: String?): FullScreen? = if (destination == DESTINATION_PLAYER) FullScreen.Player else null
 
+/** The dock's destinations by default, in order: Library, Playlists, Search and Tools (the user can change them, BottomBar.kt). */
+@HiddenFromObjC
+val DOCK_TABS: List<DockTab> = listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
+
+/**
+ * Which side a new tab comes from on the bar ([order]): 1 from the end (a tab after the one shown), -1 from the start, 0
+ * for the same tab. A tab off the bar (Search or Tools opened from Library's top bar) sits after its end.
+ */
+@HiddenFromObjC
+fun tabSlide(from: DockTab, to: DockTab, order: List<DockTab> = DOCK_TABS): Int {
+    fun place(tab: DockTab) = order.indexOf(tab).takeIf { it >= 0 } ?: order.size
+    return place(to).compareTo(place(from)).coerceIn(-1, 1)
+}
+
 /** The saved-state key of the page at the top of [stack] on [tab], or of the tab's root when it is empty. */
 fun pageKey(tab: DockTab, stack: List<Page>): String =
     tab.name + "/" + stack.size + stack.lastOrNull()?.let { "/" + JSON.encodeToString(Page.serializer(), it) }.orEmpty()
@@ -723,8 +891,30 @@ fun rememberNavigator(lastTab: DockTab, start: () -> NavState): Navigator {
     return nav
 }
 
+/**
+ * The tab Library opens on (user feedback 2026-11-17, item 1): the one the user [chosen] by holding it ("Open here
+ * first") while it is among the [shown] tabs, else the first of them in their order. [shown] is never empty.
+ */
+@HiddenFromObjC
+fun libraryOpensOn(shown: List<LibraryTab>, chosen: LibraryTab?): LibraryTab = chosen?.takeIf { it in shown } ?: shown.first()
+
+/**
+ * What the navigator keeps for [tab] chosen in Library's tabs: nothing (null) for the tab Library opens on, so the
+ * Library icon there goes straight to the top of its list, as it went on Songs before.
+ */
+@HiddenFromObjC
+fun libraryTabPicked(tab: LibraryTab, opensOn: LibraryTab): LibraryTab? = tab.takeUnless { it == opensOn }
+
+/** Tells [nav] the tab Library's pages are on now ([libraryTabPicked]), only when that changes what it keeps. */
+@HiddenFromObjC
+fun pickLibraryTabAt(nav: Navigator, tab: LibraryTab, opensOn: LibraryTab) {
+    val kept = libraryTabPicked(tab, opensOn)
+    if (kept != nav.state.libraryTab) nav.pickLibraryTab(kept)
+}
+
 /** The [Navigator] of the activity made last, while it lives: where a write that outlived its screen moves a page. */
-internal var newestNavigator by mutableStateOf<Navigator?>(null)
+@HiddenFromObjC
+var newestNavigator by mutableStateOf<Navigator?>(null)
     private set
 
 /** What the shell lends a page under its Now bar and dock: the room they take at the bottom. */

@@ -1,6 +1,5 @@
 package app.lyrify.ui
 
-import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -31,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,8 +58,19 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.stringResource
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.index_arabic
+import app.lyrify.sharedui.index_cyrillic
+import app.lyrify.sharedui.index_greek
+import app.lyrify.sharedui.index_han
+import app.lyrify.sharedui.index_handle
+import app.lyrify.sharedui.index_japanese
+import app.lyrify.sharedui.index_korean
+import app.lyrify.sharedui.index_row_state
+import app.lyrify.sharedui.index_strip
+import app.lyrify.sharedui.lib_no_year
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -74,7 +83,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
 import app.lyrify.library.Song
 import app.lyrify.library.displayTitle
 import app.lyrify.library.nameLetter
@@ -104,13 +112,13 @@ sealed interface IndexKey {
 }
 
 /** The other scripts the strip has one stop each for, after Z, in the order names sort in: [glyph] on the strip, [words] under it in the bubble. */
-enum class StripScript(val glyph: String, @StringRes val words: Int) {
-    GREEK("Ω", R.string.index_greek),
-    CYRILLIC("Я", R.string.index_cyrillic),
-    ARABIC("ع", R.string.index_arabic),
-    KOREAN("한", R.string.index_korean),
-    JAPANESE("あ", R.string.index_japanese),
-    HAN("漢", R.string.index_han),
+enum class StripScript(val glyph: String, val words: StringResource) {
+    GREEK("Ω", Res.string.index_greek),
+    CYRILLIC("Я", Res.string.index_cyrillic),
+    ARABIC("ع", Res.string.index_arabic),
+    KOREAN("한", Res.string.index_korean),
+    JAPANESE("あ", Res.string.index_japanese),
+    HAN("漢", Res.string.index_han),
 }
 
 /** What a stop of the strip stands for. */
@@ -198,19 +206,20 @@ private val LATIN_STOPS: List<StopMark> = listOf(StopMark.Letter("#")) + ('A'..'
 /** Latin letters with no plain letter inside them, filed under the one they sort with. */
 private val LATIN_PLAIN = mapOf("Ø" to "O", "Æ" to "A", "Œ" to "O", "Ð" to "D", "Þ" to "T", "Ł" to "L", "ß" to "S")
 
+
 /** The stop [name] files under: its heading's letter ([nameLetter]), or its script's; none for a script the strip has no stop for. */
 private fun nameMark(name: String): StopMark? {
     val letter = nameLetter(name)
     if (letter == "#" || (letter.length == 1 && letter[0] in 'A'..'Z')) return StopMark.Letter(letter)
     LATIN_PLAIN[letter]?.let { return StopMark.Letter(it) }
-    val script = when (Character.UnicodeScript.of(letter.codePointAt(0))) {
-        Character.UnicodeScript.GREEK -> StripScript.GREEK
-        Character.UnicodeScript.CYRILLIC -> StripScript.CYRILLIC
-        Character.UnicodeScript.ARABIC -> StripScript.ARABIC
-        Character.UnicodeScript.HANGUL -> StripScript.KOREAN
-        Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> StripScript.JAPANESE
-        Character.UnicodeScript.HAN -> StripScript.HAN
-        else -> null
+    val script = when (nameScript(letter)) {
+        NameScript.GREEK -> StripScript.GREEK
+        NameScript.CYRILLIC -> StripScript.CYRILLIC
+        NameScript.ARABIC -> StripScript.ARABIC
+        NameScript.HANGUL -> StripScript.KOREAN
+        NameScript.HIRAGANA, NameScript.KATAKANA -> StripScript.JAPANESE
+        NameScript.HAN -> StripScript.HAN
+        NameScript.OTHER -> null
     }
     return script?.let { StopMark.Script(it) }
 }
@@ -378,7 +387,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
     val count = index.stops.size
     val shorts = index.stops.map { stopShort(it.mark) }
     val words = index.stops.map { stopWords(it) }
-    val stripWords = stringResource(R.string.index_strip)
+    val stripWords = stringResource(Res.string.index_strip)
     val density = LocalDensity.current
     val current by remember(index, strip, after) { derivedStateOf { index.stop(listItem(strip.first(), strip.total(), after, index.size)) } }
     // A slide goes on through a new index of the same stops (Songs works its index out again on a ledger write or a play
@@ -576,7 +585,7 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
     val reduced = LocalReducedMotion.current
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
-    val handleWords = stringResource(R.string.index_handle)
+    val handleWords = stringResource(Res.string.index_handle)
     val scrolling = strip.scrolling()
     var dragging by remember { mutableStateOf(false) }
     var awake by remember { mutableStateOf(false) }
@@ -594,14 +603,15 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
     val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     val fraction by remember(strip) { derivedStateOf { handleFraction(strip.first(), strip.total(), strip.shown()) } }
     val top by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after, index.size)) } }
-    val resources = LocalResources.current
-    // Worked out only where read, the drag's bubble and TalkBack, so they follow the list as the strip's do, and never as
-    // the thumb is drawn: that would draw it again for each row a fling passes (council round 2).
+    val noYear = stringResource(Res.string.lib_no_year)
+    // The pattern, filled in where it is read: asking for the words with the row during composition would draw the thumb
+    // again for each row a fling passes (council round 2).
+    val rowState = stringResource(Res.string.index_row_state)
     fun where(): String = when (val key = index.key(top)) {
         is IndexKey.Added -> key.at?.let { monthYear(it) }
-        is IndexKey.Year -> key.year?.toString() ?: resources.getString(R.string.lib_no_year)
+        is IndexKey.Year -> key.year?.toString() ?: noYear
         else -> null
-    } ?: resources.getString(R.string.index_row_state, top + 1, index.rows)
+    } ?: rowState.replace("%1\$s", plainNumber(top + 1L)).replace("%2\$s", plainNumber(index.rows.toLong()))
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
     val thumbAt = remember { Kept<LayoutCoordinates?>(null) }

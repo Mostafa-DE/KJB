@@ -1,6 +1,5 @@
 package app.lyrify.ui
 
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
@@ -17,39 +16,6 @@ import java.text.Collator
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-
-/** The four groups of the status bar, the Library and the Now tiles, in the order they show. */
-enum class SongGroup(@StringRes val label: Int, val statuses: List<LyricsStatus>, val tone: Tone, @DrawableRes val icon: Int) {
-    HAS_LYRICS(
-        R.string.group_has_lyrics,
-        listOf(LyricsStatus.SYNCED, LyricsStatus.EXISTING, LyricsStatus.EXISTING_PLAIN, LyricsStatus.AI_ALIGNED, LyricsStatus.AI_TRANSCRIBED),
-        Tone.SYNCED,
-        R.drawable.ic_lyrics_fill,
-    ),
-    TO_CHECK(R.string.group_to_check, listOf(LyricsStatus.NEEDS_CHECK), Tone.CHECK, R.drawable.ic_help_fill),
-    WAITING(
-        R.string.group_waiting,
-        listOf(LyricsStatus.PLAIN_ONLY, LyricsStatus.ERROR, LyricsStatus.AI_FAILED, LyricsStatus.WRITING),
-        Tone.PLAIN,
-        R.drawable.ic_hourglass_top_fill,
-    ),
-    NO_LYRICS(
-        R.string.group_no_lyrics,
-        listOf(
-            LyricsStatus.NOT_FOUND,
-            LyricsStatus.INSTRUMENTAL,
-            LyricsStatus.AI_INSTRUMENTAL,
-            LyricsStatus.AI_REJECTED,
-            LyricsStatus.DURATION_MISMATCH,
-            LyricsStatus.UNIDENTIFIED,
-            LyricsStatus.REMOVED,
-        ),
-        Tone.NONE,
-        R.drawable.ic_search_off,
-    ),
-}
-
-val LyricsStatus.group: SongGroup get() = SongGroup.entries.first { this in it.statuses }
 
 /** The Songs tab's order: newest first by day, or by title or artist with a section per first letter. */
 enum class SongSort(@StringRes val label: Int) {

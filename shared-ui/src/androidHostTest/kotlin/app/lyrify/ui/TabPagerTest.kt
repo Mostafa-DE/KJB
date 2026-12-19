@@ -204,7 +204,7 @@ class TabPagerTest {
         assertTrue(rowKeeps(inside, dx = 30f, rtl = false, rows = strip))
         assertFalse(rowKeeps(Offset(50f, 300f), dx = -30f, rtl = false, rows = strip))
         // The pages ask with the finger's place in the window before they take it, and give every page the rows' list.
-        val pager = File("src/main/java/app/lyrify/ui/TabPager.kt").readText()
+        val pager = File("src/commonMain/kotlin/app/lyrify/ui/TabPager.kt").readText()
         val swipes = pager.substringAfter("private suspend fun PointerInputScope.swipes(").substringBefore("\n}\n")
         assertTrue(swipes.contains("TabSwipe.TAKE -> {\n                        // A row under the finger that scrolls that way keeps it (rowKeeps).\n                        if (keeps(down.position, moved.x)) break"))
         val pages = pager.substringAfter("fun <K : Any> TabPages(").substringBefore("\n}\n")
@@ -261,7 +261,8 @@ class TabPagerTest {
         assertEquals(sixth, tabPageKey(five, 5))
         // One per page, and saveable on the phone as a page's key must be.
         assertTrue(sixth != tabPageKey(five, 6))
-        assertTrue(sixth is java.io.Serializable)
+        // Its index, an Int: a Bundle holds it on Android, and it is no JVM type the iPhone lacks (java.io.Serializable).
+        assertEquals(5, sixth)
     }
 
     @Test

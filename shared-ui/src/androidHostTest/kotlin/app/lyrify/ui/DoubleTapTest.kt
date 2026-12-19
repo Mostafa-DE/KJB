@@ -2,8 +2,8 @@ package app.lyrify.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import app.lyrify.R
-import app.lyrify.library.song
+import app.lyrify.library.SongRef
+import app.lyrify.sharedui.R
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
@@ -21,8 +21,8 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class) // the clock's advanceTimeBy, runCurrent
 class DoubleTapTest {
     private val timing = TapTiming(windowMs = 300, minGapMs = 40, touchSlopPx = 8f, holdMs = 400)
-    private val lantern = FavouriteTarget.Song(song("Music/Harbour Glass/01 Paper Lantern.mp3", id = 11).ref)
-    private val ferry = FavouriteTarget.Song(song("Music/Harbour Glass/02 Night Ferry.mp3", id = 12).ref)
+    private val lantern = FavouriteTarget.Song(SongRef("/storage/emulated/0/Music/Harbour Glass/01 Paper Lantern.mp3", 11))
+    private val ferry = FavouriteTarget.Song(SongRef("/storage/emulated/0/Music/Harbour Glass/02 Night Ferry.mp3", 12))
     private val album = FavouriteTarget.album("""["Kit Calloway","Harbour Glass"]""")
     /** A row in the window, 80 px tall, and the middle of it; the next row down. */
     private val row = Rect(0f, 560f, 400f, 640f)
@@ -180,7 +180,7 @@ class DoubleTapTest {
     @Test
     fun `a double tap on a Camp song still arriving pops no heart and hands on why, never a favourite of its temporary address`() {
         // fx5 (the lead, after r3): as the Camp's heart while the download is not finished: nothing kept, the reason said.
-        val arriving = FavouriteTarget.Unavailable("Available once downloaded", R.drawable.ic_download)
+        val arriving = FavouriteTarget.Unavailable("Available once downloaded", R.drawable.ic_save)
         var turned = 0
         taps.tapped(arriving, 1_000, row) { turned++ }
         assertTrue(touch(1_200))
@@ -193,7 +193,7 @@ class DoubleTapTest {
     fun `a double tap on a temporary copy the host lets this phone keep pops no heart and asks to save it, favouriting nothing yet`() {
         // fx14: "Save this song to keep it?" (CampSaveAsk); the love comes once it is saved.
         var asked = 0
-        val temporary = FavouriteTarget.Unavailable("Save this song to keep it?", R.drawable.ic_info, ask = { asked++ })
+        val temporary = FavouriteTarget.Unavailable("Save this song to keep it?", R.drawable.ic_help_fill, ask = { asked++ })
         var turned = 0
         taps.tapped(temporary, 1_000, row) { turned++ }
         assertTrue(touch(1_200))

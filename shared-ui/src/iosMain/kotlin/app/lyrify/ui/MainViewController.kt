@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -19,7 +20,9 @@ import platform.UIKit.UIViewController
  */
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
 fun MainViewController(): UIViewController = ComposeUIViewController {
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        BasicText("KJB is coming to iPhone.", Modifier.testTag("placeholder"), style = TextStyle(color = Color.White, fontSize = 20.sp))
+    CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            BasicText("KJB is coming to iPhone.", Modifier.testTag("placeholder"), style = TextStyle(color = Color.White, fontSize = 20.sp))
+        }
     }
 }

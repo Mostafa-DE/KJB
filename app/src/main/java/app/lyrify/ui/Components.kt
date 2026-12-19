@@ -108,6 +108,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -146,9 +147,6 @@ import coil3.size.Precision
 import coil3.size.Scale
 import coil3.size.pxOrElse
 import java.io.IOException
-
-/** [this] with tabular figures, so counts line up. */
-fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = TABULAR)
 
 // The sung line
 
@@ -1095,9 +1093,6 @@ private val RowLine = body(13.5f, 19)
 private val StackShape = RoundedCornerShape(16.dp)
 private val STACK_WIDTH = 64.dp
 private val STACK_HEIGHT = 84.dp
-
-/** The sung part of a glyph at rest, and its still frame while the phone's animations are off. */
-internal const val RESTING_FILL = 0.65f
 
 /** One sweep of the sung line. */
 private const val SWEEP_MS = 1_400

@@ -1,10 +1,8 @@
 package app.lyrify.ui
 
-import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -275,20 +273,6 @@ class DockHide(private val threshold: Float) : NestedScrollConnection {
 fun rememberDockHide(): DockHide {
     val density = LocalDensity.current
     return remember(density) { DockHide(with(density) { DOCK_HIDE_TRAVEL.toPx() }) }
-}
-
-/** Whether TalkBack (or another touch exploration service) is on, as it changes: the bar never hides from it. */
-@Composable
-fun rememberTouchExploring(): Boolean {
-    val context = LocalContext.current
-    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
-    var exploring by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
-    DisposableEffect(manager) {
-        val listener = AccessibilityManager.TouchExplorationStateChangeListener { exploring = it }
-        manager?.addTouchExplorationStateChangeListener(listener)
-        onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
-    }
-    return exploring
 }
 
 /** How far a page scrolls one way before the bar hides or comes back: past a finger's wobble. */
