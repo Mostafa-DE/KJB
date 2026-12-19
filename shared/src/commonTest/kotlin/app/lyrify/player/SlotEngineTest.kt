@@ -356,4 +356,32 @@ class SlotEngineTest {
         engine.tick()
         assertEquals(listOf("schedule 0 ${next.song.path.substringAfterLast('/').take(2)} from 0 at ${frames(180)}"), graph.calls)
     }
+
+    @Test
+    fun `QueueBridge's tap inside the queue reaches SlotEngine as a seek and no queue left empties it`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(30), atNs = 1_000)
+        engine.tick()
+        graph.calls.clear()
+        heard.clear()
+
+        book = book.jump(book.currentId!!, 2, now = 2).book
+        bridge.sync(book, find)
+        assertEquals(listOf("stop 0", "schedule 0 03 from 0 at 0", "play 0 now"), graph.calls)
+        assertEquals(listOf("started 3 lap false natural false"), heard)
+        assertEquals(2, engine.index)
+
+        graph.calls.clear()
+        val queue = book.currentId!!
+        repeat(4) { book = book.remove(queue, book.current!!.items[0].uid)!!.book }
+        bridge.sync(book, find)
+        assertEquals(emptyList(), engine.loaded)
+        assertEquals(-1, engine.index)
+        assertFalse(engine.isPlaying)
+        assertEquals(listOf("stop 0"), graph.calls)
+    }
 }
