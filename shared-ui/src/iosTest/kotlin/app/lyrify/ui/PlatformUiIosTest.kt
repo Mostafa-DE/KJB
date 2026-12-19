@@ -43,7 +43,7 @@ class PlatformUiIosTest {
     }
 
     @Test
-    fun `a swipe under way when PredictiveBack leaves ends in a cancel and the next back is the one under it's`() = runComposeUiTest {
+    fun `a swipe under way when PredictiveBack leaves ends in a cancel and the next back goes to the one under it`() = runComposeUiTest {
         val back = DirectNavigationEventInput()
         var shown by mutableStateOf(true)
         val ends = mutableListOf<String>()
