@@ -23,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class AccessTest {
@@ -87,7 +88,7 @@ class AccessTest {
         val text = "Open Settings > Apps > KJB on your phone to turn this on."
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides toasts) {
-                OnboardingScreen(Access(notifications = false, allFiles = false), setupDone = false, {}, {}, {}, {})
+                OnboardingScreen(Access(notifications = false, allFiles = false), setupDone = false, grants = true, {}, {}, {}, onLeave = {}, {})
             }
         }
         compose.waitForIdle()
@@ -130,5 +131,116 @@ class AccessTest {
         val done = Settings(nav = NavSettings(setupDone = true))
         assertEquals(done, SettingsJson.decode(SettingsJson.encode(done)))
         assertFalse(SettingsJson.decode("""{"version":1,"nav":{"lastTab":"TOOLS"}}""")!!.nav.setupDone)
+    }
+
+    // Asked in context, once the AI is switched on
+
+    @Test
+    fun `notifications are asked for on Android 13 and later only, until allowed or denied for good`() {
+        assertEquals(NotificationGrant.ON, notificationGrant(sdk = 32, granted = false, deniedForGood = false))
+        assertEquals(NotificationGrant.ASK, notificationGrant(sdk = 33, granted = false, deniedForGood = false))
+        assertEquals(NotificationGrant.ON, notificationGrant(sdk = 33, granted = true, deniedForGood = false))
+        assertEquals(NotificationGrant.OFF, notificationGrant(sdk = 36, granted = false, deniedForGood = true))
+        // Allowed later in the phone's settings: on, whatever was denied before.
+        assertEquals(NotificationGrant.ON, notificationGrant(sdk = 36, granted = true, deniedForGood = true))
+    }
+
+    @Test
+    fun `the second no is for good`() {
+        // The usual way: the first no makes Android explain, the second ends it.
+        assertFalse(deniedForGood(granted = false, rationaleBefore = false, rationaleAfter = true, denialsBefore = 0, answeredMs = 2_000))
+        assertTrue(deniedForGood(granted = false, rationaleBefore = true, rationaleAfter = false, denialsBefore = 1, answeredMs = 2_000))
+        // A no after the dialog was swiped away once: no explanation either time, still the second no.
+        assertTrue(deniedForGood(granted = false, rationaleBefore = false, rationaleAfter = false, denialsBefore = 1, answeredMs = 2_000))
+    }
+
+    @Test
+    fun `a request that comes back at once is for good, a first swipe away is not`() {
+        // No dialog at all (turned off in the phone's settings): Android answered for the user.
+        assertTrue(deniedForGood(granted = false, rationaleBefore = false, rationaleAfter = false, denialsBefore = 0, answeredMs = 40))
+        // The first dialog swiped away: Android may ask again.
+        assertFalse(deniedForGood(granted = false, rationaleBefore = false, rationaleAfter = false, denialsBefore = 0, answeredMs = 2_000))
+        assertFalse(deniedForGood(granted = true, rationaleBefore = true, rationaleAfter = false, denialsBefore = 3, answeredMs = 40))
+    }
+
+    @Test
+    fun `the nos are counted in settings, and older settings read none`() {
+        val counted = app.lyrify.settings.Settings(nav = app.lyrify.settings.NavSettings(notificationDenials = 1))
+        assertEquals(counted, app.lyrify.settings.SettingsJson.decode(app.lyrify.settings.SettingsJson.encode(counted)))
+        assertEquals(0, app.lyrify.settings.SettingsJson.decode("""{"nav":{"notificationDenials":-2}}""")!!.nav.notificationDenials)
+        assertEquals(0, app.lyrify.settings.SettingsJson.decode("""{"version":4,"nav":{}}""")!!.nav.notificationDenials)
+        // Once for good: no more Show progress, and the AI screen's row instead.
+        assertEquals(NotificationGrant.OFF, notificationGrant(sdk = 36, granted = false, deniedForGood = true))
+        assertEquals(emptyList<AiAsk>(), aiAsks(switchedOn = false, NotificationGrant.OFF, unrestricted = true, addonOffer = false))
+    }
+
+    @Test
+    fun `switching the AI on asks for progress then battery use, a download only for progress`() {
+        assertEquals(listOf(AiAsk.PROGRESS, AiAsk.BATTERY), aiAsks(switchedOn = true, NotificationGrant.ASK, unrestricted = false, addonOffer = false))
+        assertEquals(listOf(AiAsk.BATTERY), aiAsks(switchedOn = true, NotificationGrant.ON, unrestricted = false, addonOffer = false))
+        assertEquals(listOf(AiAsk.PROGRESS), aiAsks(switchedOn = true, NotificationGrant.ASK, unrestricted = true, addonOffer = false))
+        assertEquals(emptyList<AiAsk>(), aiAsks(switchedOn = true, NotificationGrant.OFF, unrestricted = true, addonOffer = false))
+        assertEquals(listOf(AiAsk.PROGRESS), aiAsks(switchedOn = false, NotificationGrant.ASK, unrestricted = false, addonOffer = false))
+        assertEquals(emptyList<AiAsk>(), aiAsks(switchedOn = false, NotificationGrant.OFF, unrestricted = false, addonOffer = false))
+    }
+
+    @Test
+    fun `switching the AI on offers the add-on's battery exemption last, a download never`() {
+        assertEquals(listOf(AiAsk.PROGRESS, AiAsk.BATTERY, AiAsk.ADDON), aiAsks(switchedOn = true, NotificationGrant.ASK, unrestricted = false, addonOffer = true))
+        assertEquals(listOf(AiAsk.BATTERY, AiAsk.ADDON), aiAsks(switchedOn = true, NotificationGrant.OFF, unrestricted = false, addonOffer = true))
+        assertEquals(listOf(AiAsk.ADDON), aiAsks(switchedOn = true, NotificationGrant.ON, unrestricted = true, addonOffer = true))
+        // A download alone is not the AI switched on.
+        assertEquals(listOf(AiAsk.PROGRESS), aiAsks(switchedOn = false, NotificationGrant.ASK, unrestricted = false, addonOffer = true))
+        assertEquals(emptyList<AiAsk>(), aiAsks(switchedOn = false, NotificationGrant.ON, unrestricted = true, addonOffer = true))
+    }
+
+    @Test
+    fun `the manifest declares notifications, for the AI only`() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertTrue("android.permission.POST_NOTIFICATIONS" in manifest)
+    }
+
+    // The copy as it ships, for the tour and the AI's asks that stay in :app
+
+    private val file = File("src/main/res/values/strings_onboarding.xml").readText()
+
+    private fun string(name: String, text: String = file): String =
+        checkNotNull(Regex("""<string name="$name">(.*?)</string>""").find(text)) { "no string $name" }.groupValues[1].replace("\\'", "'")
+
+    @Test
+    fun `tour and ask labels are three words or fewer`() {
+        val labels = listOf(
+            "tour_tabs_title", "tour_play_title", "tour_lyrics_title", "tour_search_title", "tour_tools_title",
+            "tour_skip", "tour_back", "tour_next", "tour_done", "tour_open_player", "tour_show", "tour_show_line",
+            "ask_progress_title", "ask_progress_off",
+        )
+        for (label in labels) {
+            val words = string(label).split(' ').filter { it.isNotBlank() }
+            assertTrue("$label: ${string(label)}", words.size <= 3)
+        }
+    }
+
+    @Test
+    fun `the tour and the asks have no em-dashes, and the phone is your phone`() {
+        assertFalse("an em-dash", '—' in file)
+        assertFalse("Android in the copy", Regex("""<string name="[^"]+">[^<]*Android""").containsMatchIn(file))
+        for (name in listOf("tour_tabs_body", "ask_battery_text")) {
+            assertTrue(name, "your phone" in string(name).lowercase())
+        }
+    }
+
+    /** Sense audit M-16: Edit tags and Covers & tags write nothing without notification access (plan decision 1). */
+    @Test
+    fun `notification access says Wren needs it for tag changes too, in the first run and in Settings`() {
+        val onboarding = File("../shared-ui/src/commonMain/composeResources/values/strings_onboarding.xml").readText()
+        assertTrue(string("ob_apps_text", onboarding), "tags" in string("ob_apps_text", onboarding))
+        val settings = File("src/main/res/values/strings_settings.xml").readText()
+        assertEquals("Other apps and tag changes", string("set_notifications_detail", settings))
+    }
+
+    @Test
+    fun `nothing in the tour or the asks mentions the AI add-on yet`() {
+        assertFalse("add-on" in file.lowercase())
+        assertFalse("add on" in file.lowercase())
     }
 }
