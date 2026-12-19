@@ -43,7 +43,7 @@ class PlatformUiIosTest {
     }
 
     @Test
-    fun `a swipe under way when PredictiveBack leaves ends in a cancel`() = runComposeUiTest {
+    fun `a swipe under way when PredictiveBack leaves ends in a cancel and the next back is the one under it's`() = runComposeUiTest {
         val back = DirectNavigationEventInput()
         var shown by mutableStateOf(true)
         val ends = mutableListOf<String>()
@@ -51,7 +51,11 @@ class PlatformUiIosTest {
         swipe(back, NavigationEvent.EDGE_LEFT)
         shown = false
         waitForIdle()
-        // A swipe that ends after PredictiveBack left is no back for it but for the one under it, which a handler left behind would take.
+        // The swipe ends with PredictiveBack, a back for no one; the next is the outer one's, which a handler left behind would take.
+        back.backCompleted()
+        waitForIdle()
+        assertEquals(listOf("cancelled"), ends)
+        swipe(back, NavigationEvent.EDGE_LEFT)
         back.backCompleted()
         waitForIdle()
         assertEquals(listOf("cancelled", "outer back"), ends)
