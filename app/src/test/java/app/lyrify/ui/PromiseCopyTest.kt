@@ -12,21 +12,22 @@ import java.io.File
  */
 class PromiseCopyTest {
     private val strings = File("src/main/res/values/strings.xml").readText()
+    private val setup = File("../shared-ui/src/commonMain/composeResources/values/strings.xml").readText()
     private val manifest = File("src/main/AndroidManifest.xml").readText()
 
-    private fun string(name: String): String =
-        checkNotNull(Regex("""<string name="$name">(.*?)</string>""").find(strings)) { "no string $name" }.groupValues[1].replace("\\'", "'")
+    private fun string(name: String, text: String = strings): String =
+        checkNotNull(Regex("""<string name="$name">(.*?)</string>""").find(text)) { "no string $name" }.groupValues[1].replace("\\'", "'")
 
     @Test
     fun `the onboarding makes the new promise`() {
         val promise = "KJB changes a song file only when you confirm, and only its tags and cover, never the music. You can undo every change."
-        assertTrue(string("setup_files_detail"), promise in string("setup_files_detail"))
+        assertTrue(string("setup_files_detail", setup), promise in string("setup_files_detail", setup))
         assertFalse("the old promise is gone", "never changes your music" in strings)
     }
 
     @Test
     fun `the privacy line says what goes to MusicBrainz and where covers come from`() {
-        val privacy = string("setup_privacy")
+        val privacy = string("setup_privacy", setup)
         for (part in listOf("MusicBrainz", "album titles", "artists", "song titles", "track counts", "lengths", "Cover Art Archive", "archive.org")) {
             assertTrue("$part: $privacy", part in privacy)
         }
