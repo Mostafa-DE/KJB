@@ -1,5 +1,6 @@
 package app.lyrify
 
+import android.os.SystemClock
 import okio.Path
 import java.text.Normalizer
 
@@ -51,7 +52,7 @@ actual fun newCollator(): Collator = java.text.Collator.getInstance()
 // Nothing more: on the JVM, Okio's FileHandle.flush is already FileDescriptor.sync.
 internal actual fun syncFile(path: Path) = Unit
 
-actual fun sinceBootNanos(): Long = 0L
+actual fun sinceBootNanos(): Long = SystemClock.elapsedRealtimeNanos()
 
 actual fun isLetterCodePoint(codePoint: Int): Boolean = Character.isLetter(codePoint)
 

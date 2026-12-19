@@ -9,6 +9,8 @@ import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 import app.lyrify.audio.OutputKind
+import app.lyrify.huddle.OkioHuddleFiles
+import app.lyrify.huddle.writeSynced
 import app.lyrify.library.SongRef
 import app.lyrify.player.OWN_QUEUE_KEY
 import app.lyrify.player.SourceKind
@@ -19,8 +21,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
+import okio.ByteString.Companion.encodeUtf8
 import okio.FileSystem
+import okio.IOException
 import okio.Path
+import okio.Path.Companion.toPath
 import kotlin.time.Clock
 
 /**
@@ -270,8 +275,26 @@ internal class DriverSql(
         throw failure
     }
 
-    /** The open connection; under [lock]. */
-    private fun connection(): SQLiteConnection = opened ?: driver.open(fileName).also { connection ->
+    /**
+     * The open connection; under [lock]. A file that is no database at all is kept aside first ([keepAside]) and a new one
+     * opened, as PlaysDb's onCorruption on Android, and only with a [noteDir] for its note, as there; one that cannot be
+     * kept aside fails to open as before.
+     */
+    private fun connection(): SQLiteConnection = opened ?: run {
+        val file = fileName.toPath()
+        // SQLite's own test for a file that is no database (its first 16 bytes), made before SQLite opens it: closing one
+        // that failed to open removes its WAL.
+        val noDatabase = try {
+            (fileSystem.metadataOrNull(file)?.size ?: 0) > 0 && fileSystem.read(file) { !request(16) || readByteString(16) != SQLITE_HEADER }
+        } catch (_: IOException) {
+            false
+        }
+        if (noDatabase && noteDir != null) {
+            val kept = keepAside(fileSystem, file, clock(), noteDir) != null
+            log(if (kept) "plays: plays.db unreadable, kept aside" else "plays: plays.db unreadable, could not be kept aside")
+        }
+        driver.open(fileName)
+    }.also { connection ->
         try {
             connection.execSQL("PRAGMA journal_mode=WAL")
             // Android's own for WAL: a commit is safe from a crash of the app, and waits for the disk only at checkpoints.
@@ -327,6 +350,41 @@ internal class DriverSql(
         }
     }
 }
+
+/**
+ * Android's keepAside (app stats/PlayLog.kt) over Okio, for the iPhone's `plays.db`: [file] moved aside with its journal
+ * files as `plays-unreadable-<now>.db` (and `-wal`, `-shm`, `-journal`) beside it, so the next open starts a new file.
+ * Never deletes, and never overwrites: when a name is taken, the next millisecond's is used. Its started-over note,
+ * `<name>-started-over` in [noteDir] as StartedOver names it, is made first, so backups keep the ones that still hold the
+ * plays. Null when there is no file, or the note could not be made or the file moved.
+ */
+internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: Path): Path? {
+    val dir = file.parent
+    if (dir == null || !fileSystem.exists(file)) return null
+    try {
+        writeSynced(fileSystem, noteDir / "${file.name}${OkioHuddleFiles.NOTE_SUFFIX}", ByteArray(0))
+    } catch (_: IOException) {
+        return null
+    }
+    val ends = listOf("", "-wal", "-shm", "-journal")
+    val aside = generateSequence(now) { it + 1 }.map { "plays-unreadable-$it.db" }.first { taken -> ends.none { fileSystem.exists(dir / "$taken$it") } }
+    try {
+        fileSystem.atomicMove(file, dir / aside)
+    } catch (_: IOException) {
+        return null
+    }
+    ends.drop(1).filter { fileSystem.exists(dir / "${file.name}$it") }.forEach { end ->
+        try {
+            fileSystem.atomicMove(dir / "${file.name}$end", dir / "$aside$end")
+        } catch (_: IOException) {
+            // A journal file that does not move stays, as Android's renameTo leaves it.
+        }
+    }
+    return dir / aside
+}
+
+/** The first 16 bytes of every SQLite database file. */
+private val SQLITE_HEADER = "SQLite format 3\u0000".encodeUtf8()
 
 /**
  * A play as a row of [PlaysSchema.ALL] has it, read as leniently as [storedPlayOf]: a code this version does not know is
