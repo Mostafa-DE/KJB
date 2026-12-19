@@ -129,6 +129,8 @@ internal actual fun syncFile(path: Path) {
     }
 }
 
+actual fun sinceBootNanos(): Long = 0L
+
 // In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
 // non-base characters M.
 actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {

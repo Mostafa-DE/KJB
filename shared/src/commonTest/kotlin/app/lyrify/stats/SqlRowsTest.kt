@@ -27,11 +27,17 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import okio.FileHandle
 import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
+import okio.Path
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
@@ -253,6 +259,108 @@ class SqlRowsTest {
         assertEquals(1, buildList { newer.query("SELECT later FROM interactions", emptyArray()) { add(it.text(0)) } }.size)
     }
 
+    // An unreadable plays.db (design row I2, I2c-a): kept aside as Android's PlaysDb keeps one (app stats/PlayLog.kt keepAside).
+
+    @Test
+    fun `an unreadable plays db is kept aside with its journal files and a new one opens`() {
+        val file = folder / PlaysSchema.NAME
+        write(file, JUNK)
+        write(folder / "plays.db-wal", byteArrayOf(1, 2))
+        write(folder / "plays.db-shm", byteArrayOf(3))
+        val notes = (folder / "support").also(FileSystem.SYSTEM::createDirectories)
+        val logged = ArrayList<String>()
+        val kept = DriverSql(driver, file.toString(), clock = { NOW }, noteDir = notes, log = { logged += it })
+
+        val thrown = runCatching { kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.exceptionOrNull()
+        assertEquals(null, thrown?.toString())
+        assertEquals(
+            listOf("plays-unreadable-$NOW.db", "plays-unreadable-$NOW.db-shm", "plays-unreadable-$NOW.db-wal", "plays.db", "plays.db-shm", "plays.db-wal", "support"),
+            names(folder),
+        )
+        assertContentEquals(JUNK, read(folder / "plays-unreadable-$NOW.db"))
+        assertContentEquals(byteArrayOf(1, 2), read(folder / "plays-unreadable-$NOW.db-wal"))
+        assertContentEquals(byteArrayOf(3), read(folder / "plays-unreadable-$NOW.db-shm"))
+        assertEquals(listOf("plays.db-started-over"), names(notes))
+        assertEquals(listOf("wal", PlaysSchema.VERSION.toString(), "2500", "524288", "100"), pragmas(kept))
+        assertEquals(1, buildList { kept.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
+        assertEquals(listOf("plays: plays.db unreadable, kept aside"), logged)
+    }
+
+    @Test
+    fun `a taken name moves to the next millisecond`() {
+        write(folder / "plays-unreadable-$NOW.db", byteArrayOf(9))
+        write(folder / "plays-unreadable-${NOW + 1}.db-wal", byteArrayOf(8))
+        val file = folder / PlaysSchema.NAME
+        write(file, JUNK)
+        val kept = DriverSql(driver, file.toString(), clock = { NOW }, noteDir = folder)
+
+        val thrown = runCatching { kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.exceptionOrNull()
+        assertEquals(null, thrown?.toString())
+        assertEquals(
+            listOf("plays-unreadable-$NOW.db", "plays-unreadable-${NOW + 1}.db-wal", "plays-unreadable-${NOW + 2}.db", "plays.db", "plays.db-shm", "plays.db-started-over", "plays.db-wal"),
+            names(folder),
+        )
+        assertContentEquals(byteArrayOf(9), read(folder / "plays-unreadable-$NOW.db"))
+        assertContentEquals(byteArrayOf(8), read(folder / "plays-unreadable-${NOW + 1}.db-wal"))
+        assertContentEquals(JUNK, read(folder / "plays-unreadable-${NOW + 2}.db"))
+        assertEquals(1, buildList { kept.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
+    }
+
+    @Test
+    fun `the note comes before the move and a note that cannot be made leaves the file where it is`() {
+        val file = folder / PlaysSchema.NAME
+        write(file, JUNK)
+        var noteFails = true
+        val steps = ArrayList<String>()
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle {
+                if (file.name.endsWith("-started-over")) {
+                    if (noteFails) throw IOException("no room")
+                    steps += "note ${file.name}"
+                }
+                return super.openReadWrite(file, mustCreate, mustExist)
+            }
+
+            override fun atomicMove(source: Path, target: Path) {
+                steps += "move ${source.name} to ${target.name}"
+                super.atomicMove(source, target)
+            }
+        }
+        val logged = ArrayList<String>()
+        val kept = DriverSql(driver, file.toString(), files, { NOW }, folder, { logged += it })
+        val write = { runCatching { kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.exceptionOrNull() }
+
+        val thrown = write()
+        assertEquals(listOf("plays: plays.db unreadable, could not be kept aside"), logged)
+        assertTrue(thrown != null, "the write fails as it did before")
+        assertContentEquals(JUNK, read(file))
+        assertEquals(emptyList<String>(), names(folder).filter { it.startsWith("plays-unreadable-") || it.endsWith("-started-over") })
+        assertEquals(emptyList<String>(), steps)
+
+        noteFails = false
+        assertEquals(null, write()?.toString())
+        assertEquals(listOf("note plays.db-started-over", "move plays.db to plays-unreadable-$NOW.db"), steps.take(2))
+        assertContentEquals(JUNK, read(folder / "plays-unreadable-$NOW.db"))
+    }
+
+    @Test
+    fun `a file that opens is never kept aside nor one that cannot be opened at all`() {
+        val file = folder / PlaysSchema.NAME
+        DriverSql(driver, file.toString()).apply {
+            execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
+            execute("PRAGMA user_version = ${PlaysSchema.VERSION + 1}")
+        }
+        val logged = ArrayList<String>()
+        val newer = DriverSql(driver, file.toString(), clock = { NOW }, noteDir = folder, log = { logged += it })
+        newer.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0 + 1, InteractionKind.OPEN, 180)))
+        assertEquals(2, buildList { newer.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
+
+        val nowhere = DriverSql(driver, (folder / "no folder" / PlaysSchema.NAME).toString(), clock = { NOW }, noteDir = folder, log = { logged += it })
+        assertTrue(runCatching { nowhere.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.isFailure)
+        assertEquals(listOf("plays.db", "plays.db-shm", "plays.db-wal"), names(folder))
+        assertEquals(emptyList<String>(), logged)
+    }
+
     /** T-I2-2: the lyrics index's statements (app LyricsIndex.kt, checked there by LyricsIndexStatementsTest) on this SQLite, in WAL mode. */
     @Test
     fun `the lyrics index's FTS4 table is made and matched on this SQLite in WAL mode`() {
@@ -276,6 +384,12 @@ class SqlRowsTest {
         }
     }
 
+    private fun write(file: Path, bytes: ByteArray) = FileSystem.SYSTEM.write(file) { write(bytes) }
+
+    private fun read(file: Path): ByteArray = FileSystem.SYSTEM.read(file) { readByteArray() }
+
+    private fun names(dir: Path): List<String> = FileSystem.SYSTEM.list(dir).map { it.name }.sorted()
+
     private fun count(): Int = buildList { sql.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size
 
     private fun pragmas(sql: Sql): List<String?> = listOf("journal_mode", "user_version", "busy_timeout", "journal_size_limit", "wal_autocheckpoint").map { pragma -> buildList { sql.query("PRAGMA $pragma", emptyArray()) { add(it.text(0)) } }.single() }
@@ -296,6 +410,8 @@ class SqlRowsTest {
         const val T0: Long = 1_800_000_000_000L
         const val HOUR: Long = 3_600_000L
         const val DAY: Long = 24 * HOUR
+        const val NOW: Long = 1_762_800_000_000L
+        val JUNK = ByteArray(8_192) { (it * 31 + 7).toByte() }
         val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
         val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
 

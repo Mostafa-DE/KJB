@@ -119,6 +119,16 @@ class HuddleBackupTest {
         assertNull(HuddleBackup.open(section, "correct horses".toCharArray()))
     }
 
+    /** T-I2-3: the two sections the iPhone wrote, from the `T-I2-3` lines of iOS CI's log (run none yet), read as the two above. */
+    @Test
+    fun `a section the iPhone wrote reads back whole on the JVM plain and sealed`() {
+        val plain = ""
+        val sealed = ""
+        assertWhole(HuddleBackup.open(plain, CharArray(0)), backupKey = null)
+        assertWhole(HuddleBackup.open(sealed, "correct horse".toCharArray()), BackupKey("", 1_000, ""))
+        assertNull(HuddleBackup.open(sealed, "correct horses".toCharArray()))
+    }
+
     /** T-I2-3: CI prints the two sections the iPhone wrote, to be read here on the JVM as the sections above are. */
     @Test
     fun `a section written now reads back whole plain and sealed`() = runBlocking {

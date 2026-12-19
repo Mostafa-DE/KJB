@@ -51,6 +51,8 @@ actual fun newCollator(): Collator = java.text.Collator.getInstance()
 // Nothing more: on the JVM, Okio's FileHandle.flush is already FileDescriptor.sync.
 internal actual fun syncFile(path: Path) = Unit
 
+actual fun sinceBootNanos(): Long = 0L
+
 actual fun isLetterCodePoint(codePoint: Int): Boolean = Character.isLetter(codePoint)
 
 actual fun upperCodePoint(codePoint: Int): Int = Character.toUpperCase(codePoint)

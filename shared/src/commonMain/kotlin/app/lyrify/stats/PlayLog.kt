@@ -19,6 +19,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
+import okio.FileSystem
+import okio.Path
+import kotlin.time.Clock
 
 /**
  * Where plays are kept: `plays.db`, one row per play. Safe from any thread; a failure is false or an empty answer,
@@ -196,7 +199,14 @@ interface Sql {
  * waits for it and sees only what was committed. A file that does not open is tried again at the next call. One per file
  * and process.
  */
-internal class DriverSql(private val driver: SQLiteDriver, private val fileName: String) : Sql {
+internal class DriverSql(
+    private val driver: SQLiteDriver,
+    private val fileName: String,
+    private val fileSystem: FileSystem = FileSystem.SYSTEM,
+    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val noteDir: Path? = null,
+    private val log: (String) -> Unit = {},
+) : Sql {
     private val lock = SynchronizedObject()
     private var opened: SQLiteConnection? = null
 
