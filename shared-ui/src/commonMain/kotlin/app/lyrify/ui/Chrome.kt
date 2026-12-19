@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.ui.unit.IntOffset
@@ -151,9 +153,44 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.native.HiddenFromObjC
+
+// Glass
+
+/** What glass chrome blurs: the screen's content, recorded by [glassSource]. */
+@HiddenFromObjC
+@Stable
+class GlassBackdrop internal constructor(val layer: GraphicsLayer) {
+    var origin by mutableStateOf(Offset.Zero)
+}
+
+@HiddenFromObjC
+@Composable
+fun rememberGlassBackdrop(): GlassBackdrop {
+    val layer = rememberGraphicsLayer()
+    return remember(layer) { GlassBackdrop(layer) }
+}
+
+/**
+ * Records this content for the glass over it, and draws it as usual. On Android 12 and later the layer is a RenderNode,
+ * so a scrolling list updates the glass without the glass recording again. Without blur ([enabled] false: Android 11,
+ * Battery Saver, raised contrast) nothing is recorded: the glass is solid then and the content draws directly.
+ */
+@HiddenFromObjC
+fun Modifier.glassSource(backdrop: GlassBackdrop, enabled: Boolean): Modifier = if (!enabled) {
+    this
+} else {
+    this
+        .onGloballyPositioned { backdrop.origin = it.positionInRoot() }
+        .drawWithContent {
+            backdrop.layer.record { this@drawWithContent.drawContent() }
+            drawLayer(backdrop.layer)
+        }
+}
 
 /**
  * Frosted glass: the content under it blurred (when [LocalGlassBlur]) under the translucent glass tint, a hairline and a
@@ -590,6 +627,20 @@ fun TopBand(under: Boolean, backdrop: GlassBackdrop?, modifier: Modifier = Modif
 }
 
 /**
+ * Whether the list has scrolled under the top bar. The bar keeps the scroll state's limit, as Material's bar does: it is
+ * what lets the state say how much content is under it. Changes only when the answer does, not on every scrolled pixel.
+ */
+@HiddenFromObjC
+@ExperimentalMaterial3Api
+@Composable
+fun TopAppBarScrollBehavior.contentUnder(): Boolean {
+    val limit = with(LocalDensity.current) { -BAR_HEIGHT.toPx() }
+    SideEffect { if (state.heightOffsetLimit != limit) state.heightOffsetLimit = limit }
+    val under by remember(state) { derivedStateOf { state.overlappedFraction > 0.01f } }
+    return under
+}
+
+/**
  * A round icon button: a 40 dp glass circle in top bars (back, close, actions), or with [glass] false a plain one
  * (inside a field, on a row). The tap, and what TalkBack outlines, take a target of at least 48 dp round it; the press
  * shows on the circle.
@@ -693,6 +744,22 @@ fun LyrifySearchField(
 }
 
 // Menus
+
+/** KJB's menu: DropdownMenu (its anchoring, dismiss and focus) as a 20 dp card with a hairline and a soft shadow. */
+@HiddenFromObjC
+@Composable
+fun LyrifyMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 0.dp,
+        shadowElevation = 16.dp,
+        border = BorderStroke(1.dp, LocalChromeColors.current.glassEdge),
+        content = content,
+    )
+}
 
 /**
  * A menu item: 48 dp, inset from the menu's edge; the selected one on the brand's container with a check, a destructive
@@ -1029,6 +1096,8 @@ private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) 
 
 private val GLASS_BLUR = 24.dp
 private val GLASS_SHADOW = 16.dp
+@HiddenFromObjC
+val BAR_HEIGHT = 64.dp
 private const val BAND_FADE_MS = 180
 
 /** One spread of the live dot's ring (the mockup's ping). */
