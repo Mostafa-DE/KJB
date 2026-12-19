@@ -33,6 +33,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
+import java.nio.file.Files
 
 /** What KJB's theme takes from Android through PlatformUi: the fonts and the phone's own settings, as before it was shared. */
 @RunWith(RobolectricTestRunner::class)
@@ -54,11 +55,14 @@ class PlatformUiTest {
         )
     }
 
-    /** The iPhone reads only the font folder (build.gradle.kts). The icons the shared screens draw on Android are beside it. */
+    /** The iPhone reads the font and drawable folders (build.gradle.kts), linked from iosFont, and nothing else. */
     @Test
-    fun `the iPhone reads the font folder and the Android icons stay off it`() {
+    fun `the iPhone reads the font and drawable folders and nothing else`() {
         assertEquals(listOf("anim", "drawable", "font", "values"), File("src/androidMain/res").list()?.sorted())
         assertEquals(listOf("bricolage_grotesque.ttf", "roboto_flex.ttf"), File("src/androidMain/res/font").list()?.sorted())
+        assertEquals(listOf("drawable", "font"), File("src/iosFont").list()?.sorted())
+        assertEquals("../androidMain/res/font", Files.readSymbolicLink(File("src/iosFont/font").toPath()).toString())
+        assertEquals("../androidMain/res/drawable", Files.readSymbolicLink(File("src/iosFont/drawable").toPath()).toString())
         assertEquals(true, File("build.gradle.kts").readText().contains("src/iosFont"))
     }
 
@@ -71,8 +75,11 @@ class PlatformUiTest {
         val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
         assertEquals(icons.map { it.nameWithoutExtension }.sorted(), Glyph.entries.map { compose.activity.resources.getResourceEntryName(glyph(it)) }.sorted())
         val kept = icons.filter { File("../app/src/main/res/drawable", it.name).isFile }
-        assertEquals(20, kept.size)
+        assertEquals(27, kept.size)
         kept.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
+        Glyph.entries.forEach { which ->
+            assertEquals(which.name, "ic_${which.name.lowercase()}", compose.activity.resources.getResourceEntryName(glyph(which)))
+        }
     }
 
     @Test
