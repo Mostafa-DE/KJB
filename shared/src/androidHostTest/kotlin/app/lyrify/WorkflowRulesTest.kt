@@ -10,8 +10,9 @@ import java.io.File
  * the sign job holds the friend's App Store Connect key: only `push` and `workflow_dispatch` triggers, every action pinned
  * to a commit, secrets only in a sign job that waits in the `testflight` environment, needs build, runs no repository
  * code, checks build's archive hash, logs every signing tool to a runner file and checks the entitlements before the
- * upload; no cache in build; one artifact, build's archive, kept a day. Read as text, `#` comment lines left out, as
- * ProfileKeysTest reads the profile journeys, at whatever indent the file uses; a file it cannot read fails. A Codemagic
+ * upload; no cache in build; build's archive kept a day, and the launch test's result kept 14 days. Read as text, `#`
+ * comment lines left out, as ProfileKeysTest reads the profile journeys, at whatever indent the file uses; a file it
+ * cannot read fails. A Codemagic
  * fallback's `codemagic.yaml` keeps build and sign apart (design.md 10.1).
  */
 class WorkflowRulesTest {
@@ -112,7 +113,8 @@ class WorkflowRulesTest {
             jobs.forEach { (name, job) ->
                 stepsOf(job).filter { "actions/upload-artifact@" in it }.forEachIndexed { index, step ->
                     val archive = name == "build" && index == 0 && ".xcarchive.tar" in step && Regex("""retention-days:\s*1\s*$""", RegexOption.MULTILINE).containsMatchIn(step)
-                    if (!archive) add("artifact upload not build's one-day archive: $name")
+                    val launch = name == "test" && "launch-test-xcresult" in step && Regex("""retention-days:\s*14\s*$""", RegexOption.MULTILINE).containsMatchIn(step)
+                    if (!archive && !launch) add("artifact upload not build's one-day archive: $name")
                 }
             }
             signing.forEach { (name, job) -> addAll(signRules(job).map { "$name: $it" }) }
