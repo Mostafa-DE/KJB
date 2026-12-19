@@ -114,10 +114,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-// The dock, the main pages' header, say and messageToast, and covers: the parts of Chrome.kt and Components.kt that
-// still need :app. The dock, the header and say move at U2b with the shell, say as a ToastState.say of compose
-// resources' StringResource (this Resources one stays until its last :app caller moves); covers by U3a behind a
-// CoverPort on UiGraph (this Coil loader on Android, the default cover on the iPhone until I4's artwork loader).
+// The parts of Chrome.kt and Components.kt that still need :app (where each goes: u-plan.md, U2b and U2c).
 
 // The dock
 
