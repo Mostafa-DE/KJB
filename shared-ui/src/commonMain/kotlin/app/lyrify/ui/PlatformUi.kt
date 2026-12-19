@@ -72,10 +72,10 @@ expect fun PlainDialogWindow()
 /** ConfirmDialog's window: both actuals keep KJB's own scrim edge to edge. */
 internal expect fun confirmDialogProperties(): DialogProperties
 
-/** [which] as an Android drawable id; 0 on the iPhone, which shows none of these screens yet. */
+/** [which] as an Android drawable id; 0 on the iPhone, where the icons draw blank until U1f reads its drawables. */
 internal expect fun glyph(which: Glyph): Int
 
-/** [icon], an Android drawable id of :app's or :shared-ui's, painted; nothing on the iPhone. */
+/** [icon], an Android drawable id of :app's or :shared-ui's, painted; a blank painter on the iPhone until U1f. */
 @Composable
 internal expect fun painterOf(icon: Int): Painter
 
