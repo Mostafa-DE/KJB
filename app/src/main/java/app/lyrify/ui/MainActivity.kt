@@ -274,7 +274,6 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         whatsNewFirstSeen(settings.nav.whatsNewSeen, settings.nav.setupDone, showsSetup, BuildConfig.VERSION_CODE)?.let { code -> store.update { it.copy(nav = it.nav.copy(whatsNewSeen = code)) } }
     }
     if (showsSetup) {
-        val activity = LocalActivity.current
         OnboardingScreen(
             access = access,
             setupDone = settings.nav.setupDone,

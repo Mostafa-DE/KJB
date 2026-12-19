@@ -9,25 +9,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.sharedui.Res
-import org.jetbrains.compose.resources.decodeToImageVector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +32,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.decodeToImageVector
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import platform.Foundation.NSNotificationCenter
@@ -56,12 +54,6 @@ private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocki
 
 /** Each glyph's XML, read once. */
 private val glyphData = Glyph.entries.associateWith { glyph -> lazy { runBlocking { Res.readBytes("drawable/ic_${glyph.name.lowercase()}.xml") } } }
-
-/** Each glyph's vector at a density, decoded once. */
-private val glyphVectors = mutableMapOf<Pair<Glyph, Float>, ImageVector>()
-
-private fun glyphVector(glyph: Glyph, density: Density): ImageVector =
-    glyphVectors.getOrPut(glyph to density.density) { glyphData.getValue(glyph).value.decodeToImageVector(density) }
 
 internal actual fun font(file: FontFile, weight: FontWeight, settings: FontVariation.Settings): Font =
     Font(file.name, { fontData.getValue(file).value }, weight, FontStyle.Normal, settings)
@@ -106,7 +98,8 @@ internal actual fun glyph(which: Glyph): Int = which.ordinal + 1
 @Composable
 internal actual fun painterOf(icon: Int): Painter {
     val glyph = Glyph.entries.getOrNull(icon - 1) ?: return ColorPainter(Color.Transparent)
-    return rememberVectorPainter(glyphVector(glyph, LocalDensity.current))
+    val density = LocalDensity.current
+    return rememberVectorPainter(remember(glyph, density) { glyphData.getValue(glyph).value.decodeToImageVector(density) })
 }
 
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
