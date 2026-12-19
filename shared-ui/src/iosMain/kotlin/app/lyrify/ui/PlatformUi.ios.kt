@@ -157,12 +157,10 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
 
 @Composable
 @HiddenFromObjC
-actual fun SheetWindowExit() {
-}
+actual fun SheetWindowExit() = Unit
 
 @Composable
 @HiddenFromObjC
-actual fun PlainDialogWindow() {
-}
+actual fun PlainDialogWindow() = Unit
 
 internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false, scrimColor = Color.Transparent)

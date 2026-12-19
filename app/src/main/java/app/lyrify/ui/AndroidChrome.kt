@@ -114,7 +114,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-// The dock, the main pages' header, say and messageToast, and covers: the parts of Chrome.kt and Components.kt that still need :app. The dock and header move at U2 with the shell; say moves with the screens that call it; covers at I4.
+// The dock, the main pages' header, say and messageToast, and covers: the parts of Chrome.kt and Components.kt that
+// still need :app. The dock and header move at U2 with the shell; say moves with the screens that call it; covers at
+// I4.
 
 // The dock
 

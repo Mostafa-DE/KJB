@@ -57,9 +57,8 @@ internal enum class Glyph {
     DIFFERENCE, PERSON_OFF, DELETE, SEARCH, CHECK, BRAND_K,
 }
 
-
 /**
- * Inside a sheet's content: its window's exit ([R.style.SheetWindow]). A sheet its own button closes leaves the
+ * Inside a sheet's content: its window's exit (the SheetWindow style in androidMain res). A sheet its own button closes leaves the
  * composition at once, so the window slides a little and fades away with its scrim instead of vanishing.
  */
 @Composable
@@ -70,7 +69,6 @@ expect fun SheetWindowExit()
 @Composable
 @HiddenFromObjC
 expect fun PlainDialogWindow()
-
 
 /** ConfirmDialog's window: both actuals keep KJB's own scrim edge to edge. */
 internal expect fun confirmDialogProperties(): DialogProperties
