@@ -90,6 +90,9 @@ class SharedSourceRulesTest {
             |    val note = say("This object is gone")
             |    val drawn = listOf(1).map { val MAX = it }
             |    val painted = paint(Modifier.semantics { contentDescription = "a class" }) { val shadow = 1 }
+            |    val open = say("{")
+            |    val brace = '{'
+            |    val YES = 1
             |}
             |class Leading
             |    : Base() {
@@ -101,9 +104,9 @@ class SharedSourceRulesTest {
             |}
         """.trimMargin()
         // A local (a function's, a lambda's even after a ::class, a brace-less class or a string saying class, init's, a
-        // getter's, a local class's) reaches no header; a member, a companion's and the members of a class whose header
-        // wraps are still found.
-        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG", "LINE_MAX", "NULL", "nil"), macroNames(probe))
+        // getter's, a local class's) reaches no header; a member, a companion's, one after a brace in a string or a char,
+        // and the members of a class whose header wraps are still found.
+        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG", "LINE_MAX", "YES", "NULL", "nil"), macroNames(probe))
     }
 
     @Test
@@ -163,16 +166,17 @@ class SharedSourceRulesTest {
     /**
      * The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are
      * macros. A declaration in a function's body, a lambda, an init block or a getter is local and reaches no header: a
-     * block is a type's body when the last of class, interface, object and fun in its head, strings left out, is one of
-     * the first three. The head reaches back to the brace, semicolon or line break before it, parentheses whole and past
-     * a break where the header wraps: after a comma or colon, or before a colon.
+     * block is a type's body when the last of class, interface, object and fun in its head is one of the first three;
+     * braces and keywords in string and char literals count for nothing. The head reaches back to the brace, semicolon
+     * or line break before it, parentheses whole and past a break where the header wraps: after a comma or colon, or
+     * before a colon.
      */
     private fun macroNames(text: String): List<String> {
         val code = codeOf(text)
         val walk = code.replace(STRING) { "\"" + " ".repeat(it.value.length - 2) + "\"" }
         val bodies = mutableListOf<IntRange>()
         val open = ArrayDeque<Pair<Int, Boolean>>()
-        code.forEachIndexed { at, char ->
+        walk.forEachIndexed { at, char ->
             when (char) {
                 '{' -> {
                     var from = at - 1
@@ -214,7 +218,7 @@ class SharedSourceRulesTest {
         val DECLARATION = Regex(
             """((?:@[\w.]+(?:\([^)]*\))?\s+|\b(?:private|internal|protected|public|const|override|lateinit|inline|data|enum|sealed|abstract|open|actual|expect|value|annotation|operator|infix|suspend|external)\s+)*)\b(?:val|var|fun|class|object|interface|typealias)\s+(?:<[^>]*>\s*)?(?:\w+\.)*(\w+)""",
         )
-        val STRING = Regex("""["](?:\\.|[^"\\\n])*["]""")
+        val STRING = Regex("""["](?:\\.|[^"\\\n])*["]|'(?:\\.|[^'\\\n])'""")
         val KEYWORD = Regex("""(?<!::)\b(?:class|interface|object|fun)\b""")
         val OBJC_NAME = Regex("""@(?:kotlin\.native\.)?ObjCName\(\s*(?:name\s*=\s*)?"(\w+)""")
         val HIDDEN = Regex("""\b(?:private|internal)\b|@(?:kotlin\.native\.)?HiddenFromObjC\b""")
