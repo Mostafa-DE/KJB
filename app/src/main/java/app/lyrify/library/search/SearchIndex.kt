@@ -14,7 +14,6 @@ import app.lyrify.library.displayTitle
 import app.lyrify.logFailures
 import app.lyrify.player.LibraryTree
 import app.lyrify.player.QueueSource
-import app.lyrify.player.SourceKind
 import app.lyrify.player.TreeSearch
 import app.lyrify.settings.LibrarySettings
 import kotlinx.coroutines.CoroutineScope
@@ -135,9 +134,6 @@ class SearchIndex private constructor(
 /** What a song tapped in the results plays: the song results, then the songs found only by their lyrics. */
 fun searchQueue(songs: List<Song>, lyrics: List<Song>): List<Song> = (songs + lyrics).distinctBy { it.path }
 
-/** The results' queue: "Search · words", with the words as typed. Every search is one place, so Recent keeps one search queue. */
-fun searchSource(query: String): QueueSource = QueueSource(SourceKind.SEARCH, "search", query.trim().replace(SPACES, " "))
-
 /**
  * Search's songs for a search typed or said in the car ([TreeSearch], auto/CarBrowse.kt), what a song tapped in Search's
  * results plays: the songs found by their names as Search ranks them, then those found only by their [lyrics]; they play
@@ -235,8 +231,6 @@ private val PLAIN: Map<Int, String> = mapOf(
 
 /** Folded code points beyond ASCII, as met: a few hundred in a library, a few thousand with CJK. */
 private val FOLDED = ConcurrentHashMap<Int, String>()
-
-private val SPACES = Regex("""\s+""")
 
 /** Search's objects, built by hand, one of each per process. */
 @OptIn(FlowPreview::class)
