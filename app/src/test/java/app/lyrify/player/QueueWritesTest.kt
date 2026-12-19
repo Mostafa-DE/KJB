@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,7 +40,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
@@ -79,7 +79,7 @@ class QueueWritesTest {
         val encoded = mutableListOf<String>()
         val encoder = QueuesJson.Encoder { encoded += it }
         fun write(book: QueueBook) {
-            val text = ByteArrayOutputStream().also { encoder.write(book, it) }.toByteArray().decodeToString()
+            val text = Buffer().also { encoder.write(book, it) }.readByteArray().decodeToString()
             assertEquals(QueuesJson.encode(book), text)
             assertEquals(book.copy(jumps = 0), QueuesJson.decode(text))
         }
@@ -149,7 +149,7 @@ class QueueWritesTest {
 
         override suspend fun saveBook(book: QueueBook): Boolean {
             writes++
-            text = ByteArrayOutputStream().also { encoder.write(book, it) }.toByteArray().decodeToString()
+            text = Buffer().also { encoder.write(book, it) }.readByteArray().decodeToString()
             return true
         }
 
@@ -350,7 +350,7 @@ class QueueWritesTest {
             // The player's place in the copy, as it plays: a song's own end, Next and Previous ([at]), a seek ([place]).
             "QueueBook.at(long, long)" to { allow(hosted) { assertTrue(core.change { it.at(next.uid, currentTime) }) } },
             "QueueBook.place(int, long, Long)" to { allow(hosted) { assertTrue(core.change { it.place(1, 30_000) }) } },
-            "QueueStoreKt.withPlace(QueueBook, PlaybackPlace)" to { allow(hosted) { assertTrue(core.change { withPlace(it, PlaybackPlace(copy, next.uid, 30_000, at = currentTime + 1)) }) } },
+            "QueueStoreShared.withPlace(QueueBook, PlaybackPlace)" to { allow(hosted) { assertTrue(core.change { withPlace(it, PlaybackPlace(copy, next.uid, 30_000, at = currentTime + 1)) }) } },
             // Local list care (host-edit-paths.md C8): a name, a pin, Saved, a delete once it is not playing.
             "QueueBook.rename(String, String)" to { allow(hosted) { core.change { it.rename(copy, "Wren's night") } } },
             "QueueBook.pin(String)" to { allow(away) { core.change { it.pin(copy) } } },
@@ -369,9 +369,9 @@ class QueueWritesTest {
         // Every function, public or internal, that makes a new book of queues: QueueBook's own, and every one of the app's
         // classes and objects (a file's top level, a companion) that takes a book, suspend ones too, whatever it returns it
         // in (Switched, a Pair), but not a change to make later (a QueueChange goes through the guard) nor a data class's
-        // copy. Each is named with its parameter types, so a new overload is a new row. QueueBook is :shared's, the rest
-        // mostly :app's: both outputs are read.
-        val paths = listOf(QueueBook::class.java, PlayerCore::class.java).map { File(it.protectionDomain.codeSource.location.toURI()) }.distinct().flatMap { root ->
+        // copy. Each is named with its parameter types, so a new overload is a new row. QueueBook and PlayerCore are
+        // :shared's, QueueFiles and the rest mostly :app's: both outputs are read.
+        val paths = listOf(QueueBook::class.java, QueueFiles::class.java).map { File(it.protectionDomain.codeSource.location.toURI()) }.distinct().flatMap { root ->
             if (root.isDirectory) root.walkTopDown().map { it.relativeTo(root).invariantSeparatorsPath }.toList() else JarFile(root).use { jar -> jar.entries().toList().map { it.name } }
         }
         val classes = paths.filter { it.startsWith("app/lyrify/") && it.endsWith(".class") && !Regex("\\$(\\d|.*lambda)").containsMatchIn(it) }
@@ -466,7 +466,7 @@ class QueueWritesTest {
         val writers = (src.walkTopDown().onEnter { it.parentFile != src || it.name !in setOf("test", "androidTest") } +
             SHARED_SOURCE_ROOTS.asSequence().flatMap { File(it).walkTopDown() })
             .filter { it.extension == "kt" && Regex("\\bcampWrite\\b") in it.readText() }.map { it.relativeTo(src).invariantSeparatorsPath }.toSet()
-        assertEquals(setOf("main/java/app/lyrify/player/CampPart.kt", "main/java/app/lyrify/player/PlayerGraph.kt"), writers)
+        assertEquals(setOf("main/java/app/lyrify/player/CampPart.kt", "../../shared/src/commonMain/kotlin/app/lyrify/player/PlayerGraph.kt"), writers)
     }
 
     private companion object {
