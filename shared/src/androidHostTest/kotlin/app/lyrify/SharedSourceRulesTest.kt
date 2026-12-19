@@ -169,7 +169,9 @@ class SharedSourceRulesTest {
      * block is a type's body when the last of class, interface, object and fun in its head is one of the first three;
      * braces and keywords in string and char literals count for nothing. The head reaches back to the brace, semicolon
      * or line break before it, parentheses whole and past a break where the header wraps: after a comma or colon, or
-     * before a colon.
+     * before a colon. A header wrapped anywhere else (a where clause, a constructor or a brace on a line of its own, a
+     * leading comma, type arguments) reads as a function's and its members are missed; no source wraps so, and the
+     * iPhone build's header compile still catches a macro there.
      */
     private fun macroNames(text: String): List<String> {
         val code = codeOf(text)
@@ -182,14 +184,14 @@ class SharedSourceRulesTest {
                     var from = at - 1
                     var depth = 0
                     while (from >= 0) {
-                        val char = walk[from]
-                        if (depth <= 0 && char in "{};\n") {
-                            val wraps = char == '\n' &&
+                        val c = walk[from]
+                        if (depth <= 0 && c in "{};\n") {
+                            val wraps = c == '\n' &&
                                 ((from - 1 downTo 0).firstOrNull { !walk[it].isWhitespace() }?.let { walk[it] in ",:" } == true ||
                                     (from + 1 until walk.length).firstOrNull { !walk[it].isWhitespace() }?.let { walk[it] == ':' } == true)
                             if (!wraps) break
                         }
-                        if (char == ')') depth++ else if (char == '(') depth--
+                        if (c == ')') depth++ else if (c == '(') depth--
                         from--
                     }
                     open.addLast(at to (KEYWORD.findAll(walk.substring(from + 1, at)).lastOrNull()?.value ?: "fun").let { it == "fun" })
