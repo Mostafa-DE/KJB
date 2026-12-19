@@ -355,9 +355,16 @@ class SqlRowsTest {
         newer.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0 + 1, InteractionKind.OPEN, 180)))
         assertEquals(2, buildList { newer.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
 
+        // An empty file, as a crash right after SQLite made it leaves it, is a new database to SQLite.
+        val emptyDir = (folder / "empty").also(FileSystem.SYSTEM::createDirectories)
+        write(emptyDir / PlaysSchema.NAME, ByteArray(0))
+        DriverSql(driver, (emptyDir / PlaysSchema.NAME).toString(), clock = { NOW }, noteDir = emptyDir, log = { logged += it })
+            .execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
+        assertEquals(listOf("plays.db", "plays.db-shm", "plays.db-wal"), names(emptyDir))
+
         val nowhere = DriverSql(driver, (folder / "no folder" / PlaysSchema.NAME).toString(), clock = { NOW }, noteDir = folder, log = { logged += it })
         assertTrue(runCatching { nowhere.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.isFailure)
-        assertEquals(listOf("plays.db", "plays.db-shm", "plays.db-wal"), names(folder))
+        assertEquals(listOf("empty", "plays.db", "plays.db-shm", "plays.db-wal"), names(folder))
         assertEquals(emptyList<String>(), logged)
     }
 
