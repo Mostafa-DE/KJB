@@ -135,7 +135,7 @@ class VectorIconsTest {
         val ui = uiSources().associate { it.name to it.readText() }
         val components = ui.getValue("Components.kt")
         // The bare K draws the in-app mark; the brand mark puts it on a black tile.
-        assertTrue(Regex("""fun BrandK\([^\n]*\n[^\n]*R\.drawable\.ic_brand_k""").containsMatchIn(components))
+        assertTrue(Regex("""fun BrandK\([^\n]*\n[^\n]*glyph\(Glyph\.BRAND_K\)""").containsMatchIn(components))
         assertTrue(Regex("""fun BrandMark\([\s\S]*?background\(BrandBlack\)[\s\S]*?BrandK\(""").containsMatchIn(components))
         // Companion Now's top bar, onboarding, About, empty states and the AI ring's centre.
         listOf("CompanionNowScreen.kt", "OnboardingScreen.kt", "SettingsScreen.kt", "AiScreen.kt").forEach { name ->

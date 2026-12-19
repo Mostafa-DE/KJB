@@ -208,9 +208,10 @@ class ThemeTokensTest {
         // the Now bar and the dock are solid glass, and solid glass draws the bar colour.
         val source = { name: String -> java.io.File("src/main/java/app/lyrify/ui/$name").readText() }
         val nowBar = source("NowBar.kt")
-        val chromeKt = source("Chrome.kt")
+        val androidChrome = source("AndroidChrome.kt")
+        val chromeKt = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
         assertTrue(Regex("GlassSurface\\(null, CircleShape, [^\\n]*, solid = true\\)").containsMatchIn(nowBar))
-        assertTrue(Regex("fun Dock\\([^\\n]*\\n\\s*GlassSurface\\([^\\n]*solid = true\\)").containsMatchIn(chromeKt))
+        assertTrue(Regex("fun Dock\\([^\\n]*\\n\\s*GlassSurface\\([^\\n]*solid = true\\)").containsMatchIn(androidChrome))
         assertTrue(chromeKt.contains("drawRect(if (solid) chrome.bar else chrome.glassSolid)"))
         // The bar's words take the ink, never the colour left by whatever is around them.
         assertTrue(nowBar.contains("color = ink.title"))
@@ -237,11 +238,12 @@ class ThemeTokensTest {
         }
         // Read from the source, as above: the band behind every top bar (LyrifyTopBar, MainTopBar, Library's tabs) is
         // filled with it, and the bars' status bar padding is inside the band, so the fill covers the status bar too.
-        val chromeKt = java.io.File("src/main/java/app/lyrify/ui/Chrome.kt").readText()
+        val chromeKt = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
+        val androidChrome = File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText()
         val band = chromeKt.substringAfter("fun TopBand(").substringBefore("\n}\n")
         assertTrue(band, band.contains("Box(modifier.fillMaxWidth().background(LocalChromeColors.current.topBar))"))
         assertTrue(Regex("TopBand\\(under, backdrop, modifier\\) \\{\\s*Box\\(Modifier\\.statusBarsPadding\\(\\)\\)").containsMatchIn(chromeKt))
-        assertTrue(Regex("TopBand\\(under, backdrop\\) \\{\\s*Column\\(Modifier\\.statusBarsPadding\\(\\)\\)").containsMatchIn(chromeKt))
+        assertTrue(Regex("TopBand\\(under, backdrop\\) \\{\\s*Column\\(Modifier\\.statusBarsPadding\\(\\)\\)").containsMatchIn(androidChrome))
     }
 
     @Test
