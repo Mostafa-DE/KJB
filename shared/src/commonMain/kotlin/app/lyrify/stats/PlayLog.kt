@@ -207,7 +207,7 @@ interface Sql {
 internal class DriverSql(
     private val driver: SQLiteDriver,
     private val fileName: String,
-    private val fileSystem: FileSystem = FileSystem.SYSTEM,
+    private val fileSystem: FileSystem? = null,
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val noteDir: Path? = null,
     private val log: (String) -> Unit = {},
@@ -277,21 +277,23 @@ internal class DriverSql(
 
     /**
      * The open connection; under [lock]. A file that is no database at all is kept aside first ([keepAside]) and a new one
-     * opened, as PlaysDb's onCorruption on Android, and only with a [noteDir] for its note, as there; one that cannot be
-     * kept aside fails to open as before.
+     * opened, as PlaysDb's onCorruption on Android, and only with a [fileSystem] and a [noteDir] for its note, as there; one
+     * that cannot be kept aside fails to open as before.
      */
     private fun connection(): SQLiteConnection = opened ?: run {
-        val file = fileName.toPath()
-        // SQLite's own test for a file that is no database (its first 16 bytes), made before SQLite opens it: closing one
-        // that failed to open removes its WAL.
-        val noDatabase = try {
-            (fileSystem.metadataOrNull(file)?.size ?: 0) > 0 && fileSystem.read(file) { !request(16) || readByteString(16) != SQLITE_HEADER }
-        } catch (_: IOException) {
-            false
-        }
-        if (noDatabase && noteDir != null) {
-            val kept = keepAside(fileSystem, file, clock(), noteDir) != null
-            log(if (kept) "plays: plays.db unreadable, kept aside" else "plays: plays.db unreadable, could not be kept aside")
+        if (fileSystem != null && noteDir != null) {
+            val file = fileName.toPath()
+            // SQLite's own test for a file that is no database (its first 16 bytes), made before SQLite opens it: closing
+            // one that failed to open removes its WAL.
+            val noDatabase = try {
+                (fileSystem.metadataOrNull(file)?.size ?: 0) > 0 && fileSystem.read(file) { !request(16) || readByteString(16) != SQLITE_HEADER }
+            } catch (_: IOException) {
+                false
+            }
+            if (noDatabase) {
+                val kept = keepAside(fileSystem, file, clock(), noteDir) != null
+                log(if (kept) "plays: plays.db unreadable, kept aside" else "plays: plays.db unreadable, could not be kept aside")
+            }
         }
         driver.open(fileName)
     }.also { connection ->

@@ -269,7 +269,7 @@ class SqlRowsTest {
         write(folder / "plays.db-shm", byteArrayOf(3))
         val notes = (folder / "support").also(FileSystem.SYSTEM::createDirectories)
         val logged = ArrayList<String>()
-        val kept = DriverSql(driver, file.toString(), clock = { NOW }, noteDir = notes, log = { logged += it })
+        val kept = DriverSql(driver, file.toString(), FileSystem.SYSTEM, { NOW }, noteDir = notes, log = { logged += it })
 
         val thrown = runCatching { kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.exceptionOrNull()
         assertEquals(null, thrown?.toString())
@@ -292,7 +292,7 @@ class SqlRowsTest {
         write(folder / "plays-unreadable-${NOW + 1}.db-wal", byteArrayOf(8))
         val file = folder / PlaysSchema.NAME
         write(file, JUNK)
-        val kept = DriverSql(driver, file.toString(), clock = { NOW }, noteDir = folder)
+        val kept = DriverSql(driver, file.toString(), FileSystem.SYSTEM, { NOW }, noteDir = folder)
 
         val thrown = runCatching { kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.exceptionOrNull()
         assertEquals(null, thrown?.toString())
@@ -351,18 +351,18 @@ class SqlRowsTest {
             execute("PRAGMA user_version = ${PlaysSchema.VERSION + 1}")
         }
         val logged = ArrayList<String>()
-        val newer = DriverSql(driver, file.toString(), clock = { NOW }, noteDir = folder, log = { logged += it })
+        val newer = DriverSql(driver, file.toString(), FileSystem.SYSTEM, { NOW }, noteDir = folder, log = { logged += it })
         newer.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0 + 1, InteractionKind.OPEN, 180)))
         assertEquals(2, buildList { newer.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
 
         // An empty file, as a crash right after SQLite made it leaves it, is a new database to SQLite.
         val emptyDir = (folder / "empty").also(FileSystem.SYSTEM::createDirectories)
         write(emptyDir / PlaysSchema.NAME, ByteArray(0))
-        DriverSql(driver, (emptyDir / PlaysSchema.NAME).toString(), clock = { NOW }, noteDir = emptyDir, log = { logged += it })
+        DriverSql(driver, (emptyDir / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, { NOW }, noteDir = emptyDir, log = { logged += it })
             .execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
         assertEquals(listOf("plays.db", "plays.db-shm", "plays.db-wal"), names(emptyDir))
 
-        val nowhere = DriverSql(driver, (folder / "no folder" / PlaysSchema.NAME).toString(), clock = { NOW }, noteDir = folder, log = { logged += it })
+        val nowhere = DriverSql(driver, (folder / "no folder" / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, { NOW }, noteDir = folder, log = { logged += it })
         assertTrue(runCatching { nowhere.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.isFailure)
         assertEquals(listOf("empty", "plays.db", "plays.db-shm", "plays.db-wal"), names(folder))
         assertEquals(emptyList<String>(), logged)
