@@ -37,6 +37,9 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # The build day, for the 90-day banner (F-18), never later than the upload; set by the workflow (T-I1-3).
         KJBBuildDay: $(KJB_BUILD_DAY)
+        # Huddle's server and the domain of its invite links, Android's two (app/build.gradle.kts), read by IosHuddleGraph.
+        KJBHuddleHost: kjb-huddle.up.railway.app
+        KJBHuddleDomain: huddle.kjb.mostafade.com
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # Compose Multiplatform needs it (F-K16).

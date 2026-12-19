@@ -70,14 +70,17 @@ internal class IosHuddleGraph(
 ) {
     private val log: (String) -> Unit = { NSLog("KJB: %@", it) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
-    private val keys = folder.also { FileSystem.SYSTEM.createDirectories(it) }
-    private val userAgent = "KJB"
+    private val keys = (folder / "huddle").also { dir ->
+        FileSystem.SYSTEM.createDirectories(dir)
+        NSURL.fileURLWithPath(dir.toString()).setResourceValue(true, NSURLIsExcludedFromBackupKey, null)
+    }
+    private val userAgent = "KJB/$version ( $REPOSITORY )"
 
     /** Your photo and friends' (4.3, av1) in huddle-photos, read off the main thread as it is made. */
     val photos: HuddlePhotos = OkioHuddlePhotos(FileSystem.SYSTEM, folder / "huddle-photos", log = log).also { made -> scope.launch { made.load() } }
 
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
-    val history = SqlHuddleLog(DriverSql(BundledSQLiteDriver(), ":memory:"), log = log)
+    val history = SqlHuddleLog(DriverSql(BundledSQLiteDriver(), (folder / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, noteDir = folder, log = log), log = log)
 
     private val socket = HuddleSocket("wss://$host/ws", userAgent, scope, sockets, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble)
 
@@ -159,5 +162,6 @@ internal class IosHuddleGraph(
  * is gone: kept in your profile and told to friends ([Huddle.setPush]).
  */
 fun pushToken(token: String?) {
-    IosHuddleGraph.graph()
+    val graph = IosHuddleGraph.graph()
+    graph.scope.launch { graph.huddle.setPush(token) }
 }
