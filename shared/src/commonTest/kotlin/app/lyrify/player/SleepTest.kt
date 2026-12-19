@@ -11,7 +11,7 @@ class SleepTest {
     private val song = 200_000L
 
     @Test
-    fun `a timer by time runs from when it is set, and the sheet's songs choices count the song playing`() {
+    fun `a timer by time runs from when it is set and the sheet's songs choices count the song playing`() {
         assertEquals(SleepTimer.ByTime(endsAt = 1_000 + 15 * 60_000, minutes = 15), sleepFor(15, now = 1_000))
         assertEquals(SleepTimer.ByTime(endsAt = 20 * 60_000, minutes = 20, custom = true), sleepFor(20, now = 0, custom = true))
         assertEquals(SleepTimer.BySongs(songs = 1, left = 1), sleepAfter(1))
@@ -21,7 +21,7 @@ class SleepTest {
     }
 
     @Test
-    fun `by time, full volume until the last 15 s, then an ease-out fade to silence while playing, and the stop when the time is up`() {
+    fun `by time full volume until the last 15 s then an ease-out fade to silence while playing and the stop when the time is up`() {
         assertEquals(15_000L, SLEEP_FADE_MS)
         val timer = sleepFor(15, now = 0) as SleepTimer.ByTime
         // Well before: nothing to do until the fade starts.
@@ -50,7 +50,7 @@ class SleepTest {
     }
 
     @Test
-    fun `by songs, only the last song fades, over its last 15 s at the speed it plays`() {
+    fun `by songs only the last song fades over its last 15 s at the speed it plays`() {
         val three = sleepAfter(3)
         assertNull(sleepLeftMs(three, 0, 195_000, song, 1f))
         assertEquals(SleepStep(1f, stops = false, nextMs = null), sleepStep(three, 0, 195_000, song, 1f))
@@ -71,7 +71,7 @@ class SleepTest {
     }
 
     @Test
-    fun `a song played to its end counts one, and the last one ends the timer, by time songs do not count`() {
+    fun `a song played to its end counts one and the last one ends the timer by time songs do not count`() {
         assertEquals(SleepTimer.BySongs(songs = 3, left = 2), sleepAfterSong(sleepAfter(3)))
         assertEquals(SleepTimer.BySongs(songs = 3, left = 1, custom = true), sleepAfterSong(SleepTimer.BySongs(3, 2, custom = true)))
         assertNull(sleepAfterSong(sleepAfter(1)))
@@ -80,7 +80,7 @@ class SleepTest {
     }
 
     @Test
-    fun `End of chapter fades and stops at the chapter's end at the speed it plays, and a seek moves it to the chapter landed in`() {
+    fun `End of chapter fades and stops at the chapter's end at the speed it plays and a seek moves it to the chapter landed in`() {
         val timer = SleepTimer.ByChapter(endMs = 600_000, ends = listOf(300_000, 600_000, 900_000))
         assertEquals(100_000L, sleepLeftMs(timer, 0, 500_000, 900_000, 1f))
         assertEquals(50_000L, sleepLeftMs(timer, 0, 500_000, 900_000, 2f))
