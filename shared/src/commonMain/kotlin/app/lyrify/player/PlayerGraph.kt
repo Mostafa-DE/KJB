@@ -27,7 +27,7 @@ import kotlin.random.Random
 /** Where the player is: the song [uid] of the queue playing, [positionMs] in. */
 data class PlayerAt(val uid: Long, val positionMs: Long)
 
-/** Where the queues are kept: `queues.json` and `playback.json` in the app ([QueueFiles]), memory in tests. */
+/** Where the queues are kept: `queues.json` and `playback.json` in the app (the app's QueueFiles), memory in tests. */
 interface QueueStorage {
     /** The queues as stored, with the place of the one playing applied, and Repeat. */
     suspend fun load(): Pair<QueueBook, Repeat>

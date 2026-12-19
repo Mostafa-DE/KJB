@@ -36,7 +36,7 @@ internal class QueuesSerializer(private val backupDir: File, private val clock: 
     }
 
     override suspend fun writeTo(t: QueueBook, output: OutputStream) {
-        // Buffered for the few fields between the lists.
+        // The encoder writes in small and large pieces; okio's buffer hands them to the file in 8 KiB segments.
         val buffered = output.sink().buffer()
         encoder.write(t, buffered)
         buffered.flush()

@@ -285,11 +285,12 @@ sealed interface BookStatus {
     data object Finished : BookStatus
 }
 
+/** Whether [queue] is a book's: book mode. */
+fun inBook(queue: Queue?): Boolean = queue?.source?.kind == SourceKind.BOOK
+
 /** What sets a folder book's folder and album apart in its id ([folderBookId]), and what did before PF10 ([oldFolderBookId]). */
 private const val FOLDER_BOOK: String = "\u0000"
 private const val OLD_FOLDER_BOOK: String = "/|"
-/** Whether [queue] is a book's: book mode. */
-fun inBook(queue: Queue?): Boolean = queue?.source?.kind == SourceKind.BOOK
 
 private const val M4B: String = ".m4b"
 private const val M4A: String = ".m4a"
