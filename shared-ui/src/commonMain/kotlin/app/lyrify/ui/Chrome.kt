@@ -548,7 +548,8 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     /** Whether [slot] shows the message: the newest slot on screen does, so one raised in an open sheet takes it. */
     fun showsIn(slot: Any): Boolean = slots.lastOrNull() === slot
 
-    internal companion object {
+    @HiddenFromObjC
+    companion object {
         /** Stands in for the app's state where none was provided (release builds only): drops every message at once. */
         val Detached = ToastState(live = false, a11y = null)
     }
