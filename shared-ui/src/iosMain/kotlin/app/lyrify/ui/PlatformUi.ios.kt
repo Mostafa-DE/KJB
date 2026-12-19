@@ -165,4 +165,4 @@ actual fun SheetWindowExit() {
 actual fun PlainDialogWindow() {
 }
 
-internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false)
+internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false, scrimColor = Color.Transparent)

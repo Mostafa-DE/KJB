@@ -72,7 +72,7 @@ expect fun SheetWindowExit()
 expect fun PlainDialogWindow()
 
 
-/** ConfirmDialog's window: today's DialogProperties, whose common constructor has no decorFitsSystemWindows. */
+/** ConfirmDialog's window: both actuals keep KJB's own scrim edge to edge. */
 internal expect fun confirmDialogProperties(): DialogProperties
 
 /** [which] as an Android drawable id; 0 on the iPhone, which shows none of these screens yet. */
