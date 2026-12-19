@@ -66,7 +66,12 @@ class StringsParityTest {
         val wrong = NUMBERS.flatMap { number ->
             kept.mapNotNull { (name, shared) ->
                 val id = resources.getIdentifier(name, "string", context.packageName)
-                val text = resources.getString(id)
+                // Debug overlays app_name as KJB dev; the shared copy matches the release string.
+                val text = if (name == "app_name") {
+                    checkNotNull(Regex("""<string name="app_name">(.*?)</string>""").find(File("src/main/res/values/strings.xml").readText())) { "no string app_name" }.groupValues[1]
+                } else {
+                    resources.getString(id)
+                }
                 val (own, args) = arguments(text, number)
                 // With nothing to fill in, a screen asks for the text as it is, where a lone % is fine.
                 difference(name, if (own.isEmpty()) text else resources.getString(id, *own), runBlocking { getString(shared, *args) })
