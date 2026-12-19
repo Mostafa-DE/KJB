@@ -586,6 +586,26 @@ private const val TILE_CAMERA = 12f
 
 // The first run's rules, pure so they are tested on the JVM
 
+/**
+ * KJB's two grants. All files access is required (the library, `.lrc` files, tags): the setup screen shows until it is
+ * on. Notification access is optional, only for music played in other apps (companion mode).
+ */
+data class Access(val notifications: Boolean, val allFiles: Boolean) {
+    val complete: Boolean get() = allFiles
+}
+
+/**
+ * Whether the first-run screen shows, given whether it [was] showing (null when KJB just opened). On opening: unless All
+ * files access is on and setup was finished before ([setupDone]) or the phone already has both grants (an update from
+ * 2.0). Once showing, until the user taps Continue (which needs All files access). Afterwards, again whenever All files
+ * access is off.
+ */
+fun setupShows(access: Access, setupDone: Boolean, was: Boolean?): Boolean = when (was) {
+    null -> !access.allFiles || !(setupDone || access.notifications)
+    true -> true
+    false -> !access.allFiles
+}
+
 /** The Welcome hero (the mark and the sung lines) shows only up to large text: above it, the words get its room. */
 fun heroShown(fontScale: Float): Boolean = fontScale <= LARGE_TEXT
 

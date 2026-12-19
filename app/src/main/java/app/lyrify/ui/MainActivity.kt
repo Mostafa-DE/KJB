@@ -224,7 +224,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current
     val store = remember(context) { Lyrify.settings(context) }
-    var access by remember { mutableStateOf(Access.of(context)) }
+    var access by remember { mutableStateOf(accessOf(context)) }
     var unrestricted by remember { mutableStateOf(isUnrestricted(context)) }
     var notifications by remember { mutableStateOf(notificationsAllowed(context)) }
     var aiExempt by remember { mutableStateOf(AddonExemptions.exempt(context, KjbAddons.AI)) }
@@ -236,7 +236,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     }
     // The grants are switched in Settings; check again whenever the user comes back.
     LifecycleResumeEffect(Unit) {
-        access = Access.of(context)
+        access = accessOf(context)
         unrestricted = isUnrestricted(context)
         notifications = notificationsAllowed(context)
         aiExempt = AddonExemptions.exempt(context, KjbAddons.AI)
