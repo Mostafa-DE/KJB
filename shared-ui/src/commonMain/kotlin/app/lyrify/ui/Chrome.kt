@@ -537,13 +537,11 @@ class ToastState private constructor(private val live: Boolean, private val a11y
         current?.dismiss()
     }
 
-    @HiddenFromObjC
-    fun register(slot: Any) {
+    internal fun register(slot: Any) {
         slots += slot
     }
 
-    @HiddenFromObjC
-    fun unregister(slot: Any) {
+    internal fun unregister(slot: Any) {
         slots -= slot
     }
 
