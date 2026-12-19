@@ -49,7 +49,7 @@ class PlatformUiTest {
     /** The iPhone reads only the font folder (build.gradle.kts). The icons the shared screens draw on Android are beside it. */
     @Test
     fun `the iPhone reads the font folder and the Android icons stay off it`() {
-        assertEquals(listOf("drawable", "font"), File("src/androidMain/res").list()?.sorted())
+        assertEquals(listOf("anim", "drawable", "font", "values"), File("src/androidMain/res").list()?.sorted())
         assertEquals(listOf("bricolage_grotesque.ttf", "roboto_flex.ttf"), File("src/androidMain/res/font").list()?.sorted())
         assertEquals(true, File("build.gradle.kts").readText().contains("src/iosFont"))
     }
@@ -63,7 +63,7 @@ class PlatformUiTest {
         val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
         assertEquals(icons.map { it.nameWithoutExtension }.sorted(), Glyph.entries.map { compose.activity.resources.getResourceEntryName(glyph(it)) }.sorted())
         val kept = icons.filter { File("../app/src/main/res/drawable", it.name).isFile }
-        assertEquals(17, kept.size)
+        assertEquals(20, kept.size)
         kept.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
     }
 
