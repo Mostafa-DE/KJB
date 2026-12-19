@@ -340,7 +340,7 @@ class BookActionsTest {
         assertEquals(listOf("${book.title}, $before", listOfNotNull(book.title, book.author, before).joinToString(", ")), cards(book))
         // Played on to 5 minutes into CD1's second file, then paused: BookDriver keeps the place.
         val port = FakeExtrasPort().apply { positionMs = 300_000 }
-        val driver = BookDriver(port, { PlayingBook(book, 1) }, { library }, store, System::currentTimeMillis)
+        val driver = BookDriver(port, { PlayingBook(book, 1) }, { library }, store, {}, System::currentTimeMillis)
         compose.runOnUiThread {
             driver.playingChanged(true)
             driver.playingChanged(false)

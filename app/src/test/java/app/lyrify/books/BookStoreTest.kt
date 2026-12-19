@@ -293,7 +293,7 @@ class BookStoreTest {
         val parts = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", durationMs = 600_000) }
         val library = Library.of(parts, Settings())
         val book = library.books.single()
-        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(book, 1) }, { library }, store) { 1_000 }
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(book, 1) }, { library }, store, {}) { 1_000 }
         store.ready.first { it }
         driver.stopped()
         withTimeout(10_000) { while (BooksJson.decode(file.readText())?.books.isNullOrEmpty()) delay(20) }
@@ -313,7 +313,7 @@ class BookStoreTest {
         val store = BookStore(BookFiles(booksStore(file, folder.root, io, clock = { 1234 }) {}, Dispatchers.IO) {}, io)
         val parts = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", durationMs = 600_000) }
         val library = Library.of(parts, Settings())
-        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(library.books.single(), 1) }, { library }, store) { 1_000 }
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(library.books.single(), 1) }, { library }, store, {}) { 1_000 }
         store.ready.first { it }
         driver.stopped()
         delay(500)

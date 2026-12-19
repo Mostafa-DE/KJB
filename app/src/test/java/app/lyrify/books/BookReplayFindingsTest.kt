@@ -2049,7 +2049,7 @@ class BookReplayFindingsTest : BookMergeRows() {
             val port = FakeExtrasPort()
             var playing = PlayingBook(onPhone, 2)
             var clock = NOW + 5
-            val driver = BookDriver(port, { playing }, { both }, store) { clock }
+            val driver = BookDriver(port, { playing }, { both }, store, {}) { clock }
             port.positionMs = 60_000
             driver.playingChanged(true)
             driver.playingChanged(false)

@@ -186,14 +186,15 @@ class BookPlaybackTest {
 
     private class Run(val port: FakeExtrasPort, val store: BookStore, val driver: BookDriver, var playing: PlayingBook?)
 
-    private fun TestScope.driving(): Run {
+    /** [toStart]: what the player does when the driver takes it to a book's start (Start over on the book playing). */
+    private fun TestScope.driving(toStart: Run.(Book) -> Unit = {}): Run {
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = BookState()
             override suspend fun save(state: BookState): Boolean = true
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 0 }
         lateinit var run: Run
-        val driver = BookDriver(port, { run.playing }, { library }, store) { testScheduler.currentTime }
+        val driver = BookDriver(port, { run.playing }, { library }, store, { run.toStart(it) }) { testScheduler.currentTime }
         run = Run(port, store, driver, PlayingBook(book, 0))
         backgroundScope.launch { driver.run() }
         runCurrent()
@@ -364,6 +365,7 @@ class BookPlaybackTest {
     // Council bf1 r1 (B1): Mark finished or Start over on the Books tab while the book is paused at 5:00 of part 2 in the player.
     // Nothing the player writes with nothing heard since is a play: the service's start and stop, a seek, chapter 1, a jump to
     // part 3, a speed change, music. The book keeps the mark, at its start, and its played time, so Insights' finish date stays.
+    // A seek is the user's own act, so after a Start over it moves the place (council r2 nit 4), never the played time.
     @Test
     fun `a book paused in the player keeps a Mark finished or a Start over through every write with nothing heard since`() = runTest {
         val marks: List<BookState.(Long) -> BookState> = listOf({ markFinished(book, it, library) }, { startOver(book, it, library) })
@@ -409,7 +411,7 @@ class BookPlaybackTest {
                 val entry = run.store.state.value.entryOf(book, library)
                 Triple(run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt)
             }
-            assertEquals(List(writes.size) { Triple(BookPlace(), finished, playedAt) }, reads)
+            assertEquals(List(writes.size) { i -> Triple(if (!finished && i == 2) BookPlace(1, 330_000) else BookPlace(), finished, playedAt) }, reads)
             // What Insights counts as finished, and when (PlaysQuery.kt).
             val insights = java.io.File("src/main/java/app/lyrify/stats/PlaysQuery.kt").readText()
             assertTrue(insights.contains("books.filter { it.finished && it.id !in superseded }.mapNotNull { it.lastPlayedAt }"))
@@ -473,6 +475,7 @@ class BookPlaybackTest {
         run.playing = PlayingBook(book, 0)
         run.port.positionMs = 0
         run.driver.songStarted(uid = 1, lap = false, natural = false)
+        run.port.setPlayWhenReady(true)
         run.driver.playingChanged(true)
         run.port.positionMs = 400
         advanceTimeBy(400)
@@ -480,12 +483,147 @@ class BookPlaybackTest {
         runCurrent()
         val start = run.store.state.value.entryOf(book, library)
         assertEquals(Triple(BookPlace(), true, playedAt), Triple(run.store.state.value.placeOf(book, library), start?.finished, start?.lastPlayedAt))
+        run.port.setPlayWhenReady(true)
         run.driver.playingChanged(true)
         run.port.positionMs = 15_000
         advanceTimeBy(15_000)
         runCurrent()
         val heard = run.store.state.value.entryOf(book, library)
         assertEquals(Triple(BookPlace(0, 15_000), false, testScheduler.currentTime), Triple(run.store.state.value.placeOf(book, library), heard?.finished, heard?.lastPlayedAt))
+    }
+
+    // Council bf1 r2 (B1): sound that is not the book's is no play of it. Mark finished with the book paused at 5:00 of part 2;
+    // Next to a song added with Play next, played 3 s and paused; Previous back to part 2, paused; KJB swiped away.
+    @Test
+    fun `a Play next song heard after Mark finished is no play of the book, back on it through the service's stop`() = runTest {
+        val run = driving()
+        run.playing = PlayingBook(book, 1)
+        run.port.positionMs = 300_000
+        run.driver.playingChanged(true)
+        advanceTimeBy(5_100)
+        run.port.setPlayWhenReady(false)
+        run.driver.playingChanged(false)
+        runCurrent()
+        val playedAt = testScheduler.currentTime
+        advanceTimeBy(1_000)
+        run.store.change { it.markFinished(book, testScheduler.currentTime, library) }
+        runCurrent()
+        run.playing = null
+        run.port.positionMs = 0
+        run.driver.songStarted(uid = 9, lap = false, natural = false)
+        run.port.setPlayWhenReady(true)
+        run.driver.playingChanged(true)
+        run.port.positionMs = 3_000
+        advanceTimeBy(3_000)
+        run.port.setPlayWhenReady(false)
+        run.driver.playingChanged(false)
+        run.playing = PlayingBook(book, 1)
+        run.port.positionMs = 300_000
+        run.driver.songStarted(uid = 2, lap = false, natural = false)
+        advanceTimeBy(1_000)
+        run.driver.stopped()
+        runCurrent()
+        val entry = run.store.state.value.entryOf(book, library)
+        assertEquals(Triple(BookPlace(), true, playedAt), Triple(run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt))
+    }
+
+    // Council bf1 r2 (B1), the Opened file: part 2's file opened from a file manager plays 20 s as music to the driver, is
+    // paused and goes on as the book (openedIntoBook keeps that real listen, keptFor). Mark finished, then KJB swiped away.
+    @Test
+    fun `an Opened file of the book heard, then the book Mark finished, stays Finished through the service's stop`() = runTest {
+        val run = driving()
+        run.playing = null
+        run.port.positionMs = 280_000
+        run.driver.playingChanged(true)
+        run.port.positionMs = 300_000
+        advanceTimeBy(20_000)
+        run.port.setPlayWhenReady(false)
+        run.driver.playingChanged(false)
+        runCurrent()
+        run.store.change { it.keptFor(bookQueue(1).place(1, 300_000), library, testScheduler.currentTime) }
+        run.playing = PlayingBook(book, 1)
+        run.driver.songStarted(uid = 2, lap = false, natural = false)
+        runCurrent()
+        val playedAt = run.store.state.value.entryOf(book, library)?.lastPlayedAt
+        advanceTimeBy(1_000)
+        run.store.change { it.markFinished(book, testScheduler.currentTime, library) }
+        runCurrent()
+        advanceTimeBy(1_000)
+        run.driver.stopped()
+        runCurrent()
+        val entry = run.store.state.value.entryOf(book, library)
+        assertEquals(listOf(BookPlace(), true, playedAt), listOf(run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt))
+    }
+
+    // Council bf1 r2 (B2), lead ruling (a): Mark finished on the book playing pauses the player, a finished book having nothing
+    // left to play, and only sound after the mark counts. The engine tells the pause once (CrossfadeEngine tells a change
+    // only), after a look of the driver's while it still sounds.
+    @Test
+    fun `Mark finished on the book playing pauses the player, and the pause the engine then tells keeps it Finished`() = runTest {
+        val run = driving()
+        run.playing = PlayingBook(book, 1)
+        run.port.positionMs = 300_000
+        run.driver.playingChanged(true)
+        advanceTimeBy(17_100)
+        runCurrent()
+        val playedAt = run.store.state.value.entryOf(book, library)?.lastPlayedAt
+        run.store.change { it.markFinished(book, testScheduler.currentTime, library) }
+        runCurrent()
+        val paused = !run.port.playing
+        advanceTimeBy(1_000)
+        run.driver.playingChanged(false)
+        runCurrent()
+        val entry = run.store.state.value.entryOf(book, library)
+        assertEquals(listOf(true, BookPlace(), true, playedAt), listOf(paused, run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt))
+    }
+
+    // Council bf1 r2 (B2): Start over on the book playing takes the player to the book's start, still playing, so the next
+    // 15 s save keeps the start, never the place it was at before.
+    @Test
+    fun `Start over on the book playing takes the player to its start, and the next save keeps the start`() = runTest {
+        val run = driving { started ->
+            playing = PlayingBook(started, 0)
+            port.positionMs = 0
+            driver.songStarted(uid = 1, lap = false, natural = false)
+        }
+        run.playing = PlayingBook(book, 1)
+        run.port.positionMs = 300_000
+        run.driver.playingChanged(true)
+        advanceTimeBy(17_100)
+        runCurrent()
+        run.store.change { it.startOver(book, testScheduler.currentTime, library) }
+        runCurrent()
+        advanceTimeBy(15_000)
+        runCurrent()
+        val entry = run.store.state.value.entryOf(book, library)
+        assertEquals(listOf(BookPlace(), false, true), listOf(run.store.state.value.placeOf(book, library), entry?.finished, run.port.playing))
+    }
+
+    // Council bf1 r2 (Grok 4): after Mark finished on the book playing, Play from the Books tab starts it at its start; heard
+    // 2 s, past the book's first second, it is Listening again (G12).
+    @Test
+    fun `after Mark finished on the book playing, Play heard 2 s from its start is Listening again`() = runTest {
+        val run = driving()
+        run.playing = PlayingBook(book, 1)
+        run.port.positionMs = 300_000
+        run.driver.playingChanged(true)
+        advanceTimeBy(17_100)
+        run.store.change { it.markFinished(book, testScheduler.currentTime, library) }
+        runCurrent()
+        run.port.setPlayWhenReady(false)
+        run.driver.playingChanged(false)
+        advanceTimeBy(5_000)
+        run.playing = PlayingBook(book, 0)
+        run.port.positionMs = 0
+        run.driver.songStarted(uid = 1, lap = false, natural = false)
+        run.port.setPlayWhenReady(true)
+        run.driver.playingChanged(true)
+        run.port.positionMs = 2_000
+        advanceTimeBy(2_000)
+        run.driver.playingChanged(false)
+        runCurrent()
+        val entry = run.store.state.value.entryOf(book, library)
+        assertEquals(Triple(BookPlace(0, 2_000), false, testScheduler.currentTime), Triple(run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt))
     }
 
     // r16 (X9, W1): every write the player makes reads the library. Lantern Road: CD1 here, CD2 in Folders to skip, CD3
@@ -520,7 +658,7 @@ class BookPlaybackTest {
                 override suspend fun save(state: BookState): Boolean = true
             }, TestScope(StandardTestDispatcher(testScheduler)))
             val port = FakeExtrasPort().apply { positionMs = 42_000 }
-            val driver = BookDriver(port, { part?.let { PlayingBook(lantern, it) } }, { skipping }, store) { 1_000 }
+            val driver = BookDriver(port, { part?.let { PlayingBook(lantern, it) } }, { skipping }, store, {}) { 1_000 }
             runCurrent()
             driver.playingChanged(true)
             when (act) {
@@ -556,7 +694,7 @@ class BookPlaybackTest {
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 42_000 }
         var part: Int? = 0
-        val driver = BookDriver(port, { part?.let { PlayingBook(both.books.single(), it) } }, { library }, store) { 1_000 }
+        val driver = BookDriver(port, { part?.let { PlayingBook(both.books.single(), it) } }, { library }, store, {}) { 1_000 }
         runCurrent()
         driver.playingChanged(true)
         // The card out: the library is read again without CD2, and music starts before the player names a book again.
@@ -625,7 +763,7 @@ class BookPlaybackTest {
             override suspend fun save(state: BookState): Boolean = true
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 420_000 }
-        val driver = BookDriver(port, { playingBook(queue, library) }, { library }, store) { testScheduler.currentTime }
+        val driver = BookDriver(port, { playingBook(queue, library) }, { library }, store, {}) { testScheduler.currentTime }
         backgroundScope.launch { driver.run() }
         runCurrent()
         driver.playingChanged(true)
@@ -655,7 +793,7 @@ class BookPlaybackTest {
                 override suspend fun save(state: BookState): Boolean = true
             }, TestScope(StandardTestDispatcher(testScheduler)))
             val port = FakeExtrasPort().apply { positionMs = 1_000_000 }
-            val driver = BookDriver(port, { playingBook(queue, library) }, { library }, store) { testScheduler.currentTime }
+            val driver = BookDriver(port, { playingBook(queue, library) }, { library }, store, {}) { testScheduler.currentTime }
             runCurrent()
             driver.songStarted(uid = 1, lap = false, natural = false)
             driver.playingChanged(true)
@@ -684,7 +822,7 @@ class BookPlaybackTest {
             override suspend fun save(state: BookState): Boolean = true
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 1_000_000 }
-        val driver = BookDriver(port, { playingBook(queue, library) }, { library }, store) { testScheduler.currentTime }
+        val driver = BookDriver(port, { playingBook(queue, library) }, { library }, store, {}) { testScheduler.currentTime }
         backgroundScope.launch { driver.run() }
         runCurrent()
         driver.songStarted(uid = 2, lap = false, natural = true)
@@ -726,7 +864,7 @@ class BookPlaybackTest {
             override suspend fun load(): BookState = read.await()
             override suspend fun save(state: BookState): Boolean = saved.add(state)
         }, TestScope(StandardTestDispatcher(testScheduler)))
-        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(folderBook, 2) }, { both }, store) { 1_000 }
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(folderBook, 2) }, { both }, store, {}) { 1_000 }
         runCurrent()
         driver.stopped()
         runCurrent()
@@ -758,7 +896,7 @@ class BookPlaybackTest {
         val queue = QueueBook().play(discs[0].map { it.ref }, 0, bookSource(lantern), now = 1).book.current!!
         val skip = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2")))
         var known = skipping
-        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { playingBook(queue, known) }, { known }, store) { 1_000 }
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { playingBook(queue, known) }, { known }, store, {}) { 1_000 }
         runCurrent()
         driver.playingChanged(true)
         known = Library.of(emptyList(), skip)

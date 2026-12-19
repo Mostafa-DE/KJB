@@ -233,7 +233,7 @@ class BookChaptersTest {
         BookChapters(store, { _, _ -> ReadChapters(read, leftOut = 7) }, scope).ensure(book, lone)
         runCurrent()
         val port = FakeExtrasPort().apply { positionMs = 120_000 }
-        val driver = BookDriver(port, { PlayingBook(book, 0) }, { lone }, store) { 20 }
+        val driver = BookDriver(port, { PlayingBook(book, 0) }, { lone }, store, {}) { 20 }
         driver.playingChanged(true)
         driver.playingChanged(false)
         runCurrent()

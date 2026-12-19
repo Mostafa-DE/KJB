@@ -320,6 +320,8 @@ class BookDriver(
     /** The full library ([Library.all], hidden songs too), which every write reads; null while it is read. */
     private val library: () -> Library?,
     private val store: BookStore,
+    /** Takes the player to [Book]'s start, playing or paused as it was: Start over on the book playing (W1). */
+    private val toStart: (Book) -> Unit,
     private val clock: () -> Long,
 ) {
     private val sounding = MutableStateFlow(false)
@@ -464,7 +466,7 @@ class BookPart : ServicePart {
         val chapters = BooksGraph.chapters(service)
         fun playing(): PlayingBook? = playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, engine.loaded.getOrNull(engine.index))
         val store = BooksGraph.store(service)
-        val made = BookDriver(engine, ::playing, { (library.value as? LibraryState.Ready)?.library }, store, System::currentTimeMillis)
+        val made = BookDriver(engine, ::playing, { (library.value as? LibraryState.Ready)?.library }, store, {}, System::currentTimeMillis)
         driver = made
         // Left paused by the user, not waiting on a load or a call: what the player is asked to do, not whether it sounds.
         val paused = MutableStateFlow(!engine.playWhenReady)

@@ -577,6 +577,12 @@ class BookMergeReadsTest : BookMergeRows() {
         assertRead(played, on(book, cd1[0], 15_000))
         assertEquals(100L, played.playedAt)
         assertRead(done.withPlace(book, BookPlace(), 100, library).read(library), BookPlace(), finished = true)
+        // After a Mark finished with nothing played since, the book's start is its first part's first second (G1 (e)).
+        val marked = done.markFinished(book, 50, library)
+        assertRead(marked.withPlace(book, on(book, cd1[0], 400), 100, library).read(library), BookPlace(), finished = true)
+        val past = marked.withPlace(book, on(book, cd1[0], 1_000), 100, library).read(library)
+        assertRead(past, on(book, cd1[0], 1_000))
+        assertEquals(100L, past.playedAt)
     }
 
     @Test
