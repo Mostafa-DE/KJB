@@ -1,13 +1,35 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.NavigationEventHandler
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.sharedui.Res
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSProcessInfo
@@ -17,8 +39,10 @@ import platform.UIKit.UIAccessibilityDarkerSystemColorsEnabled
 import platform.UIKit.UIAccessibilityDarkerSystemColorsStatusDidChangeNotification
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIAccessibilityIsReduceTransparencyEnabled
+import platform.UIKit.UIAccessibilityIsVoiceOverRunning
 import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIAccessibilityReduceTransparencyStatusDidChangeNotification
+import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
 
 /** Each font's file, read once for all its weights and sizes. */
 private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocking { Res.readBytes("font/${file.name.lowercase()}.ttf") } } }
@@ -53,3 +77,79 @@ internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAcce
 internal actual fun glassBlur(): Boolean = phoneSetting(
     onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification),
 ) { glassOn() }
+
+/** VoiceOver as the phone has it; PlatformUiIosTest puts in its own, as the simulator can't switch it. */
+internal var voiceOverOn: () -> Boolean = { UIAccessibilityIsVoiceOverRunning() }
+
+@Composable
+@HiddenFromObjC
+actual fun rememberTouchExploring(): Boolean = phoneSetting(onPhoneChange(UIAccessibilityVoiceOverStatusDidChangeNotification)) { voiceOverOn() }
+
+internal actual fun glyph(which: Glyph): Int = 0
+
+@Composable
+internal actual fun painterOf(icon: Int): Painter = ColorPainter(Color.Transparent)
+
+internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
+
+internal actual fun Modifier.systemGestureExclusion(): Modifier = this
+
+/**
+ * The back swipe CMP reports on the iPhone, handed to [PredictiveBack]'s collector as Android's PredictiveBackHandler
+ * hands it: a flow per swipe of its moves, which ends when it completes and fails with a cancellation when it is given
+ * up. A back with no swipe before it (a key, an accessibility action) is a back too, with an empty flow.
+ */
+private class PredictiveHandler(
+    private val scope: CoroutineScope,
+    private val onBack: () -> (suspend (Flow<BackProgress>) -> Unit),
+) : NavigationEventHandler<NavigationEventInfo>(NavigationEventInfo.None, true, false) {
+    private var channel: Channel<BackProgress>? = null
+
+    private fun begin(): Channel<BackProgress> {
+        drop()
+        val next = Channel<BackProgress>(Channel.BUFFERED)
+        channel = next
+        scope.launch { onBack()(next.receiveAsFlow()) }
+        return next
+    }
+
+    /** The swipe given up: its collector fails with a cancellation, never left waiting. */
+    private fun drop() {
+        channel?.cancel()
+        channel = null
+    }
+
+    override fun onBackStarted(event: NavigationEvent) {
+        begin()
+    }
+
+    override fun onBackProgressed(event: NavigationEvent) {
+        channel?.trySend(BackProgress(event.progress, event.swipeEdge == NavigationEvent.EDGE_LEFT))
+    }
+
+    override fun onBackCompleted() {
+        (channel ?: begin()).close()
+        channel = null
+    }
+
+    override fun onBackCancelled() = drop()
+}
+
+/**
+ * ComposeUIViewController provides the dispatcher, its back swipe being on by default; without one this fails, as a
+ * missing UiGraph does, never a back that silently does nothing. Leaving mid-swipe cancels the collector with the
+ * composition's scope.
+ */
+@Composable
+@HiddenFromObjC
+actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>) -> Unit) {
+    val current = rememberUpdatedState(onBack)
+    val scope = rememberCoroutineScope()
+    val owner = checkNotNull(LocalNavigationEventDispatcherOwner.current) { "No NavigationEventDispatcherOwner above PredictiveBack." }
+    val handler = remember(scope) { PredictiveHandler(scope) { current.value } }
+    SideEffect { handler.isBackEnabled = enabled }
+    DisposableEffect(owner, handler) {
+        owner.navigationEventDispatcher.addHandler(handler)
+        onDispose { handler.remove() }
+    }
+}

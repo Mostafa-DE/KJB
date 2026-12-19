@@ -131,7 +131,10 @@ class MainActivity : ComponentActivity() {
             LyrifyTheme(display = chosen) {
                 // The app's one message queue: the shell shows it above the dock, a sheet or full screen above its buttons.
                 val a11y = LocalAccessibilityManager.current
-                CompositionLocalProvider(LocalToasts provides rememberToastState(a11y)) {
+                val toasts = rememberToastState(a11y)
+                val resources = LocalResources.current
+                val graph = remember(toasts, resources) { AndroidUiGraph(this@MainActivity, resources, toasts) }
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
                     App(
                         ledger,
                         destination.collectAsStateWithLifecycle().value,

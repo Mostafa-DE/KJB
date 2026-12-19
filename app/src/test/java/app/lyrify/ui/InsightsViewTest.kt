@@ -288,7 +288,7 @@ class InsightsViewTest {
     @Test
     fun `with the largest text the period names, the rings' middles and a slide shrink to fit`() {
         val ui = File("src/main/java/app/lyrify/ui")
-        assertTrue(File(ui, "Controls.kt").readText().contains("autoSize = TextAutoSize.StepBased(minFontSize = SEGMENT_SMALLEST, maxFontSize = MaterialTheme.typography.labelLarge.fontSize)"))
+        assertTrue(uiSources().single { it.name == "Controls.kt" }.readText().contains("autoSize = TextAutoSize.StepBased(minFontSize = SEGMENT_SMALLEST, maxFontSize = MaterialTheme.typography.labelLarge.fontSize)"))
         listOf("InsightsMilestones.kt", "InsightsTops.kt", "InsightsTime.kt").forEach { name ->
             assertTrue(name, File(ui, name).readText().contains("// The largest text shrinks to fit the ring's hole."))
         }

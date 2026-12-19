@@ -1,7 +1,6 @@
 package app.lyrify.ui
 
 import android.content.ContextWrapper
-import androidx.activity.BackEventCompat
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.VectorConverter
@@ -311,7 +310,7 @@ class PlayerCloseTest {
         val taking = BackTaking.View(FullScreen.Player)
         val player = Container(unused(), unused(), bar = false, Kept(Float.NaN)).also { it.swipeScale = { swipe.scaleOf(taking) } }
         swipe.start(taking)
-        swipe.follow(BackEventCompat(touchX = 300f, touchY = 900f, progress = 0.7f, swipeEdge = BackEventCompat.EDGE_LEFT))
+        swipe.follow(BackProgress(0.7f, fromLeft = true))
         fun cover() = overlayCoverScale(EnterExitState.Visible, EnterExitState.PostExit, running = true, player.drawnScale())
         fun layer() = backPeek(swipe.progress, swipe.fromLeft, width = 1080f).scale
         // As the close starts, the cover is drawn at the player's shrink, not its own size.
@@ -326,7 +325,7 @@ class PlayerCloseTest {
         assertEquals(1f, drawn.last().first, 0.0005f)
         // A swipe taking another view leaves the player's cover whole.
         swipe.start(BackTaking.View(FullScreen.Equalizer))
-        swipe.follow(BackEventCompat(touchX = 300f, touchY = 900f, progress = 0.7f, swipeEdge = BackEventCompat.EDGE_LEFT))
+        swipe.follow(BackProgress(0.7f, fromLeft = true))
         assertEquals(1f, player.drawnScale(), 0f)
     }
 

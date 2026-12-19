@@ -22,9 +22,6 @@ import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.atomic.AtomicLong
 
-/** Your listening's periods: this week, this month, this year, or all time, in the phone's own calendar. */
-enum class ListeningPeriod { WEEK, MONTH, YEAR, ALL_TIME }
-
 /** A period's bounds in wall-clock millis: from (inclusive) until (exclusive). */
 data class Period(val from: Long, val until: Long)
 

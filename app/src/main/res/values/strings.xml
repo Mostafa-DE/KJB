@@ -106,54 +106,13 @@
     <string name="ai_tile_update">Next update</string>
     <string name="ai_tile_chip">Chip busy</string>
     <string name="ai_tile_phone">By your phone</string>
-    <string name="group_has_lyrics">Has lyrics</string>
     <string name="group_to_check">To check</string>
-    <string name="group_waiting">Waiting</string>
-    <string name="group_no_lyrics">No lyrics</string>
     <plurals name="retry_title">
         <item quantity="one">%d lookup failed</item>
         <item quantity="other">%d lookups failed</item>
     </plurals>
     <string name="retry_failed">Retry</string>
     <string name="retrying">Retrying…</string>
-
-    <!-- Statuses: a label everywhere on screen, a sentence in the song sheet. -->
-    <string name="status_synced">Synced</string>
-    <string name="status_synced_sentence">Shows in your music app next time the song starts.</string>
-    <string name="status_existing_sentence">It already had a lyrics file. KJB left it alone.</string>
-    <string name="status_existing_plain">Lyrics</string>
-    <string name="status_existing_plain_sentence">It already had lyrics without times. KJB left them alone.</string>
-    <string name="status_ai_aligned">AI synced</string>
-    <string name="status_ai_aligned_sentence">The AI synced plain lyrics to this song.</string>
-    <string name="status_ai_transcribed">AI written</string>
-    <string name="status_ai_transcribed_sentence">The AI wrote down what it heard.</string>
-    <string name="status_needs_check">To check</string>
-    <string name="status_needs_check_sentence">KJB found lyrics that may fit. Pick the right ones.</string>
-    <string name="status_plain_only">Not synced</string>
-    <string name="status_plain_only_sentence">Plain lyrics found. The AI syncs them tonight.</string>
-    <string name="status_plain_only_sentence_ai_off">Plain lyrics found. Turn on AI lyrics to sync them.</string>
-    <string name="status_plain_only_sentence_no_ai">Plain lyrics found. This phone can\'t sync them.</string>
-    <string name="status_error">Retrying</string>
-    <string name="status_error_sentence">The lyrics service didn\'t answer. KJB retries soon.</string>
-    <string name="status_ai_failed">AI retry</string>
-    <string name="status_ai_failed_sentence">The AI couldn\'t finish. It retries in a day or so.</string>
-    <string name="status_writing">Saving</string>
-    <string name="status_writing_sentence">Saving the lyrics file.</string>
-    <string name="status_not_found">Not found</string>
-    <string name="status_not_found_sentence">No lyrics online. KJB looks again in a month.</string>
-    <string name="status_not_found_sentence_ai_on">No lyrics online. The AI can write them tonight.</string>
-    <string name="status_instrumental">Instrumental</string>
-    <string name="status_instrumental_sentence">Marked instrumental. No lyrics needed.</string>
-    <string name="status_ai_instrumental">No singing</string>
-    <string name="status_ai_instrumental_sentence">The AI heard no singing.</string>
-    <string name="status_ai_rejected">AI not sure</string>
-    <string name="status_ai_rejected_sentence">The AI wasn\'t sure enough to add lyrics.</string>
-    <string name="status_duration_mismatch">Other version</string>
-    <string name="status_duration_mismatch_sentence">Synced lyrics exist only for another length, like a live version.</string>
-    <string name="status_unidentified">No artist</string>
-    <string name="status_unidentified_sentence">No artist name, so KJB can\'t look it up safely.</string>
-    <string name="status_removed">Removed</string>
-    <string name="status_removed_sentence">You removed these. KJB won\'t add them again.</string>
 
     <!-- Songs -->
     <string name="songs_title">Songs</string>

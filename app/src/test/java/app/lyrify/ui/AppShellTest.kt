@@ -22,6 +22,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import app.lyrify.R
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
@@ -205,5 +206,79 @@ class AppShellTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `a page's own Back button is the phone's Back`() {
+        // Unit tests run in the module's folder.
+        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        // The shell's back for pages follows the finger (predictive back) and ends in nav.back().
+        assertTrue(Regex("""PredictiveBack\(enabled = .*state\.pages\.isNotEmpty\(\).*\{ events ->[\s\S]{0,300}?val back = backFromPages\(nav""").containsMatchIn(shell))
+        assertTrue(shell.substringAfter("private class PlainBack(").substringBefore("\n}\n").contains("nav.back()"))
+        assertTrue(shell.substringAfter("private fun backFromPages(").substringBefore("\n}\n").contains("nav.back()"))
+        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        assertTrue(Regex("""ic_arrow_back[^\n]*\{ nav\.back\(\) }""").containsMatchIn(collections))
+        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        assertTrue(Regex("""ic_arrow_back[^\n]*onBack\)""").containsMatchIn(library))
+        assertTrue("BackTopBar(title, under, backdrop) { nav.back() }" in library)
+    }
+
+    /** Council u7 (2026-12-02): Back during a playlist's delete, then the delete's own Back, left a second page. */
+    @Test
+    fun `a deleted playlist goes back only from its own page on top`() {
+        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val delete = collections.substringAfter("val deleted = actions.delete(playlist)").substringBefore("toasts.say(resources, deleted)")
+        assertTrue(delete.contains("nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)"))
+    }
+
+    @Test
+    fun `the player's notification carries the player as its destination, apart from the AI's notifications`() {
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText()
+        assertTrue(service.contains(".putExtra(EXTRA_DESTINATION, DESTINATION_PLAYER)"))
+        // The AI's notifications use request code 0 for MainActivity: the session's must differ, or one replaces the other.
+        assertFalse(Regex("""PendingIntent\.getActivity\(\s*this,\s*0,""").containsMatchIn(service))
+    }
+
+    @Test
+    fun `the AI run's and the model download's notifications carry the AI as their destination`() {
+        // Unit tests run in the module's folder.
+        // The download runs in the AI add-on, but KJB shows its notification.
+        listOf("src/main/java/app/lyrify/overnight/AiWorker.kt", "src/main/java/app/lyrify/addon/AddonDownload.kt").forEach { path ->
+            assertTrue(path, File(path).readText().contains(".putExtra(EXTRA_DESTINATION, DESTINATION_AI)"))
+        }
+    }
+
+    @Test
+    fun `a notification's tap, and Save to KJB's Open KJB, open their page also while KJB is open`() {
+        // MainActivity is launched as standard: NEW_TASK alone brings KJB's task forward as it was and the page never
+        // opens. With SINGLE_TOP the open MainActivity gets the destination in onNewIntent, as the player's notification
+        // and Covers & tags' check do (CT1).
+        val opens = mapOf(
+            "downloads/DownloadService.kt" to "DESTINATION_DOWNLOADS",
+            "overnight/AiWorker.kt" to "DESTINATION_AI",
+            "addon/AddonDownload.kt" to "DESTINATION_AI",
+            "ui/DownloadsScreen.kt" to "DESTINATION_DOWNLOADS",
+            "tags/CheckService.kt" to "DESTINATION_COVERS_TAGS",
+        )
+        opens.forEach { (path, destination) ->
+            val source = File("src/main/java/app/lyrify/$path").readText()
+            assertTrue(path, source.contains("MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_DESTINATION, $destination)"))
+        }
+        // Nowhere does KJB open MainActivity from outside its screens with NEW_TASK alone.
+        val loose = (listOf("src/main/java") + SHARED_SOURCE_ROOTS).flatMap { root -> File(root).walkTopDown().filter { it.extension == "kt" } }
+            .filter { it.readText().contains("MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)") }
+            .map { it.name }.toList()
+        assertEquals(emptyList<String>(), loose)
+    }
+
+    @Test
+    fun `the night run never starts the models' download from its own foreground service`() {
+        // A second foreground type on WorkManager's one service could take mediaProcessing from the run: a model that did
+        // not load is fetched again at the next hourly look, which starts the download before it goes into the foreground.
+        val worker = File("src/main/java/app/lyrify/overnight/AiWorker.kt").readText()
+        val discard = worker.substringAfter("private fun discard(").substringBefore("\n    }")
+        assertFalse(discard, "AddonDownloads.start" in discard)
+        val beforeForeground = worker.substringAfter("private suspend fun night(session: AddonSession)").substringBefore("if (!foreground(null))")
+        assertTrue("AddonDownloads.startIfIdle" in beforeForeground)
     }
 }

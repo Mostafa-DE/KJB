@@ -92,26 +92,6 @@ import java.text.Collator
 
 // Song actions, the one door: the song sheet, Add to, selection, Song info, Move to trash, and the toasts with Undo.
 
-/** Where the song sheet was opened: its rows that only fit there (Remove from playlist, Remove from queue) follow it. */
-@Serializable
-sealed interface SheetPlace {
-    /** Any list of songs. */
-    @Serializable @SerialName("list")
-    data object List : SheetPlace
-
-    /** One of the user's playlists, the song at [position] in it (a playlist may hold a song twice). */
-    @Serializable @SerialName("playlist")
-    data class Playlist(val id: String, val position: Int) : SheetPlace
-
-    /** A queue's page or the Queue sheet (P1), the song of row [uid] in queue [id]. */
-    @Serializable @SerialName("queue")
-    data class Queue(val id: String, val uid: Long) : SheetPlace
-
-    /** A list of suggestions (For you, More like this; SG1): Not now, Never suggest this and Why this? under the big buttons. */
-    @Serializable @SerialName("suggestion")
-    data object Suggestion : SheetPlace
-}
-
 /**
  * The parts of the song sheet, in the order they show (the player's "⋯" since user feedback 2026-11-25 item 86, every
  * list's since the owner's 4.2 notes item 6): Add to, Share and Send as three big buttons on top; a suggestion's own
@@ -532,60 +512,6 @@ internal object SongSheetSlots {
 
     /** T2: "Covers & tags", which opens the review of the song's album. */
     val coversTags: ((song: Song, nav: Navigator) -> Unit)? = ::openCoversTags
-}
-
-// The sheets a page opens
-
-/** The sheet or dialog a page has open on songs. Stored by its type name and fields, so it survives a turn of the phone. */
-@Serializable
-sealed interface OpenSheet {
-    /** The song sheet ("⋯"), opened at [place]. */
-    @Serializable @SerialName("song")
-    data class Menu(val song: SongRef, val place: SheetPlace = SheetPlace.List) : OpenSheet
-
-    /** Why this? for a suggested song (SG1), from the song sheet at [place]: a queue's song is asked after the song before it. */
-    @Serializable @SerialName("why")
-    data class Why(val song: SongRef, val place: SheetPlace = SheetPlace.Suggestion) : OpenSheet
-
-    /** Add to, for [songs] from [source]; [name] is where a new queue's name starts. */
-    @Serializable @SerialName("addTo")
-    data class AddTo(val songs: List<SongRef>, val source: QueueSource?, val name: String) : OpenSheet
-
-    @Serializable @SerialName("lyrics")
-    data class Lyrics(val song: SongRef) : OpenSheet
-
-    @Serializable @SerialName("info")
-    data class Info(val song: SongRef) : OpenSheet
-
-    /** The selection's More: Song info (one song), Edit tags, Hide, Move to trash. */
-    @Serializable @SerialName("more")
-    data class More(val songs: List<SongRef>) : OpenSheet
-
-    @Serializable @SerialName("newQueue")
-    data class NewQueue(val songs: List<SongRef>, val source: QueueSource?, val name: String) : OpenSheet
-
-    @Serializable @SerialName("newPlaylist")
-    data class NewPlaylist(val songs: List<SongRef>) : OpenSheet
-
-    /** KJB's "Move to trash?"; the phone's own dialog follows. */
-    @Serializable @SerialName("trash")
-    data class Trash(val songs: List<SongRef>) : OpenSheet
-
-    /** Today's Tone editor with the song. */
-    @Serializable @SerialName("tone")
-    data class MakeTone(val song: SongRef) : OpenSheet
-
-    /** The cutter with the song. */
-    @Serializable @SerialName("cut")
-    data class Cut(val song: SongRef) : OpenSheet
-
-    /** Share lyrics: as text, and as the `.lrc` for [synced] lyrics. */
-    @Serializable @SerialName("shareLyrics")
-    data class ShareLyrics(val song: SongRef, val synced: Boolean) : OpenSheet
-
-    /** Huddle's Send to a friend for [songs]: a song, or an album's or a playlist's ([kind]) with its [name] (HuddleSheets.kt). */
-    @Serializable @SerialName("sendTo")
-    data class SendTo(val songs: List<SongRef>, val kind: CardKind, val name: String? = null) : OpenSheet
 }
 
 /**

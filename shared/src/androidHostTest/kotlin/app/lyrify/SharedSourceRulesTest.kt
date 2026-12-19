@@ -17,8 +17,8 @@ import java.io.File
  * left out, as ProfileKeysTest reads the profile journeys. And no public name in their main sets that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
  * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
- * may not, and lifecycle-runtime-compose, multiplatform too. The sets are listed from the folders on disk, so a new one is
- * read too.
+ * may not, and lifecycle-runtime-compose and navigationevent (the iPhone's back swipe), multiplatform too. The sets are
+ * listed from the folders on disk, so a new one is read too.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -52,10 +52,58 @@ class SharedSourceRulesTest {
             |    @HiddenFromObjC val NULL = 0
             |    val maxName = 4 // NULL in a comment is fine
             |    val MAXPATHLEN = 1024
+            |    init { val ABS = 5 }
+            |    fun draw(outline: Int) {
+            |        val shadow = outline
+            |        listOf(1).map { val NULL = it }
+            |        class Local { val MAX = 6 }
+            |    }
+            |    companion object { val NO = false }
+            |    val outline: Int get() { val YES = 1; return YES }
+            |    val kinds = listOf(Int::class).map { val MAX = it }
             |}
-            |class BOOL
+            |class BOOL(
+            |    val count: Int = 1,
+            |) {
+            |    val DEBUG = true
+            |}
+            |class Wrapped(
+            |    val a: Int,
+            |) : Base(),
+            |    Other {
+            |    val LINE_MAX = 1
+            |    init { val ABS = 2 }
+            |    fun wrapped(
+            |        b: Int,
+            |    ): Int {
+            |        val NULL = b
+            |        return NULL
+            |    }
+            |}
+            |object Kite {
+            |    data class Point(val x: Int)
+            |    val kinds = listOf(1).map { val MAX = it }
+            |    object Marker
+            |    val size: Int get() { val YES = 1; return YES }
+            |    class Plain
+            |    init { val ABS = 2 }
+            |    val note = say("This object is gone")
+            |    val drawn = listOf(1).map { val MAX = it }
+            |    val painted = paint(Modifier.semantics { contentDescription = "a class" }) { val shadow = 1 }
+            |}
+            |class Leading
+            |    : Base() {
+            |    val NULL = 1
+            |}
+            |class Trailing :
+            |    Base() {
+            |    val nil = 1
+            |}
         """.trimMargin()
-        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "BOOL"), macroNames(probe))
+        // A local (a function's, a lambda's even after a ::class, a brace-less class or a string saying class, init's, a
+        // getter's, a local class's) reaches no header; a member, a companion's and the members of a class whose header
+        // wraps are still found.
+        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG", "LINE_MAX", "NULL", "nil"), macroNames(probe))
     }
 
     @Test
@@ -85,6 +133,8 @@ class SharedSourceRulesTest {
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.compose.LifecycleResumeEffect"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.ViewModel", UI_IMPORTS))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.activity.compose.BackHandler", UI_IMPORTS))
+        assertEquals(emptyList<String>(), broken("import androidx.navigationevent.NavigationEventHandler", UI_IMPORTS))
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.navigationevent.NavigationEventHandler"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import java.io.File", UI_IMPORTS))
     }
 
@@ -110,18 +160,51 @@ class SharedSourceRulesTest {
         return listOfNotNull(imports, SYNCHRONIZED, JVM_VOLATILE, bare).filter { it.containsMatchIn(code) }.map { it.pattern }
     }
 
-    /** The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are macros. */
-    private fun macroNames(text: String): List<String> = DECLARATION.findAll(codeOf(text)).mapNotNull { match ->
-        val (head, name) = match.destructured
-        (OBJC_NAME.find(head)?.groupValues?.get(1) ?: name).takeIf { it in MACROS && !HIDDEN.containsMatchIn(head) }
-    }.toList()
+    /**
+     * The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are
+     * macros. A declaration in a function's body, a lambda, an init block or a getter is local and reaches no header: a
+     * block is a type's body when the last of class, interface, object and fun in its head, strings left out, is one of
+     * the first three. The head reaches back to the brace, semicolon or line break before it, parentheses whole and past
+     * a break where the header wraps: after a comma or colon, or before a colon.
+     */
+    private fun macroNames(text: String): List<String> {
+        val code = codeOf(text)
+        val walk = code.replace(STRING) { "\"" + " ".repeat(it.value.length - 2) + "\"" }
+        val bodies = mutableListOf<IntRange>()
+        val open = ArrayDeque<Pair<Int, Boolean>>()
+        code.forEachIndexed { at, char ->
+            when (char) {
+                '{' -> {
+                    var from = at - 1
+                    var depth = 0
+                    while (from >= 0) {
+                        val char = walk[from]
+                        if (depth <= 0 && char in "{};\n") {
+                            val wraps = char == '\n' &&
+                                ((from - 1 downTo 0).firstOrNull { !walk[it].isWhitespace() }?.let { walk[it] in ",:" } == true ||
+                                    (from + 1 until walk.length).firstOrNull { !walk[it].isWhitespace() }?.let { walk[it] == ':' } == true)
+                            if (!wraps) break
+                        }
+                        if (char == ')') depth++ else if (char == '(') depth--
+                        from--
+                    }
+                    open.addLast(at to (KEYWORD.findAll(walk.substring(from + 1, at)).lastOrNull()?.value ?: "fun").let { it == "fun" })
+                }
+                '}' -> open.removeLastOrNull()?.let { (from, body) -> if (body) bodies += from..at }
+            }
+        }
+        return DECLARATION.findAll(code).filter { match -> bodies.none { match.range.first in it } }.mapNotNull { match ->
+            val (head, name) = match.destructured
+            (OBJC_NAME.find(head)?.groupValues?.get(1) ?: name).takeIf { it in MACROS && !HIDDEN.containsMatchIn(head) }
+        }.toList()
+    }
 
     /** [text] without its `//` and `/* */` comments. */
     private fun codeOf(text: String): String = text.replace(Regex("""/\*[\s\S]*?\*/"""), "").lines().joinToString("\n") { it.substringBefore("//") }
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
-        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.navigationevent\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")
@@ -131,6 +214,8 @@ class SharedSourceRulesTest {
         val DECLARATION = Regex(
             """((?:@[\w.]+(?:\([^)]*\))?\s+|\b(?:private|internal|protected|public|const|override|lateinit|inline|data|enum|sealed|abstract|open|actual|expect|value|annotation|operator|infix|suspend|external)\s+)*)\b(?:val|var|fun|class|object|interface|typealias)\s+(?:<[^>]*>\s*)?(?:\w+\.)*(\w+)""",
         )
+        val STRING = Regex("""["](?:\\.|[^"\\\n])*["]""")
+        val KEYWORD = Regex("""(?<!::)\b(?:class|interface|object|fun)\b""")
         val OBJC_NAME = Regex("""@(?:kotlin\.native\.)?ObjCName\(\s*(?:name\s*=\s*)?"(\w+)""")
         val HIDDEN = Regex("""\b(?:private|internal)\b|@(?:kotlin\.native\.)?HiddenFromObjC\b""")
 

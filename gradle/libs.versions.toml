@@ -77,6 +77,9 @@ firebaseBom = "35.2.0"
 # Multiplatform 1.13.0, which the i0 spike built and ran on CI with Kotlin 2.4.21 (the latest on Maven Central when the
 # spike checked, 2026-12-07). Android uses the same Compose through composeBom (U0).
 composeMultiplatform = "1.13.0"
+# The iPhone's back events for :shared-ui's PredictiveBack: the navigationevent-compose Compose Multiplatform 1.13.0's ui
+# brings, named so the import does not lean on a transitive dependency.
+navigationevent = "1.1.0"
 # The iPhone's plays.db (lyrify-bench handoff/ios/design.md, row I2 and section 5): androidx.sqlite's common driver API
 # in :shared, the bundled SQLite on the iPhone and in :shared's JVM tests only. Android keeps its SQLiteOpenHelper. 2.5.0,
 # the version WorkManager's Room already brings to the app, so the app's own SQLite libraries do not move. It moves only
@@ -158,6 +161,7 @@ jetbrains-compose-ui = { group = "org.jetbrains.compose.ui", name = "ui", versio
 jetbrains-compose-ui-test = { group = "org.jetbrains.compose.ui", name = "ui-test", version.ref = "composeMultiplatform" }
 jetbrains-compose-material3 = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "composeMultiplatform" }
 jetbrains-compose-components-resources = { group = "org.jetbrains.compose.components", name = "components-resources", version.ref = "composeMultiplatform" }
+jetbrains-navigationevent-compose = { group = "org.jetbrains.androidx.navigationevent", name = "navigationevent-compose", version.ref = "navigationevent" }
 # Compose Multiplatform 1.13.0's own lifecycle, the same 2.11.0 as Android's.
 jetbrains-lifecycle-runtime-compose = { group = "org.jetbrains.androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
 

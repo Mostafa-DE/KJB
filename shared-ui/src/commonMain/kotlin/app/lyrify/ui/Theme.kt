@@ -764,3 +764,7 @@ private const val GLASS_SOLID_ALPHA = 0.97f
 
 private const val PRESS_TINT = 0.10f
 private const val PRESS_MIN_MS = 60
+
+/** [this] with tabular figures, so counts line up. */
+@HiddenFromObjC
+fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = TABULAR)

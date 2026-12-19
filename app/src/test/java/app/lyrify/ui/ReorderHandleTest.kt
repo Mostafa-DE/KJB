@@ -125,6 +125,21 @@ class ReorderHandleTest {
 
     private val toasts = ToastState()
 
+    // The queue's handle: a held row takes its neighbours' places as it passes them
+
+    @Test
+    fun aHeldRowTakesANeighboursPlacePastHalfOfItKeepsTheRestOfItsOffsetAndStopsAtTheEnds() {
+        val row = 100f
+        assertEquals(2 to 40f, reorderStep(index = 2, size = 5, offset = 40f, row = row))
+        assertEquals(3 to -40f, reorderStep(index = 2, size = 5, offset = 60f, row = row))
+        assertEquals(4 to -40f, reorderStep(index = 2, size = 5, offset = 160f, row = row))
+        assertEquals(1 to 40f, reorderStep(index = 2, size = 5, offset = -60f, row = row))
+        // Nowhere further to go: it stays, the finger's offset with it.
+        assertEquals(4 to 160f, reorderStep(index = 4, size = 5, offset = 160f, row = row))
+        assertEquals(0 to -60f, reorderStep(index = 0, size = 5, offset = -60f, row = row))
+        assertEquals(0 to 0f, reorderStep(index = 0, size = 1, offset = 0f, row = row))
+    }
+
     // A queue's list: the Queue sheet and a queue's own page
 
     @Test(timeout = TIMEOUT_MS) fun theQueueSheetsRowStartsWithItsHandle() = queueHandleFirst(page = false)
@@ -1257,7 +1272,7 @@ class ReorderHandleTest {
     @Composable
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, content = content)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts), content = content)
     }
 
     private fun lyrics() = LyricsUi(
