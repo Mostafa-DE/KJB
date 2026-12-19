@@ -96,6 +96,9 @@ data class BookEntry(
 /** How a read found [BookRead.place]: a piece's own place, a fallback, or an end that is shown only (Play there plays nothing). */
 enum class PlaceKind { DIRECT, FALLBACK, END_SHOWN }
 
+/** What the player saw since its last write of a place (W1): the book's own sound, the user's seek with none, or neither. */
+enum class PlaceWrite { HEARD, SEEK, UNHEARD }
+
 /** A book as it reads now: where it stands, finished, its speed, when it last played, and [started] unless Not started (R1). */
 data class BookRead(val place: BookPlace, val partPath: String?, val kind: PlaceKind, val finished: Boolean, val speed: Speed, val playedAt: Long?, val started: Boolean)
 
@@ -742,19 +745,21 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun speedOf(book: Book, library: Library): Speed = readOf(book, library).speed
 
     /**
-     * [book] at [place] [now]: kept as last played; finished no more once it is past the start (G12). A place with nothing
-     * [heard] since the player's last write is no play: it keeps the played time, and changes nothing on a book read
-     * Finished (G11) or Started over with nothing played since. Nor is the book's start on a book Mark finished with
-     * nothing played since (G1 (e)).
+     * [book] at [place] [now], as [write] saw it: heard, kept as last played, and finished no more once past the start
+     * (G12); else no play, the played time kept (W1).
      */
-    fun withPlace(book: Book, place: BookPlace, now: Long, library: Library, heard: Boolean = true): BookState {
+    fun withPlace(book: Book, place: BookPlace, now: Long, library: Library, write: PlaceWrite = PlaceWrite.HEARD): BookState {
         val index = place.partIndex.coerceIn(0, book.parts.lastIndex)
         val at = BookPlace(index, place.positionMs.coerceAtLeast(0))
         val start = index == 0 && at.positionMs < BOOK_START_MS
         return change(book, now, library) { entry, stamp ->
             when {
-                !heard && (entry.finished || unplayedSinceMark(entry)) || start && entry.finished && unplayedSinceMark(entry) -> entry
-                !heard -> entry.copy(place = at, partPath = book.parts[index].path)
+                // W1: nothing heard keeps the place, Finished and played time of a book read Finished (G11), and of one
+                // Started over with nothing played since, unless the user's own seek moves it.
+                write != PlaceWrite.HEARD && (entry.finished || write == PlaceWrite.UNHEARD && unplayedSinceMark(entry)) -> entry
+                // G1 (e): the book's start after a Mark finished with nothing played since is no play either.
+                start && entry.finished && unplayedSinceMark(entry) -> entry
+                write != PlaceWrite.HEARD -> entry.copy(place = at, partPath = book.parts[index].path)
                 else -> entry.copy(place = at, partPath = book.parts[index].path, lastPlayedAt = stamp, finished = entry.finished && at == BookPlace())
             }
         }

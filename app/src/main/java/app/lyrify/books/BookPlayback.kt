@@ -6,13 +6,14 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.EngineExtras
 import app.lyrify.player.EngineListener
+import app.lyrify.player.ExtrasPort
 import app.lyrify.player.Move
 import app.lyrify.player.OpenedFiles
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerCore
 import app.lyrify.player.PlayerGraph
-import app.lyrify.player.PlayerPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -31,6 +32,7 @@ import app.lyrify.stats.NoPlayEvents
 import app.lyrify.stats.PlayEvents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -312,10 +314,11 @@ class BookPlayFilter(private val next: PlayEvents, private val bookLog: PlayEven
  * Keeps the place of the book playing in `books.json` ([store]) from the player ([port]): every [BOOK_SAVE_EVERY_MS]
  * while it plays, at every pause, when a part plays to its end and the next starts, as the service stops, and when
  * music or another book takes over, where it was last seen (to the second); the book's last part played to its end
- * makes it finished. [playing] names the book and part playing now, null for music. Main thread.
+ * makes it finished. [playing] names the book and part playing now, null for music. Mark finished on the book playing
+ * pauses the player, and Start over on it takes the player to the book's start ([toStart]). Main thread.
  */
 class BookDriver(
-    private val port: PlayerPort,
+    private val port: ExtrasPort,
     private val playing: () -> PlayingBook?,
     /** The full library ([Library.all], hidden songs too), which every write reads; null while it is read. */
     private val library: () -> Library?,
@@ -333,11 +336,18 @@ class BookDriver(
     /** The queue ended: the service parking it (a pause, a seek to its first song, a stop) is no place in the book, till the next play. */
     private var parked = false
 
-    /** Sound since the last write: a place written with none is no play (BookState.withPlace). */
+    /** The book's own sound since the last write or the book's last mark: a place written with none is no play (BookState.withPlace). */
     private var heard = false
 
     /** Runs until cancelled. */
-    suspend fun run() {
+    suspend fun run(): Unit = coroutineScope {
+        launch {
+            var before = store.state.value
+            store.state.collect { after ->
+                marked(before, after)
+                before = after
+            }
+        }
         sounding.collectLatest { on ->
             var looked = 0L
             while (on) {
@@ -369,10 +379,7 @@ class BookDriver(
 
     fun playingChanged(playing: Boolean) {
         sounding.value = playing
-        if (playing) {
-            parked = false
-            heard = true
-        }
+        if (playing) parked = false
         look()
         if (!playing) keep()
     }
@@ -383,8 +390,7 @@ class BookDriver(
         val now = seen() ?: return
         current = now
         lastMs = toMs
-        val sounded = heard
-        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, toMs), clock(), known, sounded) }
+        write(now) { state, at, known, sounded -> state.withPlace(at.book, BookPlace(at.partIndex, toMs), clock(), known, if (sounded) PlaceWrite.HEARD else PlaceWrite.SEEK) }
     }
 
     /**
@@ -404,8 +410,7 @@ class BookDriver(
         if (parked) return
         val now = playing() ?: return
         val ms = port.positionMs
-        val sounded = heard
-        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, ms), clock(), known, sounded) }
+        write(now) { state, at, known, sounded -> state.withPlace(at.book, BookPlace(at.partIndex, ms), clock(), known, if (sounded) PlaceWrite.HEARD else PlaceWrite.UNHEARD) }
     }
 
     /** Notes the part playing and where. */
@@ -413,6 +418,23 @@ class BookDriver(
         val now = seen() ?: return
         current = now
         lastMs = port.positionMs
+        if (bookSounds()) heard = true
+    }
+
+    /** The book's own part sounds, the player asked to play: music, an Opened file or a song added to the book never counts (W1). */
+    private fun bookSounds(): Boolean = sounding.value && port.playing && seen() != null
+
+    /**
+     * A new mark on the book playing (Mark finished or Start over, W1): what was heard before it is no play. Mark finished
+     * pauses the player, as a finished book has nothing left to play; Start over takes it to the book's start.
+     */
+    private fun marked(before: BookState, after: BookState) {
+        val now = playing() ?: return
+        val known = library() ?: return
+        val entry = after.entryOf(now.book, known) ?: return
+        if (entry.markedAt == null || entry.markedAt == before.entryOf(now.book, known)?.markedAt) return
+        heard = false
+        if (entry.finished) port.setPlayWhenReady(false) else toStart(now.book)
     }
 
     /** The book's part playing, unless the player is in another one it has not said it started yet. */
@@ -424,10 +446,9 @@ class BookDriver(
 
     /** The player left [left]'s book at [atMs] of its part, or ([natural]) at the end of it: the next part, or finished. */
     private fun leave(left: PlayingBook, atMs: Long, natural: Boolean) {
-        val sounded = heard
-        write(left) { state, at, known ->
+        write(left) { state, at, known, sounded ->
             when {
-                !natural -> state.withPlace(at.book, BookPlace(at.partIndex, atMs), clock(), known, sounded)
+                !natural -> state.withPlace(at.book, BookPlace(at.partIndex, atMs), clock(), known, if (sounded) PlaceWrite.HEARD else PlaceWrite.UNHEARD)
                 at.partIndex < at.book.parts.lastIndex -> state.withPlace(at.book, BookPlace(at.partIndex + 1, 0), clock(), known)
                 else -> state.finished(at.book, clock(), known)
             }
@@ -439,12 +460,13 @@ class BookDriver(
      * one of its parts went away would fold that part's entry (W1, J42). Nothing when that part is gone too. [playing]
      * names a book only once the library is read, so it is there.
      */
-    private fun write(part: PlayingBook, change: (BookState, PlayingBook, Library) -> BookState) {
+    private fun write(part: PlayingBook, change: (BookState, PlayingBook, Library, Boolean) -> BookState) {
         val known = library() ?: return
         val path = part.book.parts[part.partIndex].path
         val book = known.bookOf(path)?.takeIf { it.id == part.book.id } ?: return
-        store.change { change(it, PlayingBook(book, book.parts.indexOfFirst { it.path == path }), known) }
-        heard = sounding.value
+        val sounded = heard
+        store.change { change(it, PlayingBook(book, book.parts.indexOfFirst { it.path == path }), known, sounded) }
+        heard = bookSounds()
     }
 
     private companion object {
@@ -466,7 +488,7 @@ class BookPart : ServicePart {
         val chapters = BooksGraph.chapters(service)
         fun playing(): PlayingBook? = playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, engine.loaded.getOrNull(engine.index))
         val store = BooksGraph.store(service)
-        val made = BookDriver(engine, ::playing, { (library.value as? LibraryState.Ready)?.library }, store, {}, System::currentTimeMillis)
+        val made = BookDriver(EngineExtras(engine), ::playing, { (library.value as? LibraryState.Ready)?.library }, store, { book -> core.switch { it.playBookAt(BookStart(book, BookPlace()), core.now()) } }, System::currentTimeMillis)
         driver = made
         // Left paused by the user, not waiting on a load or a call: what the player is asked to do, not whether it sounds.
         val paused = MutableStateFlow(!engine.playWhenReady)
