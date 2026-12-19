@@ -150,6 +150,6 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
     SideEffect { handler.isBackEnabled = enabled }
     DisposableEffect(owner, handler) {
         owner.navigationEventDispatcher.addHandler(handler)
-        onDispose {}
+        onDispose { handler.remove() }
     }
 }
