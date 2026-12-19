@@ -71,6 +71,7 @@ class SlotEngineTest {
         /** The first segment still scheduled on [slot] played to its end. */
         fun finish(slot: Int) {
             val at = done.indexOfFirst { it.first == slot }
+            assertTrue(at >= 0, "nothing scheduled on slot $slot")
             done.removeAt(at).second()
         }
     }
@@ -338,7 +339,7 @@ class SlotEngineTest {
         engine.setPlayWhenReady(true)
         graph.render(0, frames(30), atNs = 1_000)
         engine.tick()
-        val playing = engine.loaded[engine.index]
+        val playing = assertNotNull(engine.loaded.getOrNull(engine.index))
         graph.calls.clear()
 
         book = book.toggleShuffle(Random(3))
@@ -346,7 +347,7 @@ class SlotEngineTest {
         val projected = projection(book.current, find)
         assertEquals(emptyList(), graph.calls)
         assertEquals(projected.map { it.uid }, engine.loaded)
-        assertEquals(playing, engine.loaded[engine.index])
+        assertEquals(playing, engine.loaded.getOrNull(engine.index))
         assertEquals(30_000L, engine.positionMs)
 
         // Near its end, the song after it in the new order is the one scheduled next.
