@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
@@ -20,7 +21,7 @@ import platform.UIKit.UIViewController
  */
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
 fun MainViewController(): UIViewController = ComposeUIViewController {
-    CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
+    CompositionLocalProvider(LocalUiGraph provides IosUiGraph, LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             BasicText("KJB is coming to iPhone.", Modifier.testTag("placeholder"), style = TextStyle(color = Color.White, fontSize = 20.sp))
         }

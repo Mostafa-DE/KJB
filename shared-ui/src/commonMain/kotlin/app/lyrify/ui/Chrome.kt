@@ -552,7 +552,7 @@ class ToastState private constructor(private val live: Boolean, private val a11y
 
     @HiddenFromObjC
     companion object {
-        /** Stands in for the app's state where none was provided (release builds only): drops every message at once. */
+        /** Stands in where no live state is (an editor not yet on screen): drops every message at once. */
         val Detached = ToastState(live = false, a11y = null)
     }
 }
@@ -579,21 +579,11 @@ fun rememberToastState(a11y: AccessibilityManager?): ToastState {
 var newestToasts by mutableStateOf<ToastState?>(null)
     private set
 
-/** The app's debug flag, set by :app as it starts. */
-@HiddenFromObjC
-var toastsFailLoud = false
-
-/** The app's one [ToastState]; the activity provides it, so the shell, its sheets and full screens find it. */
-val LocalToasts = staticCompositionLocalOf { missingToasts(toastsFailLoud) }
-
 /**
- * No [ToastState] was provided: a mistake. A debug build fails loud; a release build drops the messages rather than
- * crash, or keep a caller waiting for a message nothing would ever show.
+ * The app's one [ToastState]; each root provides it (the activities, MainViewController), so the shell, its sheets and
+ * full screens find it. A screen with none above it is a mistake and fails loud, in any build.
  */
-internal fun missingToasts(debug: Boolean): ToastState {
-    check(!debug) { "No ToastState: provide LocalToasts above this composable (the activity does)." }
-    return ToastState.Detached
-}
+val LocalToasts = staticCompositionLocalOf<ToastState> { error("No ToastState: provide LocalToasts above this composable (each root does).") }
 
 /**
  * How long a message stays: 3 s, 6 s with an action or two lines, or the phone's accessibility timeout ([a11y], asked

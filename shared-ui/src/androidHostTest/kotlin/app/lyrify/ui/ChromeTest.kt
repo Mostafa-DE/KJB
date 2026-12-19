@@ -1,11 +1,13 @@
 package app.lyrify.ui
 
 import android.os.Build
+import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import app.lyrify.settings.DockTab
@@ -23,10 +25,19 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ChromeTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
     // Toasts: the newest replaces the one on screen
 
     @Test
@@ -233,15 +244,8 @@ class ChromeTest {
     }
 
     @Test
-    fun `without the app's ToastState a debug build fails loud`() {
-        assertThrows(IllegalStateException::class.java) { missingToasts(debug = true) }
-    }
-
-    @Test
-    fun `without it a release build drops a message at once instead of waiting for ever`() = runTest {
-        val toasts = missingToasts(debug = false)
-        assertEquals(false, withTimeoutOrNull(1_000) { toasts.show("Tone deleted") })
-        assertNull(toasts.current)
+    fun `a screen with no ToastState above it fails loud in any build`() {
+        assertThrows(IllegalStateException::class.java) { compose.setContent { LocalToasts.current } }
     }
 
     @Test
