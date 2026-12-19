@@ -1,20 +1,16 @@
+@file:kotlin.jvm.JvmName("LibraryRepositoryShared")
+
 package app.lyrify.library
 
-import android.content.Context
-import android.util.Log
-import androidx.datastore.dataStoreFile
-import app.lyrify.LOG_TAG
-import app.lyrify.Lyrify
 import app.lyrify.books.BookMarks
-import app.lyrify.books.BooksGraph
-import app.lyrify.logFailures
 import app.lyrify.settings.Settings
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -30,9 +26,30 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.measureTimedValue
+
+/** What reading the phone's songs gave. */
+sealed interface SongsRead {
+    data class Songs(val songs: List<Song>) : SongsRead
+
+    /** MediaStore refused or failed; [cause] is for the log (an exception's class name, never a title or path). */
+    data class Unavailable(val cause: String) : SongsRead
+}
+
+/** Where the library's songs come from: MediaStore in the app ([LibraryReader]), made up in tests. */
+interface LibrarySource {
+    /** Every song. Blocking. */
+    fun read(): SongsRead
+
+    /**
+     * A token that changes whenever MediaStore's songs may have changed: its version and generation per volume. Null when
+     * MediaStore cannot say, so the songs are read again. Blocking.
+     */
+    fun stamp(): String?
+
+    /** A signal for each change MediaStore reports to its songs; they come in bursts while it scans. */
+    val changes: Flow<Unit>
+}
 
 /** The library as the app has it now. */
 sealed interface LibraryState {
@@ -65,7 +82,7 @@ class LibraryRepository(
     private val log: (String) -> Unit = {},
 ) {
     private val asked = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val force = AtomicBoolean(false)
+    private val force = atomic(false)
 
     /** Every song MediaStore lists, each time that changes; null while it has never been readable. */
     private val songs: Flow<List<Song>?> = flow {
@@ -103,43 +120,11 @@ class LibraryRepository(
 
     /** Reads the songs again even if MediaStore says nothing changed: after All files access is granted, say. */
     fun refresh() {
-        force.set(true)
+        force.value = true
         asked.tryEmit(Unit)
     }
 
     companion object {
         const val DEBOUNCE_MS: Long = 1_000
     }
-}
-
-/** The library's objects, built by hand, one of each per process. */
-object LibraryGraph {
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + logFailures)
-    private var repository: LibraryRepository? = null
-    private var playlists: PlaylistsRepository? = null
-
-    /** The current library, read from MediaStore (a debug build: its test folder only). */
-    @Synchronized
-    fun repository(context: Context): LibraryRepository = repository ?: LibraryRepository(
-        source = LibraryReader(context.applicationContext, Lyrify.writes),
-        settings = Lyrify.settings(context).settings,
-        scope = scope,
-        marks = BooksGraph.store(context).marks,
-        log = { Log.i(LOG_TAG, it) },
-    ).also { repository = it }
-
-    /** [made] put in place of the current library ([repository]; null: read again at its next use), answering the one it replaced: for tests. */
-    @Synchronized
-    internal fun putRepository(made: LibraryRepository?): LibraryRepository? = repository.also { repository = made }
-
-    /** Playlists and Favourites in app-private `files/datastore/playlists.json`, copies of an unreadable one in `files`. */
-    @Synchronized
-    fun playlists(context: Context): PlaylistStore = playlists ?: run {
-        val app = context.applicationContext
-        val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
-        val store = playlistsStore(app.dataStoreFile("playlists.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        PlaylistsRepository(store, clock = System::currentTimeMillis, newId = { UUID.randomUUID().toString() }, log = log)
-    }.also { playlists = it }
-
-    fun favourites(context: Context): FavouritesPort = playlists(context)
 }
