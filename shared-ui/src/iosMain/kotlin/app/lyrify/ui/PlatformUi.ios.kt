@@ -153,3 +153,13 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
         onDispose { handler.remove() }
     }
 }
+
+@Composable
+@HiddenFromObjC
+actual fun SheetWindowExit() {
+}
+
+@Composable
+@HiddenFromObjC
+actual fun PlainDialogWindow() {
+}

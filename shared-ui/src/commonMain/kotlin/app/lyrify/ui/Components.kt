@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.animation.EnterExitState
@@ -13,12 +15,6 @@ import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.minimumInteractiveComponentSize
-import android.animation.ValueAnimator
-import android.content.ContentUris
-import android.app.ActivityManager
-import android.content.Context
-import android.provider.MediaStore
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -68,12 +64,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,14 +93,10 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.launch
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -124,29 +113,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import app.lyrify.R
 import app.lyrify.data.LyricsStatus
-import app.lyrify.player.OpenedFiles
-import app.lyrify.tags.CoverVersions
-import coil3.ImageLoader
-import coil3.asImage
-import coil3.compose.AsyncImage
-import coil3.decode.DataSource
-import coil3.fetch.FetchResult
-import coil3.fetch.Fetcher
-import coil3.fetch.ImageFetchResult
-import coil3.key.Keyer
-import coil3.memory.MemoryCache
-import coil3.serviceLoaderEnabled
-import coil3.request.ImageRequest
-import coil3.request.Options
-import coil3.request.crossfade
-import coil3.size.Precision
-import coil3.size.Scale
-import coil3.size.pxOrElse
-import java.io.IOException
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 
 // The sung line
 
@@ -163,7 +132,7 @@ fun BrandGlyph(modifier: Modifier = Modifier, width: Dp = 18.dp, sweeping: Boole
     val track = muted.copy(alpha = 0.22f)
     val sung = LocalBrandColors.current.highlight
     // Animators off (animator scale 0, Remove animations, Battery Saver): the still frame, not a sweep pinned at its end.
-    val fill = if (glyphSweeps(sweeping, ValueAnimator.areAnimatorsEnabled())) {
+    val fill = if (glyphSweeps(sweeping, !LocalReducedMotion.current)) {
         val sweep by rememberInfiniteTransition(label = "glyph").animateFloat(
             initialValue = 0f,
             targetValue = 1f,
@@ -209,16 +178,16 @@ fun BrandMark(modifier: Modifier = Modifier, size: Dp = 36.dp, shape: Shape = Ro
 /** The Note arm K alone, [height] tall, in its steel and coral: for a black ground. Decorative. */
 @Composable
 fun BrandK(height: Dp, modifier: Modifier = Modifier) {
-    Image(painterResource(R.drawable.ic_brand_k), contentDescription = null, modifier = modifier.size(height * BRAND_K_WIDTH / BRAND_K_HEIGHT, height))
+    Image(painterOf(glyph(Glyph.BRAND_K)), contentDescription = null, modifier = modifier.size(height * BRAND_K_WIDTH / BRAND_K_HEIGHT, height))
 }
 
 // Statuses
 
 /** A status's icon on its tone: the accent fills the circle, the icon takes the surface colour. */
 @Composable
-fun ToneCircle(@DrawableRes icon: Int, tone: Tone, modifier: Modifier = Modifier, size: Dp = 40.dp) {
+fun ToneCircle(icon: Int, tone: Tone, modifier: Modifier = Modifier, size: Dp = 40.dp) {
     Box(contentAlignment = Alignment.Center, modifier = modifier.size(size).clip(CircleShape).background(LocalStatusColors.current[tone].accent)) {
-        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(size / 2))
+        Icon(painterOf(icon), contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(size / 2))
     }
 }
 
@@ -231,7 +200,7 @@ fun StatusPill(
     label: String,
     tone: Tone?,
     modifier: Modifier = Modifier,
-    @DrawableRes icon: Int? = null,
+    icon: Int? = null,
     leading: @Composable (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     large: Boolean = false,
@@ -258,10 +227,10 @@ fun StatusPill(
         CompositionLocalProvider(LocalContentColor provides content) {
             when {
                 leading != null -> leading()
-                icon != null -> Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(if (large) 18.dp else 16.dp))
+                icon != null -> Icon(painterOf(icon), contentDescription = null, modifier = Modifier.size(if (large) 18.dp else 16.dp))
             }
             Text(label, style = if (large) MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold) else MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (onClick != null) Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(16.dp))
+            if (onClick != null) Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -286,7 +255,7 @@ fun StatusBadge(status: LyricsStatus, modifier: Modifier = Modifier, size: Dp = 
             .clip(CircleShape)
             .background(colors.container),
     ) {
-        Icon(painterResource(style.icon), contentDescription = null, tint = colors.onContainer, modifier = Modifier.size(size * 0.65f))
+        Icon(painterOf(style.icon), contentDescription = null, tint = colors.onContainer, modifier = Modifier.size(size * 0.65f))
     }
 }
 
@@ -297,7 +266,7 @@ fun StatusBadge(status: LyricsStatus, modifier: Modifier = Modifier, size: Dp = 
  * live region merges the title, so TalkBack hears it.
  */
 @Composable
-fun Banner(@DrawableRes icon: Int, title: String, action: String, container: Color, content: Color, onAction: () -> Unit, modifier: Modifier = Modifier) {
+fun Banner(icon: Int, title: String, action: String, container: Color, content: Color, onAction: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -308,7 +277,7 @@ fun Banner(@DrawableRes icon: Int, title: String, action: String, container: Col
             .heightIn(min = 56.dp)
             .padding(start = 16.dp, end = 4.dp),
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
+        Icon(painterOf(icon), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
         Text(title, style = MaterialTheme.typography.titleSmall, color = content, modifier = Modifier.weight(1f))
         LyrifyButton(action, onClick = onAction, kind = ButtonKind.SECONDARY, compact = true)
     }
@@ -524,20 +493,11 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: Mutable
  * first pass, which the sheet sees first): a reorder handle's ([QueueHandle]), so a drag down on it moves its song, not
  * the sheet. Null outside a sheet.
  */
-internal val LocalSheetFingers = staticCompositionLocalOf<MutableSet<PointerId>?> { null }
+@HiddenFromObjC
+val LocalSheetFingers = staticCompositionLocalOf<MutableSet<PointerId>?> { null }
 
 /** A nested scroll node that consumes nothing: the sheet's drag only dispatches through it. */
 private val NoNestedScroll = object : NestedScrollConnection {}
-
-/**
- * Inside a sheet's content: its window's exit ([R.style.SheetWindow]). A sheet its own button closes leaves the
- * composition at once, so the window slides a little and fades away with its scrim instead of vanishing.
- */
-@Composable
-fun SheetWindowExit() {
-    val view = LocalView.current
-    SideEffect { (view.parent as? DialogWindowProvider)?.window?.setWindowAnimations(R.style.SheetWindow) }
-}
 
 /**
  * The confirm dialog: a card with an icon tile, the title (a heading), the text, maybe a [body] (a field), and two equal
@@ -554,7 +514,7 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     text: String? = null,
-    @DrawableRes icon: Int = R.drawable.ic_delete,
+    icon: Int = glyph(Glyph.DELETE),
     onDismissButton: () -> Unit = onDismiss,
     destructive: Boolean = true,
     confirmEnabled: Boolean = true,
@@ -608,7 +568,7 @@ fun ConfirmDialog(
                             .clip(RoundedCornerShape(18.dp))
                             .background(if (destructive) colors.errorContainer else colors.surfaceContainerHigh),
                     ) {
-                        Icon(painterResource(icon), contentDescription = null, tint = if (destructive) colors.onErrorContainer else colors.onSurfaceVariant, modifier = Modifier.size(28.dp))
+                        Icon(painterOf(icon), contentDescription = null, tint = if (destructive) colors.onErrorContainer else colors.onSurfaceVariant, modifier = Modifier.size(28.dp))
                     }
                     // The card's own ink: the dialog is often opened beside a page, where no Surface hands one down.
                     Text(title, style = MaterialTheme.typography.titleLarge, color = colors.onSurface, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp).semantics { heading() })
@@ -644,22 +604,6 @@ enum class DialogButton { DISMISS, CONFIRM }
  * target, and the order does not flip when the phone's text grows.
  */
 internal val DIALOG_BUTTONS = listOf(DialogButton.DISMISS, DialogButton.CONFIRM)
-
-/** A dialog window that draws its own scrim: no platform dim; the system bars' icons follow the theme. */
-@Composable
-internal fun PlainDialogWindow() {
-    val view = LocalView.current
-    val dark = LocalDarkTheme.current
-    SideEffect {
-        (view.parent as? DialogWindowProvider)?.window?.let { window ->
-            window.setDimAmount(0f)
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
-            }
-        }
-    }
-}
 
 // Cards and rows
 
@@ -702,7 +646,7 @@ fun GroupedRows(modifier: Modifier = Modifier, content: @Composable ColumnScope.
  */
 @Composable
 fun GroupedRow(
-    @DrawableRes icon: Int,
+    icon: Int,
     title: String,
     tile: Color,
     onTile: Color,
@@ -731,7 +675,7 @@ fun GroupedRow(
             .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(tile)) {
-            Icon(painterResource(icon), contentDescription = null, tint = onTile, modifier = Modifier.size(20.dp))
+            Icon(painterOf(icon), contentDescription = null, tint = onTile, modifier = Modifier.size(20.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
@@ -748,7 +692,7 @@ sealed interface EmptyArt {
     /** The app's mark on black: nothing yet. */
     data object Glyph : EmptyArt
 
-    data class Icon(@DrawableRes val icon: Int, val tone: Tone? = null) : EmptyArt
+    data class Icon(val icon: Int, val tone: Tone? = null) : EmptyArt
 }
 
 /**
@@ -802,7 +746,7 @@ private fun CardStack(art: EmptyArt) {
             when (art) {
                 EmptyArt.Glyph -> BrandK(height = 40.dp)
                 is EmptyArt.Icon -> Icon(
-                    painterResource(art.icon),
+                    painterOf(art.icon),
                     contentDescription = null,
                     tint = tone?.onContainer ?: colors.onSurfaceVariant,
                     modifier = Modifier.size(32.dp),
@@ -827,7 +771,8 @@ private fun StackCard(color: Color, rotation: Float, shift: Dp) {
 private val EmptyLine = body(15f, 22)
 
 /** A section's label (.slabel): 13/18 semibold. */
-internal val SectionLabel = body(13f, 18, 600)
+@HiddenFromObjC
+val SectionLabel = body(13f, 18, 600)
 
 /** A section's title, a heading for TalkBack. */
 @Composable
@@ -837,9 +782,9 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 
 /** An icon and a short text: the song sheet's facts, the AI download sheet, the first run's privacy line. */
 @Composable
-fun Fact(@DrawableRes icon: Int, text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyMedium, middleEllipsis: Boolean = false, maxLines: Int = Int.MAX_VALUE) {
+fun Fact(icon: Int, text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyMedium, middleEllipsis: Boolean = false, maxLines: Int = Int.MAX_VALUE) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = modifier.fillMaxWidth()) {
-        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        Icon(painterOf(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         Text(
             text,
             style = style,

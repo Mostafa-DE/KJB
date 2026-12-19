@@ -53,8 +53,22 @@ internal enum class Glyph {
     CHEVRON_RIGHT, PAUSE_FILL, PLAY_ARROW_FILL, FAVORITE_FILL,
     LYRICS_FILL, LYRICS, AUTO_AWESOME_FILL, HEARING_FILL, HELP_FILL, HOURGLASS_TOP_FILL,
     SYNC_PROBLEM, REPLAY, SAVE, SEARCH_OFF, PIANO, VOICE_OVER_OFF, DO_NOT_DISTURB_ON,
-    DIFFERENCE, PERSON_OFF, DELETE,
+    DIFFERENCE, PERSON_OFF, DELETE, SEARCH, CHECK, BRAND_K,
 }
+
+
+/**
+ * Inside a sheet's content: its window's exit ([R.style.SheetWindow]). A sheet its own button closes leaves the
+ * composition at once, so the window slides a little and fades away with its scrim instead of vanishing.
+ */
+@Composable
+@HiddenFromObjC
+expect fun SheetWindowExit()
+
+/** A dialog window that draws its own scrim: no platform dim; the system bars' icons follow the theme. */
+@Composable
+@HiddenFromObjC
+expect fun PlainDialogWindow()
 
 /** [which] as an Android drawable id; 0 on the iPhone, which shows none of these screens yet. */
 internal expect fun glyph(which: Glyph): Int

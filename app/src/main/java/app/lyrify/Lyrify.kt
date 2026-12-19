@@ -40,6 +40,7 @@ import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.WeeklyMixWorker
 import app.lyrify.tags.TagsGraph
 import app.lyrify.ui.CheckAnswers
+import app.lyrify.ui.toastsFailLoud
 import app.lyrify.ui.songImageLoader
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -86,6 +87,7 @@ class LyrifyApplication : Application(), Configuration.Provider {
         if (BuildConfig.DEBUG) {
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build())
         }
+        toastsFailLoud = BuildConfig.DEBUG
         SingletonImageLoader.setSafe(::songImageLoader)
         // Tag writes the app's death interrupted are settled first, in the background, before any tag write.
         TagsGraph.startRecovery(this)

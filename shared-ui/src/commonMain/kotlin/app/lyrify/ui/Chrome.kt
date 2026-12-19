@@ -3,20 +3,9 @@
 package app.lyrify.ui
 
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.text.font.lerp
-import androidx.compose.ui.graphics.lerp
-import android.content.res.Resources
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,7 +25,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -45,14 +33,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -86,14 +71,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -106,17 +88,12 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.AccessibilityManager
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -124,38 +101,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import app.lyrify.BuildConfig
-import app.lyrify.R
-import app.lyrify.settings.DockTab
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
-import app.lyrify.settings.DockStyle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.native.HiddenFromObjC
 
@@ -346,7 +304,7 @@ fun TopAppBarScrollBehavior.contentUnder(): Boolean {
  */
 @Composable
 fun ChromeIconButton(
-    @DrawableRes icon: Int,
+    icon: Int,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -357,7 +315,7 @@ fun ChromeIconButton(
     tint: Color = LocalContentColor.current,
 ) {
     ChromeIconButton(contentDescription, onClick, modifier, enabled, glass, size) {
-        Icon(painterResource(icon), contentDescription = null, tint = if (enabled) tint else tint.copy(alpha = DISABLED_ALPHA), modifier = Modifier.size(iconSize))
+        Icon(painterOf(icon), contentDescription = null, tint = if (enabled) tint else tint.copy(alpha = DISABLED_ALPHA), modifier = Modifier.size(iconSize))
     }
 }
 
@@ -410,7 +368,7 @@ fun LyrifySearchField(
         placeholder = placeholder,
         shape = CircleShape,
         ring = 1.5.dp,
-        leading = { Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)) },
+        leading = { Icon(painterOf(glyph(Glyph.SEARCH)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)) },
         trailing = trailing,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -435,7 +393,7 @@ fun LyrifySearchField(
         placeholder = placeholder,
         shape = CircleShape,
         ring = 1.5.dp,
-        leading = { Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)) },
+        leading = { Icon(painterOf(glyph(Glyph.SEARCH)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)) },
         trailing = trailing,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -466,7 +424,7 @@ fun LyrifyMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable Co
  * is what TalkBack says for the row instead of its words.
  */
 @Composable
-fun MenuRow(text: String, @DrawableRes icon: Int?, onClick: () -> Unit, selected: Boolean = false, destructive: Boolean = false, detail: String? = null, description: String? = null) {
+fun MenuRow(text: String, icon: Int?, onClick: () -> Unit, selected: Boolean = false, destructive: Boolean = false, detail: String? = null, description: String? = null) {
     val colors = MaterialTheme.colorScheme
     val brand = LocalBrandColors.current
     val content = when {
@@ -488,7 +446,7 @@ fun MenuRow(text: String, @DrawableRes icon: Int?, onClick: () -> Unit, selected
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
             .padding(horizontal = 12.dp),
     ) {
-        if (icon != null) Icon(painterResource(icon), contentDescription = null, tint = if (destructive || selected) content else colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        if (icon != null) Icon(painterOf(icon), contentDescription = null, tint = if (destructive || selected) content else colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
         if (detail == null) {
             Text(text, style = MaterialTheme.typography.bodyLarge, color = content, modifier = Modifier.weight(1f))
         } else {
@@ -497,7 +455,7 @@ fun MenuRow(text: String, @DrawableRes icon: Int?, onClick: () -> Unit, selected
                 Text(detail, style = MaterialTheme.typography.bodyMedium.tabular(), color = colors.onSurfaceVariant)
             }
         }
-        if (selected) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
+        if (selected) Icon(painterOf(glyph(Glyph.CHECK)), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -505,7 +463,7 @@ fun MenuRow(text: String, @DrawableRes icon: Int?, onClick: () -> Unit, selected
 
 /** A short message: its text, maybe a status icon on its tone, maybe one action. */
 @Immutable
-data class Toast(val text: String, @DrawableRes val icon: Int? = null, val tone: Tone? = null, val action: String? = null)
+data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null, val action: String? = null)
 
 /**
  * KJB's messages, in place of SnackbarHostState: one at a time, and the newest wins. [show] replaces the message on
@@ -612,11 +570,16 @@ fun rememberToastState(a11y: AccessibilityManager?): ToastState {
 }
 
 /** The [ToastState] of the activity made last, while it lives: where a message a turn of the phone cut short shows again. */
-internal var newestToasts by mutableStateOf<ToastState?>(null)
+@HiddenFromObjC
+var newestToasts by mutableStateOf<ToastState?>(null)
     private set
 
+/** The app's debug flag, set by :app as it starts. */
+@HiddenFromObjC
+var toastsFailLoud = false
+
 /** The app's one [ToastState]; the activity provides it, so the shell, its sheets and full screens find it. */
-val LocalToasts = staticCompositionLocalOf { missingToasts(BuildConfig.DEBUG) }
+val LocalToasts = staticCompositionLocalOf { missingToasts(toastsFailLoud) }
 
 /**
  * No [ToastState] was provided: a mistake. A debug build fails loud; a release build drops the messages rather than
