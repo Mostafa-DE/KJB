@@ -91,7 +91,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.lyrify.sharedui.Res
-import app.lyrify.sharedui.app_name
 import app.lyrify.sharedui.check_back
 import app.lyrify.sharedui.ob_apps_hint
 import app.lyrify.sharedui.ob_apps_text
@@ -130,13 +129,15 @@ import org.jetbrains.compose.resources.stringResource
  * music (All files access, required: no Not now), Other music apps (notification access, optional), and You're ready,
  * which takes the tour or skips it ([onFinish]). A phone that set up before and lost All files access gets Find your music
  * alone ([setupScreens]). Each screen's text scrolls over a pinned bar, so its button is always in reach; Back goes one
- * screen back, and leaves KJB from the first. The grants are read again on every return ([access]).
+ * screen back, and leaves KJB from the first. The grants are read again on every return ([access]). Welcome names the app
+ * as its launcher does ([appName]: KJB dev in Android's debug build).
  */
 @Composable
 fun OnboardingScreen(
     access: Access,
     setupDone: Boolean,
     grants: Boolean,
+    appName: String,
     onOpenAllFilesAccess: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -190,7 +191,7 @@ fun OnboardingScreen(
                     val title = remember { FocusRequester() }
                     LaunchedEffect(Unit) { if (moved) title.requestFocus() }
                     when (screen) {
-                        SetupScreen.WELCOME -> Welcome(title)
+                        SetupScreen.WELCOME -> Welcome(title, appName)
                         SetupScreen.FILES -> GrantScreen(
                             icon = glyph(Glyph.FOLDER_OPEN),
                             on = access.allFiles,
@@ -318,7 +319,7 @@ private fun Modifier.screenTitle(focus: FocusRequester): Modifier = focusRequest
 
 /** The hero (the mark and a sung line), KJB, what it does, and what leaves the phone. */
 @Composable
-private fun Welcome(title: FocusRequester) {
+private fun Welcome(title: FocusRequester, appName: String) {
     val colors = MaterialTheme.colorScheme
     val scale = LocalDensity.current.fontScale
     // With large text the hero gives its room to the words: the mark and the lines go, and the name shrinks.
@@ -326,7 +327,7 @@ private fun Welcome(title: FocusRequester) {
     if (heroShown(scale)) Hero()
     // The name keeps its size whatever the phone's font scale: it is the brand, and the words under it grow instead.
     val name = with(LocalDensity.current) { (NAME_SIZE * shrink).toSp() }
-    Text(stringResource(Res.string.app_name), style = NameText.copy(fontSize = name, lineHeight = name * 1.05f), modifier = Modifier.screenTitle(title).testTag(SETUP_WELCOME_TAG).padding(top = 4.dp))
+    Text(appName, style = NameText.copy(fontSize = name, lineHeight = name * 1.05f), modifier = Modifier.screenTitle(title).testTag(SETUP_WELCOME_TAG).padding(top = 4.dp))
     Text(stringResource(Res.string.setup_intro), style = SubText, color = colors.onSurfaceVariant, modifier = Modifier.offset(y = (-8).dp))
     Text(stringResource(Res.string.ob_welcome_text), style = BodyText)
     SmallFact(glyph(Glyph.LOCK), stringResource(Res.string.setup_privacy))

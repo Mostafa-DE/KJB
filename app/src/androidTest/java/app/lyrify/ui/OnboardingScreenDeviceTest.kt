@@ -63,7 +63,7 @@ class OnboardingScreenDeviceTest {
             val screen: @Composable () -> Unit = {
                 LyrifyTheme {
                     CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
-                        OnboardingScreen(access, setupDone, grants = true, onOpenAllFilesAccess = {}, onOpenNotificationAccess = {}, onOpenAppInfo = {}, onLeave = {}, onFinish = onFinish)
+                        OnboardingScreen(access, setupDone, grants = true, appName = "KJB dev", onOpenAllFilesAccess = {}, onOpenNotificationAccess = {}, onOpenAppInfo = {}, onLeave = {}, onFinish = onFinish)
                     }
                 }
             }

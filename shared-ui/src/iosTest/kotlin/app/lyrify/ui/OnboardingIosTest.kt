@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,12 +25,13 @@ class OnboardingIosTest {
     @Test
     fun welcomeHasNoBackAndGetStartedReachesReady() = runComposeUiTest {
         setContent {
-            CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
                 LyrifyTheme {
                     OnboardingScreen(
                         access = Access(notifications = false, allFiles = true),
                         setupDone = false,
                         grants = false,
+                        appName = "KJB",
                         onOpenAllFilesAccess = {},
                         onOpenNotificationAccess = {},
                         onOpenAppInfo = {},
@@ -40,7 +42,7 @@ class OnboardingIosTest {
             }
         }
         waitForIdle()
-        onNodeWithTag(SETUP_WELCOME_TAG).assertExists()
+        onNodeWithTag(SETUP_WELCOME_TAG).assertTextEquals("KJB")
         onNodeWithContentDescription("Back").assertDoesNotExist()
         onNodeWithText("Get started").performClick()
         waitForIdle()

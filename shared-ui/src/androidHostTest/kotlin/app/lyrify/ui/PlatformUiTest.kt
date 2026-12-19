@@ -63,6 +63,8 @@ class PlatformUiTest {
         assertEquals(listOf("drawable", "font"), File("src/iosFont").list()?.sorted())
         assertEquals("../androidMain/res/font", Files.readSymbolicLink(File("src/iosFont/font").toPath()).toString())
         assertEquals("../androidMain/res/drawable", Files.readSymbolicLink(File("src/iosFont/drawable").toPath()).toString())
+        listOf("font", "drawable").forEach { assertEquals(File("src/androidMain/res/$it").canonicalFile, File("src/iosFont/$it").canonicalFile) }
+        assertEquals(true, File("src/iosFont/drawable/ic_lock.xml").isFile)
         assertEquals(true, File("build.gradle.kts").readText().contains("src/iosFont"))
     }
 

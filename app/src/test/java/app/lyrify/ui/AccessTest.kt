@@ -6,8 +6,11 @@ import android.os.Looper
 import android.provider.Settings as SystemSettings
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.R
 import app.lyrify.settings.NavSettings
@@ -88,7 +91,7 @@ class AccessTest {
         val text = "Open Settings > Apps > KJB on your phone to turn this on."
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides toasts) {
-                OnboardingScreen(Access(notifications = false, allFiles = false), setupDone = false, grants = true, {}, {}, {}, onLeave = {}, {})
+                OnboardingScreen(Access(notifications = false, allFiles = false), setupDone = false, grants = true, appName = "KJB", {}, {}, {}, onLeave = {}, {})
             }
         }
         compose.waitForIdle()
@@ -101,6 +104,22 @@ class AccessTest {
         compose.mainClock.advanceTimeByFrame()
 
         assertEquals(1, compose.onAllNodesWithText(text).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `the first run's Welcome names the app as its launcher does, KJB dev in a debug build`() {
+        val name = ApplicationProvider.getApplicationContext<Context>().getString(R.string.app_name)
+        assertEquals("KJB dev", name)
+        compose.setContent {
+            CompositionLocalProvider(LocalToasts provides ToastState()) {
+                OnboardingScreen(Access(notifications = false, allFiles = false), setupDone = false, grants = true, appName = stringResource(R.string.app_name), {}, {}, {}, onLeave = {}, {})
+            }
+        }
+        compose.onNodeWithTag(SETUP_WELCOME_TAG).assertTextEquals(name)
+        // The two hosts: Android passes its own app_name, the iPhone its name.
+        val android = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("OnboardingScreen(").substringBefore("\n        )")
+        assertTrue(android, "appName = stringResource(R.string.app_name)," in android)
+        assertTrue("appName = \"KJB\"," in File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText())
     }
 
     @Test

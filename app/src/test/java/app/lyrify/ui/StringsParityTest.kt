@@ -56,22 +56,17 @@ class StringsParityTest {
         // The strings Status.kt, IndexStrip.kt and OnboardingScreen.kt read.
         val read = uiSources().filter { it.name == "Status.kt" || it.name == "IndexStrip.kt" || it.name == "OnboardingScreen.kt" }
             .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
-        assertEquals(81, read.size)
+        assertEquals(80, read.size)
         assertEquals(read, strings.keys.toSortedSet())
         assertEquals(emptyList<String>(), strings.filter { runBlocking { getString(it.value) }.isBlank() }.map { it.key })
         val (kept, onlyShared) = strings.entries.partition { resources.getIdentifier(it.key, "string", context.packageName) != 0 }
-        assertEquals(setOf("app_name", "check_back", "group_to_check", "index_row_state", "lib_no_year", "ob_skip_tour", "open_app_info", "setup_done", "setup_not_now", "step_count"), kept.map { it.key }.toSet())
+        assertEquals(setOf("check_back", "group_to_check", "index_row_state", "lib_no_year", "ob_skip_tour", "open_app_info", "setup_done", "setup_not_now", "step_count"), kept.map { it.key }.toSet())
         // A leftover %d would show as written; a %s is filled by the screen (ob_files_hint).
         assertEquals(emptyList<String>(), onlyShared.filter { Regex("""%(?:\d+\$)?[+,]?d""").containsMatchIn(runBlocking { getString(it.value) }) }.map { it.key })
         val wrong = NUMBERS.flatMap { number ->
             kept.mapNotNull { (name, shared) ->
                 val id = resources.getIdentifier(name, "string", context.packageName)
-                // Debug overlays app_name as KJB dev; the shared copy matches the release string.
-                val text = if (name == "app_name") {
-                    checkNotNull(Regex("""<string name="app_name">(.*?)</string>""").find(File("src/main/res/values/strings.xml").readText())) { "no string app_name" }.groupValues[1]
-                } else {
-                    resources.getString(id)
-                }
+                val text = resources.getString(id)
                 val (own, args) = arguments(text, number)
                 // With nothing to fill in, a screen asks for the text as it is, where a lone % is fine.
                 difference(name, if (own.isEmpty()) text else resources.getString(id, *own), runBlocking { getString(shared, *args) })

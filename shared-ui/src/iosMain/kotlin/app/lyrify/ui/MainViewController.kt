@@ -14,6 +14,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                 access = Access(notifications = false, allFiles = true),
                 setupDone = false,
                 grants = false,
+                appName = "KJB",
                 onOpenAllFilesAccess = {},
                 onOpenNotificationAccess = {},
                 onOpenAppInfo = {},

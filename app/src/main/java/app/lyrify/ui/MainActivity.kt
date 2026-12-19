@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
@@ -278,6 +279,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
             access = access,
             setupDone = settings.nav.setupDone,
             grants = true,
+            appName = stringResource(R.string.app_name),
             onOpenAllFilesAccess = { context.startFirst(allFilesAccessIntents(context), toasts) },
             onOpenNotificationAccess = { context.startFirst(notificationAccessIntents(context), toasts) },
             onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
