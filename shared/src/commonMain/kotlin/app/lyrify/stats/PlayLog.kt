@@ -277,26 +277,39 @@ internal class DriverSql(
 
     /**
      * The open connection; under [lock]. A file that is no database at all is kept aside first ([keepAside]) and a new one
-     * opened, as PlaysDb's onCorruption on Android, and only with a [fileSystem] and a [noteDir] for its note, as there; one
-     * that cannot be kept aside fails to open as before.
+     * opened, as PlaysDb's onCorruption on Android, and only with a [fileSystem] and a [noteDir] for its note, as there. So is
+     * one with a good header that SQLite finds corrupt while it opens it, once that connection is closed, with the journal
+     * files left. One that cannot be kept aside fails to open as before, as does any other failure.
      */
     private fun connection(): SQLiteConnection = opened ?: run {
-        if (fileSystem != null && noteDir != null) {
+        // SQLite's own test for a file that is no database (its first 16 bytes), made before SQLite opens it: closing one
+        // that failed to open removes its WAL.
+        val noDatabase = fileSystem != null && noteDir != null && try {
             val file = fileName.toPath()
-            // SQLite's own test for a file that is no database (its first 16 bytes), made before SQLite opens it: closing
-            // one that failed to open removes its WAL.
-            val noDatabase = try {
-                (fileSystem.metadataOrNull(file)?.size ?: 0) > 0 && fileSystem.read(file) { !request(16) || readByteString(16) != SQLITE_HEADER }
-            } catch (_: IOException) {
-                false
-            }
-            if (noDatabase) {
-                val kept = keepAside(fileSystem, file, clock(), noteDir) != null
-                log(if (kept) "plays: plays.db unreadable, kept aside" else "plays: plays.db unreadable, could not be kept aside")
-            }
+            (fileSystem.metadataOrNull(file)?.size ?: 0) > 0 && fileSystem.read(file) { !request(16) || readByteString(16) != SQLITE_HEADER }
+        } catch (_: IOException) {
+            false
         }
-        driver.open(fileName)
-    }.also { connection ->
+        if (noDatabase) keptAside()
+        try {
+            open()
+        } catch (e: Exception) {
+            // The bundled driver names SQLite's code in its message on the iPhone ("Error code: 11, ..."); the JVM host's has none.
+            val code = SQLITE_CODE.find(e.message.orEmpty())?.groupValues?.get(1)?.toIntOrNull()?.and(0xFF)
+            if (noDatabase || code !in UNREADABLE_CODES || !keptAside()) throw e
+            open()
+        }
+    }.also { opened = it }
+
+    /** [fileName] kept aside ([keepAside]) and logged as PlaysDb logs it on Android; false when it could not be, or without a [noteDir]. */
+    private fun keptAside(): Boolean {
+        val kept = keepAside(fileSystem ?: return false, fileName.toPath(), clock(), noteDir ?: return false) != null
+        log(if (kept) "plays: plays.db unreadable, kept aside" else "plays: plays.db unreadable, could not be kept aside")
+        return kept
+    }
+
+    /** A new connection to [fileName], set up as PlaysDb's and taken to [PlaysSchema.VERSION]; closed again when that fails. */
+    private fun open(): SQLiteConnection = driver.open(fileName).also { connection ->
         try {
             connection.execSQL("PRAGMA journal_mode=WAL")
             // Android's own for WAL: a commit is safe from a crash of the app, and waits for the disk only at checkpoints.
@@ -322,7 +335,6 @@ internal class DriverSql(
             connection.close()
             throw e
         }
-        opened = connection
     }
 
     /** [table]'s columns now; none when it is not there. */
@@ -387,6 +399,12 @@ internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: P
 
 /** The first 16 bytes of every SQLite database file. */
 private val SQLITE_HEADER = "SQLite format 3\u0000".encodeUtf8()
+
+/** SQLite's result code in the bundled driver's error message. */
+private val SQLITE_CODE = Regex("""^Error code: (\d+)""")
+
+/** SQLITE_CORRUPT and SQLITE_NOTADB, as primary codes. */
+private val UNREADABLE_CODES = setOf(11, 26)
 
 /**
  * A play as a row of [PlaysSchema.ALL] has it, read as leniently as [storedPlayOf]: a code this version does not know is
