@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.flow.Flow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -69,6 +70,10 @@ expect fun SheetWindowExit()
 @Composable
 @HiddenFromObjC
 expect fun PlainDialogWindow()
+
+
+/** ConfirmDialog's window: today's DialogProperties, whose common constructor has no decorFitsSystemWindows. */
+internal expect fun confirmDialogProperties(): DialogProperties
 
 /** [which] as an Android drawable id; 0 on the iPhone, which shows none of these screens yet. */
 internal expect fun glyph(which: Glyph): Int
