@@ -552,7 +552,7 @@ class ToastState private constructor(private val live: Boolean, private val a11y
 
     @HiddenFromObjC
     companion object {
-        /** Stands in where no live state is (an editor not yet on screen): drops every message at once. */
+        /** Stands in where no message can show (an editor not yet on screen, the lock screen): drops each at once. */
         val Detached = ToastState(live = false, a11y = null)
     }
 }

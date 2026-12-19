@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.animation.core.CubicBezierEasing
 import app.lyrify.R
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.huddle.HuddleState
 import app.lyrify.settings.DockTab
 import app.lyrify.uiSources
@@ -23,6 +24,28 @@ class AndroidChromeTest {
             assertEquals(Toast("a", R.drawable.ic_error, Tone.ERROR), messageToast(it, "a"))
         }
         assertEquals(Toast("a"), messageToast(R.string.check_changed, "a"))
+    }
+
+    @Test
+    fun `every Compose root provides LocalToasts, whose default fails loud in any build`() {
+        val root = Regex("""(?m)^(?!\s*(?:\*|//))[^\n]*?\b(?:setContent|ComposeUIViewController)\s*\{""")
+        val roots = (listOf("src/main/java") + SHARED_SOURCE_ROOTS).flatMap { java.io.File(it).walkTopDown().filter { file -> file.extension == "kt" } }.flatMap { file ->
+            val text = file.readText()
+            root.findAll(text).map { match ->
+                var depth = 0
+                val end = (match.range.last until text.length).first { at ->
+                    if (text[at] == '{') depth++ else if (text[at] == '}') depth--
+                    depth == 0
+                }
+                file.name to text.substring(match.range.last, end)
+            }.toList()
+        }
+        // A new root joins this list once it provides LocalToasts, a live ToastState or, with no ToastSlot, Detached.
+        assertEquals(
+            listOf("LockLyricsActivity.kt", "MainActivity.kt", "MainViewController.kt", "SaveToKjbActivity.kt", "WidgetAddActivity.kt"),
+            roots.map { it.first }.sorted(),
+        )
+        roots.forEach { (name, body) -> assertTrue(name, "LocalToasts provides" in body) }
     }
 
     // The dock

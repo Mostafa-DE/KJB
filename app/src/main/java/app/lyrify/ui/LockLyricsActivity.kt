@@ -51,6 +51,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -234,7 +235,12 @@ class LockLyricsActivity : ComponentActivity() {
         )
         listening = true
         val ledger = LedgerRepository(this)
-        setContent { LyrifyTheme { LockLyricsScreen(ledger.ledger.collectAsStateWithLifecycle(initialValue = LedgerState()).value, onClose = ::close) } }
+        // No ToastSlot over the lock screen: a message there drops at once.
+        setContent {
+            CompositionLocalProvider(LocalToasts provides ToastState.Detached) {
+                LyrifyTheme { LockLyricsScreen(ledger.ledger.collectAsStateWithLifecycle(initialValue = LedgerState()).value, onClose = ::close) }
+            }
+        }
     }
 
     /** Its own task (opened by the screen turning on) goes with it; in KJB's task, the player below stays. */
