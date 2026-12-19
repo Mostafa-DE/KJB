@@ -13,7 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The sleep timer's driver on a fake player with virtual time. Its rules: :shared's SleepTest. */
+/** The sleep timer's driver on a fake player with virtual time. Its rules: :shared's SleepRulesTest. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SleepTest {
     // The driver, on a fake player

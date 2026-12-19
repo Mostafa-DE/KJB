@@ -7,7 +7,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The sleep timer's rules: by time and by songs, and the ease-out fade over the last 15 s. The driver: :app's SleepTest. */
-class SleepTest {
+class SleepRulesTest {
     private val song = 200_000L
 
     @Test

@@ -1,35 +1,30 @@
 package app.lyrify.player
 
-import app.lyrify.audio.FakeSlot
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
-import app.lyrify.stats.FakePlayLog
-import app.lyrify.stats.LoggedPlay
-import app.lyrify.stats.PlayCounter
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayStart
 import app.lyrify.stats.StartedBy
-import app.lyrify.stats.as310
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
-/** The bridge from the queue model to the player, through a fake player; play events; place saving. Made-up names only. */
+/**
+ * The bridge from the queue model to the player, through a fake player; play events; place saving. Made-up names only.
+ * The cases on :app's fakes, Guava and engine: :app's QueueBridgeServiceTest.
+ */
 class QueueBridgeTest {
     private val songs: List<Song> = (1..8).map { song("Music/Harbour Glass/0$it Paper Lantern $it.mp3", album = "Harbour Glass", track = it, durationMs = 180_000L + it) }
     private val refs = songs.map { it.ref }
@@ -181,7 +176,7 @@ class QueueBridgeTest {
     }
 
     /** A queue long enough that Shuffle takes more than [MAX_EDITS] edits, so the player is rebuilt around the song playing. */
-    private val shelf: List<Song> = (1..40).map { song("Music/Long Shelf/%02d Paper Lantern %d.mp3".format(it, it), album = "Long Shelf", track = it) }
+    private val shelf: List<Song> = (1..40).map { song("Music/Long Shelf/${it.toString().padStart(2, '0')} Paper Lantern $it.mp3", album = "Long Shelf", track = it) }
     private val findOnShelf: (SongRef) -> Song? = { ref -> shelf.firstOrNull { it.path == ref.path } }
 
     private val port = FakePort()
@@ -201,7 +196,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `songs not on the phone are left out, and a missing current song starts the next one from its start`() {
+    fun `songs not on the phone are left out and a missing current song starts the next one from its start`() {
         missing += songs[2].path
         missing += songs[5].path
         val book = QueueBook().play(refs, 2, playlistSource, now = 1).book.place(2, 42_000)
@@ -241,7 +236,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `a queue that carries the song playing on, a Camp's start, loads nothing and the player plays on`() {
+    fun `a queue that carries the song playing on a Camp's start loads nothing and the player plays on`() {
         var book = QueueBook().play(refs.take(5), 1, playlistSource, now = 1).book
         bridge.sync(book, find)
         port.positionMs = 50_000
@@ -256,7 +251,7 @@ class QueueBridgeTest {
 
     /** CR2: before CR1 an empty edit list made no engine calls; a batch of none would drop the crossfade's song waiting. */
     @Test
-    fun `a change that leaves the player's songs as they are - a rename, a tap inside the queue - hands the player no batch`() {
+    fun `a change that leaves the player's songs as they are - a rename a tap inside the queue - hands the player no batch`() {
         var book = QueueBook().play(refs, 0, playlistSource, now = 1).book
         bridge.sync(book, find)
         book = book.rename(book.currentId!!, "Evening Set")
@@ -268,7 +263,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `a song starting, Next or Previous only moves the place, which the player has already, so nothing goes to the bridge`() {
+    fun `a song starting Next or Previous only moves the place which the player has already so nothing goes to the bridge`() {
         var book = QueueBook().play(refs.take(6), 1, playlistSource, now = 1).book
         val id = book.currentId!!
         bridge.sync(book, find)
@@ -278,7 +273,7 @@ class QueueBridgeTest {
             val before = book
             port.index = index
             book = book.at(book.current!!.items[index].uid, now = 2L + index).place(index, 4_000)
-            assertTrue("song $index", movedOnly(before, book))
+            assertTrue(movedOnly(before, book), "song $index")
             bridge.sync(book, find)
         }
         assertEquals(listOf("load"), port.calls)
@@ -293,7 +288,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `a tap inside the queue moves the player there, from the start`() {
+    fun `a tap inside the queue moves the player there from the start`() {
         var book = QueueBook().play(refs, 0, playlistSource, now = 1).book
         bridge.sync(book, find)
         port.positionMs = 9_000
@@ -322,7 +317,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `the song playing moved to the trash with none after it stops the player before it moves, once`() {
+    fun `the song playing moved to the trash with none after it stops the player before it moves once`() {
         var book = QueueBook().play(refs.take(3), 2, playlistSource, now = 1).book
         bridge.sync(book, find)
         port.positionMs = 20_000
@@ -345,7 +340,7 @@ class QueueBridgeTest {
      * last part finishing the book. The player now moves to the queue's song first, and only then the songs change.
      */
     @Test
-    fun `the song playing taken out never goes from under the player, which moves to the queue's song first`() {
+    fun `the song playing taken out never goes from under the player which moves to the queue's song first`() {
         var book = QueueBook().play(refs.take(6), 1, playlistSource, now = 1).book
         bridge.sync(book, find)
         port.positionMs = 20_000
@@ -369,7 +364,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `the song playing taken out with none after it stops the player at the queue's song, never as if it had played to its end`() {
+    fun `the song playing taken out with none after it stops the player at the queue's song never as if it had played to its end`() {
         // Remove from queue: the song before it waits, paused.
         var book = QueueBook().play(refs.take(4), 3, playlistSource, now = 1).book
         bridge.sync(book, find)
@@ -403,7 +398,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `with nothing after the song playing that leaves, Repeat one stops the player too and Repeat all goes round`() {
+    fun `with nothing after the song playing that leaves Repeat one stops the player too and Repeat all goes round`() {
         // Repeat one: no next song, as the player's Next reads it.
         repeat = Repeat.ONE
         var book = QueueBook().play(refs.take(6), 5, playlistSource, now = 1).book
@@ -432,27 +427,27 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `under Repeat all the song playing leaving last stops a live Camp's queue and a book, and goes round elsewhere`() {
+    fun `under Repeat all the song playing leaving last stops a live Camp's queue and a book and goes round elsewhere`() {
         // The Repeat the player plays is the bridge's too (P-143): a live Camp's queue plays Repeat off.
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val parts = QueueSource(SourceKind.BOOK, "book:harbour", "Harbour Glass")
         // An earlier Camp's queue while another Camp is live plays the Repeat as set, as it shuffles (sense fix round 1, F2).
         listOf(Triple(camp, "camp-1", true), Triple(camp, null, false), Triple(camp, "camp-2", false), Triple(playlistSource, "camp-1", false), Triple(parts, null, true)).forEach { (source, live, stops) ->
             var book = QueueBook().play(refs.take(4), 3, source, now = 1).book
-            assertEquals("$source live $live", if (stops) Repeat.OFF else Repeat.ALL, repeatPlayed(book.current, Repeat.ALL, live))
+            assertEquals(if (stops) Repeat.OFF else Repeat.ALL, repeatPlayed(book.current, Repeat.ALL, live), "$source live $live")
             assertEquals(if (stops) Repeat.OFF else Repeat.ONE, repeatPlayed(book.current, Repeat.ONE, live))
             val at = FakePort()
             val bridge = QueueBridge(at, { repeatPlayed(book.current, Repeat.ALL, live) }) { at.calls += "stop" }
             bridge.sync(book, find)
             book = book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book
             bridge.sync(book, find)
-            assertEquals("$source live $live", if (stops) listOf("load", "stop", "seek", "edit") else listOf("load", "seek", "edit"), at.calls)
+            assertEquals(if (stops) listOf("load", "stop", "seek", "edit") else listOf("load", "seek", "edit"), at.calls, "$source live $live")
         }
     }
 
     /** 3.1 (PL1B, Grok review of PL1): the song the queue goes on with may be one the player does not hold yet. */
     @Test
-    fun `the song playing taken out for a song the player does not hold yet loads the queue there, never taking the song playing`() {
+    fun `the song playing taken out for a song the player does not hold yet loads the queue there never taking the song playing`() {
         // The second song is not on the phone: the player holds the others.
         missing += songs[1].path
         var book = QueueBook().play(refs.take(4), 0, playlistSource, now = 1).book
@@ -481,14 +476,14 @@ class QueueBridgeTest {
         threads.moveOn()
         book = book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book
         bridge.sync(book, find)
-        assertEquals("the song playing", next, threads.playing)
-        assertFalse("started again", threads.restarted)
+        assertEquals(next, threads.playing, "the song playing")
+        assertFalse(threads.restarted, "started again")
         assertEquals(uidsOf(book), threads.loaded)
         assertEquals(next, threads.loaded[threads.index])
     }
 
     @Test
-    fun `switching queues loads the other one at its place, and nothing playing empties the player`() {
+    fun `switching queues loads the other one at its place and nothing playing empties the player`() {
         var book = QueueBook().play(refs.take(3), 0, playlistSource, now = 1).book
         bridge.sync(book, find)
         book = book.play(refs.drop(3), 0, folderSource, now = 2).book.place(1, 3_000)
@@ -525,7 +520,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `a plan from any order to any other is a few edits, keeps the song playing, and hands moved files their new path`() {
+    fun `a plan from any order to any other is a few edits keeps the song playing and hands moved files their new path`() {
         val random = Random(17)
         val elsewhere = "Music/Elsewhere/Paper Lantern.mp3"
         repeat(400) {
@@ -545,10 +540,10 @@ class QueueBridgeTest {
             }
             val plan = plan(from, to.map { Projected(it, songs[0]) }, playing, handed)
             if (plan == null) {
-                assertTrue("only a large change without the song playing loads again", !stays)
+                assertTrue(!stays, "only a large change without the song playing loads again")
                 return@repeat
             }
-            assertTrue("${plan.size} edits", plan.size <= MAX_EDITS)
+            assertTrue(plan.size <= MAX_EDITS, "${plan.size} edits")
             plan.forEach(fake::apply)
             assertEquals(to, fake.loaded)
             if (stays) assertEquals(playing, fake.current)
@@ -567,7 +562,7 @@ class QueueBridgeTest {
                 index = 0
             }
             val edits = edits(from, to.map { Projected(it, songs[0]) })!!
-            assertEquals("$a to $b", 1, edits.size)
+            assertEquals(1, edits.size, "$a to $b")
             edits.forEach(fake::apply)
             assertEquals(to, fake.loaded)
         }
@@ -575,7 +570,7 @@ class QueueBridgeTest {
 
     /** 3.1: Shuffle moves the song playing to the top; the player keeps playing it, never loading or seeking. */
     @Test
-    fun `Shuffle with a song playing far into a long queue moves it first, and it goes on from where it is`() {
+    fun `Shuffle with a song playing far into a long queue moves it first and it goes on from where it is`() {
         var book = QueueBook().play(shelf.map { it.ref }, 25, playlistSource, now = 1).book
         bridge.sync(book, findOnShelf)
         port.positionMs = 95_000
@@ -601,8 +596,8 @@ class QueueBridgeTest {
         threads.beforeBatch = threads::moveOn
         book = book.toggleShuffle(Random(3))
         bridge.sync(book, findOnShelf)
-        assertEquals("the song playing", next, threads.playing)
-        assertFalse("started again", threads.restarted)
+        assertEquals(next, threads.playing, "the song playing")
+        assertFalse(threads.restarted, "started again")
         assertEquals(projection(book.current, findOnShelf).map { it.uid }, threads.loaded)
     }
 
@@ -620,19 +615,19 @@ class QueueBridgeTest {
             val next = threads.playing ?: return@repeat
             val to = ((from - playing).filter { random.nextInt(5) != 0 } + (100L..110L).filter { random.nextBoolean() } + playing).shuffled(random)
             val projected = to.map { Projected(it, songs[0]) }
-            assertNull("case $case is a large change", edits(from, projected, MAX_EDITS))
+            assertNull(edits(from, projected, MAX_EDITS), "case $case is a large change")
             val plan = plan(from, projected, playing, from.associateWith { songs[0].path })!!
-            assertTrue("case $case: ${plan.size} edits", plan.size <= MAX_EDITS)
+            assertTrue(plan.size <= MAX_EDITS, "case $case: ${plan.size} edits")
             threads.applyAll(plan)
-            assertEquals("case $case: the player's songs", to, threads.loaded)
-            assertEquals("case $case: the song the main thread sees", playing, threads.loaded[threads.index])
+            assertEquals(to, threads.loaded, "case $case: the player's songs")
+            assertEquals(playing, threads.loaded[threads.index], "case $case: the song the main thread sees")
             if (next in to) {
-                assertEquals("case $case: the song playing", next, threads.playing)
-                assertFalse("case $case: started again", threads.restarted)
+                assertEquals(next, threads.playing, "case $case: the song playing")
+                assertFalse(threads.restarted, "case $case: started again")
             } else {
                 // The song it went on to left the queue: on with the song after the one playing in the new order.
                 val after = to.getOrNull(to.indexOf(playing) + 1) ?: to.first().takeIf { repeatAll }
-                assertEquals("case $case: the song after the one that left", after, threads.playing)
+                assertEquals(after, threads.playing, "case $case: the song after the one that left")
             }
         }
     }
@@ -644,7 +639,7 @@ class QueueBridgeTest {
     private val tracker = PlayTracker({ events += it }, wall = { wall })
 
     @Test
-    fun `a play reports its start, its position on play and pause and while playing, its seeks and its end`() {
+    fun `a play reports its start its position on play and pause and while playing its seeks and its end`() {
         tracker.start(refs[0], 180_001, positionMs = 0, playing = true)
         wall += 5_000
         tracker.position(5_000, playing = true)
@@ -672,7 +667,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `a song that played to its end ends at its length, a skipped one where it was, and each play has its own id`() {
+    fun `a song that played to its end ends at its length a skipped one where it was and each play has its own id`() {
         tracker.start(refs[0], 180_001, positionMs = 0, playing = true)
         tracker.position(170_000, playing = true)
         wall += 10_000
@@ -739,47 +734,9 @@ class QueueBridgeTest {
         assertEquals(PlayEnd.FINISHED to StartedBy.PICKED, playTurn(natural = true, move = null, playNext = true, suggested = true))
     }
 
-    /**
-     * What the service sends on a restart: the queue loaded at its place starts a play there, paused ([PlayTracker.start]
-     * with the engine's position, a Position right after the Started). The counter goes on with the play it kept, and a
-     * restored song never played leaves nothing.
-     */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `a queue restored after a restart goes on as the play kept before it, and one never played leaves no play`() = runTest {
-        val log = FakePlayLog()
-        val share = MutableStateFlow<Int?>(50)
-        val started = wall
-        val before = PlayTracker(PlayCounter(log, share, backgroundScope), wall = { wall })
-        before.start(refs[0], 180_000, positionMs = 0, playing = true)
-        for (at in 5_000L..60_000L step 5_000L) {
-            wall += 5_000
-            before.position(at, playing = true)
-        }
-        before.position(60_000, playing = false)
-        runCurrent()
-
-        // The app starts again: the player loads the song at its place, paused, then plays it to its end.
-        wall += 600_000
-        val after = PlayTracker(PlayCounter(log, share, backgroundScope), wall = { wall })
-        after.start(refs[0], 180_000, positionMs = 60_000, playing = false)
-        after.position(60_000, playing = true)
-        for (at in 65_000L..175_000L step 5_000L) {
-            wall += 5_000
-            after.position(at, playing = true)
-        }
-        wall += 5_000
-        // On to the next song, which the app stops before it is played: no play of it.
-        after.start(refs[1], 180_000, positionMs = 0, playing = false, ended = PlayEnd.FINISHED)
-        after.end()
-        runCurrent()
-
-        assertEquals(listOf(LoggedPlay(refs[0], started, 180_000, counted = true)), log.plays.as310())
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test
-    fun `while playing, something runs every few seconds, and stops on pause`() = runTest {
+    fun `while playing something runs every few seconds and stops on pause`() = runTest {
         val playing = MutableStateFlow(false)
         val ran = mutableListOf<Long>()
         val job = launch { repeatWhilePlaying(playing, 5_000) { ran += testScheduler.currentTime } }
@@ -819,7 +776,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `a song moved on the phone reaches the player at its new path, and only that song is replaced`() {
+    fun `a song moved on the phone reaches the player at its new path and only that song is replaced`() {
         val elsewhere = songs[2].copy(ref = SongRef("Music/Moved/03 Paper Lantern 3.mp3", songs[2].ref.mediaStoreId))
         var moved = false
         val findMoved: (SongRef) -> Song? = { ref -> if (moved && ref.path in setOf(songs[2].path, elsewhere.path)) elsewhere else find(ref) }
@@ -839,7 +796,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `a song whose tags alone changed (a new title in Edit tags) is handed to the player again in place, the song playing going on`() {
+    fun `a song whose tags alone changed - a new title in Edit tags - is handed to the player again in place the song playing going on`() {
         val book = QueueBook().play(refs, 2, playlistSource, now = 1).book.place(2, 42_000)
         bridge.sync(book, find)
         val uids = port.loaded
@@ -862,7 +819,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `a song whose cover Covers & tags changed is handed to the player again in place, the song playing going on`() {
+    fun `a song whose cover Covers and tags changed is handed to the player again in place the song playing going on`() {
         val versions = mutableMapOf<String, Int>()
         val bridge = QueueBridge(port, coverVersion = { versions[it] ?: 0 })
         var book = QueueBook().play(refs, 2, playlistSource, now = 1).book.place(2, 42_000)
@@ -901,7 +858,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `covers changed all over a long queue are handed again in one edit, never one per song`() {
+    fun `covers changed all over a long queue are handed again in one edit never one per song`() {
         val versions = mutableMapOf<String, Int>()
         val bridge = QueueBridge(port, coverVersion = { versions[it] ?: 0 })
         val book = QueueBook().play(shelf.map { it.ref }, 10, playlistSource, now = 1).book
@@ -916,68 +873,6 @@ class QueueBridgeTest {
         assertEquals(10, port.index)
     }
 
-    // Playback resumption (a headset's or a car's play after KJB was closed)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test
-    fun `resumption hands over the queue once the queues and the library are read`() = runTest {
-        val answer = resumption(backgroundScope, timeoutMs = 10_000, none = "none", ready = { true }) { "queue" }
-        runCurrent()
-        assertTrue(answer.isDone)
-        assertEquals("queue", answer.get())
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test
-    fun `resumption answers with nothing when the library cannot be read, takes too long, or the service ends`() = runTest {
-        val unreadable = resumption(backgroundScope, timeoutMs = 10_000, none = "none", ready = { false }) { "queue" }
-        runCurrent()
-        assertTrue(unreadable.isDone)
-        assertEquals("none", unreadable.get())
-
-        val slow = resumption(backgroundScope, timeoutMs = 10_000, none = "none", ready = { awaitCancellation() }) { "queue" }
-        advanceTimeBy(10_001)
-        assertTrue(slow.isDone)
-        assertEquals("none", slow.get())
-
-        val service = CoroutineScope(coroutineContext + Job())
-        val ended = resumption(service, timeoutMs = 10_000, none = "none", ready = { awaitCancellation() }) { "queue" }
-        runCurrent()
-        service.cancel()
-        runCurrent()
-        assertTrue(ended.isDone)
-        assertEquals("none", ended.get())
-    }
-
-    // The queue's end
-
-    @Test
-    fun `the queue's end parks the player at its first song, paused, but leaves it as it is while a live Camp's follower drives it`() {
-        // Camp sync (cs1 item 2): KJB 4.3 paused at a Camp's end and went back to the first song, which the follower took
-        // for the member's own Pause and stepped them out of the Camp.
-        val clock = { 0L }
-        val following = FakeSlot(0, clock, { 180_000L })
-        following.load(listOf(Projected(1, songs[0]), Projected(2, songs[1])), 1, 179_000)
-        following.setPlayWhenReady(true)
-        following.calls.clear()
-        parkAtEnd(following, following = true)
-        assertEquals(emptyList<String>(), following.calls)
-        assertTrue(following.playWhenReady)
-        assertEquals(1, following.index)
-        val alone = FakeSlot(1, clock, { 180_000L })
-        alone.load(listOf(Projected(1, songs[0]), Projected(2, songs[1])), 1, 179_000)
-        alone.setPlayWhenReady(true)
-        alone.calls.clear()
-        parkAtEnd(alone, following = false)
-        assertEquals(listOf("play false", "seek 0 0"), alone.calls)
-        // cs1 item 12: the pause at the queue's end is the player's own, never the user's, so a host whose queue ran out is
-        // not stepped out of its Camp; the user's own Pause still is.
-        assertEquals(PausedBy.CAMP, pausedBy(alone.pausedFor))
-        alone.setPlayWhenReady(true)
-        alone.setPlayWhenReady(false)
-        assertEquals(PausedBy.USER, pausedBy(alone.pausedFor))
-    }
-
     // A song that cannot be played
 
     @Test
@@ -990,7 +885,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `after a song fails the player goes on with the song it would play next, wrapping under Repeat all`() {
+    fun `after a song fails the player goes on with the song it would play next wrapping under Repeat all`() {
         assertEquals(AfterError.Skip(2), afterError(next = 2, failedInARow = 1, size = 4))
         // The last song failed with Repeat all: back to the first, never a stall past the end.
         assertEquals(AfterError.Skip(0), afterError(next = 0, failedInARow = 1, size = 4))
@@ -999,7 +894,7 @@ class QueueBridgeTest {
     }
 
     @Test
-    fun `when every song fails in a row the player stops with the error, instead of going round for ever`() {
+    fun `when every song fails in a row the player stops with the error instead of going round for ever`() {
         val size = 3
         var at = 0
         val steps = (1..size).map { failed ->
