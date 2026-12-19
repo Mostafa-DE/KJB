@@ -1,9 +1,5 @@
 package app.lyrify.ui
 
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -78,8 +74,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -95,7 +90,40 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.app_name
+import app.lyrify.sharedui.check_back
+import app.lyrify.sharedui.ob_apps_hint
+import app.lyrify.sharedui.ob_apps_text
+import app.lyrify.sharedui.ob_apps_title
+import app.lyrify.sharedui.ob_files_blocked
+import app.lyrify.sharedui.ob_files_hint
+import app.lyrify.sharedui.ob_files_note
+import app.lyrify.sharedui.ob_files_switch
+import app.lyrify.sharedui.ob_files_title
+import app.lyrify.sharedui.ob_get_started
+import app.lyrify.sharedui.ob_line_next
+import app.lyrify.sharedui.ob_line_now
+import app.lyrify.sharedui.ob_line_past
+import app.lyrify.sharedui.ob_open_settings
+import app.lyrify.sharedui.ob_ready_more
+import app.lyrify.sharedui.ob_ready_text
+import app.lyrify.sharedui.ob_ready_title
+import app.lyrify.sharedui.ob_skip_tour
+import app.lyrify.sharedui.ob_take_tour
+import app.lyrify.sharedui.ob_welcome_text
+import app.lyrify.sharedui.open_app_info
+import app.lyrify.sharedui.setup_continue
+import app.lyrify.sharedui.setup_done
+import app.lyrify.sharedui.setup_files_detail
+import app.lyrify.sharedui.setup_intro
+import app.lyrify.sharedui.setup_not_now
+import app.lyrify.sharedui.setup_privacy
+import app.lyrify.sharedui.setup_restricted_detail
+import app.lyrify.sharedui.setup_restricted_title
+import app.lyrify.sharedui.step_count
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * The first run (onboarding-research.md 4.2, the approved mock onboarding-design/onboarding.html): Welcome, Find your
@@ -108,18 +136,19 @@ import app.lyrify.R
 fun OnboardingScreen(
     access: Access,
     setupDone: Boolean,
+    grants: Boolean,
     onOpenAllFilesAccess: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onOpenAppInfo: () -> Unit,
+    onLeave: (() -> Unit)?,
     onFinish: (declinesTour: Boolean) -> Unit,
 ) {
-    val screens = remember(setupDone) { setupScreens(setupDone) }
+    val screens = remember(setupDone, grants) { setupScreens(setupDone, grants) }
     var picked by rememberSaveable { mutableStateOf(screens.first()) }
     val at = picked.takeIf { it in screens } ?: screens.first()
     // A screen reached by a move (not the first one shown) takes the focus on its title, so TalkBack reads it first.
     var moved by rememberSaveable { mutableStateOf(false) }
     var help by rememberSaveable { mutableStateOf(false) }
-    val activity = LocalActivity.current
     val back = setupBack(screens, at)
     BackHandler(enabled = back != null) {
         moved = true
@@ -145,7 +174,7 @@ fun OnboardingScreen(
             .background(MaterialTheme.colorScheme.surface)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
-        SetupTop(screens, at, onBack = { if (back != null) go(SetupMove.To(back)) else activity?.finish() })
+        SetupTop(screens, at, showBack = back != null || onLeave != null, onBack = { if (back != null) go(SetupMove.To(back)) else onLeave?.invoke() })
         AnimatedContent(
             targetState = at,
             modifier = Modifier.weight(1f),
@@ -163,24 +192,24 @@ fun OnboardingScreen(
                     when (screen) {
                         SetupScreen.WELCOME -> Welcome(title)
                         SetupScreen.FILES -> GrantScreen(
-                            icon = R.drawable.ic_folder_open,
+                            icon = glyph(Glyph.FOLDER_OPEN),
                             on = access.allFiles,
-                            name = stringResource(R.string.ob_files_title),
-                            text = stringResource(R.string.setup_files_detail),
+                            name = stringResource(Res.string.ob_files_title),
+                            text = stringResource(Res.string.setup_files_detail),
                             hint = { FilesHint() },
-                            link = stringResource(R.string.ob_files_blocked),
+                            link = stringResource(Res.string.ob_files_blocked),
                             linkIcon = null,
                             onLink = onOpenAppInfo,
                             title = title,
                         )
                         SetupScreen.OTHER_APPS -> GrantScreen(
-                            icon = R.drawable.ic_library_music,
+                            icon = glyph(Glyph.LIBRARY_MUSIC),
                             on = access.notifications,
-                            name = stringResource(R.string.ob_apps_title),
-                            text = stringResource(R.string.ob_apps_text),
-                            hint = { Text(stringResource(R.string.ob_apps_hint)) },
-                            link = stringResource(R.string.setup_restricted_title),
-                            linkIcon = R.drawable.ic_help,
+                            name = stringResource(Res.string.ob_apps_title),
+                            text = stringResource(Res.string.ob_apps_text),
+                            hint = { Text(stringResource(Res.string.ob_apps_hint)) },
+                            link = stringResource(Res.string.setup_restricted_title),
+                            linkIcon = glyph(Glyph.HELP),
                             onLink = { help = true },
                             title = title,
                         )
@@ -197,9 +226,9 @@ fun OnboardingScreen(
     }
     if (help) {
         HelpSheet(
-            stringResource(R.string.setup_restricted_title),
-            stringResource(R.string.setup_restricted_detail),
-            action = stringResource(R.string.open_app_info),
+            stringResource(Res.string.setup_restricted_title),
+            stringResource(Res.string.setup_restricted_detail),
+            action = stringResource(Res.string.open_app_info),
             onAction = onOpenAppInfo,
         ) { help = false }
     }
@@ -217,13 +246,13 @@ private fun AnimatedContentTransitionScope<SetupScreen>.setupMove(screens: List<
 /** Back, then the four segments and "2 of 4" (read when it changes), which go to a second line before they would squeeze. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SetupTop(screens: List<SetupScreen>, at: SetupScreen, onBack: () -> Unit) {
+private fun SetupTop(screens: List<SetupScreen>, at: SetupScreen, showBack: Boolean, onBack: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val action = LocalChromeColors.current.action
     val reduced = LocalReducedMotion.current
     val number = screens.indexOf(at) + 1
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 20.dp, top = 4.dp, bottom = 4.dp)) {
-        ChromeIconButton(R.drawable.ic_arrow_back, stringResource(R.string.check_back), onBack, glass = false)
+        if (showBack) ChromeIconButton(glyph(Glyph.ARROW_BACK), stringResource(Res.string.check_back), onBack, glass = false)
         if (screens.size > 1) {
             FlowRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -239,7 +268,7 @@ private fun SetupTop(screens: List<SetupScreen>, at: SetupScreen, onBack: () -> 
                     }
                 }
                 Text(
-                    stringResource(R.string.step_count, number, screens.size),
+                    stringResource(Res.string.step_count, plainNumber(number.toLong()), plainNumber(screens.size.toLong())),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold).tabular(),
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
@@ -272,7 +301,7 @@ private fun SetupBottom(bar: SetupBar, edge: Boolean, onPrimary: () -> Unit, onS
         }
         if (bar.note) {
             Text(
-                stringResource(R.string.ob_files_note),
+                stringResource(Res.string.ob_files_note),
                 style = NoteText,
                 color = colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -297,10 +326,10 @@ private fun Welcome(title: FocusRequester) {
     if (heroShown(scale)) Hero()
     // The name keeps its size whatever the phone's font scale: it is the brand, and the words under it grow instead.
     val name = with(LocalDensity.current) { (NAME_SIZE * shrink).toSp() }
-    Text(stringResource(R.string.app_name), style = NameText.copy(fontSize = name, lineHeight = name * 1.05f), modifier = Modifier.screenTitle(title).padding(top = 4.dp))
-    Text(stringResource(R.string.setup_intro), style = SubText, color = colors.onSurfaceVariant, modifier = Modifier.offset(y = (-8).dp))
-    Text(stringResource(R.string.ob_welcome_text), style = BodyText)
-    SmallFact(R.drawable.ic_lock, stringResource(R.string.setup_privacy))
+    Text(stringResource(Res.string.app_name), style = NameText.copy(fontSize = name, lineHeight = name * 1.05f), modifier = Modifier.screenTitle(title).testTag(SETUP_WELCOME_TAG).padding(top = 4.dp))
+    Text(stringResource(Res.string.setup_intro), style = SubText, color = colors.onSurfaceVariant, modifier = Modifier.offset(y = (-8).dp))
+    Text(stringResource(Res.string.ob_welcome_text), style = BodyText)
+    SmallFact(glyph(Glyph.LOCK), stringResource(Res.string.setup_privacy))
 }
 
 /** The hero card: a warm glow, the app's mark, and three lines with the middle one sung once. Decorative. */
@@ -344,10 +373,10 @@ private fun Hero() {
                     drawRect(Brush.horizontalGradient(0.9f to mask, 1f to mask.copy(alpha = 0f)), blendMode = BlendMode.DstIn)
                 },
         ) {
-            HeroLine(stringResource(R.string.ob_line_past), HeroLineText.copy(color = colors.outline))
+            HeroLine(stringResource(Res.string.ob_line_past), HeroLineText.copy(color = colors.outline))
             val p = sung.value
-            HeroLine(stringResource(R.string.ob_line_now), HeroNowText.copy(brush = Brush.horizontalGradient(0f to highlight, p to highlight, p to colors.onSurface, 1f to colors.onSurface)))
-            HeroLine(stringResource(R.string.ob_line_next), HeroLineText.copy(color = colors.onSurfaceVariant))
+            HeroLine(stringResource(Res.string.ob_line_now), HeroNowText.copy(brush = Brush.horizontalGradient(0f to highlight, p to highlight, p to colors.onSurface, 1f to colors.onSurface)))
+            HeroLine(stringResource(Res.string.ob_line_next), HeroLineText.copy(color = colors.onSurfaceVariant))
         }
     }
 }
@@ -363,13 +392,13 @@ private fun HeroLine(text: String, style: TextStyle) {
  */
 @Composable
 private fun GrantScreen(
-    @DrawableRes icon: Int,
+    icon: Int,
     on: Boolean,
     name: String,
     text: String,
     hint: @Composable () -> Unit,
     link: String,
-    @DrawableRes linkIcon: Int?,
+    linkIcon: Int?,
     onLink: () -> Unit,
     title: FocusRequester,
 ) {
@@ -386,7 +415,7 @@ private fun GrantScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxWidth().background(colors.surfaceContainerLow, RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Icon(painterResource(R.drawable.ic_smartphone), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp).size(20.dp))
+            Icon(painterOf(glyph(Glyph.SMARTPHONE)), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp).size(20.dp))
             CompositionLocalProvider(LocalTextStyle provides HintText.copy(color = colors.onSurfaceVariant)) { hint() }
         }
         // The link's words line up with the text above it: the ghost button's own side padding hangs outside.
@@ -397,8 +426,8 @@ private fun GrantScreen(
 /** "Your phone opens a page. Find KJB, then turn on [the switch's own name, in bold]." */
 @Composable
 private fun FilesHint() {
-    val switch = stringResource(R.string.ob_files_switch)
-    val sentence = stringResource(R.string.ob_files_hint, switch)
+    val switch = stringResource(Res.string.ob_files_switch)
+    val sentence = stringResource(Res.string.ob_files_hint, switch)
     val ink = MaterialTheme.colorScheme.onSurface
     val text = buildAnnotatedString {
         val at = sentence.indexOf(switch)
@@ -415,7 +444,7 @@ private fun FilesHint() {
 
 /** The grant's tile: its icon on the neutral tile, turning over to a check on green once it is on. */
 @Composable
-private fun GrantTile(@DrawableRes icon: Int, on: Boolean) {
+private fun GrantTile(icon: Int, on: Boolean) {
     val colors = MaterialTheme.colorScheme
     val done = LocalStatusColors.current[Tone.SYNCED]
     val reduced = LocalReducedMotion.current
@@ -441,7 +470,7 @@ private fun GrantTile(@DrawableRes icon: Int, on: Boolean) {
             .clip(RoundedCornerShape(18.dp))
             .background(if (on) done.container else colors.surfaceContainerHighest),
     ) {
-        Icon(painterResource(if (on) R.drawable.ic_check else icon), contentDescription = null, tint = if (on) done.onContainer else colors.onSurfaceVariant, modifier = Modifier.size(28.dp))
+        Icon(painterOf(if (on) glyph(Glyph.CHECK) else icon), contentDescription = null, tint = if (on) done.onContainer else colors.onSurfaceVariant, modifier = Modifier.size(28.dp))
     }
 }
 
@@ -454,8 +483,8 @@ private fun OnChip() {
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.heightIn(min = 32.dp).background(done.container, CircleShape).padding(start = 8.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
     ) {
-        Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = done.onContainer, modifier = Modifier.size(18.dp))
-        Text(stringResource(R.string.setup_done), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = done.onContainer)
+        Icon(painterOf(glyph(Glyph.CHECK)), contentDescription = null, tint = done.onContainer, modifier = Modifier.size(18.dp))
+        Text(stringResource(Res.string.setup_done), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = done.onContainer)
     }
 }
 
@@ -464,9 +493,9 @@ private fun OnChip() {
 private fun Ready(title: FocusRequester) {
     val large = LocalDensity.current.fontScale > LARGE_TEXT
     CoverFan(if (large) LARGE_HERO else 1f)
-    Text(stringResource(R.string.ob_ready_title), style = TitleText, modifier = Modifier.screenTitle(title))
-    Text(stringResource(R.string.ob_ready_text), style = BodyText)
-    SmallFact(R.drawable.ic_info, stringResource(R.string.ob_ready_more))
+    Text(stringResource(Res.string.ob_ready_title), style = TitleText, modifier = Modifier.screenTitle(title).testTag(SETUP_READY_TAG))
+    Text(stringResource(Res.string.ob_ready_text), style = BodyText)
+    SmallFact(glyph(Glyph.INFO), stringResource(Res.string.ob_ready_more))
 }
 
 /** Five covers popping in one after another and a sixth still shimmering, with a check: the scan has started. Decorative. */
@@ -525,16 +554,16 @@ private fun CoverFan(shrink: Float) {
                 .padding(4.dp)
                 .background(done.container, CircleShape),
         ) {
-            Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = done.onContainer, modifier = Modifier.size(20.dp))
+            Icon(painterOf(glyph(Glyph.CHECK)), contentDescription = null, tint = done.onContainer, modifier = Modifier.size(20.dp))
         }
     }
 }
 
 /** A small icon and a sentence in the secondary ink: what leaves the phone, where the rest lives. */
 @Composable
-private fun SmallFact(@DrawableRes icon: Int, text: String) {
+private fun SmallFact(icon: Int, text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp).size(18.dp))
+        Icon(painterOf(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp).size(18.dp))
         Text(text, style = SmallText, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -614,20 +643,28 @@ enum class SetupScreen { WELCOME, FILES, OTHER_APPS, READY }
 
 /**
  * The screens a phone gets: all four until setup was finished once ([setupDone]); after that, when All files access is
- * off again, only Find your music.
+ * off again, only Find your music. [grants]: this phone asks for All files access and notification access; the iPhone has
+ * neither, so it gets Welcome and You're ready.
  */
-fun setupScreens(setupDone: Boolean): List<SetupScreen> = if (setupDone) listOf(SetupScreen.FILES) else SetupScreen.entries
+fun setupScreens(setupDone: Boolean, grants: Boolean): List<SetupScreen> =
+    if (!grants) listOf(SetupScreen.WELCOME, SetupScreen.READY) else if (setupDone) listOf(SetupScreen.FILES) else SetupScreen.entries
 
 /** The pinned bar under a screen: its [primary] button, maybe a [secondary] one, and the [note] under them. */
 @Immutable
-data class SetupBar(@StringRes val primary: Int, @StringRes val secondary: Int? = null, val note: Boolean = false)
+data class SetupBar(val primary: StringResource, val secondary: StringResource? = null, val note: Boolean = false)
 
 fun setupBar(screen: SetupScreen, access: Access): SetupBar = when (screen) {
-    SetupScreen.WELCOME -> SetupBar(R.string.ob_get_started)
-    SetupScreen.FILES -> if (access.allFiles) SetupBar(R.string.setup_continue) else SetupBar(R.string.ob_open_settings, note = true)
-    SetupScreen.OTHER_APPS -> if (access.notifications) SetupBar(R.string.setup_continue) else SetupBar(R.string.ob_open_settings, R.string.setup_not_now)
-    SetupScreen.READY -> SetupBar(R.string.ob_take_tour, R.string.ob_skip_tour)
+    SetupScreen.WELCOME -> SetupBar(Res.string.ob_get_started)
+    SetupScreen.FILES -> if (access.allFiles) SetupBar(Res.string.setup_continue) else SetupBar(Res.string.ob_open_settings, note = true)
+    SetupScreen.OTHER_APPS -> if (access.notifications) SetupBar(Res.string.setup_continue) else SetupBar(Res.string.ob_open_settings, Res.string.setup_not_now)
+    SetupScreen.READY -> SetupBar(Res.string.ob_take_tour, Res.string.ob_skip_tour)
 }
+
+/** Welcome's title, for the iPhone's UI test. */
+const val SETUP_WELCOME_TAG: String = "setup welcome"
+
+/** You're ready's title, for the iPhone's UI test. */
+const val SETUP_READY_TAG: String = "setup ready"
 
 /** What a tap in the bar does: another screen, a page of the phone's settings, or the end of the first run. */
 sealed interface SetupMove {
