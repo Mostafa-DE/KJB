@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** Onboarding on the iPhone: Welcome, then You're ready, with no Back, and a glyph drawn in its tint (u-plan.md, U1f). */
+/** Onboarding on the iPhone: Welcome, then You're ready, with no Back, and a glyph in its tint (u-plan.md, U1f). */
 @OptIn(ExperimentalTestApi::class)
 class OnboardingIosTest {
     @Test

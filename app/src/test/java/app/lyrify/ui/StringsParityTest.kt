@@ -20,8 +20,9 @@ import java.io.File
 /**
  * Every string of :shared-ui has words in each language KJB ships, and one that :app keeps a copy of reads through
  * compose resources as :app's own does through Android's getString, numbers and all, so a screen that moves says the
- * same words (lyrify-bench handoff/ios/u-plan.md, U1b). :app keeps the copies its own screens still read and index_row_state,
- * whose %d is the oracle for the phone's digits; a shared string :app does not keep may still take a %s.
+ * same words (lyrify-bench handoff/ios/u-plan.md, U1b). :app keeps the copies its own screens still read and
+ * index_row_state, whose %d is the oracle for the phone's digits; a shared string :app does not keep may still take
+ * a %s.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
