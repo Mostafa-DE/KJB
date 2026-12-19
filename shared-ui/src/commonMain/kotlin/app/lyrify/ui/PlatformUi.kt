@@ -49,6 +49,11 @@ data class BackProgress(val progress: Float, val fromLeft: Boolean)
 @HiddenFromObjC
 expect fun PredictiveBack(enabled: Boolean = true, onBack: suspend (Flow<BackProgress>) -> Unit)
 
+/** Back as the phone reports it, with no swipe to follow: Android's [androidx.activity.compose.BackHandler]. */
+@Composable
+@HiddenFromObjC
+expect fun BackHandler(enabled: Boolean = true, onBack: () -> Unit)
+
 /** The icons the shared files draw or hand out; callers' own icons stay Android drawable ids ([painterOf]). */
 internal enum class Glyph {
     CHEVRON_RIGHT, PAUSE_FILL, PLAY_ARROW_FILL, FAVORITE_FILL,

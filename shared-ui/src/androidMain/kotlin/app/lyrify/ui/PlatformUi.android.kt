@@ -65,6 +65,11 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
     }
 }
 
+@Composable
+actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
+    androidx.activity.compose.BackHandler(enabled, onBack)
+}
+
 internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.CHEVRON_RIGHT -> R.drawable.ic_chevron_right
     Glyph.PAUSE_FILL -> R.drawable.ic_pause_fill

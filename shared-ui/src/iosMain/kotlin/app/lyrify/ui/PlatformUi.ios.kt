@@ -26,6 +26,7 @@ import app.lyrify.sharedui.Res
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -152,6 +153,15 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
     DisposableEffect(owner, handler) {
         owner.navigationEventDispatcher.addHandler(handler)
         onDispose { handler.remove() }
+    }
+}
+
+@Composable
+@HiddenFromObjC
+actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
+    PredictiveBack(enabled) { progress ->
+        progress.collect { }
+        onBack()
     }
 }
 
