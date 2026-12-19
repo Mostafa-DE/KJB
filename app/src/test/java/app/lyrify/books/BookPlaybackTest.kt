@@ -626,6 +626,49 @@ class BookPlaybackTest {
         assertEquals(Triple(BookPlace(0, 2_000), false, testScheduler.currentTime), Triple(run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt))
     }
 
+    // Council bf1 r2 (B1): part 2 played to its end into a song added with Play next, still sounding; Mark finished on the
+    // Books tab while that song plays; Previous back to the book, paused; KJB swiped away. Nothing of the book was heard since.
+    @Test
+    fun `Mark finished while a Play next song plays on from the book is no play of the book, back on it through the service's stop`() = runTest {
+        val run = driving()
+        run.playing = PlayingBook(book, 1)
+        run.port.positionMs = 595_000
+        run.driver.playingChanged(true)
+        advanceTimeBy(5_100)
+        run.playing = null
+        run.port.positionMs = 0
+        run.driver.songStarted(uid = 9, lap = false, natural = true)
+        runCurrent()
+        val playedAt = run.store.state.value.entryOf(book, library)?.lastPlayedAt
+        advanceTimeBy(3_000)
+        run.store.change { it.markFinished(book, testScheduler.currentTime, library) }
+        run.port.positionMs = 6_000
+        advanceTimeBy(3_000)
+        run.port.setPlayWhenReady(false)
+        run.driver.playingChanged(false)
+        run.playing = PlayingBook(book, 1)
+        run.driver.songStarted(uid = 2, lap = false, natural = false)
+        advanceTimeBy(1_000)
+        run.driver.stopped()
+        runCurrent()
+        val entry = run.store.state.value.entryOf(book, library)
+        assertEquals(Triple(BookPlace(), true, playedAt), Triple(run.store.state.value.placeOf(book, library), entry?.finished, entry?.lastPlayedAt))
+    }
+
+    // W1, G11: the user's seek with nothing heard moves a Started-over book's place, never a Finished book's stored start.
+    @Test
+    fun `a seek with nothing heard keeps a Finished book's stored start and played time`() = runTest {
+        val run = driving()
+        run.store.change { it.finished(book, 5, library) }
+        run.playing = PlayingBook(book, 1)
+        run.port.positionMs = 300_000
+        advanceTimeBy(1_000)
+        run.driver.seeked(330_000)
+        runCurrent()
+        val entry = run.store.state.value.books.values.single()
+        assertEquals(listOf(BookPlace(), null, true, 5L), listOf(entry.place, entry.partPath, entry.finished, entry.lastPlayedAt))
+    }
+
     // r16 (X9, W1): every write the player makes reads the library. Lantern Road: CD1 here, CD2 in Folders to skip, CD3
     // away since the last write listed it, CD4 away.
     private val discs = (1..4).map { cd -> (1..2).map { song("Audiobooks/Lantern Road/CD$cd/0$it.mp3", album = "Lantern Road", track = it, disc = cd, id = 10L * cd + it, durationMs = 600_000) } }
