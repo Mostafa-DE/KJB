@@ -29,6 +29,7 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.BooksJson
+import app.lyrify.books.PlaceWrite
 import app.lyrify.books.PlayingBook
 import app.lyrify.books.bookSource
 import app.lyrify.books.folderBookId
@@ -104,7 +105,7 @@ class BookActionsTest {
     /** The merged entry of a write made while CD3 was here, at CD1's second file, beside CD2's and CD4's own disc entries. */
     private fun stored(): BookState {
         val then = Library.of(discs[0] + discs[2], Settings())
-        return BookState(mapOf(disc(discs[0], 10))).withPlace(then.books.single(), BookPlace(1, 60_000), 30, then)
+        return BookState(mapOf(disc(discs[0], 10))).withPlace(then.books.single(), BookPlace(1, 60_000), 30, then, PlaceWrite.HEARD)
             .let { it.copy(books = it.books + disc(discs[1], 20) + disc(discs[3], 25)) }
     }
 
@@ -249,7 +250,7 @@ class BookActionsTest {
     @Test(timeout = TIMEOUT_MS)
     fun aSpeedChangeWithDisc2SkippedKeepsDisc2sPlaceAndPlayedTimeOnceUnhidden() {
         val shown = Library.of(discs[0] + discs[1], Settings())
-        val (library, store) = books(BookState(mapOf(disc(discs[0], 10), disc(discs[1], 20))).withPlace(shown.books.single(), BookPlace(3, 45_000), 30, shown))
+        val (library, store) = books(BookState(mapOf(disc(discs[0], 10), disc(discs[1], 20))).withPlace(shown.books.single(), BookPlace(3, 45_000), 30, shown, PlaceWrite.HEARD))
         val book = library.books.single()
         speedUp(library, book)
         val saved = BooksJson.decode(BooksJson.encode(store.state.value))!!
@@ -265,7 +266,7 @@ class BookActionsTest {
     fun aSpeedChangeListsAMovedFileOnceUnderItsNewPath() {
         val shown = Library.of(discs[0] + discs[1], Settings())
         val renamed = song("Audiobooks/Lantern Road/CD1/02 Harbour.mp3", album = "Lantern Road", track = 2, disc = 1, id = 12, durationMs = 600_000)
-        val (library, store) = books(BookState(mapOf(disc(discs[0], 10))).withPlace(shown.books.single(), BookPlace(0, 45_000), 30, shown), listOf(discs[0][0], renamed) + discs[1])
+        val (library, store) = books(BookState(mapOf(disc(discs[0], 10))).withPlace(shown.books.single(), BookPlace(0, 45_000), 30, shown, PlaceWrite.HEARD), listOf(discs[0][0], renamed) + discs[1])
         val book = library.books.single()
         assertEquals(listOf(discs[0][0].path, renamed.path), book.parts.map { it.path })
         speedUp(library, book)

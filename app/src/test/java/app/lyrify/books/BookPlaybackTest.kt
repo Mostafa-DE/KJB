@@ -637,7 +637,7 @@ class BookPlaybackTest {
 
     private fun skippingStored(): BookState {
         val then = Library.of(discs[0] + discs[2], Settings())
-        return BookState(mapOf(disc(discs[0], 10))).withPlace(then.books.single(), BookPlace(1, 60_000), 30, then).let { it.copy(books = it.books + disc(discs[1], 20) + disc(discs[3], 25)) }
+        return BookState(mapOf(disc(discs[0], 10))).withPlace(then.books.single(), BookPlace(1, 60_000), 30, then, PlaceWrite.HEARD).let { it.copy(books = it.books + disc(discs[1], 20) + disc(discs[3], 25)) }
     }
 
     @Test

@@ -2,6 +2,7 @@ package app.lyrify.library
 
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.books.PlaceWrite
 import app.lyrify.books.continueBook
 import app.lyrify.books.isBookPart
 import app.lyrify.books.looksLikeBook
@@ -199,8 +200,8 @@ class HiddenSongsTest {
         val lanternRoad = before.books.single { it.parts.size == 4 }
         // Part 3 played at 61 s, then Tide Chart, later.
         val state = BookState()
-            .withPlace(lanternRoad, BookPlace(2, 61_000), now = 1, library = before)
-            .withPlace(before.books.single { it.parts == listOf(tideChart) }, BookPlace(0, 5_000), now = 2, library = before)
+            .withPlace(lanternRoad, BookPlace(2, 61_000), now = 1, library = before, write = PlaceWrite.HEARD)
+            .withPlace(before.books.single { it.parts == listOf(tideChart) }, BookPlace(0, 5_000), now = 2, library = before, write = PlaceWrite.HEARD)
         // Part 2 hidden, then renamed: hidden by its id still (F2), and out of its book too.
         val renamed = parts[1].copy(ref = SongRef(VOLUME + "Audiobooks/Lantern Road/02 Part Two.mp3", 42))
 

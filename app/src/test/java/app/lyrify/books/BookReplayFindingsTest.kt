@@ -78,7 +78,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val cd2 = disc(2, tracks = 2)
         val here = lib(listOf(cd1[1]))
         val book = here.only()
-        val played = state(piece(cd2, at = cd2[0], ms = 5_000, played = 5)).settled(here).withPlace(book, on(book, cd1[1], 699_000), 100, here)
+        val played = state(piece(cd2, at = cd2[0], ms = 5_000, played = 5)).settled(here).withPlace(book, on(book, cd1[1], 699_000), 100, here, PlaceWrite.HEARD)
         val up = song("Audiobooks/Lantern Road/02.mp3", album = "Lantern Road", track = 2, disc = 1, id = cd1[1].ref.mediaStoreId, durationMs = 1_800_000)
         val moved = lib(listOf(up))
         assertRead(played.settled(moved).read(moved), on(moved.only(), up, 699_000), kind = PlaceKind.DIRECT)
@@ -91,7 +91,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val cd1 = disc(1, tracks = 2).map { it.copy(sizeBytes = 1_000L + (it.track ?: 0)) }
         val cd2 = disc(2, tracks = 2).map { it.copy(sizeBytes = 1_000L + (it.track ?: 0)) }
         val all = lib(cd1 + cd2)
-        val played = BookState().withPlace(all.only(), on(all.only(), cd2[0], 300_000), NOW, all)
+        val played = BookState().withPlace(all.only(), on(all.only(), cd2[0], 300_000), NOW, all, PlaceWrite.HEARD)
         val up = cd1[0].copy(ref = SongRef(cd1[0].path.replace("CD1/", ""), cd1[0].ref.mediaStoreId), folder = cd1[0].folder.replace("CD1/", ""))
         val now = lib(listOf(up, cd1[1], cd2[1]))
         for (state in listOf(played, played.settled(now))) assertEquals(on(now.only(), cd2[1]), state.playPlaceOf(now.only(), now))
@@ -102,7 +102,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val files = (1..2).map { song("Audiobooks/Paper Moon/0$it.mp3", album = "Paper Moon", id = 70L + it, durationMs = 600_000) }
         val second = lib(listOf(files[1]))
         val chapters = listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"))
-        val read = BookState().withPlace(second.only(), BookPlace(0, 561_000), 100, second)
+        val read = BookState().withPlace(second.only(), BookPlace(0, 561_000), 100, second, PlaceWrite.HEARD)
             .withChapters(second.only(), chaptersStamp(files[1]), chapters, second, 2)
         val first = lib(listOf(files[0]))
         val written = read.settled(first).withSpeed(first.only(), Speed(1.25f), 200, first).settled(second)
@@ -144,7 +144,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val before = state(key to v460.copy(partIds = emptyList(), partSizes = emptyList())).settled(lib(old))
         val moved = old.map { it.copy(ref = SongRef(it.path.replace("Lantern Road/", "Lantern Road m0/"), it.ref.mediaStoreId), folder = it.folder.replace("Lantern Road/", "Lantern Road m0/")) }
         val all = lib(moved)
-        val played = before.settled(all).withPlace(all.only(), on(all.only(), moved[0], 316_000), 100, all)
+        val played = before.settled(all).withPlace(all.only(), on(all.only(), moved[0], 316_000), 100, all, PlaceWrite.HEARD)
         val skip = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road m0/CD2")))
         val up = song("Audiobooks/Lantern Road m0/01.mp3", album = "Lantern Road", track = 1, disc = 1, id = moved[0].ref.mediaStoreId, durationMs = 1_800_000)
         val books = listOf(moved, listOf(up) + moved.drop(1), listOf(up) + moved.drop(4)).fold(played) { state, songs -> state.settled(lib(songs, settings = skip)) }
@@ -160,7 +160,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val noOrchard = lib(Books460.library - Books460.orchard)
         val marked = checkNotNull(BooksJson.decode(Books460.json)).settled(full).settled(noTales)
             .let { it.markFinished(noTales.bookOf(Books460.orchard.path)!!, NOW, noTales) }
-        val played = marked.settled(noOrchard).let { it.withPlace(noOrchard.bookOf(Books460.tales.path)!!, BookPlace(0, 2_926_000), NOW + 60_000, noOrchard) }
+        val played = marked.settled(noOrchard).let { it.withPlace(noOrchard.bookOf(Books460.tales.path)!!, BookPlace(0, 2_926_000), NOW + 60_000, noOrchard, PlaceWrite.HEARD) }
         val back = played.settled(full)
         assertEquals("full scan", true, back.readOf(full.bookOf(Books460.orchard.path)!!, full).finished)
         assertEquals("Tin Roof Tales deleted", true, back.settled(noTales).readOf(noTales.bookOf(Books460.orchard.path)!!, noTales).finished)
@@ -187,7 +187,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         runCurrent()
         val tales = noOrchard.bookOf(Books460.tales.path)!!
         assertEquals(Books460.tales.path, tales.id)
-        store.change { it.withPlace(tales, BookPlace(0, 2_926_000), NOW + 60_000, noOrchard) }
+        store.change { it.withPlace(tales, BookPlace(0, 2_926_000), NOW + 60_000, noOrchard, PlaceWrite.HEARD) }
         reads.value = LibraryState.Ready(noTales)
         runCurrent()
         assertTrue(store.state.value.readOf(noTales.bookOf(Books460.orchard.path)!!, noTales).finished)
@@ -204,7 +204,7 @@ class BookReplayFindingsTest : BookMergeRows() {
             .markFinished(alone.only(), NOW, alone)
         val tales = lib(listOf(loose[1]))
         val read = marked.settled(tales).withChapters(tales.only(), chaptersStamp(loose[1]), listOf(Chapter(0, 1_800_000, "One"), Chapter(1_800_000, 3_600_000, "Two")), tales, 1)
-        val played = read.withPlace(tales.only(), BookPlace(0, 3_043_000), NOW + 60_000, tales)
+        val played = read.withPlace(tales.only(), BookPlace(0, 3_043_000), NOW + 60_000, tales, PlaceWrite.HEARD)
         val back = lib(listOf(moved, loose[1]))
         assertTrue(played.settled(back).readOf(back.bookOf(moved.path)!!, back).finished)
     }
@@ -214,7 +214,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M8 rule B a place past the 500th file, left out of a partial scan, never falls back onto a file before it`() {
         val all = (1..508).map { song("Audiobooks/Tin Roof/%03d.mp3".format(it), album = "Tin Roof", id = it.toLong(), durationMs = 60_000) }
         val full = lib(all)
-        val placed = BookState().withPlace(full.only(), on(full.only(), all[507], 26_000), NOW, full)
+        val placed = BookState().withPlace(full.only(), on(full.only(), all[507], 26_000), NOW, full, PlaceWrite.HEARD)
         val partial = lib(all.filterIndexed { i, _ -> i + 1 !in setOf(3, 250, 501, 504, 507, 508) })
         assertRead(placed.settled(partial).read(partial), on(partial.only(), all[505], 60_000), kind = PlaceKind.END_SHOWN)
     }
@@ -232,7 +232,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(full.only(), on(full.only(), all[507], 26_000), NOW, full) }
+        store.change { it.withPlace(full.only(), on(full.only(), all[507], 26_000), NOW, full, PlaceWrite.HEARD) }
         val partial = lib(all.filterIndexed { i, _ -> i + 1 !in setOf(3, 250, 501, 504, 507, 508) })
         reads.value = LibraryState.Ready(partial)
         runCurrent()
@@ -247,7 +247,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val alone = lib(listOf(loose[0]))
         val written = state(piece(loose, at = loose[1], ms = 110_000, played = 5, id = folderBookId("${VOLUME}Audiobooks", null))).settled(lib(loose)).settled(alone)
             .withChapters(alone.only(), chaptersStamp(loose[0]), listOf(Chapter(0, 3_600_000, "One")), alone)
-            .withPlace(alone.only(), on(alone.only(), loose[0], 2_803_000), NOW, alone)
+            .withPlace(alone.only(), on(alone.only(), loose[0], 2_803_000), NOW, alone, PlaceWrite.HEARD)
         val renamed = song("Audiobooks/09 r0.mp3", genre = "Audiobook", id = 1, durationMs = 3_600_000)
         val now = lib(listOf(renamed))
         assertRead(written.settled(now).read(now), on(now.only(), renamed, 2_803_000), kind = PlaceKind.DIRECT)
@@ -269,7 +269,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         reads.value = LibraryState.Ready(alone)
         runCurrent()
         store.change { it.withChapters(alone.only(), chaptersStamp(loose[0]), listOf(Chapter(0, 3_600_000, "One")), alone) }
-        store.change { it.withPlace(alone.only(), on(alone.only(), loose[0], 2_803_000), NOW, alone) }
+        store.change { it.withPlace(alone.only(), on(alone.only(), loose[0], 2_803_000), NOW, alone, PlaceWrite.HEARD) }
         val renamed = song("Audiobooks/09 r0.mp3", genre = "Audiobook", id = 1, durationMs = 3_600_000)
         val now = lib(listOf(renamed))
         reads.value = LibraryState.Ready(now)
@@ -284,7 +284,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val cd1 = listOf("amber", "birch", "cedar").mapIndexed { i, word -> song("Audiobooks/Glass Tide/CD1/$word.mp3", album = "Glass Tide", track = i + 1, disc = 1, id = 11L + i, durationMs = 600_000) }
         val cd2 = listOf("delta", "ember").mapIndexed { i, word -> song("Audiobooks/Glass Tide/CD2/$word.mp3", album = "Glass Tide", track = i + 1, disc = 2, id = 21L + i, durationMs = 600_000) }
         val all = lib(cd1 + cd2)
-        val placed = BookState().withPlace(all.only(), on(all.only(), cd1[2], 274_000), NOW, all)
+        val placed = BookState().withPlace(all.only(), on(all.only(), cd1[2], 274_000), NOW, all, PlaceWrite.HEARD)
         val birch = song("Audiobooks/Glass Tide/CD2/birch.mp3", album = "Glass Tide", track = 2, disc = 1, id = 12, durationMs = 600_000)
         val skip = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Glass Tide/CD1")))
         val now = lib(listOf(cd1[0], cd1[2], birch) + cd2, settings = skip)
@@ -305,7 +305,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(all))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(all.only(), on(all.only(), cd1[2], 274_000), NOW, all) }
+        store.change { it.withPlace(all.only(), on(all.only(), cd1[2], 274_000), NOW, all, PlaceWrite.HEARD) }
         val birch = song("Audiobooks/Glass Tide/CD2/birch.mp3", album = "Glass Tide", track = 2, disc = 1, id = 12, durationMs = 600_000)
         val now = lib(listOf(cd1[0], cd1[2], birch) + cd2, settings = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Glass Tide/CD1"))))
         reads.value = LibraryState.Ready(now)
@@ -319,7 +319,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M8 rule N a place past the 500th file renamed to sort first reads on the renamed file at its second`() {
         val all = (1..508).map { song("Audiobooks/Tin Roof/%03d.mp3".format(it), album = "Tin Roof", id = it.toLong(), durationMs = 60_000) }
         val full = lib(all)
-        val placed = BookState().withPlace(full.only(), on(full.only(), all[507], 22_000), NOW, full)
+        val placed = BookState().withPlace(full.only(), on(full.only(), all[507], 22_000), NOW, full, PlaceWrite.HEARD)
         val renamed = song("Audiobooks/Tin Roof/00 r0.mp3", album = "Tin Roof", id = 508, durationMs = 60_000)
         val now = lib(all.dropLast(1) + renamed)
         assertRead(placed.settled(now).read(now), on(now.only(), renamed, 22_000), kind = PlaceKind.DIRECT)
@@ -338,7 +338,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(full.only(), on(full.only(), all[507], 22_000), NOW, full) }
+        store.change { it.withPlace(full.only(), on(full.only(), all[507], 22_000), NOW, full, PlaceWrite.HEARD) }
         val renamed = song("Audiobooks/Tin Roof/00 r0.mp3", album = "Tin Roof", id = 508, durationMs = 60_000)
         val now = lib(all.dropLast(1) + renamed)
         reads.value = LibraryState.Ready(now)
@@ -354,9 +354,9 @@ class BookReplayFindingsTest : BookMergeRows() {
         val full = lib(set)
         val alone = lib(set.take(1))
         val chapters = listOf(Chapter(0, 1_800_000, "One"), Chapter(1_800_000, 3_600_000, "Two"))
-        val read = BookState().withPlace(full.only(), on(full.only(), set[0], 549_000), NOW, full).settled(alone)
+        val read = BookState().withPlace(full.only(), on(full.only(), set[0], 549_000), NOW, full, PlaceWrite.HEARD).settled(alone)
             .withChapters(alone.only(), chaptersStamp(set[0]), chapters, alone)
-        val played = read.settled(full).withPlace(full.only(), on(full.only(), set[0], 1_007_000), NOW + 60_000, full).settled(alone)
+        val played = read.settled(full).withPlace(full.only(), on(full.only(), set[0], 1_007_000), NOW + 60_000, full, PlaceWrite.HEARD).settled(alone)
         assertEquals(chapters, bookChapters(alone.only(), played, alone))
     }
 
@@ -375,13 +375,13 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(full.only(), on(full.only(), set[0], 549_000), NOW, full) }
+        store.change { it.withPlace(full.only(), on(full.only(), set[0], 549_000), NOW, full, PlaceWrite.HEARD) }
         reads.value = LibraryState.Ready(alone)
         runCurrent()
         store.change { it.withChapters(alone.only(), chaptersStamp(set[0]), chapters, alone) }
         reads.value = LibraryState.Ready(full)
         runCurrent()
-        store.change { it.withPlace(full.only(), on(full.only(), set[0], 1_007_000), NOW + 60_000, full) }
+        store.change { it.withPlace(full.only(), on(full.only(), set[0], 1_007_000), NOW + 60_000, full, PlaceWrite.HEARD) }
         reads.value = LibraryState.Ready(alone)
         runCurrent()
         assertEquals(chapters, bookNow(alone.only(), 0, 0, store.state.value, alone).chapters)
@@ -433,7 +433,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val old = lib(disc("Tin Roof"))
         val moved = disc("Tin Roof m0")
         val partial = lib(moved.filter { it.disc != 2 || it.track in 2..3 })
-        val written = BookState().withPlace(old.only(), on(old.only(), old.all[0], 10_000), NOW, old).settled(partial).markFinished(partial.only(), NOW + 1, partial)
+        val written = BookState().withPlace(old.only(), on(old.only(), old.all[0], 10_000), NOW, old, PlaceWrite.HEARD).settled(partial).markFinished(partial.only(), NOW + 1, partial)
         val (songs, mark) = SongState().withBookmark(moved[4].ref, 74_000, "Quote")!!
         val full = lib(moved - moved[4])
         val state = written.settled(full)
@@ -456,7 +456,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(old))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(old.only(), on(old.only(), old.all[0], 10_000), NOW, old) }
+        store.change { it.withPlace(old.only(), on(old.only(), old.all[0], 10_000), NOW, old, PlaceWrite.HEARD) }
         val moved = disc("Tin Roof m0")
         val partial = lib(moved.filter { it.disc != 2 || it.track in 2..3 })
         reads.value = LibraryState.Ready(partial)
@@ -477,7 +477,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val old = (1..4).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) } + song("Audiobooks/Lantern Keeper.m4b", id = 40)
         val card = old.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/BBBB-2222/"), it.ref.mediaStoreId)) }
         val listed = lib(listOf(card[1], card[4]))
-        val stored = BookState().withPlace(listed.bookOf(card[4].path)!!, BookPlace(0, 60_000), NOW, listed).markFinished(listed.bookOf(card[1].path)!!, NOW + 1, listed)
+        val stored = BookState().withPlace(listed.bookOf(card[4].path)!!, BookPlace(0, 60_000), NOW, listed, PlaceWrite.HEARD).markFinished(listed.bookOf(card[1].path)!!, NOW + 1, listed)
         val phone = listOf(old[3], old[4]).mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 50L + i)) }
         val stores = MemoryStores()
         runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), listed.all)), phone).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT) }
@@ -491,7 +491,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val old = (1..4).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) } + song("Audiobooks/Lantern Keeper.m4b", id = 40)
         val card = old.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/BBBB-2222/"), it.ref.mediaStoreId)) }
         val listed = lib(listOf(card[1], card[4]))
-        val stored = BookState().withPlace(listed.bookOf(card[4].path)!!, BookPlace(0, 60_000), NOW, listed).markFinished(listed.bookOf(card[1].path)!!, NOW + 1, listed)
+        val stored = BookState().withPlace(listed.bookOf(card[4].path)!!, BookPlace(0, 60_000), NOW, listed, PlaceWrite.HEARD).markFinished(listed.bookOf(card[1].path)!!, NOW + 1, listed)
         val phone = listOf(old[3], old[4]).mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 50L + i)) }
         val stores = MemoryStores()
         RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), listed.all)), phone).apply(setOf(Section.BOOKS), stores, newId = { "u" }, now = BackupFixtures.RESTORED_AT)
@@ -515,7 +515,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val renamed = song("Audiobooks/The Salt Archive/02 r0.m4b", title = "Part 2", album = "The Salt Archive", durationMs = 7_200_000, id = 8)
         val alone = lib(listOf(renamed))
         val first = lib(listOf(parts[0]))
-        val state = BookState().withPlace(full.only(), on(full.only(), parts[1], 3_779_000), NOW, full).settled(lib(listOf(parts[1]))).settled(alone).settled(first)
+        val state = BookState().withPlace(full.only(), on(full.only(), parts[1], 3_779_000), NOW, full, PlaceWrite.HEARD).settled(lib(listOf(parts[1]))).settled(alone).settled(first)
             .withSpeed(first.only(), Speed(1.5f), NOW + 1, first).settled(first)
         assertRead(state.read(first), on(first.only(), parts[0], 7_200_000), kind = PlaceKind.END_SHOWN)
     }
@@ -534,7 +534,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(full.only(), on(full.only(), parts[1], 3_779_000), NOW, full) }
+        store.change { it.withPlace(full.only(), on(full.only(), parts[1], 3_779_000), NOW, full, PlaceWrite.HEARD) }
         for (now in listOf(lib(listOf(parts[1])), lib(listOf(renamed)), lib(listOf(parts[0])))) {
             reads.value = LibraryState.Ready(now)
             runCurrent()
@@ -550,7 +550,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `W5 a speed change on a stand-in keeps the place on it and leaves it out of the list`() {
         val files = (1..7).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = "Harbour Steps", id = it.toLong()) }
         val full = lib(files)
-        val placed = BookState().withPlace(full.only(), on(full.only(), files[2], 3_000), NOW, full).settled(lib(files - files[1] - files[4] - files[6]))
+        val placed = BookState().withPlace(full.only(), on(full.only(), files[2], 3_000), NOW, full, PlaceWrite.HEARD).settled(lib(files - files[1] - files[4] - files[6]))
         val r0 = song("Audiobooks/Harbour Steps/04 r0.mp3", title = "01", album = "Harbour Steps", id = 1)
         val r1 = song("Audiobooks/Harbour Steps/03 r1.mp3", title = "03", album = "Harbour Steps", id = 32)
         val now = lib(listOf(r0, r1, files[3], files[5]))
@@ -574,7 +574,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(full.only(), on(full.only(), files[2], 3_000), NOW, full) }
+        store.change { it.withPlace(full.only(), on(full.only(), files[2], 3_000), NOW, full, PlaceWrite.HEARD) }
         val r0 = song("Audiobooks/Harbour Steps/04 r0.mp3", title = "01", album = "Harbour Steps", id = 1)
         val r1 = song("Audiobooks/Harbour Steps/03 r1.mp3", title = "03", album = "Harbour Steps", id = 32)
         val now = lib(listOf(r0, r1, files[3], files[5]))
@@ -626,8 +626,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         val parts = (1..2).map { song("Audiobooks/Glass Tide/Glass Tide Part $it.m4b", album = "Glass Tide", durationMs = 3_600_000, id = 13L + it) }
         val full = lib(parts)
         val (second, third) = parts.map { lib(listOf(it)) }
-        val state = BookState().withPlace(full.only(), on(full.only(), parts[0], 668_000), NOW, full).settled(second)
-            .withPlace(second.only(), on(second.only(), parts[0], 1_299_000), NOW + 1, second).settled(third)
+        val state = BookState().withPlace(full.only(), on(full.only(), parts[0], 668_000), NOW, full, PlaceWrite.HEARD).settled(second)
+            .withPlace(second.only(), on(second.only(), parts[0], 1_299_000), NOW + 1, second, PlaceWrite.HEARD).settled(third)
             .withSpeed(third.only(), Speed(0.75f), NOW + 2, third).settled(full)
         assertRead(state.read(full), on(full.only(), parts[0], 1_299_000))
     }
@@ -646,10 +646,10 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(full.only(), on(full.only(), parts[0], 668_000), NOW, full) }
+        store.change { it.withPlace(full.only(), on(full.only(), parts[0], 668_000), NOW, full, PlaceWrite.HEARD) }
         reads.value = LibraryState.Ready(second)
         runCurrent()
-        store.change { it.withPlace(second.only(), on(second.only(), parts[0], 1_299_000), NOW + 1, second) }
+        store.change { it.withPlace(second.only(), on(second.only(), parts[0], 1_299_000), NOW + 1, second, PlaceWrite.HEARD) }
         reads.value = LibraryState.Ready(third)
         runCurrent()
         store.change { it.withSpeed(third.only(), Speed(0.75f), NOW + 2, third) }
@@ -668,7 +668,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val (birch, cedar) = all[3] to all[6]
         val first = lib(all - birch - cedar)
         val hidden = lib(listOf(all[0], birch, cedar))
-        val written = BookState().withPlace(first.only(), on(first.only(), all[0], 213_000), NOW, first).settled(hidden).markFinished(hidden.only(), NOW + 1, hidden)
+        val written = BookState().withPlace(first.only(), on(first.only(), all[0], 213_000), NOW, first, PlaceWrite.HEARD).settled(hidden).markFinished(hidden.only(), NOW + 1, hidden)
         val (songs, mark) = SongState().withBookmark(birch.ref, 521_000, "Quote")!!
         val now = lib(all - birch)
         val state = written.settled(now).markFinished(now.only(), NOW + 2, now).settled(now)
@@ -691,7 +691,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(first))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(first.only(), on(first.only(), all[0], 213_000), NOW, first) }
+        store.change { it.withPlace(first.only(), on(first.only(), all[0], 213_000), NOW, first, PlaceWrite.HEARD) }
         val hidden = lib(listOf(all[0], birch, cedar))
         reads.value = LibraryState.Ready(hidden)
         runCurrent()
@@ -721,14 +721,14 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(full.only(), on(full.only(), parts[0], 192_000), NOW, full) }
+        store.change { it.withPlace(full.only(), on(full.only(), parts[0], 192_000), NOW, full, PlaceWrite.HEARD) }
         reads.value = LibraryState.Ready(split)
         runCurrent()
         store.change { it.withChapters(split.only(), chaptersStamp(parts[2]), listOf(Chapter(0, 3_600_000, "One")), split, 1) }
         store.change { it.markFinished(split.only(), NOW + 1, split) }
         reads.value = LibraryState.Ready(rejoined)
         runCurrent()
-        store.change { it.withPlace(rejoined.only(), on(rejoined.only(), parts[2], 1_041_000), NOW + 2, rejoined) }
+        store.change { it.withPlace(rejoined.only(), on(rejoined.only(), parts[2], 1_041_000), NOW + 2, rejoined, PlaceWrite.HEARD) }
         reads.value = LibraryState.Ready(split)
         runCurrent()
         assertEquals(on(split.only(), parts[2], 1_041_000), store.state.value.playPlaceOf(split.only(), split))
@@ -743,7 +743,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val card = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), 10L + i)) }
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         val listed = Library.of(card + other, Settings(), volumes = volumes, onDisk = { true })
-        val written = BookState().withPlace(listed.only(), BookPlace(1, 60_000), NOW, listed)
+        val written = BookState().withPlace(listed.only(), BookPlace(1, 60_000), NOW, listed, PlaceWrite.HEARD)
         val skipped = Library.of(home + other, Settings(), volumes = volumes, onDisk = { true })
         assertEquals(written.books.keys, written.settled(skipped).books.keys)
         val pulled = Library.of(home + other, Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { path -> !path.startsWith("/storage/AAAA-1111/") })
@@ -769,7 +769,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         store.settle(repository.state, dispatcher)
         runCurrent()
         val first = (repository.state.value as LibraryState.Ready).library
-        store.change { it.withPlace(first.only(), BookPlace(1, 60_000), NOW, first) }
+        store.change { it.withPlace(first.only(), BookPlace(1, 60_000), NOW, first, PlaceWrite.HEARD) }
         for (files in listOf(card, back)) {
             source.result = read(files)
             repository.refresh()
@@ -785,7 +785,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M6 a stored file absent in this scan never holds back a join by ids, so the renamed kept file keeps its place`() {
         val parts = (1..3).map { song("Audiobooks/Copper Stair/Copper Stair Part $it.m4b", album = "Copper Stair", durationMs = 3_600_000, id = 60L + it) }
         val two = lib(parts.take(2))
-        val written = BookState().withPlace(two.only(), on(two.only(), parts[1], 851_000), NOW, two)
+        val written = BookState().withPlace(two.only(), on(two.only(), parts[1], 851_000), NOW, two, PlaceWrite.HEARD)
         val renamed = parts[1].copy(ref = SongRef(parts[1].path.replace("Part 2.m4b", "Part 2 r0.m4b"), 62))
         val now = Library.of(listOf(renamed), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { it == parts[0].path || it == renamed.path })
         assertRead(written.settled(now).read(now), on(now.only(), renamed, 851_000), kind = PlaceKind.DIRECT)
@@ -804,7 +804,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(two))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(two.only(), on(two.only(), parts[1], 851_000), NOW, two) }
+        store.change { it.withPlace(two.only(), on(two.only(), parts[1], 851_000), NOW, two, PlaceWrite.HEARD) }
         val renamed = parts[1].copy(ref = SongRef(parts[1].path.replace("Part 2.m4b", "Part 2 r0.m4b"), 62))
         val now = Library.of(listOf(renamed), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { it == parts[0].path || it == renamed.path })
         reads.value = LibraryState.Ready(now)
@@ -828,7 +828,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(listOf(Chapter(0, 1_000, "One")), bookChapters(first(back).only(), again, first(back)))
         // A carried file still on the card it would leave holds it there: the disk shows no move.
         val whole = Library.of(card, Settings())
-        val written = BookState().withPlace(whole.only(), BookPlace(0, 60_000), NOW, whole).withSpeed(first(card).only(), Speed(1.5f), NOW + 1, first(card))
+        val written = BookState().withPlace(whole.only(), BookPlace(0, 60_000), NOW, whole, PlaceWrite.HEARD).withSpeed(first(card).only(), Speed(1.5f), NOW + 1, first(card))
         assertEquals(written.books.keys, written.settled(first(back, also = card[1].path)).books.keys)
     }
 
@@ -851,7 +851,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         store.settle(repository.state, dispatcher)
         runCurrent()
         fun library() = (repository.state.value as LibraryState.Ready).library
-        store.change { it.withPlace(library().only(), BookPlace(0, 60_000), NOW, library()) }
+        store.change { it.withPlace(library().only(), BookPlace(0, 60_000), NOW, library(), PlaceWrite.HEARD) }
         for (files in listOf(home, card, back)) {
             source.result = read(files)
             repository.refresh()
@@ -872,8 +872,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         fun Library.of(file: Song) = bookOf(file.path)!!
         val both = lib(listOf(a1, a2, b1))
         val retagged = lib(listOf(a1, b1, b2))
-        val written = BookState().withPlace(both.of(a1), on(both.of(a1), a2, 50_000), NOW, both)
-            .withPlace(retagged.of(b1), on(retagged.of(b1), b2, 100_000), NOW + 1, retagged).withPlace(retagged.of(a1), on(retagged.of(a1), a1, 30_000), NOW + 2, retagged)
+        val written = BookState().withPlace(both.of(a1), on(both.of(a1), a2, 50_000), NOW, both, PlaceWrite.HEARD)
+            .withPlace(retagged.of(b1), on(retagged.of(b1), b2, 100_000), NOW + 1, retagged, PlaceWrite.HEARD).withPlace(retagged.of(a1), on(retagged.of(a1), a1, 30_000), NOW + 2, retagged, PlaceWrite.HEARD)
         val partial = lib(listOf(b1, b2))
         assertRead(written.settled(partial).read(partial), on(partial.only(), b2, 100_000), kind = PlaceKind.DIRECT)
     }
@@ -884,7 +884,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000).copy(sizeBytes = (if (half == "A") 1_000L else 2_000L) + n)
         val (a, b) = listOf("A", "B").mapIndexed { i, half -> (1..3).map { night(half, it, 10L * i + it) } }
         val both = lib(a + b)
-        val written = BookState().withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both).withPlace(both.bookOf(a[0].path)!!, BookPlace(0, 20_000), NOW + 1, both)
+        val written = BookState().withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both, PlaceWrite.HEARD).withPlace(both.bookOf(a[0].path)!!, BookPlace(0, 20_000), NOW + 1, both, PlaceWrite.HEARD)
         val anew = lib(listOf(night("B", 1, 1), night("B", 2, 7), night("B", 3, 8)))
         assertRead(written.settled(anew).read(anew), BookPlace(1, 100_000), kind = PlaceKind.DIRECT)
     }
@@ -903,8 +903,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(both))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both) }
-        store.change { it.withPlace(both.bookOf(a[0].path)!!, BookPlace(0, 20_000), NOW + 1, both) }
+        store.change { it.withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both, PlaceWrite.HEARD) }
+        store.change { it.withPlace(both.bookOf(a[0].path)!!, BookPlace(0, 20_000), NOW + 1, both, PlaceWrite.HEARD) }
         val anew = lib(listOf(night("B", 1, 1), night("B", 2, 7), night("B", 3, 8)))
         reads.value = LibraryState.Ready(anew)
         runCurrent()
@@ -919,7 +919,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val old = song("Audiobooks/Copper Stair/Copper Stair 2.m4b", title = "Copper Stair Part 2", album = "Copper Stair", durationMs = 3_600_000, id = 70).copy(sizeBytes = 7_000)
         val renamed = parts[1].copy(ref = SongRef(old.path, 62))
         val (single, set, now) = Triple(lib(listOf(old)), lib(parts), lib(listOf(renamed)))
-        val written = BookState().withPlace(single.only(), BookPlace(0, 90_000), NOW, single).withPlace(set.only(), on(set.only(), parts[1], 851_000), NOW + 1, set)
+        val written = BookState().withPlace(single.only(), BookPlace(0, 90_000), NOW, single, PlaceWrite.HEARD).withPlace(set.only(), on(set.only(), parts[1], 851_000), NOW + 1, set, PlaceWrite.HEARD)
         assertRead(written.settled(now).read(now), BookPlace(0, 851_000), kind = PlaceKind.DIRECT)
     }
 
@@ -929,7 +929,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000).copy(sizeBytes = (if (half == "A") 1_000L else 2_000L) + n)
         val (a, b) = listOf("A", "B").mapIndexed { i, half -> (1..3).map { night(half, it, 10L * i + it) } }
         val both = lib(a + b)
-        val written = BookState().withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both).finished(both.bookOf(a[0].path)!!, NOW + 1, both)
+        val written = BookState().withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both, PlaceWrite.HEARD).finished(both.bookOf(a[0].path)!!, NOW + 1, both)
         val anew = lib((1..3).map { night("B", it, it.toLong()) })
         assertRead(written.settled(anew).read(anew), BookPlace(1, 100_000), kind = PlaceKind.DIRECT)
     }
@@ -948,7 +948,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(both))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both) }
+        store.change { it.withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both, PlaceWrite.HEARD) }
         store.change { it.finished(both.bookOf(a[0].path)!!, NOW + 1, both) }
         val anew = lib((1..3).map { night("B", it, it.toLong()) })
         reads.value = LibraryState.Ready(anew)
@@ -963,7 +963,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M9 the newest entry still follows its files onto paths an older entry of the book was left at`() {
         fun tin(folder: String, id: Long) = (1..3).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof", id = id + it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + it) }
         val (first, copy, now) = Triple(lib(tin("Tin Roof", 0)), lib(tin("Tin Roof copy", 20)), lib(tin("Tin Roof", 20)))
-        val written = BookState().withPlace(first.only(), BookPlace(0, 60_000), NOW, first).withPlace(copy.only(), BookPlace(2, 90_000), NOW + 1, copy)
+        val written = BookState().withPlace(first.only(), BookPlace(0, 60_000), NOW, first, PlaceWrite.HEARD).withPlace(copy.only(), BookPlace(2, 90_000), NOW + 1, copy, PlaceWrite.HEARD)
         assertRead(written.settled(now).read(now), BookPlace(2, 90_000), kind = PlaceKind.DIRECT)
         val unknown = written.copy(books = written.books.mapValues { (_, entry) -> entry.copy(partSizes = emptyList()) })
         assertRead(unknown.settled(now).read(now), BookPlace(2, 90_000), kind = PlaceKind.DIRECT)
@@ -1008,7 +1008,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `E10 a kept loose file hidden as its book folder was renamed sits by its track, so the next file is the place`() {
         fun tin(folder: String) = (1..4).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof", track = it, id = it.toLong(), durationMs = 1_800_000) }
         val (old, now) = lib(tin("Tin Roof")) to lib(tin("Tin Roof m0").filter { it.track != 2 })
-        val state = BookState().withPlace(old.only(), BookPlace(1, 60_000), NOW, old).settled(now)
+        val state = BookState().withPlace(old.only(), BookPlace(1, 60_000), NOW, old, PlaceWrite.HEARD).settled(now)
         assertRead(state.read(now), BookPlace(1, 0), kind = PlaceKind.FALLBACK)
         val (songs, mark) = SongState().withBookmark(old.only().parts[1].ref, 74_000, "Quote")!!
         assertEquals(now.only().parts[1].path to 0L, songs.marksOf(now.only().parts[0].path, now.only(), now, state).single { it.stored?.mark?.id == mark.id }.let { it.song.path to it.mark.positionMs })
@@ -1027,7 +1027,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(old))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(old.only(), BookPlace(1, 60_000), NOW, old) }
+        store.change { it.withPlace(old.only(), BookPlace(1, 60_000), NOW, old, PlaceWrite.HEARD) }
         reads.value = LibraryState.Ready(now)
         runCurrent()
         assertEquals(BookPlace(1, 0), store.state.value.playPlaceOf(now.only(), now))
@@ -1049,7 +1049,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val tin = (1..4).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", id = it.toLong(), durationMs = 600_000L * it) }
         val card = tin.drop(2).onCard()
         val (first, second) = lib(card) to lib(tin.take(2))
-        val stored = BookState().withPlace(first.only(), BookPlace(0, 30_000), NOW, first).withPlace(second.only(), BookPlace(1, 90_000), NOW + 1, second)
+        val stored = BookState().withPlace(first.only(), BookPlace(0, 30_000), NOW, first, PlaceWrite.HEARD).withPlace(second.only(), BookPlace(1, 90_000), NOW + 1, second, PlaceWrite.HEARD)
         val books = restored(stored, card + tin.take(2), tin)
         assertEquals(stored.books.keys, books.books.keys)
         val phone = lib(tin)
@@ -1064,8 +1064,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         val keeper = song("Audiobooks/Lantern Keeper.m4b", id = 40)
         val card = (tin.drop(2) + keeper).onCard()
         val (first, second) = lib(card) to lib(tin.take(2))
-        val stored = BookState().withPlace(first.bookOf(card[0].path)!!, BookPlace(0, 30_000), NOW, first).withPlace(first.bookOf(card[2].path)!!, BookPlace(0, 5_000), NOW, first)
-            .withPlace(second.only(), BookPlace(1, 90_000), NOW + 1, second)
+        val stored = BookState().withPlace(first.bookOf(card[0].path)!!, BookPlace(0, 30_000), NOW, first, PlaceWrite.HEARD).withPlace(first.bookOf(card[2].path)!!, BookPlace(0, 5_000), NOW, first, PlaceWrite.HEARD)
+            .withPlace(second.only(), BookPlace(1, 90_000), NOW + 1, second, PlaceWrite.HEARD)
         val books = restored(stored, card + tin.take(2), tin.take(2) + keeper)
         assertEquals(stored.books.getValue(first.bookOf(card[0].path)!!.id).parts, books.books[first.bookOf(card[0].path)!!.id]?.parts)
         val phone = lib(tin.take(2) + keeper)
@@ -1077,7 +1077,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val tide = (1..2).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) }
         val card = (tide + song("Audiobooks/Lantern Keeper.m4b", id = 40) + song("Audiobooks/Paper Moon.m4b", id = 41)).onCard()
         val listed = lib(card)
-        return Triple(listed.books.fold(BookState()) { state, book -> state.withPlace(book, BookPlace(book.parts.lastIndex, 60_000), NOW, listed) }, card, listed.bookOf(card[0].path)!!.id)
+        return Triple(listed.books.fold(BookState()) { state, book -> state.withPlace(book, BookPlace(book.parts.lastIndex, 60_000), NOW, listed, PlaceWrite.HEARD) }, card, listed.bookOf(card[0].path)!!.id)
     }
 
     // M13's other refusals: the entry stays as it was written, under the card.
@@ -1117,14 +1117,14 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M4 settle never finds a hidden file on another file of its name and size that an id finds`() {
         fun tin(folder: String) = (1..2).flatMap { d -> (1..2).map { song("Audiobooks/$folder/CD$d/0$it.mp3", title = "Tin Roof $d.$it", album = "Tin Roof", track = it, disc = d, id = 10L * d + it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + it) } }
         val (old, now) = lib(tin("Tin Roof")) to lib(tin("Tin Roof m0").filter { it.disc != 2 || it.track != 1 })
-        val state = BookState().withPlace(old.only(), BookPlace(2, 60_000), NOW, old).settled(now)
+        val state = BookState().withPlace(old.only(), BookPlace(2, 60_000), NOW, old, PlaceWrite.HEARD).settled(now)
         val parts = state.books.getValue(now.only().id).parts
         assertEquals(parts.distinct(), parts)
         assertRead(state.read(now), BookPlace(2, 0), kind = PlaceKind.FALLBACK)
         // Moved to the card with new ids, only CD1/01 listed: both discs' 01.mp3 would take it, so neither does and nothing moves.
         val card = lib(tin("Tin Roof").take(1).map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), 31)) })
         val both = Library.of(card.all, Settings(), volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111"))
-        val written = BookState().withPlace(old.only(), BookPlace(2, 60_000), NOW, old)
+        val written = BookState().withPlace(old.only(), BookPlace(2, 60_000), NOW, old, PlaceWrite.HEARD)
         assertEquals(written.books, written.settled(both).books)
     }
 
@@ -1141,7 +1141,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(old))
         store.settle(reads, StandardTestDispatcher(testScheduler))
         runCurrent()
-        store.change { it.withPlace(old.only(), BookPlace(2, 60_000), NOW, old) }
+        store.change { it.withPlace(old.only(), BookPlace(2, 60_000), NOW, old, PlaceWrite.HEARD) }
         reads.value = LibraryState.Ready(now)
         runCurrent()
         assertEquals(BookPlace(2, 0), store.state.value.playPlaceOf(now.only(), now))
@@ -1177,7 +1177,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun TestScope.trips(
         files: List<Song>, vararg stops: Triple<String, Int, BookPlace?>, first: BookState = BookState(), pulledLast: Boolean = false, sameIds: Boolean = false,
-        on: (Int, List<Song>) -> List<Song> = { _, all -> all }, size: (Int, Song) -> Long = { _, file -> file.sizeBytes }, act: BookState.(Book, BookPlace, Long, Library) -> BookState = { book, place, now, library -> withPlace(book, place, now, library) },
+        on: (Int, List<Song>) -> List<Song> = { _, all -> all }, size: (Int, Song) -> Long = { _, file -> file.sizeBytes }, act: BookState.(Book, BookPlace, Long, Library) -> BookState = { book, place, now, library -> withPlace(book, place, now, library, PlaceWrite.HEARD) },
     ): Pair<BookState, Library> {
         val source = FakeLibrarySource(SongsRead.Songs(emptyList()))
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -1224,7 +1224,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M14 a book finished on the card, its first scan there partial, is Finished once moved back`() = runTest {
         val (state, library) = trips(
             tinOnPhone, Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000)), Triple(CARD, 3, BookPlace(2, 0)), Triple(VOLUME, 3, null),
-            act = { book, place, now, at -> if (place.partIndex == 2) finished(book, now, at) else withPlace(book, place, now, at) },
+            act = { book, place, now, at -> if (place.partIndex == 2) finished(book, now, at) else withPlace(book, place, now, at, PlaceWrite.HEARD) },
         )
         assertRead(state.read(library), BookPlace(), finished = true)
     }
@@ -1250,7 +1250,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M14 an older entry of the book at the old paths never takes the place from the newest`() = runTest {
         val played = trips(tinOnPhone, Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000))).first
         val home = lib(tinOnPhone)
-        val stale = BookState().withPlace(home.only(), BookPlace(0, 60_000), NOW - 1, home)
+        val stale = BookState().withPlace(home.only(), BookPlace(0, 60_000), NOW - 1, home, PlaceWrite.HEARD)
         assertPlays(BookPlace(0, 120_000), trips(tinOnPhone, Triple(VOLUME, 3, null), first = played.copy(books = played.books + stale.books)))
     }
 
@@ -1273,7 +1273,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertPlays(BookPlace(2, 90_000), trips(twoDiscs, *stops))
         // Home and the card out before the next read: the place is still the card's.
         assertPlays(BookPlace(2, 90_000), trips(twoDiscs, *stops, pulledLast = true))
-        val (state, library) = trips(twoDiscs, *stops, act = { book, place, now, at -> if (place.partIndex == 2) finished(book, now, at) else withPlace(book, place, now, at) })
+        val (state, library) = trips(twoDiscs, *stops, act = { book, place, now, at -> if (place.partIndex == 2) finished(book, now, at) else withPlace(book, place, now, at, PlaceWrite.HEARD) })
         assertRead(state.read(library), BookPlace(), finished = true)
     }
 
@@ -1286,8 +1286,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         val both = Library.of(home + card, Settings(), volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111"), onDisk = { true })
         val out = Library.of(home, Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { !it.startsWith(CARD) })
         val (phones, cards) = both.bookOf(home[0].path)!! to both.bookOf(card[0].path)!!
-        val played = BookState().settled(both).withPlace(phones, BookPlace(0, 600_000), NOW, both).withSpeed(cards, Speed(1.5f), NOW + 1, both)
-        return Triple(if (finished) played.finished(cards, NOW + 2, both) else played.withPlace(cards, BookPlace(1, 0), NOW + 2, both), both, out)
+        val played = BookState().settled(both).withPlace(phones, BookPlace(0, 600_000), NOW, both, PlaceWrite.HEARD).withSpeed(cards, Speed(1.5f), NOW + 1, both)
+        return Triple(if (finished) played.finished(cards, NOW + 2, both) else played.withPlace(cards, BookPlace(1, 0), NOW + 2, both, PlaceWrite.HEARD), both, out)
     }
 
     // Council r2 B1: the copy changed last held the files, so the copy played later gave no place, and settle kept the other.
@@ -1301,7 +1301,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val (phones, cards) = both.bookOf(home[0].path)!! to both.bookOf(card[0].path)!!
         // One copy to 1:00, the other to 5:00:00 later, then the first one's speed changed; the card's copy then deleted.
         for ((first, last) in listOf(cards to phones, phones to cards)) {
-            val state = BookState().settled(both).withPlace(first, BookPlace(0, 60_000), NOW, both).withPlace(last, BookPlace(1, 0), NOW + 1, both).withSpeed(first, Speed(1.5f), NOW + 3, both)
+            val state = BookState().settled(both).withPlace(first, BookPlace(0, 60_000), NOW, both, PlaceWrite.HEARD).withPlace(last, BookPlace(1, 0), NOW + 1, both, PlaceWrite.HEARD).withSpeed(first, Speed(1.5f), NOW + 3, both)
             assertEquals(listOf(BookPlace(1, 0), BookPlace(1, 0)), listOf(state, state.settled(left)).map { it.playPlaceOf(left.only(), left) })
         }
     }
@@ -1315,9 +1315,9 @@ class BookReplayFindingsTest : BookMergeRows() {
         val both = Library.of(home + card, Settings(), volumes = volumes, onDisk = { true })
         val left = Library.of(home, Settings(), volumes = volumes, onDisk = { !it.startsWith(CARD) })
         val (phones, cards) = both.bookOf(home[0].path)!! to both.bookOf(card[0].path)!!
-        val set = BookState().settled(both).withPlace(phones, BookPlace(0, 60_000), NOW, both).withSpeed(phones, Speed(1.25f), NOW + 1, both)
-            .withPlace(cards, BookPlace(1, 0), NOW + 2, both).withSpeed(cards, Speed(2f), NOW + 3, both)
-        for ((state, place) in listOf(set to BookPlace(1, 0), set.withPlace(phones, BookPlace(2, 0), NOW + 4, both) to BookPlace(2, 0))) {
+        val set = BookState().settled(both).withPlace(phones, BookPlace(0, 60_000), NOW, both, PlaceWrite.HEARD).withSpeed(phones, Speed(1.25f), NOW + 1, both)
+            .withPlace(cards, BookPlace(1, 0), NOW + 2, both, PlaceWrite.HEARD).withSpeed(cards, Speed(2f), NOW + 3, both)
+        for ((state, place) in listOf(set to BookPlace(1, 0), set.withPlace(phones, BookPlace(2, 0), NOW + 4, both, PlaceWrite.HEARD) to BookPlace(2, 0))) {
             assertEquals(List(2) { place to 2f }, listOf(state, state.settled(left)).map { it.playPlaceOf(left.only(), left) to it.readOf(left.only(), left).speed.speed })
         }
     }
@@ -1333,7 +1333,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val left = Library.of(home, Settings(), volumes = volumes, onDisk = { !it.startsWith(CARD) })
         val partial = Library.of(home.take(2), Settings(), volumes = volumes, onDisk = { !it.startsWith(CARD) })
         val (phones, cards) = checkNotNull(both.bookOf(home[0].path)) to checkNotNull(both.bookOf(card[0].path))
-        val state = BookState().withPlace(phones, BookPlace(0, 60_000), NOW + 1, both).withPlace(cards, BookPlace(1, 300_000), NOW + 3, both).withSpeed(phones, Speed(1.5f), NOW + 4, both)
+        val state = BookState().withPlace(phones, BookPlace(0, 60_000), NOW + 1, both, PlaceWrite.HEARD).withPlace(cards, BookPlace(1, 300_000), NOW + 3, both, PlaceWrite.HEARD).withSpeed(phones, Speed(1.5f), NOW + 4, both)
         val reads = listOf(left, partial).flatMap { at -> listOf(state, state.settled(at), state.settled(left)).map { it.playPlaceOf(at.only(), at) to it.readOf(at.only(), at).speed.speed } }
         assertEquals(List(6) { BookPlace(1, 300_000) to 1.5f }, reads)
     }
@@ -1342,7 +1342,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     @Test
     fun `R13 settle never deletes a copy played later than the one it keeps`() {
         val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
-        val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, later = { book, at -> startOver(book, NOW + 10, at) })
+        val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at, PlaceWrite.HEARD) }, later = { book, at -> startOver(book, NOW + 10, at) })
         assertEquals(before.books.keys, after.books.keys)
         assertEquals(BookPlace(), after.playPlaceOf(home.only(), home))
     }
@@ -1385,8 +1385,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
         val left = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { it == phone.path })
         val cards = checkNotNull(both.bookOf(card.path))
-        val placed = BookState().withPlace(cards, BookPlace(0, 300_000), NOW + 2_000, both).withPlace(left.only(), BookPlace(0, 360_000), NOW + 3_000, left)
-            .withPlace(left.only(), BookPlace(0, 360_000), NOW + 1_000, left)
+        val placed = BookState().withPlace(cards, BookPlace(0, 300_000), NOW + 2_000, both, PlaceWrite.HEARD).withPlace(left.only(), BookPlace(0, 360_000), NOW + 3_000, left, PlaceWrite.HEARD)
+            .withPlace(left.only(), BookPlace(0, 360_000), NOW + 1_000, left, PlaceWrite.HEARD)
         val sped = BookState().withSpeed(cards, Speed(1.5f), NOW + 5_000, both).withSpeed(left.only(), Speed(2f), NOW + 1_000, left)
         assertEquals(List(2) { BookPlace(0, 360_000) }, listOf(placed, placed.settled(left)).map { it.playPlaceOf(left.only(), left) })
         assertEquals(List(2) { 2f }, listOf(sped, sped.settled(left)).map { it.readOf(left.only(), left).speed.speed })
@@ -1414,7 +1414,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val phone = Library.of(listOf(parts[1]), Settings(), volumes = volumes, onDisk = { it != parts[0].path })
         val card = Library.of(listOf(parts[1].copy(ref = SongRef(parts[1].path.replace(VOLUME, CARD), 31))), Settings(), volumes = volumes, onDisk = { it.startsWith(CARD) })
         val book = card.only()
-        val moved = BookState().withPlace(all.only(), BookPlace(0, 256_000), NOW, all).withSpeed(phone.only(), Speed(2f), NOW + 1, phone)
+        val moved = BookState().withPlace(all.only(), BookPlace(0, 256_000), NOW, all, PlaceWrite.HEARD).withSpeed(phone.only(), Speed(2f), NOW + 1, phone)
         val chapters = listOf(Chapter(0, 1_000, "One"))
         val read = Triple(
             moved.withSpeed(book, Speed(0.75f), NOW + 2, card).readOf(book, card).speed.speed,
@@ -1431,7 +1431,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val all = lib(parts)
         val (second, first) = lib(listOf(parts[1])) to lib(listOf(parts[0]))
         val chapters = listOf(Chapter(0, 1_000, "One"))
-        val state = BookState().withPlace(all.only(), BookPlace(0, 60_000), NOW, all).startOver(all.only(), NOW + 1, all).withSpeed(second.only(), Speed(1.5f), NOW + 2, second)
+        val state = BookState().withPlace(all.only(), BookPlace(0, 60_000), NOW, all, PlaceWrite.HEARD).startOver(all.only(), NOW + 1, all).withSpeed(second.only(), Speed(1.5f), NOW + 2, second)
             .startOver(first.only(), NOW + 3, first).withChapters(first.only(), chaptersStamp(parts[0]), chapters, first)
         assertEquals(chapters, bookChapters(first.only(), state, first))
     }
@@ -1444,7 +1444,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val card = Library.of(listOf(parts[0].copy(ref = SongRef(parts[0].path.replace(VOLUME, CARD), 14))), Settings(), volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111"), onDisk = { it.startsWith(CARD) })
         val book = card.only()
         val chapters = listOf(Chapter(0, 1_000, "One"))
-        val state = BookState().withPlace(all.only(), BookPlace(0, 231_000), NOW, all).markFinished(all.only(), NOW + 1, all).startOver(first.only(), NOW + 2, first)
+        val state = BookState().withPlace(all.only(), BookPlace(0, 231_000), NOW, all, PlaceWrite.HEARD).markFinished(all.only(), NOW + 1, all).startOver(first.only(), NOW + 2, first)
             .withChapters(book, chaptersStamp(book.parts.single()), chapters, card)
         assertEquals(chapters, bookChapters(book, state, card))
     }
@@ -1455,7 +1455,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val parts = tinRoof("m4b", 3)
         val (all, third, two) = Triple(lib(parts), lib(listOf(parts[2])), lib(parts.take(2)))
         val state = BookState().withSpeed(third.only(), Speed(1.5f), NOW, third).markFinished(two.only(), NOW + 1, two)
-        val played = state.withPlace(all.only(), BookPlace(0, 658_000), NOW + 2, all)
+        val played = state.withPlace(all.only(), BookPlace(0, 658_000), NOW + 2, all, PlaceWrite.HEARD)
         assertEquals(List(3) { 1.5f }, listOf(state, played, played.settled(all)).map { it.readOf(all.only(), all).speed.speed })
     }
 
@@ -1472,7 +1472,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(1.5f, readAt(away, out, VOLUME).speed.speed)
         val back = away.settled(both)
         for (root in listOf(VOLUME, CARD)) assertEquals(readAt(state, both, root), readAt(back, both, root))
-        val played = away.withPlace(out.only(), BookPlace(1, 600_000), NOW + 3, out).settled(both)
+        val played = away.withPlace(out.only(), BookPlace(1, 600_000), NOW + 3, out, PlaceWrite.HEARD).settled(both)
         assertEquals(readAt(state, both, CARD), readAt(played, both, CARD))
         assertRead(readAt(played, both, VOLUME), BookPlace(1, 600_000))
         assertEquals(1.5f, readAt(played, both, VOLUME).speed.speed)
@@ -1500,7 +1500,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         fun on(root: String, files: List<Song> = harbour) = files.map { it.copy(ref = SongRef(it.path.replace(VOLUME, root), null)) }
         val other = "/storage/BBBB-2222/"
         val card = lib(on(CARD))
-        val written = BookState().withPlace(card.only(), BookPlace(1, 90_000), NOW, card)
+        val written = BookState().withPlace(card.only(), BookPlace(1, 90_000), NOW, card, PlaceWrite.HEARD)
         val two = Library.of(harbour + on(other), Settings(), volumes = setOf("/storage/emulated/0", "/storage/BBBB-2222"))
         for (root in listOf(VOLUME, other)) assertEquals(null, readAt(written, two, root).playedAt)
         val split = Library.of(harbour.take(2) + on(other, harbour.drop(2)), Settings(), volumes = setOf("/storage/emulated/0", "/storage/BBBB-2222"))
@@ -1537,13 +1537,13 @@ class BookReplayFindingsTest : BookMergeRows() {
         val card = lib(harbour.map { it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), null)) })
         val half = Library.of(harbour.take(2), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { !it.startsWith(CARD) })
         for ((at, plays) in listOf(BookPlace(1, 90_000) to BookPlace(1, 90_000), BookPlace(2, 90_000) to null)) {
-            val written = BookState().withPlace(card.only(), at, NOW, card)
+            val written = BookState().withPlace(card.only(), at, NOW, card, PlaceWrite.HEARD)
             assertEquals(written.books, written.settled(half).books)
             assertPlays(plays, written.settled(half) to half)
             assertPlays(at, written.settled(half) to card)
         }
         // The phone's own later place wins, and the card's entry stays for when the card is back.
-        val both = BookState().withPlace(card.only(), BookPlace(1, 90_000), NOW, card).withPlace(half.only(), BookPlace(0, 60_000), NOW + 1, half)
+        val both = BookState().withPlace(card.only(), BookPlace(1, 90_000), NOW, card, PlaceWrite.HEARD).withPlace(half.only(), BookPlace(0, 60_000), NOW + 1, half, PlaceWrite.HEARD)
         assertPlays(BookPlace(0, 60_000), both.settled(half) to half)
         assertEquals(both.books, both.settled(half).books)
         val back = Library.of(half.all + card.all, Settings(), volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111"), onDisk = { true })
@@ -1609,7 +1609,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M14 an entry that supersedes one settle brings home supersedes it under its new id`() {
         val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
         val retagged = BookEntry("Old tag", "Lantern Keeper", lastPlayedAt = NOW + 10, finished = true, supersedes = setOf(keeper.path.replace(VOLUME, CARD)))
-        val (state, _, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) })
+        val (state, _, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at, PlaceWrite.HEARD) })
         val after = state.copy(books = state.books + (retagged.id to retagged)).settled(home)
         assertEquals(setOf(home.only().id, retagged.id), after.books.keys)
         assertEquals(setOf(home.only().id), after.books.getValue(retagged.id).supersedes)
@@ -1632,7 +1632,7 @@ class BookReplayFindingsTest : BookMergeRows() {
                 file.copy(ref = SongRef(path, if (n == 2) 900L + i else file.ref.mediaStoreId))
             }
         },
-        act = { book, at, now, library -> if (place == null) finished(book, now, library) else withPlace(book, at, now, library) },
+        act = { book, at, now, library -> if (place == null) finished(book, now, library) else withPlace(book, at, now, library, PlaceWrite.HEARD) },
     )
 
     // A renamed file was found by its id only, which another volume gives anew: the move lost what its entry kept.
@@ -1668,7 +1668,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M14 settle stores no file's new path while its old one is on the disk, nor one stored already, carried or two files' own`() {
         val files = tinRoof("mp3", 3)
         val renamed = files[1].copy(ref = SongRef("${VOLUME}Audiobooks/Tin Roof/02 r0.mp3", 12))
-        val entry = BookState().withPlace(lib(files).only(), BookPlace(1, 5_000), NOW, lib(files)).books.values.single()
+        val entry = BookState().withPlace(lib(files).only(), BookPlace(1, 5_000), NOW, lib(files), PlaceWrite.HEARD).books.values.single()
         fun settled(vararg entries: BookEntry, onDisk: Boolean = false): List<List<String>> =
             BookState(entries.associateBy { it.id }).settled(Library.of(listOf(files[0], renamed, files[2]), Settings()) { onDisk && it == files[1].path }).books.values.map { it.parts }
         assertEquals(listOf(listOf(files[0].path, renamed.path, files[2].path)), settled(entry))
@@ -1686,14 +1686,14 @@ class BookReplayFindingsTest : BookMergeRows() {
         fun after(files: List<Song>, kept: Int, now: String): Pair<BookState, Library> {
             val left = lib(files - files[kept])
             val there = files.mapIndexed { i, file -> if (i == kept) file.copy(ref = SongRef("${VOLUME}Audiobooks/$now", file.ref.mediaStoreId)) else file }
-            val state = BookState().withPlace(lib(files).only(), BookPlace(kept, 301_000), NOW, lib(files)).settled(lib(there)).settled(left)
+            val state = BookState().withPlace(lib(files).only(), BookPlace(kept, 301_000), NOW, lib(files), PlaceWrite.HEARD).settled(lib(there)).settled(left)
             return state.withSpeed(left.only(), Speed(1.5f), NOW + 1, left) to left
         }
         assertPlays(BookPlace(2), after(named("Paper Moon/ember", "Paper Moon/grove", "Paper Moon/heron", "Paper Moon/inlet"), 2, "Paper Moon/amber.mp3"))
         assertPlays(BookPlace(3), after(named("Paper Moon/CD1/ember", "Paper Moon/CD1/grove", "Paper Moon/CD2/heron", "Paper Moon/CD2/inlet", "Paper Moon/CD3/juniper"), 3, "Paper Moon/inlet.mp3"))
         // Seed 86633: nor while a scan leaves out a file it may sort before, still on the disk.
         val files = named("Paper Moon/ember", "Paper Moon/grove", "Paper Moon/heron")
-        val played = BookState().withPlace(lib(files).only(), BookPlace(2, 301_000), NOW, lib(files))
+        val played = BookState().withPlace(lib(files).only(), BookPlace(2, 301_000), NOW, lib(files), PlaceWrite.HEARD)
         val partial = listOf(files[0], files[2].copy(ref = SongRef("${VOLUME}Audiobooks/Paper Moon/fig.mp3", 23)))
         assertEquals(played.books, played.settled(Library.of(partial, Settings()) { it == files[1].path }).books)
     }
@@ -1701,7 +1701,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     @Test
     fun `M14 settle stores no new path of a file moved to another folder, even where it keeps its order`() {
         val files = named("Paper Moon/CD1/ember", "Paper Moon/CD1/grove", "Paper Moon/CD2/heron", "Paper Moon/CD2/inlet")
-        val played = BookState().withPlace(lib(files).only(), BookPlace(2, 301_000), NOW, lib(files))
+        val played = BookState().withPlace(lib(files).only(), BookPlace(2, 301_000), NOW, lib(files), PlaceWrite.HEARD)
         val there = files.mapIndexed { i, file -> if (i == 2) file.copy(ref = SongRef("${VOLUME}Audiobooks/Paper Moon/CD1/heron.mp3", file.ref.mediaStoreId)) else file }
         assertEquals(there.map { it.path }, lib(there).only().parts.map { it.path })
         assertEquals(played.books, played.settled(lib(there)).books)
@@ -1759,7 +1759,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val steps = song("Audiobooks/Harbour Steps/01.mp3", title = "Harbour Steps", album = "Harbour Steps", track = 1, id = 3, durationMs = 600_000).copy(sizeBytes = 5_000)
         val before = Library.of(road + steps, Settings(), volumes = phone)
         val (lantern, harbour) = listOf(road[0], steps).map { checkNotNull(before.bookOf(it.path)) }
-        val played = BookState().withPlace(lantern, BookPlace(1, 301_000), NOW, before).withPlace(harbour, BookPlace(0, 60_000), NOW + 1, before)
+        val played = BookState().withPlace(lantern, BookPlace(1, 301_000), NOW, before, PlaceWrite.HEARD).withPlace(harbour, BookPlace(0, 60_000), NOW + 1, before, PlaceWrite.HEARD)
         // Both first files deleted, then Lantern Road moved to the card.
         val left = Library.of(listOf(road[1]), Settings(), volumes = phone)
         val card = Library.of(listOf(road[1].copy(ref = SongRef(road[1].path.replace(VOLUME, CARD), 26))), Settings(), volumes = phone)
@@ -1777,7 +1777,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         }, backgroundScope)
         runCurrent()
         library.books.take(finished).forEachIndexed { n, book -> store.change { it.markFinished(book, NOW + n, library) } }
-        plays.forEachIndexed { n, (book, at) -> store.change { it.withPlace(library.books[book], BookPlace(0, at), NOW + 1_000 + n, library) } }
+        plays.forEachIndexed { n, (book, at) -> store.change { it.withPlace(library.books[book], BookPlace(0, at), NOW + 1_000 + n, library, PlaceWrite.HEARD) } }
         return store.state.value to library
     }
 
@@ -1841,9 +1841,9 @@ class BookReplayFindingsTest : BookMergeRows() {
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         val card = Library.of(long.mapIndexed { i, file -> file.copy(ref = SongRef(file.path.replace(VOLUME, CARD), 9_000L + i)) }, Settings(), volumes = volumes)
         val phone = Library.of(long, Settings(), volumes = setOf("/storage/emulated/0"))
-        val played = BookState().withPlace(card.only(), BookPlace(501, 23_000), NOW, card).readAll(phone)
+        val played = BookState().withPlace(card.only(), BookPlace(501, 23_000), NOW, card, PlaceWrite.HEARD).readAll(phone)
         assertEquals(BookPlace(501, 23_000), played.playPlaceOf(phone.only(), phone))
-        val on = played.withPlace(card.only(), BookPlace(502, 5_000), NOW + 1, card)
+        val on = played.withPlace(card.only(), BookPlace(502, 5_000), NOW + 1, card, PlaceWrite.HEARD)
         assertEquals(BookPlace(502, 5_000), on.playPlaceOf(phone.only(), phone))
     }
 
@@ -1861,7 +1861,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
         val home = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { there || it == phone.path })
-        val state = BookState().older(both.bookOf(phone.path)!!, both).withPlace(both.bookOf(card.path)!!, BookPlace(0, 90_000), NOW + 9, both).later(both.bookOf(phone.path)!!, both)
+        val state = BookState().older(both.bookOf(phone.path)!!, both).withPlace(both.bookOf(card.path)!!, BookPlace(0, 90_000), NOW + 9, both, PlaceWrite.HEARD).later(both.bookOf(phone.path)!!, both)
         return Triple(state, state.settled(home), home)
     }
 
@@ -1870,7 +1870,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     @Test
     fun `M14 R6 a speed on the copy played earlier keeps the other's later place once its file is deleted, before and after settle`() {
         val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
-        val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, later = { book, at -> withSpeed(book, Speed(1.5f), NOW + 10, at) })
+        val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at, PlaceWrite.HEARD) }, later = { book, at -> withSpeed(book, Speed(1.5f), NOW + 10, at) })
         assertEquals(listOf(BookPlace(0, 90_000), BookPlace(0, 90_000)), listOf(before, after).map { it.playPlaceOf(home.only(), home) })
     }
 
@@ -1885,8 +1885,8 @@ class BookReplayFindingsTest : BookMergeRows() {
             { book, at -> markFinished(book, NOW + 10, at).withSpeed(book, Speed(1.5f), NOW + 11, at) },
         )
         for ((later, finished) in acts.zip(listOf(true, false, true))) {
-            val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, later = later)
-            val played = after.withPlace(home.only(), BookPlace(), NOW + 12, home)
+            val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at, PlaceWrite.HEARD) }, later = later)
+            val played = after.withPlace(home.only(), BookPlace(), NOW + 12, home, PlaceWrite.HEARD)
             assertEquals(List(3) { BookPlace() to finished }, listOf(before, after, played).map { it.playPlaceOf(home.only(), home) to it.readOf(home.only(), home).finished })
         }
     }
@@ -1897,7 +1897,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `R16 a mark in a copy group overrules a copy acted on before it that still holds a file of its own, before and after settle`() {
         val (both, out, books) = harbourSteps()
         val (onCard, onPhone) = books
-        val played = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
+        val played = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both, PlaceWrite.HEARD).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD)
         val acts: List<Pair<BookState, Boolean>> = listOf(
             played.startOver(onCard, NOW + 7, both) to false,
             played.markFinished(onCard, NOW + 7, both) to true,
@@ -1913,7 +1913,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `R16 a copy played after another's mark is not overruled, before and after settle`() {
         val (both, out, books) = harbourSteps()
         val (onCard, onPhone) = books
-        val state = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).startOver(onCard, NOW + 7, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 9, both)
+        val state = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both, PlaceWrite.HEARD).startOver(onCard, NOW + 7, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 9, both, PlaceWrite.HEARD)
         assertEquals(List(2) { BookPlace(2, 60_000) }, listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) })
     }
 
@@ -1929,7 +1929,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val all = Library.of(discs + other + card, Settings(), volumes = volumes, onDisk = { true })
         val home = Library.of(discs, Settings(), volumes = volumes, onDisk = { it.startsWith(VOLUME) })
         val state = state(piece(one, one[2], 60_000, played = NOW + 3), piece(two, two[1], 60_000, played = NOW + 1))
-            .withPlace(checkNotNull(all.bookOf(other[0].path)), BookPlace(1, 300_000), NOW + 5, all).startOver(checkNotNull(all.bookOf(card[0].path)), NOW + 7, all)
+            .withPlace(checkNotNull(all.bookOf(other[0].path)), BookPlace(1, 300_000), NOW + 5, all, PlaceWrite.HEARD).startOver(checkNotNull(all.bookOf(card[0].path)), NOW + 7, all)
         assertEquals(List(2) { on(home.only(), one[1], 300_000) }, listOf(state, state.settled(home)).map { it.playPlaceOf(home.only(), home) })
     }
 
@@ -1941,7 +1941,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
-            val finished = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).markFinished(onCard, NOW + 7, both)
+            val finished = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both, PlaceWrite.HEARD).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD).markFinished(onCard, NOW + 7, both)
             val reads = listOf(finished, finished.startOver(onCard, NOW + 8, both)).map { state ->
                 listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }
             }
@@ -1957,8 +1957,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
-            val state = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
-                .markFinished(onCard, NOW + 7, both).withPlace(onCard, BookPlace(), NOW + 9, both)
+            val state = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both, PlaceWrite.HEARD).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD)
+                .markFinished(onCard, NOW + 7, both).withPlace(onCard, BookPlace(), NOW + 9, both, PlaceWrite.HEARD)
             val reads = listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }
             assertEquals(3, out.only().parts.size)
             assertEquals(List(2) { BookPlace() to true }, reads)
@@ -1971,8 +1971,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
-            val marked = BookState().withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).markFinished(onCard, NOW + 7, both)
-            val past = marked.withPlace(onCard, BookPlace(0, 5_000), NOW + 9, both)
+            val marked = BookState().withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD).markFinished(onCard, NOW + 7, both)
+            val past = marked.withPlace(onCard, BookPlace(0, 5_000), NOW + 9, both, PlaceWrite.HEARD)
             val ended = marked.finished(onCard, NOW + 10, both)
             val reads = listOf(past, ended).map { state ->
                 listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }
@@ -1988,12 +1988,12 @@ class BookReplayFindingsTest : BookMergeRows() {
         for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
-            val marked = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
-                .markFinished(onCard, NOW + 7, both).withPlace(onCard, BookPlace(), NOW + 9, both)
+            val marked = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both, PlaceWrite.HEARD).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD)
+                .markFinished(onCard, NOW + 7, both).withPlace(onCard, BookPlace(), NOW + 9, both, PlaceWrite.HEARD)
             val states = listOf(
-                marked.withPlace(onCard, BookPlace(), NOW + 10, both),
+                marked.withPlace(onCard, BookPlace(), NOW + 10, both, PlaceWrite.HEARD),
                 marked.withSpeed(onCard, Speed(1.5f), NOW + 10, both),
-                marked.withSpeed(onCard, Speed(1.5f), NOW + 10, both).withPlace(onCard, BookPlace(), NOW + 11, both),
+                marked.withSpeed(onCard, Speed(1.5f), NOW + 10, both).withPlace(onCard, BookPlace(), NOW + 11, both, PlaceWrite.HEARD),
             )
             val reads = states.flatMap { listOf(it, it.settled(out)) }.map { it.playPlaceOf(out.only(), out) to it.readOf(out.only(), out).finished }
             assertEquals(List(6) { BookPlace() to true }, reads)
@@ -2008,19 +2008,19 @@ class BookReplayFindingsTest : BookMergeRows() {
         for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
-            val played = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both)
+            val played = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both, PlaceWrite.HEARD).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD)
             val over = played.startOver(onCard, NOW + 7, both)
             val marked = played.markFinished(onCard, NOW + 7, both)
             val ended = marked.finished(onCard, NOW + 9, both)
             val states = listOf(
                 over,
-                over.withPlace(onCard, BookPlace(), NOW + 9, both),
-                marked.withPlace(out.only(), BookPlace(), NOW + 9, out),
-                checkNotNull(BooksJson.decode(BooksJson.encode(marked.withPlace(onCard, BookPlace(), NOW + 9, both)))),
-                ended.withPlace(onCard, BookPlace(), NOW + 10, both).withPlace(onCard, BookPlace(), NOW + 11, both),
-                ended.withSpeed(onCard, Speed(1.5f), NOW + 10, both).withPlace(onCard, BookPlace(), NOW + 11, both),
-                marked.withPlace(onCard, BookPlace(1, 30_000), NOW + 9, both).withPlace(onCard, BookPlace(), NOW + 10, both),
-                marked.withPlace(onCard, BookPlace(1, 0), NOW + 9, both),
+                over.withPlace(onCard, BookPlace(), NOW + 9, both, PlaceWrite.HEARD),
+                marked.withPlace(out.only(), BookPlace(), NOW + 9, out, PlaceWrite.HEARD),
+                checkNotNull(BooksJson.decode(BooksJson.encode(marked.withPlace(onCard, BookPlace(), NOW + 9, both, PlaceWrite.HEARD)))),
+                ended.withPlace(onCard, BookPlace(), NOW + 10, both, PlaceWrite.HEARD).withPlace(onCard, BookPlace(), NOW + 11, both, PlaceWrite.HEARD),
+                ended.withSpeed(onCard, Speed(1.5f), NOW + 10, both).withPlace(onCard, BookPlace(), NOW + 11, both, PlaceWrite.HEARD),
+                marked.withPlace(onCard, BookPlace(1, 30_000), NOW + 9, both, PlaceWrite.HEARD).withPlace(onCard, BookPlace(), NOW + 10, both, PlaceWrite.HEARD),
+                marked.withPlace(onCard, BookPlace(1, 0), NOW + 9, both, PlaceWrite.HEARD),
             )
             val reads = states.map { state -> listOf(state, state.settled(out)).map { Triple(it.playPlaceOf(out.only(), out), it.readOf(out.only(), out).finished, it.readOf(out.only(), out).playedAt) }.distinct() }
             val want = listOf(
@@ -2077,7 +2077,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
-            val marked = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).markFinished(onCard, NOW + 7, both)
+            val marked = BookState().withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both, PlaceWrite.HEARD).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD).markFinished(onCard, NOW + 7, both)
             val reads = listOf(0L, 600L).flatMap { ms ->
                 val queues = QueueBook().play(onCard.parts.map { it.ref }, 0, bookSource(onCard), now = NOW + 8).book.place(0, ms)
                 val state = marked.keptFor(queues, both, NOW + 9)
@@ -2094,7 +2094,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         for (files in harbourSets) {
             val (both, out, books) = harbourSteps(files)
             val (onCard, onPhone) = books
-            val state = BookState().withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).startOver(onCard, NOW + 7, both).finished(onCard, NOW + 10, both)
+            val state = BookState().withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD).startOver(onCard, NOW + 7, both).finished(onCard, NOW + 10, both)
             val reads = listOf(state, state.settled(out)).map { Triple(it.playPlaceOf(out.only(), out), it.readOf(out.only(), out).finished, continueBook(out.books, it, out)) }
             assertEquals(List(2) { Triple(BookPlace(2), false, out.only()) }, reads)
         }
@@ -2111,7 +2111,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val all = Library.of(steps + a + b, Settings(), volumes = volumes, onDisk = { true })
         val out = Library.of(steps, Settings(), volumes = volumes, onDisk = { it.startsWith(VOLUME) })
         val (onA, onB) = listOf(a, b).map { checkNotNull(all.bookOf(it[0].path)) }
-        val played = BookState().withPlace(out.only(), BookPlace(2, 60_000), NOW + 5, all).startOver(onA, NOW + 7, all).finished(onB, NOW + 10, all)
+        val played = BookState().withPlace(out.only(), BookPlace(2, 60_000), NOW + 5, all, PlaceWrite.HEARD).startOver(onA, NOW + 7, all).finished(onB, NOW + 10, all)
         val phone = piece(steps, at = steps[2], ms = 60_000, played = NOW + 5, writtenAt = NOW + 5, id = out.only().id)
         val marked = piece(a, finished = true, writtenAt = NOW + 7, id = onA.id).let { (id, entry) -> id to entry.copy(markedAt = NOW + 7) }
         val over = piece(b, writtenAt = NOW + 7, id = onB.id).let { (id, entry) -> id to entry.copy(markedAt = NOW + 7) }
@@ -2125,7 +2125,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `R16 a copy's played time counts though a mark overrules it, so the book stays started and a write keeps it`() {
         val (both, out, books) = harbourSteps()
         val (onCard, onPhone) = books
-        val state = BookState().markFinished(onCard, NOW + 3, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).startOver(onCard, NOW + 7, both)
+        val state = BookState().markFinished(onCard, NOW + 3, both).withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD).startOver(onCard, NOW + 7, both)
         val written = state.withSpeed(out.only(), Speed(1.5f), NOW + 8, out).markFinished(out.only(), NOW + 9, out)
         val reads = listOf(state, state.settled(out)).map { it.readOf(out.only(), out).let { read -> read.started to read.playedAt } }
         assertEquals(List(2) { true to NOW + 5 } + listOf(out.only()), reads + continueBook(out.books, state, out))
@@ -2139,9 +2139,9 @@ class BookReplayFindingsTest : BookMergeRows() {
         val (both, out, books) = harbourSteps()
         val (onCard, onPhone) = books
         val phone = onPhone.parts
-        val state = state(piece(phone, speed = 1.5f, id = onPhone.id)).withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both)
-            .withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both).startOver(onCard, NOW + 7, both)
-        val played = state.withPlace(out.only(), checkNotNull(state.playPlaceOf(out.only(), out)), NOW + 8, out)
+        val state = state(piece(phone, speed = 1.5f, id = onPhone.id)).withPlace(onCard, BookPlace(1, 300_000), NOW + 1, both, PlaceWrite.HEARD)
+            .withPlace(onPhone, BookPlace(2, 60_000), NOW + 5, both, PlaceWrite.HEARD).startOver(onCard, NOW + 7, both)
+        val played = state.withPlace(out.only(), checkNotNull(state.playPlaceOf(out.only(), out)), NOW + 8, out, PlaceWrite.HEARD)
         val back = checkNotNull(BooksJson.decode(BooksJson.encode(played)))
         assertEquals(listOf(1.5f, 1.5f, 1.5f, 1.5f), listOf(state.readOf(out.only(), out), state.settled(out).readOf(out.only(), out), back.readOf(out.only(), out), back.readOf(onPhone, both)).map { it.speed.speed })
     }
@@ -2212,7 +2212,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
         val left = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { it == phone.path })
-        val state = BookState().withPlace(checkNotNull(both.bookOf(phone.path)), BookPlace(0, 60_000), NOW, both).withSpeed(checkNotNull(both.bookOf(card.path)), Speed(1.5f), NOW + 5, both)
+        val state = BookState().withPlace(checkNotNull(both.bookOf(phone.path)), BookPlace(0, 60_000), NOW, both, PlaceWrite.HEARD).withSpeed(checkNotNull(both.bookOf(card.path)), Speed(1.5f), NOW + 5, both)
         assertEquals(List(2) { BookPlace(0, 60_000) to 1.5f }, listOf(state, state.settled(left)).map { it.playPlaceOf(left.only(), left) to it.readOf(left.only(), left).speed.speed })
     }
 
@@ -2226,7 +2226,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         fun at(songs: List<Song>) = Library.of(songs, Settings(), volumes = volumes, onDisk = { path -> path.startsWith(VOLUME) || songs.any { it.path == path } })
         val (both, after, partial) = listOf(at(listOf(notes, card)), at(listOf(notes, renamed)), at(listOf(renamed)))
-        val state = BookState().withPlace(checkNotNull(both.bookOf(card.path)), BookPlace(0, 1_669_000), NOW, both)
+        val state = BookState().withPlace(checkNotNull(both.bookOf(card.path)), BookPlace(0, 1_669_000), NOW, both, PlaceWrite.HEARD)
         val reads = listOf(state, state.settled(after)).flatMap { now ->
             listOf(after to renamed, after to notes, partial to renamed).map { (library, song) -> now.playPlaceOf(checkNotNull(library.bookOf(song.path)), library) }
         }
@@ -2262,8 +2262,8 @@ class BookReplayFindingsTest : BookMergeRows() {
         val both = Library.of(road + card[1], Settings(), volumes = volumes, onDisk = { true })
         val (key, old) = piece(road, at = road[0], ms = 100_000, played = NOW - 10, speed = 1.25f, id = folderBookId(road[0].path.substringBeforeLast('/'), "Lantern Road")).let { (k, e) -> k to e.copy(partIds = emptyList(), partSizes = emptyList()) }
         val onCard = checkNotNull(both.bookOf(card[1].path))
-        val played = BookState(books = mapOf(key to old)).withPlace(checkNotNull(both.bookOf(road[0].path)), BookPlace(0, 200_000), NOW, both)
-            .withPlace(onCard, BookPlace(0, 300_000), NOW + 1, both).withPlace(onCard, BookPlace(0, 310_000), NOW + 2, both)
+        val played = BookState(books = mapOf(key to old)).withPlace(checkNotNull(both.bookOf(road[0].path)), BookPlace(0, 200_000), NOW, both, PlaceWrite.HEARD)
+            .withPlace(onCard, BookPlace(0, 300_000), NOW + 1, both, PlaceWrite.HEARD).withPlace(onCard, BookPlace(0, 310_000), NOW + 2, both, PlaceWrite.HEARD)
         val copy = played.books.values.single { card[1].path in it.parts }
         // Downgrade: 4.6.0 reads no speed as 1x (speedOf, BookStore.kt:128 at v4.6.0).
         assertEquals(listOf(null, null), listOf(copy.speed, V460Json.decode(BooksJson.encode(played))!!.books.getValue(copy.id).speed))
@@ -2309,7 +2309,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val card = road.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 60L + i)) }
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         val both = Library.of(card + road, Settings(), volumes = volumes, onDisk = { true })
-        val played = BookState().withPlace(checkNotNull(both.bookOf(road[1].path)), BookPlace(1, 200_000), NOW, both).withPlace(checkNotNull(both.bookOf(card[1].path)), BookPlace(1, 529_000), NOW + 1, both)
+        val played = BookState().withPlace(checkNotNull(both.bookOf(road[1].path)), BookPlace(1, 200_000), NOW, both, PlaceWrite.HEARD).withPlace(checkNotNull(both.bookOf(card[1].path)), BookPlace(1, 529_000), NOW + 1, both, PlaceWrite.HEARD)
         val partial = Library.of(listOf(card[0]) + road, Settings(), volumes = volumes, onDisk = { true })
         val sped = played.withSpeed(checkNotNull(partial.bookOf(card[0].path)), Speed(1.25f), NOW + 2, partial)
         assertTrue(card[1].path in sped.books.values.single { card[0].path in it.parts }.carried)
@@ -2326,7 +2326,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val card = tide.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 30L + i)) }
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         val both = Library.of(card + tide, Settings(), volumes = volumes, onDisk = { true })
-        val played = BookState().withPlace(checkNotNull(both.bookOf(card[1].path)), BookPlace(1, 389_000), NOW, both).withPlace(checkNotNull(both.bookOf(tide[1].path)), BookPlace(1, 411_000), NOW + 1, both)
+        val played = BookState().withPlace(checkNotNull(both.bookOf(card[1].path)), BookPlace(1, 389_000), NOW, both, PlaceWrite.HEARD).withPlace(checkNotNull(both.bookOf(tide[1].path)), BookPlace(1, 411_000), NOW + 1, both, PlaceWrite.HEARD)
         val skipped = Library.of(card + tide[0], Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Glass Tide/CD1"))), volumes = volumes, onDisk = { it != tide[1].path })
         val cards = checkNotNull(skipped.bookOf(card[1].path))
         assertEquals(List(2) { card[1].path to 411_000L }, listOf(played, played.settled(skipped)).map { state -> checkNotNull(state.playPlaceOf(cards, skipped)).let { cards.parts[it.partIndex].path to it.positionMs } })
@@ -2343,7 +2343,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val both = Library.of(card + phone, Settings(), volumes = volumes, onDisk = { true })
         val deleted = Library.of(listOf(card[1], phone), Settings(), volumes = volumes, onDisk = { it != card[0].path })
         val out = Library.of(listOf(phone), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { it == phone.path })
-        val played = BookState().withPlace(checkNotNull(both.bookOf(phone.path)), BookPlace(0, 276_000), NOW, both).withPlace(checkNotNull(both.bookOf(card[0].path)), BookPlace(0, 392_000), NOW + 1, both)
+        val played = BookState().withPlace(checkNotNull(both.bookOf(phone.path)), BookPlace(0, 276_000), NOW, both, PlaceWrite.HEARD).withPlace(checkNotNull(both.bookOf(card[0].path)), BookPlace(0, 392_000), NOW + 1, both, PlaceWrite.HEARD)
         val cards = checkNotNull(deleted.bookOf(card[1].path))
         val read = played.withChapters(cards, chaptersStamp(card[1]), listOf(Chapter(0, 600_000, "One"), Chapter(600_000, 1_200_000, "Two")), deleted)
         assertEquals(List(2) { BookPlace(0, 392_000) }, listOf(read, read.settled(out)).map { it.playPlaceOf(out.only(), out) })
@@ -2361,7 +2361,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         val both = Library.of(card + tin + orchard, Settings(), volumes = volumes, onDisk = { true })
         val out = Library.of(tin + orchard, Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { !it.startsWith(CARD) })
-        val played = BookState().withPlace(checkNotNull(both.bookOf(card[1].path)), BookPlace(1, 277_000), NOW, both)
+        val played = BookState().withPlace(checkNotNull(both.bookOf(card[1].path)), BookPlace(1, 277_000), NOW, both, PlaceWrite.HEARD)
         val spoken = (tin + orchard).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, VOLUME + "Spoken/"), 40L + i)) }
         val phone = Library.of(spoken, Settings(), volumes = volumes, onDisk = { path -> spoken.any { it.path == path } })
         val restored = restored(played, out.all, spoken)
@@ -2379,9 +2379,9 @@ class BookReplayFindingsTest : BookMergeRows() {
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         fun at(songs: List<Song>) = Library.of(songs, Settings(), volumes = volumes, onDisk = { path -> path.startsWith(VOLUME) || songs.any { it.path == path } })
         val (both, partial, out) = listOf(at(home.take(4) + card), at(home.slice(listOf(0, 2, 4)) + card), at(home.slice(listOf(0, 2, 4))))
-        val before: List<BookState.(Book, Library) -> BookState> = listOf({ _, _ -> this }, { book, library -> withPlace(book, BookPlace(0, 30_000), NOW - 1, library) })
+        val before: List<BookState.(Book, Library) -> BookState> = listOf({ _, _ -> this }, { book, library -> withPlace(book, BookPlace(0, 30_000), NOW - 1, library, PlaceWrite.HEARD) })
         for (phone in before) {
-            val state = BookState().phone(checkNotNull(both.bookOf(home[0].path)), both).withPlace(checkNotNull(both.bookOf(card[0].path)), BookPlace(1, 77_000), NOW, both)
+            val state = BookState().phone(checkNotNull(both.bookOf(home[0].path)), both).withPlace(checkNotNull(both.bookOf(card[0].path)), BookPlace(1, 77_000), NOW, both, PlaceWrite.HEARD)
                 .withSpeed(checkNotNull(partial.bookOf(home[0].path)), Speed(2f), NOW + 1, partial)
             assertEquals(List(2) { BookPlace(1, 0) }, listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) })
         }
@@ -2391,7 +2391,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     @Test
     fun `M14 R6 a speed on the copy played earlier is read at the other's later place once its file is deleted, before and after settle`() {
         val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
-        val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, later = { book, at -> withSpeed(book, Speed(1.5f), NOW + 10, at) })
+        val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at, PlaceWrite.HEARD) }, later = { book, at -> withSpeed(book, Speed(1.5f), NOW + 10, at) })
         assertEquals(List(2) { BookPlace(0, 90_000) to 1.5f }, listOf(before, after).map { it.playPlaceOf(home.only(), home) to it.readOf(home.only(), home).speed.speed })
     }
 
@@ -2400,7 +2400,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `M14 settle removes an older entry of the book only when it loses nothing of it`() {
         val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
         val chapters = listOf(Chapter(0, 1_000, "One"))
-        val (_, one, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at).withChapters(book, chaptersStamp(book.parts.single()), chapters, at) })
+        val (_, one, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at, PlaceWrite.HEARD).withChapters(book, chaptersStamp(book.parts.single()), chapters, at) })
         assertEquals(setOf(home.only().id), one.books.keys)
         assertEquals(BookPlace(0, 90_000) to chapters, one.books.values.single().let { it.place to it.chapters })
         // A speed, or Finished, the latest has not: both entries stay, and the latest's place is read.
@@ -2410,7 +2410,7 @@ class BookReplayFindingsTest : BookMergeRows() {
             assertRead(after.read(library), BookPlace(0, 90_000))
         }
         // Nor while the card's file is still on the disk there.
-        val (before, after) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, there = true)
+        val (before, after) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at, PlaceWrite.HEARD) }, there = true)
         assertEquals(before.books, after.books)
     }
 

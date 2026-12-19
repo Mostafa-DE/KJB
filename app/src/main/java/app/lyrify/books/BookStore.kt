@@ -748,7 +748,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * [book] at [place] [now], as [write] saw it: heard, kept as last played, and finished no more once past the start
      * (G12); else no play, the played time kept (W1).
      */
-    fun withPlace(book: Book, place: BookPlace, now: Long, library: Library, write: PlaceWrite = PlaceWrite.HEARD): BookState {
+    fun withPlace(book: Book, place: BookPlace, now: Long, library: Library, write: PlaceWrite): BookState {
         val index = place.partIndex.coerceIn(0, book.parts.lastIndex)
         val at = BookPlace(index, place.positionMs.coerceAtLeast(0))
         val start = index == 0 && at.positionMs < BOOK_START_MS

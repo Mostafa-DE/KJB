@@ -101,7 +101,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val gone = piece(disc(2), at = disc(2)[1], ms = 60_000, played = 20)
         val state = state(piece(cd1, finished = true, played = 10), gone)
         listOf(
-            state.withPlace(book, on(book, cd1[0], 5_000), 100, library),
+            state.withPlace(book, on(book, cd1[0], 5_000), 100, library, PlaceWrite.HEARD),
             state.finished(book, 100, library),
             state.startOver(book, 100, library),
             state.markFinished(book, 100, library),
@@ -126,7 +126,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val copperRead = state.read(library, library.bookOf(copper.path)!!)
         assertRead(copperRead, BookPlace(), finished = true)
         assertEquals(20L, copperRead.playedAt)
-        assertEquals(gone.second, state.withPlace(northBook, BookPlace(0, 400_000), 100, library).books[gone.first])
+        assertEquals(gone.second, state.withPlace(northBook, BookPlace(0, 400_000), 100, library, PlaceWrite.HEARD).books[gone.first])
     }
 
     @Test
@@ -226,7 +226,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val library = lib(cd1)
         val book = library.only()
         val old = oldFolderBookId(piece(cd1).first)!!
-        val written = state(piece(cd1, at = cd1[1], ms = 5_000, played = 10), piece(cd1, at = cd1[1], ms = 5_000, played = 10, id = old)).withPlace(book, on(book, cd1[2]), 100, library)
+        val written = state(piece(cd1, at = cd1[1], ms = 5_000, played = 10), piece(cd1, at = cd1[1], ms = 5_000, played = 10, id = old)).withPlace(book, on(book, cd1[2]), 100, library, PlaceWrite.HEARD)
         assertEquals(setOf(book.id), written.books.keys)
     }
 
@@ -391,7 +391,7 @@ class BookMergeWritesTest : BookMergeRows() {
         assertEquals(renamed.path, book.id)
         val state = BookState(mapOf(pSingle(walk, ms = 400_000, played = 10)), marks)
         assertRead(state.read(library), BookPlace(0, 400_000))
-        assertEquals(marks, state.withPlace(book, BookPlace(0, 500_000), 100, library).marks)
+        assertEquals(marks, state.withPlace(book, BookPlace(0, 500_000), 100, library, PlaceWrite.HEARD).marks)
     }
 
     @Test
@@ -427,7 +427,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val entry = pSingle(walk, ms = 400_000, played = 10)
         val state = BookState(mapOf(entry, piece(cd1, at = cd1[0], ms = 5_000, played = 5)), marks)
         assertEquals(marks.copy(files = emptyMap()), state.settled(library).marks.copy(files = emptyMap()))
-        val written = state.withPlace(book, on(book, cd1[1]), 100, library)
+        val written = state.withPlace(book, on(book, cd1[1]), 100, library, PlaceWrite.HEARD)
         assertEquals(marks, written.marks)
         assertEquals(entry.second, written.books[entry.first])
         val back = lib(cd1 + other + walk, marks)
@@ -575,7 +575,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val library = lib(cd1 + cd2)
         val book = library.only()
         val written = state(piece(cd1, at = cd1[2], ms = 1_000, played = 10), piece(cd2, at = cd2[1], ms = 60_000, played = 20))
-            .withPlace(book, on(book, cd2[1], 90_000), 100, library)
+            .withPlace(book, on(book, cd2[1], 90_000), 100, library, PlaceWrite.HEARD)
         assertEquals(setOf(book.id), written.books.keys)
         val merged = written.books.getValue(book.id)
         assertEquals(100L, merged.writtenAt)
@@ -618,10 +618,10 @@ class BookMergeWritesTest : BookMergeRows() {
         val cd1 = disc(1)
         val cd2 = disc(2)
         val full = lib(cd1 + cd2)
-        val first = state(piece(cd1, at = cd1[1], ms = 1_000, played = 10)).withPlace(full.only(), on(full.only(), cd1[1], 2_000), 100, full)
+        val first = state(piece(cd1, at = cd1[1], ms = 1_000, played = 10)).withPlace(full.only(), on(full.only(), cd1[1], 2_000), 100, full, PlaceWrite.HEARD)
         val partial = lib(cd1.take(3) + cd2)
         val book = partial.only()
-        val written = first.withPlace(book, on(book, cd1[2], 3_000), 200, partial)
+        val written = first.withPlace(book, on(book, cd1[2], 3_000), 200, partial, PlaceWrite.HEARD)
         assertEquals(setOf(book.id), written.books.keys)
         val merged = written.books.getValue(book.id)
         assertEquals((cd1 + cd2).map { it.path }, merged.parts)
@@ -643,7 +643,7 @@ class BookMergeWritesTest : BookMergeRows() {
         // Its CD1 paths are claimed by the entry played later and its own extra path is absent.
         val duplicate = piece(cd1 + gone, at = cd1[0], ms = 5_000, played = 10, id = oldFolderBookId(own.first)!!)
         val partly = piece(cd2, at = cd2[1], ms = 2_000, played = 5)
-        val written = state(own, duplicate, partly).withPlace(book, on(book, cd1[1], 9_000), 100, library)
+        val written = state(own, duplicate, partly).withPlace(book, on(book, cd1[1], 9_000), 100, library, PlaceWrite.HEARD)
         assertEquals(setOf(book.id, partly.first), written.books.keys)
         assertEquals(partly.second, written.books.getValue(partly.first))
         assertEquals(100L, written.books.getValue(book.id).writtenAt)
@@ -658,7 +658,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val road = library.wTitled("Lantern Road")
         val sequel = library.wTitled("Lantern Road II")
         val shared = piece(cd1, at = cd1[3], ms = 700_000, played = 10)
-        val written = state(shared).withPlace(road, on(road, cd2[0], 1_000), 100, library)
+        val written = state(shared).withPlace(road, on(road, cd2[0], 1_000), 100, library, PlaceWrite.HEARD)
         assertEquals(setOf(road.id, shared.first), written.books.keys)
         assertEquals(shared.second, written.books.getValue(shared.first))
         assertEquals(100L, written.books.getValue(road.id).writtenAt)
@@ -675,7 +675,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val library = lib(cd1, marks)
         val book = library.only()
         // Bookmarks are stored apart from BookState, so no write here can touch them.
-        val written = state(piece(cd1, at = cd1[1], ms = 1_000, played = 10)).copy(marks = marks).withPlace(book, on(book, cd1[2], 2_000), 100, library)
+        val written = state(piece(cd1, at = cd1[1], ms = 1_000, played = 10)).copy(marks = marks).withPlace(book, on(book, cd1[2], 2_000), 100, library, PlaceWrite.HEARD)
         assertEquals(marks, written.marks)
         assertRead(written.read(library), on(book, cd1[2], 2_000), kind = PlaceKind.DIRECT)
     }
@@ -753,7 +753,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val sequel = library.wTitled("Quiet Orchard II")
         val old = piece(files, at = files[3], ms = 500_000, played = 10)
         assertEquals(orchard.id, old.first)
-        val written = state(old).withPlace(orchard, on(orchard, files[1], 1_000), 100, library)
+        val written = state(old).withPlace(orchard, on(orchard, files[1], 1_000), 100, library, PlaceWrite.HEARD)
         assertEquals(setOf(orchard.id, sequel.id), written.books.keys)
         val copy = written.books.getValue(sequel.id)
         assertNull(copy.writtenAt)
@@ -774,7 +774,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val orchard = library.wTitled("Quiet Orchard")
         val sequel = library.wTitled("Quiet Orchard II")
         val old = piece(files, at = files[3], ms = 500_000, played = 10, writtenAt = 10).let { (id, entry) -> id to entry.copy(supersedes = setOf(sequel.id)) }
-        val written = state(old).withPlace(orchard, on(orchard, files[1], 1_000), 100, library)
+        val written = state(old).withPlace(orchard, on(orchard, files[1], 1_000), 100, library, PlaceWrite.HEARD)
         assertTrue(sequel.id in written.books)
         assertFalse(sequel.id in written.books.getValue(orchard.id).supersedes)
         assertRead(written.read(library, sequel), on(sequel, files[3], 500_000), kind = PlaceKind.DIRECT)
@@ -790,7 +790,7 @@ class BookMergeWritesTest : BookMergeRows() {
             sequel.id, sequel.title, "Kit Calloway", sequel.parts.map { it.path }, on(sequel, files[3], 800_000), files[3].path,
             lastPlayedAt = 50, writtenAt = 50,
         )
-        val written = state(piece(files, at = files[3], ms = 500_000, played = 10), own).withPlace(orchard, on(orchard, files[1], 1_000), 100, library)
+        val written = state(piece(files, at = files[3], ms = 500_000, played = 10), own).withPlace(orchard, on(orchard, files[1], 1_000), 100, library, PlaceWrite.HEARD)
         assertEquals(setOf(orchard.id, sequel.id), written.books.keys)
         assertEquals(own.second, written.books.getValue(sequel.id))
         assertRead(written.read(library, sequel), on(sequel, files[3], 800_000), kind = PlaceKind.DIRECT)
@@ -826,7 +826,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val away = lib(cd1)
         val book = away.only()
         val cd2Entry = piece(cd2, finished = true, played = 10)
-        val written = state(piece(cd1, at = cd1[1], ms = 1_000, played = 20), cd2Entry).withPlace(book, on(book, cd1[2], 5_000), 100, away)
+        val written = state(piece(cd1, at = cd1[1], ms = 1_000, played = 20), cd2Entry).withPlace(book, on(book, cd1[2], 5_000), 100, away, PlaceWrite.HEARD)
         assertEquals(setOf(book.id, cd2Entry.first), written.books.keys)
         assertEquals(cd2Entry.second, written.books.getValue(cd2Entry.first))
         val returned = cd2.map { it.copy(ref = SongRef(it.path, it.ref.mediaStoreId!! + 100)) }
@@ -844,7 +844,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val away = lib(cd1)
         val book = away.only()
         val cd2Entry = piece(cd2, at = cd2[3], ms = 700_000, played = 20)
-        val written = state(piece(cd1, at = cd1[7], ms = 1_000, played = 10), cd2Entry).withPlace(book, on(book, cd1[8], 2_000), 100, away)
+        val written = state(piece(cd1, at = cd1[7], ms = 1_000, played = 10), cd2Entry).withPlace(book, on(book, cd1[8], 2_000), 100, away, PlaceWrite.HEARD)
         assertEquals(setOf(book.id, cd2Entry.first), written.books.keys)
         assertEquals(cd2Entry.second, written.books.getValue(cd2Entry.first))
         assertEquals(setOf(cd2Entry.first), written.books.getValue(book.id).supersedes)
@@ -921,7 +921,7 @@ class BookMergeWritesTest : BookMergeRows() {
         // 200 that count, beside CD2's and Quiet Harbour's, which do not (W16).
         assertEquals(202, before.books.size)
         val tide = lib(listOf(song("Audiobooks/New Tide.m4b", id = 71)))
-        val after = before.withPlace(tide.only(), BookPlace(0, 60_000), 6_000, tide)
+        val after = before.withPlace(tide.only(), BookPlace(0, 60_000), 6_000, tide, PlaceWrite.HEARD)
         // Spec (b): an absent entry is never deleted (CD2's, superseded, holds W12's Finished); then by latest activity.
         assertEquals(setOf("${VOLUME}Audiobooks/Filler 0.m4b"), before.books.keys + tide.only().id - after.books.keys)
     }
@@ -931,7 +931,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val library = lib((1..222).map { song("Audiobooks/Harbour $it.m4b", id = 1_000L + it) })
         val (a, b) = library.books.takeLast(2)
         val after = library.books.dropLast(2).fold(BookState()) { state, book -> state.markFinished(book, 5_000, library) }
-            .withPlace(a, BookPlace(0, 60_000), 6_000, library).withPlace(b, BookPlace(0, 120_000), 6_001, library)
+            .withPlace(a, BookPlace(0, 60_000), 6_000, library, PlaceWrite.HEARD).withPlace(b, BookPlace(0, 120_000), 6_001, library, PlaceWrite.HEARD)
         assertEquals(listOf(BookPlace(0, 60_000), BookPlace(0, 120_000)), listOf(a, b).map { after.placeOf(it, library) })
         assertEquals(222, after.books.size)
     }
@@ -965,9 +965,9 @@ class BookMergeWritesTest : BookMergeRows() {
         val full = lib(parts)
         val split = lib(listOf(parts[2]))
         val rejoined = lib(parts.drop(1))
-        val state = BookState().withPlace(full.only(), on(full.only(), parts[0], 192_000), 10, full).settled(split)
+        val state = BookState().withPlace(full.only(), on(full.only(), parts[0], 192_000), 10, full, PlaceWrite.HEARD).settled(split)
             .withChapters(split.only(), chaptersStamp(parts[2]), listOf(Chapter(0, 3_600_000, "One")), split, 1).markFinished(split.only(), 20, split)
-            .settled(rejoined).withPlace(rejoined.only(), on(rejoined.only(), parts[2], 1_041_000), 30, rejoined).settled(split)
+            .settled(rejoined).withPlace(rejoined.only(), on(rejoined.only(), parts[2], 1_041_000), 30, rejoined, PlaceWrite.HEARD).settled(split)
         assertTrue(state.books.values.none { a -> state.books.values.any { b -> a.id in b.supersedes && b.id in a.supersedes } })
         assertRead(state.read(split), on(split.only(), parts[2], 1_041_000), kind = PlaceKind.DIRECT)
     }
@@ -979,12 +979,12 @@ class BookMergeWritesTest : BookMergeRows() {
         val full = lib(cd1 + cd2)
         val whole = full.only()
         val folded = state(piece(cd1, at = cd1[1], ms = 1_000, played = 10), piece(cd2, at = cd2[2], ms = 50_000, played = 20))
-            .withPlace(whole, on(whole, cd2[2], 900_000), 100, full)
+            .withPlace(whole, on(whole, cd2[2], 900_000), 100, full, PlaceWrite.HEARD)
         assertEquals(setOf(whole.id), folded.books.keys)
         val away = lib(cd1)
         val book = away.only()
         val sped = folded.withSpeed(book, Speed(1.5f), 200, away)
-        val moved = folded.withPlace(book, on(book, cd1[3], 5_000), 200, away)
+        val moved = folded.withPlace(book, on(book, cd1[3], 5_000), 200, away, PlaceWrite.HEARD)
         for (written in listOf(sped, moved)) {
             assertEquals(setOf(book.id), written.books.keys)
             val merged = written.books.getValue(book.id)
@@ -1121,7 +1121,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val book = lib(cd1 + cd2).only()
         val gone = lib(emptyList())
         val before = state(piece(cd1, finished = true, played = 10), piece(cd2, at = cd2[1], ms = 900_000, played = 20))
-        assertEquals(before, before.withPlace(book, BookPlace(1, 5_000), 100, gone))
+        assertEquals(before, before.withPlace(book, BookPlace(1, 5_000), 100, gone, PlaceWrite.HEARD))
         assertEquals(before, before.finished(book, 100, gone))
         assertEquals(before, before.startOver(book, 100, gone))
         assertEquals(before, before.markFinished(book, 100, gone))
@@ -1160,7 +1160,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val before = state(piece(cd1, at = cd1[1], ms = 1_000, played = 10), cd2Entry)
         assertRead(before.read(partial), on(book, cd1[1], 1_000))
         assertRead(before.read(full), on(full.only(), cd2[2], 300_000), kind = PlaceKind.DIRECT)
-        val written = before.withPlace(book, on(book, cd1[1], 5_000), 100, partial)
+        val written = before.withPlace(book, on(book, cd1[1], 5_000), 100, partial, PlaceWrite.HEARD)
         assertEquals(setOf(book.id, cd2Entry.first), written.books.keys)
         assertEquals(cd2Entry.second, written.books.getValue(cd2Entry.first))
         assertRead(written.read(full), on(full.only(), cd1[1], 5_000), kind = PlaceKind.DIRECT)
@@ -1222,7 +1222,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val skipped = lib(cd1 + cd2, settings = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2"))))
         val book = skipped.only()
         val cd2Entry = piece(cd2, at = cd2[2], ms = 500_000, played = 20)
-        val written = state(piece(cd1, at = cd1[1], ms = 1_000, played = 10), cd2Entry).withPlace(book, on(book, cd1[1], 90_000), 100, skipped)
+        val written = state(piece(cd1, at = cd1[1], ms = 1_000, played = 10), cd2Entry).withPlace(book, on(book, cd1[1], 90_000), 100, skipped, PlaceWrite.HEARD)
         assertEquals(setOf(book.id, cd2Entry.first), written.books.keys)
         assertEquals(cd2Entry.second, written.books.getValue(cd2Entry.first))
         assertFalse(cd2Entry.first in written.books.getValue(book.id).supersedes)
@@ -1511,7 +1511,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val library = lib(cd1 + cd2)
         val book = library.only()
         val stamped = piece(cd2, played = 30).let { (id, entry) -> id to entry.copy(speedSetAt = 35) }
-        val written = state(piece(cd1, at = cd1[1], ms = 30_000, played = 40, speed = 1.5f), stamped).withPlace(book, BookPlace(1, 60_000), 50, library)
+        val written = state(piece(cd1, at = cd1[1], ms = 30_000, played = 40, speed = 1.5f), stamped).withPlace(book, BookPlace(1, 60_000), 50, library, PlaceWrite.HEARD)
         assertEquals(Speed(1.5f) to null, written.books.getValue(book.id).let { it.speed to it.speedSetAt })
     }
 
@@ -1519,7 +1519,7 @@ class BookMergeWritesTest : BookMergeRows() {
     fun `W1 a speed keeps the time it was set in books json and a backup, and a record from before has none`() {
         val library = lib(disc(1, tracks = 2))
         val book = library.only()
-        val state = BookState().withPlace(book, BookPlace(0, 60_000), 40, library).withSpeed(book, Speed(1.5f), 50, library).withPlace(book, BookPlace(1, 0), 60, library)
+        val state = BookState().withPlace(book, BookPlace(0, 60_000), 40, library, PlaceWrite.HEARD).withSpeed(book, Speed(1.5f), 50, library).withPlace(book, BookPlace(1, 0), 60, library, PlaceWrite.HEARD)
         assertEquals(50L, state.books.getValue(book.id).speedSetAt)
         assertEquals(state, BooksJson.decode(BooksJson.encode(state)))
         val stores = MemoryStores()
@@ -1535,7 +1535,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val library = lib(disc(1, tracks = 2))
         val book = library.only()
         for (act in listOf<BookState.() -> BookState>({ markFinished(book, 50, library) }, { startOver(book, 50, library) })) {
-            val state = BookState().withPlace(book, BookPlace(0, 60_000), 40, library).act().withSpeed(book, Speed(1.5f), 60, library)
+            val state = BookState().withPlace(book, BookPlace(0, 60_000), 40, library, PlaceWrite.HEARD).act().withSpeed(book, Speed(1.5f), 60, library)
             assertEquals(50L, state.books.getValue(book.id).markedAt)
             assertEquals(state, BooksJson.decode(BooksJson.encode(state)))
             val stores = MemoryStores()

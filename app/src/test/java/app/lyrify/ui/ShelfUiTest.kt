@@ -23,6 +23,7 @@ import app.lyrify.R
 import app.lyrify.SecureRandom
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.books.PlaceWrite
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -243,7 +244,7 @@ class ShelfUiTest {
         assertEquals(emptyMap<String, ShelfId>() to listOf(Ask.Conflict(kept.id, listOf(group))), one.attached to one.asks)
 
         // Both copies were played; the record's place is the attached copy's.
-        val played = BookState().withPlace(kept, BookPlace(1, 30_000), T0, both).withPlace(other, BookPlace(0, 10_000), T0 + 1_000, both)
+        val played = BookState().withPlace(kept, BookPlace(1, 30_000), T0, both, PlaceWrite.HEARD).withPlace(other, BookPlace(0, 10_000), T0 + 1_000, both, PlaceWrite.HEARD)
         val same = mirror(first.shelf, both, twins, picks = picked[1], books = played)
         assertEquals(mapOf(kept.id to group) to emptyList<Ask>(), same.attached to same.asks)
         assertEquals(Place.Audio("audio:2", 30_000), same.shelf.groupPlace(listOf(group))?.place)

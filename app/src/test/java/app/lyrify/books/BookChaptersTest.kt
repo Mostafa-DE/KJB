@@ -226,7 +226,7 @@ class BookChaptersTest {
         assertEquals(BookKind.SINGLE to full.books.single().id, book.kind to book.id)
         val scope = TestScope(StandardTestDispatcher(testScheduler))
         val store = BookStore(object : BookStorage {
-            override suspend fun load(): BookState = BookState().withPlace(full.books.single(), BookPlace(0, 60_000), 10, full)
+            override suspend fun load(): BookState = BookState().withPlace(full.books.single(), BookPlace(0, 60_000), 10, full, PlaceWrite.HEARD)
             override suspend fun save(state: BookState): Boolean = true
         }, scope)
         val read = listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"))

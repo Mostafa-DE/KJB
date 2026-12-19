@@ -201,7 +201,7 @@ fun BookState.keptFor(queues: QueueBook, library: Library?, now: Long): BookStat
     val queue = queues.current ?: return this
     val known = library ?: return this
     val playing = playingBook(queue, known) ?: return this
-    return withPlace(playing.book, BookPlace(playing.partIndex, queue.positionMs), now, known)
+    return withPlace(playing.book, BookPlace(playing.partIndex, queue.positionMs), now, known, PlaceWrite.HEARD)
 }
 
 suspend fun PlayerCore.openedIntoBook(library: Library, books: BookStore, copyOf: suspend (String) -> Song?, paused: () -> Boolean) {
@@ -449,7 +449,7 @@ class BookDriver(
         write(left) { state, at, known, sounded ->
             when {
                 !natural -> state.withPlace(at.book, BookPlace(at.partIndex, atMs), clock(), known, if (sounded) PlaceWrite.HEARD else PlaceWrite.UNHEARD)
-                at.partIndex < at.book.parts.lastIndex -> state.withPlace(at.book, BookPlace(at.partIndex + 1, 0), clock(), known)
+                at.partIndex < at.book.parts.lastIndex -> state.withPlace(at.book, BookPlace(at.partIndex + 1, 0), clock(), known, PlaceWrite.HEARD)
                 else -> state.finished(at.book, clock(), known)
             }
         }

@@ -28,6 +28,7 @@ import app.lyrify.books.BookState
 import app.lyrify.books.Books460
 import app.lyrify.books.BooksJson
 import app.lyrify.books.Chapter
+import app.lyrify.books.PlaceWrite
 import app.lyrify.books.folderBookId
 import app.lyrify.books.openedAsBook
 import app.lyrify.books.playPlaceOf
@@ -430,7 +431,7 @@ class BackupRestoreTest {
         val entry = checkNotNull(stores.books.entryOf(book, library))
         assertEquals(List(4) { T0 + 100 }, listOf(entry.lastPlayedAt, entry.writtenAt, entry.speedSetAt, entry.markedAt))
         // Played here later: at its own time, and an Opened file queue left later goes on at its own place.
-        assertEquals(T0 + 200, stores.books.withPlace(book, BookPlace(0, 300_000), now = T0 + 200, library = library).entryOf(book, library)?.lastPlayedAt)
+        assertEquals(T0 + 200, stores.books.withPlace(book, BookPlace(0, 300_000), now = T0 + 200, library = library, write = PlaceWrite.HEARD).entryOf(book, library)?.lastPlayedAt)
         val opened = QueueBook().play(listOf(archive.ref), 0, QueueSource(SourceKind.OPENED, "opened", ""), now = 1).book.place(0, 300_000, at = T0 + 200)
         assertEquals(300_000L, opened.openedAsBook(library, stores.books, { null }, now = T0 + 300)!!.book.current!!.positionMs)
     }
@@ -482,7 +483,7 @@ class BackupRestoreTest {
         val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
         val left = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { it == phone.path })
         val onCard = checkNotNull(both.bookOf(card.path))
-        val old = BookState().withPlace(onCard, BookPlace(0, 60_000), T0 + 1, both).markFinished(onCard, T0 + 3, both).let { it.copy(books = it.books + BookState().withPlace(left.books.single(), BookPlace(0, 90_000), T0 + 5, left).books) }
+        val old = BookState().withPlace(onCard, BookPlace(0, 60_000), T0 + 1, both, PlaceWrite.HEARD).markFinished(onCard, T0 + 3, both).let { it.copy(books = it.books + BookState().withPlace(left.books.single(), BookPlace(0, 90_000), T0 + 5, left, PlaceWrite.HEARD).books) }
         val far = BackupFixtures.booksKept.books.getValue(archive.path).copy(lastPlayedAt = 4_102_444_800_000L)
         val stores = MemoryStores()
         val songs = BackupFixtures.library + phone + card

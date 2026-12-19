@@ -5,6 +5,7 @@ import app.lyrify.SecureRandom
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.books.PlaceWrite
 import app.lyrify.books.folderBookId
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -108,7 +109,7 @@ class AudiobookMirrorTest {
     @Test
     fun `a library that is not Ready changes nothing`() {
         val made = mirror(Shelf())!!.read.shelf
-        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0, library)
+        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0, library, PlaceWrite.HEARD)
         listOf(LibraryState.Loading, LibraryState.Unreadable).forEach { state ->
             assertNull(mirror(made, library = state, books = placed, onDisk = emptySet()))
         }
@@ -179,7 +180,7 @@ class AudiobookMirrorTest {
 
     @Test
     fun `books_json's place and finished copy onto Wren's record, once each`() {
-        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0, library)
+        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0, library, PlaceWrite.HEARD)
         val first = mirror(Shelf(), books = placed)!!.read.shelf
         val id = first.records.keys.single()
         assertEquals(Place.Audio("audio:2", 30_000), first.groupPlace(listOf(id))?.place)
@@ -192,12 +193,12 @@ class AudiobookMirrorTest {
         now = T0 + 5_000
         val done = mirror(first, books = finished)!!.read.shelf
         assertEquals(T0 + 5_000, done.records.getValue(id).finishedAt)
-        assertNull(mirror(done, books = finished.withPlace(book, BookPlace(0, 10_000), T0 + 9_000, library))!!.read.shelf.records.getValue(id).finishedAt)
+        assertNull(mirror(done, books = finished.withPlace(book, BookPlace(0, 10_000), T0 + 9_000, library, PlaceWrite.HEARD))!!.read.shelf.records.getValue(id).finishedAt)
     }
 
     @Test
     fun `a finish played after now is copied onto Wren's record at now`() {
-        val ahead = BookState().withPlace(book, BookPlace(1, 30_000), T0, library).finished(book, 4_102_444_800_000L, library)
+        val ahead = BookState().withPlace(book, BookPlace(1, 30_000), T0, library, PlaceWrite.HEARD).finished(book, 4_102_444_800_000L, library)
         now = T0 + 1_000
         assertEquals(T0 + 1_000, mirror(Shelf(), books = ahead)!!.read.shelf.records.values.single().finishedAt)
     }

@@ -82,7 +82,7 @@ class LibriVoxBooksDeviceTest {
         assertTrue(library.songs.none { it.folder == BOOKS + "Book B/" })
         // Resumed in part 13, 30 s in: chapter 13 of 25, its progress and time left from MediaStore's lengths.
         assertTrue(book.parts.all { it.durationMs > 0 })
-        val state = BookState().withPlace(book, BookPlace(12, 30_000), now = 1, library = library)
+        val state = BookState().withPlace(book, BookPlace(12, 30_000), now = 1, library = library, write = PlaceWrite.HEARD)
         val status = bookStatus(book, state, library) as BookStatus.Listening
         assertEquals(13, status.chapter)
         assertEquals(25, status.chapters)

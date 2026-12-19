@@ -288,7 +288,7 @@ class BookReplayTest : BookMergeRows() {
                 } else {
                     val part = if (book.parts.size > 500 && r.nextBoolean()) 500 + r.nextInt(book.parts.size - 500) else r.nextInt(book.parts.size)
                     val place = BookPlace(part, 1_000L * r.nextInt((book.parts[part].durationMs / 1000).toInt().coerceAtLeast(1)))
-                    state = state.withPlace(book, place, clock, library)
+                    state = state.withPlace(book, place, clock, library, PlaceWrite.HEARD)
                     placed(book, place)
                     "Seek ${book.title} to ${where(book, place)}"
                 }
@@ -404,7 +404,7 @@ class BookReplayTest : BookMergeRows() {
             while (at >= book.parts[part].durationMs && part < book.parts.lastIndex) {
                 at -= book.parts[part].durationMs
                 part++
-                state = state.withPlace(book, BookPlace(part, 0), clock, library)
+                state = state.withPlace(book, BookPlace(part, 0), clock, library, PlaceWrite.HEARD)
             }
             if (at >= book.parts[part].durationMs) {
                 state = state.finished(book, clock, library)
@@ -415,7 +415,7 @@ class BookReplayTest : BookMergeRows() {
                 return "Play ${book.title} from ${where(book, from)} to its end: finished"
             }
             val place = BookPlace(part, at)
-            state = state.withPlace(book, place, clock, library)
+            state = state.withPlace(book, place, clock, library, PlaceWrite.HEARD)
             placed(book, place)
             return "Play ${book.title} from ${where(book, from)} to ${where(book, place)}"
         }
@@ -482,7 +482,7 @@ class BookReplayTest : BookMergeRows() {
                 0 -> state.withSpeed(book, Speed(1.5f), clock, library)
                 1 -> state.markFinished(book, clock, library)
                 2 -> state.startOver(book, clock, library)
-                else -> state.withPlace(book, BookPlace(book.parts.lastIndex, 5_000), clock, library)
+                else -> state.withPlace(book, BookPlace(book.parts.lastIndex, 5_000), clock, library, PlaceWrite.HEARD)
             }
             if (after != state) pending = Failure("I5 a write on a book with no file here changed books.json (X4, S2)", "book ${book.title}")
             state = after

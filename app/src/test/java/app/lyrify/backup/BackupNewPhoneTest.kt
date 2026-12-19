@@ -8,6 +8,7 @@ import app.lyrify.books.BookMarks
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.Chapter
+import app.lyrify.books.PlaceWrite
 import app.lyrify.books.booksOf
 import app.lyrify.books.folderBookId
 import app.lyrify.data.LedgerEntry
@@ -621,8 +622,8 @@ class BackupNewPhoneTest {
         val full = Library.of(songs, Settings())
         val part = Library.of(songs - songs[2], Settings())
         val first = BookState(mapOf(folderBookId(cd3, "Saga").let { id -> id to BookEntry(id, "Saga", "Ada Quill", listOf("$cd3/01.mp3"), lastPlayedAt = T0 + 1) }))
-            .withPlace(full.books.single(), BookPlace(12, 300_000), T0 + 10, full)
-        return if (finished) first.finished(part.books.single(), T0 + 11, part) else first.withPlace(part.books.single(), BookPlace(11, 300_000), T0 + 11, part)
+            .withPlace(full.books.single(), BookPlace(12, 300_000), T0 + 10, full, PlaceWrite.HEARD)
+        return if (finished) first.finished(part.books.single(), T0 + 11, part) else first.withPlace(part.books.single(), BookPlace(11, 300_000), T0 + 11, part, PlaceWrite.HEARD)
     }
 
     /** [state] moved with Saga's files [old] to a new phone of [here], restored, then read as its library reads it (settle). */
