@@ -3,8 +3,8 @@ package app.lyrify.player
 /** A song's audio as the graph reads it ([NodeGraph.open]): [frames] long at [sampleRate] Hz, with [channels]. */
 data class SongFormat(val sampleRate: Int, val channels: Int, val frames: Long)
 
-/** A slot's last render: [frame] of its player time, at host time [hostNs]. */
-data class Render(val frame: Long, val hostNs: Long)
+/** A slot's last render: [frame] of its player time and [nodeFrame] of its node time (the render clock), at host time [hostNs]. */
+data class Render(val frame: Long, val nodeFrame: Long, val hostNs: Long)
 
 /**
  * The iPhone's audio graph as [SlotEngine] drives it, on the main thread: two player slots (0 and 1) into one mixer, then
@@ -17,8 +17,11 @@ interface NodeGraph {
     /** [path] from [fromFrame] to its end on [slot], from [atFrame] of the slot's player time; [done] once played, on the main thread. */
     fun schedule(slot: Int, path: String, fromFrame: Long, atFrame: Long, done: () -> Unit)
 
-    /** [slot] plays from host time [atHostNs]; null: now. */
-    fun play(slot: Int, atHostNs: Long?)
+    /**
+     * [slot] plays now (null), or from sample [atNodeFrame] of the other slot's node time ([Render.nodeFrame], at that
+     * slot's song rate), mapped onto [slot]'s own: AVAudioPlayerNode.play(at:) with that AVAudioTime.
+     */
+    fun play(slot: Int, atNodeFrame: Long?)
 
     /** [slot] stops and drops what it holds; its player time starts again at 0. */
     fun stop(slot: Int)
@@ -288,7 +291,7 @@ class SlotEngine(
         next = waiting
         graph.setGain(slot, volume)
         graph.schedule(slot, waiting.path, 0, waiting.atFrame) { ended(waiting) }
-        if (!sameSlot) graph.play(slot, render.hostNs + ((end - render.frame) * 1_000_000_000.0 / (segment.format.sampleRate * rate)).toLong())
+        if (!sameSlot) graph.play(slot, render.nodeFrame + end - render.frame)
     }
 
     /** [segment] played to its end: on to the next song, already scheduled or started now, or the queue's end. */
