@@ -16,8 +16,10 @@ fun interface TagReader {
 
 /**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
- * is relative to [root], as MediaStore's RELATIVE_PATH is to its volume; [stamp] moves when a file is added, removed or
- * rewritten. Dot files and folders are skipped, and so is an Application Support folder at the top.
+ * is relative to [root], as MediaStore's RELATIVE_PATH is to its volume, and its [SongRef.path] is [DOCUMENTS] and its path
+ * relative to [root], because iOS moves the app's container on reinstall and on updates; [fileOf] finds the file again.
+ * [stamp] moves when a file is added, removed or rewritten. Dot files and folders are skipped, and so is an Application
+ * Support folder at the top; the walk never enters them.
  */
 class FolderSource(
     private val files: FileSystem,
@@ -29,9 +31,10 @@ class FolderSource(
         SongsRead.Songs(
             scan().mapNotNull { (path, file) ->
                 val mimeType = PLAYABLE[path.type] ?: return@mapNotNull null
-                val folder = path.relativeTo(root).segments.dropLast(1).joinToString("") { "$it/" }
+                val relative = path.relativeTo(root).segments
+                val folder = relative.dropLast(1).joinToString("") { "$it/" }
                 val song = Song(
-                    ref = SongRef(path.toString()),
+                    ref = SongRef(DOCUMENTS + relative.joinToString("/")),
                     title = path.name.substringBeforeLast('.'),
                     artist = null,
                     album = null,
@@ -68,16 +71,25 @@ class FolderSource(
         emptyList()
     }
 
-    fun fileOf(ref: SongRef): Path? = ref.path.toPath()
+    /** The file [ref] names in today's [root]; null for a ref this source did not make, such as an Android path in a backup. */
+    fun fileOf(ref: SongRef): Path? =
+        ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS)?.toPath()?.takeIf { ".." !in it.segments }?.let { root / it }
 
-    /** Every song file and not-playable file under [root] with its metadata, by path. Throws when [root] can't be listed. */
-    private fun scan(): List<Pair<Path, FileMetadata>> =
-        files.listRecursively(root)
-            .filter { it.type in PLAYABLE || it.type in NOT_PLAYABLE }
-            .filterNot { path -> path.relativeTo(root).segments.let { it.any { name -> name.startsWith('.') } || it.first() == APP_DATA } }
-            .mapNotNull { path -> files.metadataOrNull(path)?.takeIf { it.isRegularFile }?.let { path to it } }
-            .sortedBy { it.first }
-            .toList()
+    /** Every song file and not-playable file under [root] with its metadata, by path. Throws when a folder it enters can't be listed. */
+    private fun scan(): List<Pair<Path, FileMetadata>> {
+        fun walk(folder: Path): List<Pair<Path, FileMetadata>> = files.list(folder)
+            .filterNot { it.name.startsWith('.') || (folder == root && it.name.equals(APP_DATA, ignoreCase = true)) }
+            .flatMap { path ->
+                val file = files.metadataOrNull(path)
+                when {
+                    file == null -> emptyList()
+                    file.isDirectory -> walk(path)
+                    file.isRegularFile && (path.type in PLAYABLE || path.type in NOT_PLAYABLE) -> listOf(path to file)
+                    else -> emptyList()
+                }
+            }
+        return walk(root).sortedBy { it.first }
+    }
 
     private val Path.type: String get() = name.substringAfterLast('.', "").lowercase()
 
@@ -97,5 +109,8 @@ class FolderSource(
         val NOT_PLAYABLE: Set<String> = setOf("ogg", "opus")
 
         const val APP_DATA: String = "Application Support"
+
+        /** Can't be an Android path, which always starts with "/". */
+        const val DOCUMENTS: String = "kjb-docs:/"
     }
 }
