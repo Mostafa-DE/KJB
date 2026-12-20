@@ -7,7 +7,6 @@ import okio.FileMetadata
 import okio.FileSystem
 import okio.IOException
 import okio.Path
-import okio.Path.Companion.toPath
 
 /** Reads a song file's tags into [song], the song as its file alone gives it; returns [song] as it is when it can't. Blocking. */
 fun interface TagReader {
@@ -76,11 +75,9 @@ class FolderSource(
      * that leads out of [root] (refs come from backups and Huddle too, and delete uses this), or a file that isn't there.
      */
     fun fileOf(ref: SongRef): Path? {
-        val rest = ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS)?.toPath() ?: return null
-        if (rest.isAbsolute || rest.segments.isEmpty() || rest.segments.any { it == "." || it == ".." }) return null
-        val file = (root / rest).normalized()
+        val file = root / (ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return null)
         return try {
-            file.takeIf { it.isUnder(root) && files.canonicalize(it).isUnder(files.canonicalize(root)) }
+            file.takeIf { files.canonicalize(it).isUnder(files.canonicalize(root)) }
         } catch (e: IOException) {
             null
         }
