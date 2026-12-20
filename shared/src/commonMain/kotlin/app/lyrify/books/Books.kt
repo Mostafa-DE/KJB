@@ -4,6 +4,8 @@ package app.lyrify.books
 
 import app.lyrify.library.Library
 import app.lyrify.library.Song
+import app.lyrify.player.Queue
+import app.lyrify.player.SourceKind
 import kotlin.math.ceil
 
 // Audiobook mode (features 2026-11-15, item 13): what makes a song or a folder a book, the books grouped from the
@@ -283,9 +285,13 @@ sealed interface BookStatus {
     data object Finished : BookStatus
 }
 
+/** Whether [queue] is a book's: book mode. */
+fun inBook(queue: Queue?): Boolean = queue?.source?.kind == SourceKind.BOOK
+
 /** What sets a folder book's folder and album apart in its id ([folderBookId]), and what did before PF10 ([oldFolderBookId]). */
 private const val FOLDER_BOOK: String = "\u0000"
 private const val OLD_FOLDER_BOOK: String = "/|"
+
 private const val M4B: String = ".m4b"
 private const val M4A: String = ".m4a"
 private const val AUDIOBOOKS: String = "Audiobooks"
