@@ -61,7 +61,7 @@ class StringsParityTest {
         assertEquals(read, strings.keys.toSortedSet())
         assertEquals(emptyList<String>(), strings.filter { runBlocking { getString(it.value) }.isBlank() }.map { it.key })
         val (kept, onlyShared) = strings.entries.partition { resources.getIdentifier(it.key, "string", context.packageName) != 0 }
-        assertEquals(setOf("check_back", "group_to_check", "huddle_live_dot", "huddle_title", "index_row_state", "lib_no_year", "nav_attention", "nav_books", "nav_downloads", "nav_favourites", "nav_insights", "nav_library", "nav_playlists", "nav_queues", "nav_search", "nav_tools", "ob_skip_tour", "open_app_info", "setup_done", "setup_not_now", "step_count"), kept.map { it.key }.toSet())
+        assertEquals(setOf("check_back", "group_to_check", "huddle_title", "index_row_state", "lib_no_year", "nav_attention", "nav_library", "nav_playlists", "ob_skip_tour", "open_app_info", "setup_done", "setup_not_now", "step_count"), kept.map { it.key }.toSet())
         // A leftover %d would show as written; a %s is filled by the screen (ob_files_hint).
         assertEquals(emptyList<String>(), onlyShared.filter { Regex("""%(?:\d+\$)?[+,]?d""").containsMatchIn(runBlocking { getString(it.value) }) }.map { it.key })
         val wrong = NUMBERS.flatMap { number ->

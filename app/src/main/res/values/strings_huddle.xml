@@ -264,8 +264,6 @@
     <string name="huddle_on_song">%1$s is playing this too</string>
     <!-- "Ouzel is playing Kestrel too": the same artist. -->
     <string name="huddle_on_artist">%1$s is playing %2$s too</string>
-    <!-- The bar's Huddle item, for TalkBack while a friend plays now. -->
-    <string name="huddle_live_dot">a friend is playing</string>
     <!-- The headers' Huddle, for TalkBack after "Huddle": before a name is picked, one friend playing now ("Huddle, Wren is
          playing now"), several. -->
     <string name="huddle_header_not_joined">not joined yet</string>
