@@ -14,29 +14,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import java.util.concurrent.TimeUnit
 
-/** What reading the phone's songs gave. */
-sealed interface SongsRead {
-    data class Songs(val songs: List<Song>) : SongsRead
-
-    /** MediaStore refused or failed; [cause] is for the log (an exception's class name, never a title or path). */
-    data class Unavailable(val cause: String) : SongsRead
-}
-
-/** Where the library's songs come from: MediaStore in the app ([LibraryReader]), made up in tests. */
-interface LibrarySource {
-    /** Every song. Blocking. */
-    fun read(): SongsRead
-
-    /**
-     * A token that changes whenever MediaStore's songs may have changed: its version and generation per volume. Null when
-     * MediaStore cannot say, so the songs are read again. Blocking.
-     */
-    fun stamp(): String?
-
-    /** A signal for each change MediaStore reports to its songs; they come in bursts while it scans. */
-    val changes: Flow<Unit>
-}
-
 /**
  * The phone's songs from MediaStore, in one query with every column the library needs: the music Duplicates lists
  * ([MediaStoreLibrary.inScope]) and the audiobooks ([inScope]), without trashed and pending files (MediaStore leaves them

@@ -13,11 +13,11 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** The library kept current: read once, again only when MediaStore says its songs changed, regrouped when the filters change. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -38,7 +38,7 @@ class LibraryRepositoryTest {
     private fun LibraryRepository.library(): Library = (state.value as LibraryState.Ready).library
 
     @Test
-    fun `the library is loading, then read once`() = runTest {
+    fun `the library is loading then read once`() = runTest {
         val repository = repository()
         assertSame(LibraryState.Loading, repository.state.value)
 
@@ -49,7 +49,7 @@ class LibraryRepositoryTest {
     }
 
     @Test
-    fun `a burst of changes is read once, after the changes stop`() = runTest {
+    fun `a burst of changes is read once after the changes stop`() = runTest {
         val repository = repository()
         runCurrent()
         source.result = SongsRead.Songs(listOf(lantern, clip, bell))
@@ -82,7 +82,7 @@ class LibraryRepositoryTest {
     }
 
     @Test
-    fun `without a version from MediaStore, every change is read`() = runTest {
+    fun `without a version from MediaStore every change is read`() = runTest {
         source.stampNow = null
         repository()
         runCurrent()
@@ -95,7 +95,7 @@ class LibraryRepositoryTest {
     }
 
     @Test
-    fun `changing the filters regroups the songs without reading them again, other settings change nothing`() = runTest {
+    fun `changing the filters regroups the songs without reading them again other settings change nothing`() = runTest {
         val repository = repository()
         runCurrent()
         val before = repository.library()
@@ -157,7 +157,7 @@ class LibraryRepositoryTest {
     }
 
     @Test
-    fun `refresh reads again even when MediaStore says nothing changed, as after All files access is granted`() = runTest {
+    fun `refresh reads again even when MediaStore says nothing changed as after All files access is granted`() = runTest {
         val repository = repository()
         runCurrent()
         source.result = SongsRead.Songs(listOf(lantern, bell))
@@ -170,7 +170,7 @@ class LibraryRepositoryTest {
     }
 
     @Test
-    fun `the log has counts and causes only, never names or paths`() = runTest {
+    fun `the log has counts and causes only never names or paths`() = runTest {
         repository()
         runCurrent()
         source.result = SongsRead.Unavailable("refused: SecurityException")
@@ -179,9 +179,9 @@ class LibraryRepositoryTest {
         advanceTimeBy(LibraryRepository.DEBOUNCE_MS + 1)
         runCurrent()
 
-        assertTrue(logs.toString(), logs.any { "2 songs" in it })
-        assertTrue(logs.toString(), logs.any { "SecurityException" in it })
-        assertFalse(logs.toString(), logs.any { "Lantern" in it || "Harbour" in it || "/storage" in it || "Kit" in it })
+        assertTrue(logs.any { "2 songs" in it }, logs.toString())
+        assertTrue(logs.any { "SecurityException" in it }, logs.toString())
+        assertFalse(logs.any { "Lantern" in it || "Harbour" in it || "/storage" in it || "Kit" in it }, logs.toString())
     }
 
     @Test
