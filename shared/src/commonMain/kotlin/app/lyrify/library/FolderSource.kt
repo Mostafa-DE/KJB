@@ -71,9 +71,22 @@ class FolderSource(
         emptyList()
     }
 
-    /** The file [ref] names in today's [root]; null for a ref this source did not make, such as an Android path in a backup. */
-    fun fileOf(ref: SongRef): Path? =
-        ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS)?.toPath()?.takeIf { ".." !in it.segments }?.let { root / it }
+    /**
+     * The file [ref] names in today's [root]; null for a ref this source did not make (an Android path in a backup), one
+     * that leads out of [root] (refs come from backups and Huddle too, and delete uses this), or a file that isn't there.
+     */
+    fun fileOf(ref: SongRef): Path? {
+        val rest = ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS)?.toPath() ?: return null
+        if (rest.isAbsolute || rest.segments.isEmpty() || rest.segments.any { it == "." || it == ".." }) return null
+        val file = (root / rest).normalized()
+        return try {
+            file.takeIf { it.isUnder(root) && files.canonicalize(it).isUnder(files.canonicalize(root)) }
+        } catch (e: IOException) {
+            null
+        }
+    }
+
+    private fun Path.isUnder(folder: Path): Boolean = toString().startsWith(folder.toString() + Path.DIRECTORY_SEPARATOR)
 
     /** Every song file and not-playable file under [root] with its metadata, by path. Throws when a folder it enters can't be listed. */
     private fun scan(): List<Pair<Path, FileMetadata>> {
