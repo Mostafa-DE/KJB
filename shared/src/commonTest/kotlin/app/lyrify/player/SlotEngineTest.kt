@@ -435,7 +435,7 @@ class SlotEngineTest {
     }
 
     @Test
-    fun `the done a stop posts never moves the engine on after a pause, a seek or a next song taken back`() {
+    fun `the done a stop posts never moves the engine on after a pause or a seek or a next song taken back`() {
         playing()
         graph.render(0, frames(176), atNs = 1_000)
         engine.tick()
@@ -576,7 +576,7 @@ class SlotEngineTest {
     }
 
     @Test
-    fun `a start inside the IO buffer is left to the end, and the next song then plays from its start`() {
+    fun `a start inside the IO buffer is left to the end and the next song then plays from its start`() {
         graph.ioBufferUs = 20_000
         playing()
         graph.render(0, frames(10), atNs = 1_000)
@@ -614,7 +614,7 @@ class SlotEngineTest {
     }
 
     @Test
-    fun `the queue's end leaves the parking to the owner, so a song put on there plays`() {
+    fun `the queue's end leaves the parking to the owner so a song put on there plays`() {
         atEnd = { engine.seek(0, 90_000) }
         playing(items.take(2), index = 1)
         graph.render(0, frames(178), atNs = 1_000)
