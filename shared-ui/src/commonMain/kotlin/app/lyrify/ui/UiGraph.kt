@@ -39,8 +39,8 @@ data class UiFeatures(
     val updates: Boolean = true,
     val trash: Boolean = true,
 ) {
-    /** Whether the bottom bar may hold [tab] at all. */
-    fun offers(tab: DockTab): Boolean = true
+    /** Whether the bottom bar may hold [tab] at all: Downloads only where its feature is. */
+    fun offers(tab: DockTab): Boolean = tab != DockTab.DOWNLOADS || downloads
 }
 
 @HiddenFromObjC
