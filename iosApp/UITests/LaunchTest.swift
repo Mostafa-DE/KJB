@@ -1,7 +1,8 @@
 import XCTest
 
 // T-I1-1 (lyrify-bench handoff/ios/design.md 13): the app starts and shows onboarding's Welcome from :shared-ui's
-// framework, and Get started reaches You're ready. Compose Multiplatform gives a testTag to iOS as the accessibility identifier.
+// framework, Get started reaches You're ready, and Skip tour the shell, whose bar's tabs each open (U2b). Compose
+// Multiplatform gives a testTag to iOS as the accessibility identifier, and a contentDescription as its label.
 final class LaunchTest: XCTestCase {
     func testTheAppOpensOnWelcomeAndGetStartedReachesReady() {
         let app = XCUIApplication()
@@ -20,5 +21,21 @@ final class LaunchTest: XCTestCase {
         atReady.name = "U1f ready"
         atReady.lifetime = .keepAlways
         add(atReady)
+        // U2b: Skip tour reaches the shell; the bar holds the default tabs, and each tab opens.
+        app.buttons["Skip tour"].tap()
+        let library = app.descendants(matching: .any)["Library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 60))
+        XCTAssertTrue(library.isSelected)
+        let atShell = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        atShell.name = "U2b shell"
+        atShell.lifetime = .keepAlways
+        add(atShell)
+        for name in ["Playlists", "Search", "Tools", "Library"] {
+            let tab = app.descendants(matching: .any)[name]
+            XCTAssertTrue(tab.waitForExistence(timeout: 30), name)
+            tab.tap()
+            XCTAssertTrue(tab.isSelected, name)
+        }
+        XCTAssertFalse(app.descendants(matching: .any)["Downloads"].exists)
     }
 }

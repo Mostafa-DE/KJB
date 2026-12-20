@@ -13,6 +13,8 @@ class AndroidUiGraph(
     private val resources: Resources,
     private val toasts: ToastState,
 ) : UiGraph {
+    override val features: UiFeatures = UiFeatures()
+
     override suspend fun addFavourite(target: FavouriteTarget) {
         val playlists = LibraryGraph.playlists(context)
         val now = playlists.state.first()
