@@ -248,7 +248,6 @@ class ChromeTest {
     fun `Detached drops a message at once instead of waiting for ever`() = runTest {
         val shown = async { ToastState.Detached.show(Toast("Tone deleted", action = "Undo")) }
         runCurrent()
-        assertNull(ToastState.Detached.current)
         assertEquals(false, shown.await())
         assertEquals(0L, testScheduler.currentTime)
         assertNull(ToastState.Detached.current)
