@@ -222,7 +222,7 @@ internal class DriverSql(
     private var childFailed = false
 
     override fun query(sql: String, args: Array<out String>, each: (PlayRow) -> Unit): Unit = synchronized(lock) {
-        connected { connection ->
+        connected(again = false) { connection ->
             connection.prepare(sql).use { statement ->
                 args.forEachIndexed { at, value -> statement.bindText(at + 1, value) }
                 val row = StatementRow(statement)
@@ -282,9 +282,10 @@ internal class DriverSql(
 
     /**
      * [work] on the open connection, under [lock]. A file SQLite finds corrupt there, outside a running [transaction], is
-     * closed, kept aside ([keptAside]) and [work] run once more on a new one: Android's onCorruption runs at any statement.
+     * closed and kept aside ([keptAside]): Android's onCorruption runs at any statement. A write is then run [again] on a
+     * new one; a query throws on, as Android's does, since the rows it already handed over are not all of them.
      */
-    private fun <T> connected(work: (SQLiteConnection) -> T): T {
+    private fun <T> connected(again: Boolean = true, work: (SQLiteConnection) -> T): T {
         val connection = connection()
         return try {
             work(connection)
@@ -292,7 +293,7 @@ internal class DriverSql(
             if (depth > 0 || !unreadable(e)) throw e
             opened = null
             runCatching { connection.close() }
-            if (!keptAside()) throw e
+            if (!keptAside() || !again) throw e
             work(connection())
         }
     }

@@ -392,8 +392,10 @@ class SqlRowsTest {
         holder.close()
 
         assertEquals(null, note()?.toString())
+        val opened = read(file)
         // SQLITE_ERROR from a statement after a good open.
         assertTrue(runCatching { kept.execute("INSERT INTO nowhere VALUES (1)") }.isFailure)
+        assertContentEquals(opened, read(file))
         assertEquals(emptyList<String>(), logged)
         assertEquals(listOf("plays.db", "plays.db-shm", "plays.db-wal", "support"), names(folder))
         assertEquals(emptyList<String>(), names(notes))
@@ -413,7 +415,8 @@ class SqlRowsTest {
         }
         val kept = DriverSql(driver, file.toString(), files, { NOW }, folder)
 
-        assertTrue(runCatching { kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.isFailure)
+        val thrown = runCatching { kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.exceptionOrNull()
+        assertEquals("$file is no database and could not be kept aside", thrown?.message)
         assertEquals(listOf("plays.db", "plays.db-wal"), names(folder))
         assertContentEquals(JUNK, read(file))
         assertContentEquals(byteArrayOf(1, 2), read(folder / "plays.db-wal"))
