@@ -1,6 +1,9 @@
 package app.lyrify.stats
 
 import androidx.sqlite.execSQL
+import app.lyrify.library.SongRef
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -9,8 +12,8 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 /**
- * DriverSql's second path to keep a plays.db aside (I2c-a): a valid header over damaged pages, found by SQLite's code at the
- * first statement. Here only: the code is in the bundled driver's error on the iPhone, and not on the JVM host.
+ * DriverSql's other paths to keep a plays.db aside (I2c-a): a valid header over damaged pages, found by SQLite's code at the
+ * open or at a statement after it. Here only: the code is in the bundled driver's error on the iPhone, and not on the JVM host.
  */
 class SqlRowsIosTest {
     private val driver = testSqlDriver()
@@ -38,6 +41,31 @@ class SqlRowsIosTest {
         assertContentEquals(damaged, FileSystem.SYSTEM.read(folder / "plays-unreadable-$NOW.db") { readByteArray() })
         assertEquals(listOf("plays: plays.db unreadable, kept aside"), logged)
         assertEquals(1, buildList { kept.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
+    }
+
+    @Test
+    fun `a plays db SQLite finds corrupt after a good open is kept aside at that statement which then runs on a new one`() = runBlocking {
+        val made = DriverSql(driver, (folder / "made.db").toString())
+        made.execute(PlaysSchema.PUT, PlaysSchema.putArgs(LoggedPlay(SongRef("/music/Kit Calloway/Brass Bell.mp3"), NOW - 1, 6_000, counted = false)))
+        val file = folder / PlaysSchema.NAME
+        made.execute("VACUUM INTO ?", arrayOf(file.toString()))
+        val page = checkNotNull(buildList { made.query("SELECT rootpage FROM sqlite_master WHERE name = 'plays'", emptyArray()) { add(it.number(0)) } }.single())
+        val size = checkNotNull(buildList { made.query("PRAGMA page_size", emptyArray()) { add(it.number(0)) } }.single())
+        // Its header and first page stay good, so it opens; the plays table's first page does not.
+        val damaged = FileSystem.SYSTEM.read(file) { readByteArray() }.also { bytes ->
+            for (at in ((page - 1) * size).toInt() until (page * size).toInt()) bytes[at] = (at * 31 + 7).toByte()
+        }
+        FileSystem.SYSTEM.write(file) { write(damaged) }
+        val notes = (folder / "support").also(FileSystem.SYSTEM::createDirectories)
+        val logged = ArrayList<String>()
+        val kept = DriverSql(driver, file.toString(), FileSystem.SYSTEM, { NOW }, notes, { logged += it })
+
+        val put = SqlPlayLog(kept, Dispatchers.Unconfined).put(LoggedPlay(SongRef("/music/Kit Calloway/Paper Lantern.mp3"), NOW, 190_000, counted = true), null)
+        assertEquals(listOf("plays: plays.db unreadable, kept aside"), logged)
+        assertEquals(true, put)
+        assertEquals(listOf("plays.db-started-over"), FileSystem.SYSTEM.list(notes).map { it.name })
+        assertContentEquals(damaged, FileSystem.SYSTEM.read(folder / "plays-unreadable-$NOW.db") { readByteArray() })
+        assertEquals(listOf("/music/Kit Calloway/Paper Lantern.mp3"), buildList<String?> { kept.query("SELECT path FROM plays", emptyArray()) { add(it.text(0)) } })
     }
 
     private companion object {
