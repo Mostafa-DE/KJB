@@ -28,103 +28,111 @@ class AndroidChromeTest {
     @Test
     fun `every Compose root provides LocalToasts, whose default fails loud in any build`() {
         // Every source set but the tests', in :app, :shared and :shared-ui.
-        val roots = listOf("src", "../shared/src", "../shared-ui/src").flatMap { src -> java.io.File(src).listFiles().orEmpty().filterNot { it.name.contains("test", ignoreCase = true) } }
+        val sources = listOf("src", "../shared/src", "../shared-ui/src")
+            .flatMap { src -> java.io.File(src).listFiles().orEmpty().filterNot { it.name.contains("test", ignoreCase = true) } }
             .flatMap { set -> set.walkTopDown().filter { it.extension == "kt" } }
-            .flatMap { file -> toastRoots(file.readText()).map { (kind, provides) -> Triple(file.name, kind, provides) } }
-        // A new root joins this list once it provides LocalToasts, a live ToastState or, with no ToastSlot, Detached.
-        assertEquals(
-            listOf(
-                "LockLyricsActivity.kt setContent",
-                "MainActivity.kt setContent",
-                "MainViewController.kt ComposeUIViewController",
-                "SaveToKjbActivity.kt setContent",
-                "WidgetAddActivity.kt setContent",
-            ),
-            roots.map { "${it.first} ${it.second}" }.sorted(),
+            .associate { it.invariantSeparatorsPath to it.readText() }
+        // A root joins this list once it provides LocalToasts: a live ToastState or, with no ToastSlot, Detached.
+        val roots = setOf(
+            "src/main/java/app/lyrify/ui/LockLyricsActivity.kt",
+            "src/main/java/app/lyrify/ui/MainActivity.kt",
+            "src/main/java/app/lyrify/ui/SaveToKjbActivity.kt",
+            "src/main/java/app/lyrify/ui/WidgetAddActivity.kt",
+            "../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt",
         )
-        roots.forEach { (name, kind, provides) -> assertTrue("$name $kind", provides) }
+        assertEquals(emptySet<String>(), roots - sources.keys)
+        assertEquals(emptyList<String>(), rootRuleBreaks(sources, roots))
     }
 
     @Test
-    fun `the root rule sees every shape of root, and a provider only in code`() {
-        val probe = """
-            import androidx.activity.compose.setContent as show
-            class A : ComponentActivity() {
-                fun wrapped() = setContent(
-                    parent = null,
-                ) {
-                    // CompositionLocalProvider(LocalToasts provides toasts) {
-                    Screen()
+    fun `the root rule fails every file that names a root off the list, and a listed one whose provider is not code`() {
+        val probe = mapOf(
+            "Wrapped.kt" to "fun ComponentActivity.wrapped() = setContent(\n    parent = null,\n) { Screen() }",
+            "Later.kt" to "fun ComponentActivity.later() = setContent\n    { Screen() }",
+            "Aliased.kt" to "import androidx.activity.compose.setContent as show\nfun ComponentActivity.aliased() = show { Screen() }",
+            "Referenced.kt" to "val host = ComponentActivity::setContent",
+            "Viewed.kt" to "fun Context.view() = ComposeView(this)",
+            "Configured.kt" to "fun configured() = ComposeUIViewController(configure = { opaque = false }) { Screen() }",
+            "Primary.kt" to "class PrimaryView(c: Context) : LifecycleOwner, AbstractComposeView(c) {\n    @Composable override fun Content() = Screen()\n}",
+            "Secondary.kt" to "class SecondaryView : AbstractComposeView {\n    constructor(c: Context) : super(c)\n    @Composable override fun Content() = Screen()\n}",
+            "Qualified.kt" to "abstract class QualifiedView(c: Context) : androidx.compose.ui.platform.AbstractComposeView(c)",
+            "AliasedBase.kt" to "import androidx.compose.ui.platform.AbstractComposeView as Base\nclass AliasedView(c: Context) : Base(c)",
+            "CardBase.kt" to """
+                abstract class CardBase(c: Context) : AbstractComposeView(c) {
+                    @Composable override fun Content() = CompositionLocalProvider(LocalToasts provides ToastState.Detached) { Card() }
+                    @Composable abstract fun Card()
                 }
-                fun later() = setContent
-                    { Text("LocalToasts provides") }
-                fun aliased() = show { Screen() }
-                fun view() = ComposeView(this).apply { setContent { /* LocalToasts provides */ Screen() } }
-            }
-            fun configured() = ComposeUIViewController(configure = { opaque = false }) { Screen() }
-            class B(context: Context) : AbstractComposeView(context) {
-                @Composable
-                override fun Content() = Screen()
-            }
-            class C(context: Context) : LifecycleOwner, AbstractComposeView(context) {
-                @Composable
-                override fun Content() = Screen()
-            }
-            fun ComponentActivity.setContent(content: () -> Unit) = Unit
-            fun provided() = setContent { CompositionLocalProvider(LocalToasts provides ToastState.Detached) { Screen() } }
-        """
+            """,
+            "LyricsCard.kt" to "class LyricsCard(c: Context) : CardBase(c) {\n    @Composable override fun Content() = ToastSlot()\n}",
+            "Nested.kt" to "fun ComponentActivity.nested() = setContent { /* old /* note */ CompositionLocalProvider(LocalToasts provides t) {} */ Screen() }",
+            "Quoted.kt" to """fun ComponentActivity.quoted() = setContent { Text("LocalToasts provides") }""",
+            "Unclosed.kt" to "fun ComponentActivity.cut() = setContent { Screen() } /* LocalToasts provides",
+            "Provided.kt" to "fun ComponentActivity.provided() = setContent { CompositionLocalProvider(LocalToasts provides toasts) { Screen() } }",
+            "Plain.kt" to "// setContent { Screen() }\nfun Activity.plain() { setContentView(view); builder.setContentTitle(\"ComposeView\") }",
+        )
         assertEquals(
             listOf(
-                "setContent" to false,
-                "setContent" to false,
-                "show" to false,
-                "ComposeView" to true,
-                "setContent" to false,
-                "ComposeUIViewController" to false,
-                "AbstractComposeView" to false,
-                "AbstractComposeView" to false,
-                "setContent" to true,
+                "Wrapped.kt names setContent", "Later.kt names setContent", "Aliased.kt names setContent",
+                "Referenced.kt names setContent", "Viewed.kt names ComposeView", "Configured.kt names ComposeUIViewController",
+                "Primary.kt names PrimaryView", "Secondary.kt names SecondaryView",
+                "Qualified.kt names QualifiedView", "AliasedBase.kt names AbstractComposeView", "LyricsCard.kt names LyricsCard",
+                "Nested.kt provides no LocalToasts in code", "Quoted.kt provides no LocalToasts in code",
+                "Unclosed.kt provides no LocalToasts in code",
             ),
-            toastRoots(probe),
+            rootRuleBreaks(probe, setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt")).map { it.substringBefore(":") },
         )
     }
 
     /**
-     * The Compose roots in [source], in order, each with whether it provides LocalToasts: a setContent or
-     * ComposeUIViewController call (or an import alias of one) with its arguments and content, and an AbstractComposeView
-     * subclass's body. A ComposeView is listed and always passes: its content comes through its own setContent, read on its
-     * own. Comments and strings read as blank, so a provider there counts for nothing.
+     * What breaks the root rule in [files] (path to source): a file whose code names a Compose root (setContent,
+     * ComposeUIViewController, ComposeView, AbstractComposeView, or a class declared beside one) and is not in [roots],
+     * or a file in [roots] whose code has no LocalToasts provider. Comments (nested, as Kotlin nests them), strings and
+     * chars read as blank.
      */
-    private fun toastRoots(source: String): List<Pair<String, Boolean>> {
-        val code = Regex(""""{3}[\s\S]*?"{3}|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'|//[^\n]*|/\*[\s\S]*?\*/""")
-            .replace(source) { it.value.replace(Regex("[^\n]"), " ") }
-        val aliases = Regex("""(?m)^\s*import\s+[\w.]+\.(?:setContent|ComposeUIViewController)\s+as\s+(\w+)""").findAll(code).map { it.groupValues[1] }
-        val names = (listOf("setContent", "ComposeUIViewController") + aliases).joinToString("|")
-        // The end of the bracketed run that opens at [from], or [from] itself when none opens there.
-        fun closing(from: Int): Int {
-            var depth = 0
-            for (at in from until code.length) {
-                when (code[at]) {
-                    '(', '{' -> depth++
-                    ')', '}' -> if (--depth == 0) return at + 1
-                    else -> if (depth == 0 && !code[at].isWhitespace()) return from
+    private fun rootRuleBreaks(files: Map<String, String>, roots: Set<String>): List<String> {
+        val code = files.mapValues { (_, source) ->
+            val text = source.toCharArray()
+            var at = 0
+            while (at < source.length) {
+                val end = when {
+                    source.startsWith("//", at) -> source.indexOf('\n', at).takeIf { it >= 0 } ?: source.length
+                    source.startsWith("/*", at) -> {
+                        var depth = 0
+                        var i = at
+                        while (i < source.length) {
+                            when {
+                                source.startsWith("/*", i) -> { depth++; i += 2 }
+                                source.startsWith("*/", i) -> { i += 2; if (--depth == 0) break }
+                                else -> i++
+                            }
+                        }
+                        i
+                    }
+                    source.startsWith("\"\"\"", at) -> source.indexOf("\"\"\"", at + 3).takeIf { it >= 0 }?.plus(3) ?: source.length
+                    source[at] == '"' || source[at] == '\'' -> {
+                        var i = at + 1
+                        while (i < source.length && source[i] != source[at] && source[i] != '\n') i += if (source[i] == '\\') 2 else 1
+                        minOf(i + 1, source.length)
+                    }
+                    else -> null
                 }
+                if (end == null) at++ else { for (i in at until end) if (text[i] != '\n') text[i] = ' '; at = end }
             }
-            return code.length
+            String(text)
         }
-        return Regex("""\b($names)\b\s*[({]|\bComposeView\s*\(|[:,]\s*(AbstractComposeView)\s*\(""").findAll(code)
-            .filterNot { Regex("""\bfun\s+(?:[\w.<>]+\.)?$""").containsMatchIn(code.substring(maxOf(0, it.range.first - 80), it.range.first)) }
-            .map { match ->
-                val kind = match.groupValues[1].ifEmpty { match.groupValues[2] }.ifEmpty { "ComposeView" }
-                val after = match.range.first + match.value.indexOfFirst { it == '(' || it == '{' }
-                val body = if (kind == "AbstractComposeView") {
-                    code.substring(code.indexOf('{', after).let { open -> open until closing(open) })
-                } else {
-                    val args = closing(after)
-                    code.substring(after, if (code[after] == '(') closing(args) else args)
-                }
-                kind to (kind == "ComposeView" || "LocalToasts provides" in body)
-            }.toList()
+        // A class beside a view root is one too, so a subclass of it elsewhere names a root.
+        val views = generateSequence(setOf("AbstractComposeView")) { known ->
+            known + code.values.filter { text -> known.any { Regex("""\b$it\b""").containsMatchIn(text) } }
+                .flatMap { text -> Regex("""\b(?:class|typealias)\s+(\w+)""").findAll(text).map { it.groupValues[1] } }
+        }.zipWithNext().first { (known, more) -> known == more }.first
+        val token = Regex("""\b(setContent|ComposeUIViewController|ComposeView|${views.joinToString("|")})\b""")
+        return code.mapNotNull { (path, text) ->
+            when {
+                path !in roots -> token.find(text)?.let { "$path names ${it.value}: provide LocalToasts at that root, then add the file to the list" }
+                !Regex("""\bLocalToasts\s+provides\b""").containsMatchIn(text) -> "$path provides no LocalToasts in code: provide it at that root"
+                else -> null
+            }
+        }
     }
 
     // The dock
