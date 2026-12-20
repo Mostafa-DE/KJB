@@ -2,8 +2,13 @@
 
 package app.lyrify.data
 
+import app.lyrify.lyrics.Candidate
+import app.lyrify.lyrics.LOOKUP_REV
+import app.lyrify.lyrics.LocalTrack
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import okio.IOException
 
 /** What happened to a track's lyrics. */
@@ -139,4 +144,196 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
             retry++
         }
     }
+}
+
+/** Who made the lyrics KJB wrote. */
+@Serializable
+enum class LyricsSource {
+    LRCLIB,
+
+    /** The on-device AI, from the audio (with LRCLIB's plain lyrics when it timed them). */
+    AI,
+
+    /** The song file's own tags: synced lyrics it holds, put in a `.lrc` as they are (3.1). */
+    TAGS,
+}
+
+/** One audio file's lyrics history, keyed by its absolute [path]. Times are wall-clock millis. */
+@Serializable
+data class LedgerEntry(
+    val path: String,
+    val title: String,
+    val artist: String? = null,
+    val album: String? = null,
+    val durationMs: Long,
+    val status: LyricsStatus,
+    /** The LRCLIB record behind [status]: the lyrics written, or the plain lyrics v2 will time. */
+    val lrclibId: Long? = null,
+    /**
+     * Lookups in a row that could not ask LRCLIB ([lookupFailed]); AI runs in a row that failed, for
+     * [LyricsStatus.AI_FAILED]; 0 otherwise.
+     */
+    val attempts: Int = 0,
+    /** The last lookup, or the last AI run for the AI statuses. */
+    val lastAttemptAt: Long? = null,
+    /** When to ask LRCLIB again; null for never (lyrics are on disk, or removed by the user). */
+    val nextAttemptAt: Long? = null,
+    val updatedAt: Long,
+    /** For [LyricsStatus.PLAIN_ONLY]: whether the plain lyrics' record has this file's duration (v2 decides what to use). */
+    val durationMatched: Boolean? = null,
+    /** SHA-256 (hex) of the `.lrc` bytes KJB wrote (or is writing); only a file still equal to it may be removed. */
+    val sha256: String? = null,
+    /** When those bytes were written; for [LyricsStatus.WRITING], when the write began. */
+    val writtenAt: Long? = null,
+    /** How many bytes those are. */
+    val size: Long? = null,
+    /** For [LyricsStatus.WRITING] only: the text being written, to recognise a file cut short (a few KB). */
+    val pendingText: String? = null,
+    /**
+     * Who made the lyrics written ([LyricsStatus.written]), being written ([LyricsStatus.WRITING]) or removed by the user
+     * ([LyricsStatus.REMOVED]); null otherwise. Since schema 2; schema 1 entries are LRCLIB's.
+     */
+    val source: LyricsSource? = null,
+    /** The share of lines the AI's two timings agree on: [LyricsStatus.AI_ALIGNED], [LyricsStatus.AI_REJECTED] and their write. */
+    val agreement: Double? = null,
+    /**
+     * For [LyricsStatus.AI_REJECTED]: why, by the engine's reason name (`LOW_AGREEMENT`, `NOT_MONOTONIC`, `NO_WORDS`,
+     * `NO_ALIGNMENT`, `TOO_LONG`, `UNSUPPORTED_AUDIO`, `INVALID_LRC`), so a later version can try selected ones again; null otherwise and in
+     * entries from before Lyrify 2.0's reasons. A name, not an enum: a reason this version does not know still reads.
+     */
+    val aiReason: String? = null,
+    /** For [LyricsStatus.NEEDS_CHECK]: what LRCLIB may have for the song, best first; empty otherwise. Never lyrics. */
+    val candidates: List<Candidate> = emptyList(),
+    /** The user said none of the candidates is the song ("None of these"): no candidates are offered for it again. */
+    val declined: Boolean = false,
+    /** The version of the lookup ([LOOKUP_REV]) behind a lookup status; 0 in entries from before it was kept. */
+    val lookupRev: Int = 0,
+    /**
+     * For [LyricsStatus.NEEDS_CHECK]: the [candidates]' lyrics were compared (the same lyrics shown once, nearly the same
+     * with [Candidate.differingLines]). False in entries from before that (Lyrify 2.0.0), compared once their records can
+     * be fetched ([app.lyrify.lyrics.LyricsPipeline.compareStored]).
+     */
+    val candidatesCompared: Boolean = false,
+    /**
+     * Lyrics the user made or edited in the app (the synced lyrics editor): nothing replaces them by itself, not the
+     * pipeline, Covers & tags or a restore. False in entries from before 3.0, which read as not the user's.
+     */
+    val mine: Boolean = false,
+    /**
+     * For [LyricsStatus.WRITING] of the user's lyrics put in place whole ([app.lyrify.lyrics.placeMine]): its temporary
+     * file and what was there before, so the next start settles it by the `.lrc` alone; null for any other entry.
+     */
+    val whole: WholeWrite? = null,
+    /**
+     * For [LyricsStatus.PLAIN_ONLY], and the AI's statuses after it: the plain lyrics are the song's own, in its file's
+     * tags (app.lyrify.lyrics.EmbeddedLyrics), read from there when the AI times them or a view shows them; [lrclibId] is
+     * null then. False otherwise, and in entries from before 3.1.
+     */
+    val plainInTags: Boolean = false,
+    /**
+     * For [LyricsStatus.PLAIN_ONLY], and the AI's statuses after it: LRCLIB's lyrics ([lrclibId]) are only of another
+     * length, a little off, and the AI add-on was there to time them anew (3.1); [durationMatched] stays false. False
+     * otherwise, and in entries from before 3.1.
+     */
+    val retime: Boolean = false,
+) {
+    val track: LocalTrack get() = LocalTrack(path, title, artist, album, durationMs)
+
+    /**
+     * Not found, or no artist, by an older lookup than this version's: looked up once more (due at once, in the queue
+     * sweep), and until then the AI leaves it alone, as LRCLIB's lyrics beat the AI's.
+     */
+    val lookupStale: Boolean get() = (status == LyricsStatus.NOT_FOUND || status == LyricsStatus.UNIDENTIFIED) && lookupRev < LOOKUP_REV
+
+    /** KJB wrote this track's `.lrc` and knows its bytes, so the user can remove it from the app. */
+    val removable: Boolean get() = status.written && sha256 != null
+
+    fun isDue(now: Long): Boolean = nextAttemptAt != null && now >= nextAttemptAt
+
+    /**
+     * The last lookup could not ask LRCLIB: [LyricsStatus.ERROR], or [LyricsStatus.PLAIN_ONLY] of the file's own plain
+     * lyrics standing meanwhile ([attempts] counts it then). Asked again on the errors' waits ([Retry.errorDelayMs]).
+     */
+    val lookupFailed: Boolean get() = status == LyricsStatus.ERROR || (status == LyricsStatus.PLAIN_ONLY && attempts > 0)
+
+    /** For [LyricsStatus.AI_FAILED]: when the AI may try this song again; null for any other status. */
+    val aiRetryAt: Long? get() = if (status == LyricsStatus.AI_FAILED) (lastAttemptAt ?: updatedAt) + Retry.aiDelayMs(attempts) else null
+
+    /** For [LyricsStatus.WRITING]: the status once the file is complete. AI lyrics are timed ones exactly when they have an [agreement]. */
+    fun writtenStatus(): LyricsStatus = when {
+        source != LyricsSource.AI -> LyricsStatus.SYNCED
+        agreement != null -> LyricsStatus.AI_ALIGNED
+        else -> LyricsStatus.AI_TRANSCRIBED
+    }
+
+    /** After the user removed the lyrics at [now]: never looked up again, the LRCLIB id kept for v2. */
+    fun removed(now: Long): LedgerEntry = copy(status = LyricsStatus.REMOVED, nextAttemptAt = null, updatedAt = now)
+}
+
+/** A whole-file write of the user's lyrics under way ([LedgerEntry.whole]). */
+@Serializable
+data class WholeWrite(
+    /** The temporary file's name, beside the `.lrc`: the one file the next start deletes. */
+    val temp: String,
+    /** The hash of the `.lrc` the write replaces; null when there was none. */
+    val oldSha256: String? = null,
+    /** The song's entry before the write, which comes back when the `.lrc` is as it was; null for none. */
+    val before: LedgerEntry? = null,
+)
+
+/** The ledger, stored by [LedgerJson]. */
+data class LedgerState(
+    val schemaVersion: Int = SCHEMA_VERSION,
+    val entries: Map<String, LedgerEntry> = emptyMap(),
+    /**
+     * Entries this version cannot read (a newer version's status or value), by path, kept exactly as stored and written
+     * back so: going back to an older Lyrify loses nothing. Recording the song again replaces its entry.
+     */
+    val unknownEntries: Map<String, JsonElement> = emptyMap(),
+    /**
+     * False only for [UNREADABLE]: the ledger file could not be read at all, so nothing is known about any song. While
+     * so, nothing is looked up, run by the AI or written. Never stored.
+     */
+    val readable: Boolean = true,
+) {
+    fun put(entry: LedgerEntry): LedgerState = copy(entries = entries + (entry.path to entry), unknownEntries = unknownEntries - entry.path)
+
+    /** Without [path]'s entry; the other entries and [unknownEntries] as they are. */
+    fun drop(path: String): LedgerState = if (path in entries) copy(entries = entries - path) else this
+
+    /** Every status with its number of tracks, zeros included. */
+    fun counts(): Map<LyricsStatus, Int> {
+        val counted = entries.values.groupingBy { it.status }.eachCount()
+        return LyricsStatus.entries.associateWith { counted[it] ?: 0 }
+    }
+
+    /** The last [limit] tracks handled, newest first. */
+    fun recent(limit: Int): List<LedgerEntry> = entries.values.sortedByDescending { it.updatedAt }.take(limit)
+
+    /** Tracks waiting for a retry after an error, newest first. */
+    fun failed(): List<LedgerEntry> = entries.values.filter { it.status == LyricsStatus.ERROR }.sortedByDescending { it.updatedAt }
+
+    /** Tracks whose last lookup could not ask LRCLIB ([LedgerEntry.lookupFailed]) and that are due again at [now]. */
+    fun retryDue(now: Long): List<LedgerEntry> = entries.values.filter { it.lookupFailed && it.isDue(now) }
+
+    companion object {
+        /** What the app sees while its ledger file cannot be read ([readable] false): never an empty ledger, which would mean no song is known. */
+        val UNREADABLE: LedgerState = LedgerState(readable = false)
+
+        /** 2: AI statuses, [LedgerEntry.source] and [LedgerEntry.agreement] (Lyrify 2.0). */
+        const val SCHEMA_VERSION: Int = 2
+    }
+}
+
+/** Where the ledger is kept: a DataStore file in the app, in memory in tests. */
+interface LedgerStore {
+    val ledger: Flow<LedgerState>
+
+    suspend fun entry(path: String): LedgerEntry?
+
+    /** Stores [entry]; false when it could not be written, so the caller skips what depends on it. Never throws for that. */
+    suspend fun put(entry: LedgerEntry): Boolean
+
+    /** Forgets [path]'s entry (its song went to the phone's trash); false when that could not be written. A path without one changes nothing. */
+    suspend fun drop(path: String): Boolean
 }
