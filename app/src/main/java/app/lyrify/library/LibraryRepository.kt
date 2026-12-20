@@ -34,17 +34,6 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.measureTimedValue
 
-/** The library as the app has it now. */
-sealed interface LibraryState {
-    /** Not read yet. */
-    data object Loading : LibraryState
-
-    /** MediaStore could not be read, and has not been since the app started (no All files access, say). */
-    data object Unreadable : LibraryState
-
-    data class Ready(val library: Library) : LibraryState
-}
-
 /**
  * The current [Library] for every screen, the player and the play counter. Songs are read on [io] once, then again
  * only when MediaStore reports a change to them, after [DEBOUNCE_MS] without another (it reports a burst while it scans),
