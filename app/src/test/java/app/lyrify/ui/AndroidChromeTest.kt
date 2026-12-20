@@ -66,6 +66,10 @@ class AndroidChromeTest {
                 @Composable
                 override fun Content() = Screen()
             }
+            class C(context: Context) : LifecycleOwner, AbstractComposeView(context) {
+                @Composable
+                override fun Content() = Screen()
+            }
             fun ComponentActivity.setContent(content: () -> Unit) = Unit
             fun provided() = setContent { CompositionLocalProvider(LocalToasts provides ToastState.Detached) { Screen() } }
         """
@@ -77,6 +81,7 @@ class AndroidChromeTest {
                 "ComposeView" to true,
                 "setContent" to false,
                 "ComposeUIViewController" to false,
+                "AbstractComposeView" to false,
                 "AbstractComposeView" to false,
                 "setContent" to true,
             ),
@@ -107,7 +112,7 @@ class AndroidChromeTest {
             }
             return code.length
         }
-        return Regex("""\b($names)\b\s*[({]|\bComposeView\s*\(|:\s*(AbstractComposeView)\s*\(""").findAll(code)
+        return Regex("""\b($names)\b\s*[({]|\bComposeView\s*\(|[:,]\s*(AbstractComposeView)\s*\(""").findAll(code)
             .filterNot { Regex("""\bfun\s+(?:[\w.<>]+\.)?$""").containsMatchIn(code.substring(maxOf(0, it.range.first - 80), it.range.first)) }
             .map { match ->
                 val kind = match.groupValues[1].ifEmpty { match.groupValues[2] }.ifEmpty { "ComposeView" }
