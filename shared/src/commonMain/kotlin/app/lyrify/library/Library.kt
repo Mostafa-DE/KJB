@@ -80,17 +80,6 @@ class Folder(val path: String, val name: String, val songs: List<Song>, val fold
 /** One row of a folder list: the [names] from the folder shown to [folder], the one it opens ("Music › Rips"). */
 data class FolderRow(val names: List<String>, val folder: Folder)
 
-/** The library as the app has it now. */
-sealed interface LibraryState {
-    /** Not read yet. */
-    data object Loading : LibraryState
-
-    /** MediaStore could not be read, and has not been since the app started (no All files access, say). */
-    data object Unreadable : LibraryState
-
-    data class Ready(val library: Library) : LibraryState
-}
-
 /**
  * The phone's songs as the library shows them, built on Dispatchers.Default by [of] whenever MediaStore's songs or the
  * user's filters change. Everything here is in a fixed order; lists re-sort with [sortSongs], [sortAlbums] and
