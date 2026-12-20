@@ -49,6 +49,11 @@ class SqlRowsIosTest {
         made.execute(PlaysSchema.PUT, PlaysSchema.putArgs(LoggedPlay(SongRef("/music/Kit Calloway/Brass Bell.mp3"), NOW - 1, 6_000, counted = false)))
         val file = folder / PlaysSchema.NAME
         made.execute("VACUUM INTO ?", arrayOf(file.toString()))
+        // In WAL mode, as every plays.db is, so opening it writes nothing to it.
+        driver.open(file.toString()).apply {
+            execSQL("PRAGMA journal_mode=WAL")
+            close()
+        }
         val page = checkNotNull(buildList { made.query("SELECT rootpage FROM sqlite_master WHERE name = 'plays'", emptyArray()) { add(it.number(0)) } }.single())
         val size = checkNotNull(buildList { made.query("PRAGMA page_size", emptyArray()) { add(it.number(0)) } }.single())
         // Its header and first page stay good, so it opens; the plays table's first page does not.
