@@ -446,6 +446,30 @@ class SqlRowsTest {
     }
 
     @Test
+    fun `a later move that fails puts the journals already moved back beside the file and the call throws`() {
+        val file = folder / PlaysSchema.NAME
+        write(file, JUNK)
+        write(folder / "plays.db-wal", byteArrayOf(1, 2))
+        write(folder / "plays.db-shm", byteArrayOf(3))
+        val notes = (folder / "support").also(FileSystem.SYSTEM::createDirectories)
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (source.name.endsWith("-shm")) throw IOException("busy")
+                super.atomicMove(source, target)
+            }
+        }
+        val logged = ArrayList<String>()
+        val kept = DriverSql(driver, file.toString(), files, { NOW }, notes, { logged += it })
+
+        val thrown = runCatching { kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180))) }.exceptionOrNull()
+        assertEquals(listOf("plays: plays.db unreadable, could not be kept aside"), logged)
+        assertTrue(thrown != null, "the write fails")
+        assertEquals(listOf("plays.db", "plays.db-shm", "plays.db-wal", "support"), names(folder))
+        assertContentEquals(JUNK, read(file))
+        assertContentEquals(byteArrayOf(1, 2), read(folder / "plays.db-wal"))
+    }
+
+    @Test
     fun `a crash between the moves loses no file and the next launch keeps the rest aside`() {
         val file = folder / PlaysSchema.NAME
         write(file, JUNK)
