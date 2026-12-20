@@ -39,6 +39,9 @@ data class Payload(
 /** The start of a song's audio payload, hashed ([PayloadHash.slice]); [whole] when that was all of it. */
 data class PayloadSlice(val format: AudioFormat, val sha256: String, val whole: Boolean)
 
+/** I3c stub: an MP3's encoder delay and padding. */
+data class Mp3Gapless(val delay: Int, val padding: Int)
+
 /**
  * The one audio payload hash, used by the writer's checks, by Undo and by Duplicates. It covers the audio data only,
  * so a retag never changes it:
@@ -106,6 +109,9 @@ object PayloadHash {
         val stop = if (to - from > limit) from + limit else to
         return Read(Payload(format, file.hash(from, stop)), stop == to)
     }
+
+    /** I3c stub. */
+    fun mp3Gapless(path: Path): Mp3Gapless? = Mp3Gapless(0, 0)
 
     /** SHA-256 (hex) of every byte of the file at [path]. */
     fun fileSha256(path: Path): String = fileHash(path).second

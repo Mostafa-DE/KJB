@@ -22,6 +22,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.FileSystem
+import okio.Path
 import kotlin.random.Random
 
 /** Where the player is: the song [uid] of the queue playing, [positionMs] in. */
@@ -36,6 +38,26 @@ interface QueueStorage {
     suspend fun saveBook(book: QueueBook): Boolean
 
     suspend fun savePlace(place: PlaybackPlace)
+}
+
+/** I3c stub: [QueueStorage] over Okio, the reds first. */
+internal class OkioQueueFiles(
+    private val fileSystem: FileSystem,
+    file: Path,
+    private val placeFile: Path,
+    private val backupDir: Path,
+    scope: CoroutineScope,
+    private val io: CoroutineDispatcher,
+    private val clock: () -> Long,
+    private val log: (String) -> Unit,
+) : QueueStorage {
+    override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook() to Repeat.OFF
+
+    override suspend fun saveBook(book: QueueBook): Boolean = false
+
+    override suspend fun savePlace(place: PlaybackPlace) {
+        fileSystem.write(placeFile) { writeUtf8(PlaybackJson.encode(place)) }
+    }
 }
 
 /**

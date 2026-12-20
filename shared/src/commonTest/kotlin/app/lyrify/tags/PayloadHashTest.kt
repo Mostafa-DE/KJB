@@ -5,6 +5,7 @@ import app.lyrify.tags.TagFixtures.flac
 import app.lyrify.tags.TagFixtures.flacAudio
 import app.lyrify.tags.TagFixtures.id3v1
 import app.lyrify.tags.TagFixtures.id3v2
+import app.lyrify.tags.TagFixtures.lameFrame
 import app.lyrify.tags.TagFixtures.m4a
 import app.lyrify.tags.TagFixtures.mp3
 import app.lyrify.tags.TagFixtures.mp3Audio
@@ -112,6 +113,28 @@ class PayloadHashTest {
     }
 
     // FLAC
+
+    @Test
+    fun `a LAME header gives the encoder delay and padding`() {
+        val audio = mp3Audio()
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("Paper Lantern.mp3", mp3(audio = lameFrame(576, 1_234) + audio))))
+        // FFmpeg's tag after an Xing header holding only its frame count, with no ID3v2 tag.
+        assertEquals(Mp3Gapless(1_105, 2), PayloadHash.mp3Gapless(file("Tin Roof.mp3", mp3(tag = null, audio = lameFrame(1_105, 2, encoder = "Lavf58.76", id = "Xing", flags = 0x01) + audio))))
+        // Mono MPEG-1 and stereo MPEG-2 frames have shorter side info before the header.
+        val mono = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0xC0.toByte())
+        assertEquals(Mp3Gapless(576, 4_095), PayloadHash.mp3Gapless(file("mono.mp3", mp3(audio = lameFrame(576, 4_095, header = mono, sideInfo = 17) + audio))))
+        val mpeg2 = byteArrayOf(0xFF.toByte(), 0xF3.toByte(), 0x90.toByte(), 0x00)
+        assertEquals(Mp3Gapless(4_095, 0), PayloadHash.mp3Gapless(file("mpeg2.mp3", mp3(audio = lameFrame(4_095, 0, header = mpeg2, sideInfo = 17) + audio))))
+    }
+
+    @Test
+    fun `an MP3 without a LAME header is not trimmed`() {
+        assertNull(PayloadHash.mp3Gapless(file("plain.mp3", mp3())))
+        // An Xing header whose encoder is neither LAME nor FFmpeg holds no delay or padding.
+        assertNull(PayloadHash.mp3Gapless(file("other.mp3", mp3(audio = lameFrame(576, 1_234, encoder = "Xing1.5") + mp3Audio()))))
+        assertNull(PayloadHash.mp3Gapless(file("no audio.mp3", mp3(audio = ByteArray(2_000)))))
+        assertNull(PayloadHash.mp3Gapless(file("Paper Lantern.flac", flac())))
+    }
 
     @Test
     fun `a FLAC retag keeps the payload with any comment cover padding ID3 prefix or ID3v1 tag`() {

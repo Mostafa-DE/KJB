@@ -24,6 +24,19 @@ object TagFixtures {
         return out.readByteArray()
     }
 
+    /**
+     * A first MP3 frame holding an Xing or Info header ([id]) with the fields [flags] names, then the LAME tag of [encoder]
+     * with [delay] and [padding] in samples; [header] and [sideInfo] set the MPEG version and the channels. Filled with
+     * 7s and 3s, so a read at the wrong place gets other numbers.
+     */
+    fun lameFrame(delay: Int, padding: Int, encoder: String = "LAME3.100", id: String = "Info", flags: Int = 0x0F, header: ByteArray = MP3_FRAME_HEADER, sideInfo: Int = 32): ByteArray {
+        val out = Buffer().write(header).write(ByteArray(sideInfo)).writeUtf8(id).writeInt(flags)
+        listOf(0x01 to 4, 0x02 to 4, 0x04 to 100, 0x08 to 4).forEach { (flag, bytes) -> if (flags and flag != 0) out.write(ByteArray(bytes) { 7 }) }
+        out.writeUtf8(encoder.padEnd(9).take(9)).write(ByteArray(12) { 3 })
+        out.writeByte(delay shr 4).writeByte((delay and 0x0F) shl 4 or (padding shr 8)).writeByte(padding and 0xFF)
+        return out.readByteArray().copyOf(MP3_FRAME_BYTES)
+    }
+
     /** An ID3v2 tag ([version] 2.3 or 2.4) holding [body] (any bytes) and [padding] zeros. */
     fun id3v2(body: ByteArray, version: Int = 3, padding: Int = 0, footer: Boolean = false): ByteArray {
         val size = body.size + padding
