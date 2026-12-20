@@ -21,7 +21,7 @@ interface NodeGraph {
      * [slot] plays now (null), or from sample [atNodeFrame] of the other slot's node time ([Render.nodeFrame], at that
      * slot's song rate), mapped onto [slot]'s own: AVAudioPlayerNode.play(at:) with that AVAudioTime.
      */
-    fun play(slot: Int, atNodeFrame: Long?)
+    fun play(slot: Int, atNodeFrame: Long?): Long
 
     /** [slot] stops and drops what it holds; its player time starts again at 0. */
     fun stop(slot: Int)
@@ -36,6 +36,8 @@ interface NodeGraph {
 
     /** From a render to the speaker: the output's latency, its IO buffer and the speed unit's own, in microseconds. */
     val pathDelayUs: Long
+
+    val ioBufferUs: Long
 
     val nowNs: Long
 
