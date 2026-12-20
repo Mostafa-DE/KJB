@@ -32,13 +32,15 @@ class AndroidChromeTest {
             .flatMap { src -> java.io.File(src).listFiles().orEmpty().filterNot { it.name.contains("test", ignoreCase = true) } }
             .flatMap { set -> set.walkTopDown().filter { it.extension == "kt" } }
             .associate { it.invariantSeparatorsPath to it.readText() }
-        // A root joins this list once it provides LocalToasts: a live ToastState or, with no ToastSlot, Detached.
+        // A file joins this list once each root in its code provides LocalToasts: a live ToastState or, with no ToastSlot,
+        // Detached. A file naming a root only in a comment or a string joins too (PlatformUi.ios.kt, its KDoc).
         val roots = setOf(
             "src/main/java/app/lyrify/ui/LockLyricsActivity.kt",
             "src/main/java/app/lyrify/ui/MainActivity.kt",
             "src/main/java/app/lyrify/ui/SaveToKjbActivity.kt",
             "src/main/java/app/lyrify/ui/WidgetAddActivity.kt",
             "../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt",
+            "../shared-ui/src/iosMain/kotlin/app/lyrify/ui/PlatformUi.ios.kt",
         )
         assertEquals(emptySet<String>(), roots - sources.keys)
         assertEquals(emptyList<String>(), rootRuleBreaks(sources, roots))
@@ -67,8 +69,24 @@ class AndroidChromeTest {
             "Nested.kt" to "fun ComponentActivity.nested() = setContent { /* old /* note */ CompositionLocalProvider(LocalToasts provides t) {} */ Screen() }",
             "Quoted.kt" to """fun ComponentActivity.quoted() = setContent { Text("LocalToasts provides") }""",
             "Unclosed.kt" to "fun ComponentActivity.cut() = setContent { Screen() } /* LocalToasts provides",
-            "Provided.kt" to "fun ComponentActivity.provided() = setContent { CompositionLocalProvider(LocalToasts provides toasts) { Screen() } }",
-            "Plain.kt" to "// setContent { Screen() }\nfun Activity.plain() { setContentView(view); builder.setContentTitle(\"ComposeView\") }",
+            "Provided.kt" to """
+                import androidx.activity.compose.setContent
+                fun ComponentActivity.provided() = setContent { CompositionLocalProvider(LocalToasts provides toasts) { Screen() ?: return@setContent } }
+            """,
+            "Plain.kt" to "fun Activity.plain() { setContentView(view); builder.setContentTitle(\"ComposeViewer\") }",
+            "Mentioned.kt" to "// setContent { Screen() }\nval label = \"ComposeView\"",
+            "Templated.kt" to "fun ComponentActivity.templated() = \"\${setContent(content = { Screen() })}\"",
+            "Slashed.kt" to "val a = \"x\${\"/*\"}\"\nfun ComponentActivity.slashed() = setContent { Screen() }\nval b = \"*/\"",
+            "TemplateRoot.kt" to "fun ComponentActivity.t() = \"\${setContent { Screen() }}\"",
+            "Mime.kt" to """
+                fun pick(m: String?) = log("picked ${'$'}{m ?: "audio/*"}")
+                fun ComponentActivity.shown() = setContent { CompositionLocalProvider(LocalToasts provides t) { Screen() } }
+                /** The bare one. */
+                fun ComponentActivity.bare() = setContent { Screen() }
+            """,
+            "Char.kt" to "fun ComponentActivity.q(c: Char) = if (c == '\"' || c == '\\'') setContent { Screen() } else Unit",
+            "Raw.kt" to "val note = \"\"\"a \" LocalToasts provides \${setContent { Screen() }} \"\"\"\nfun ComponentActivity.r() = setContent { Screen() }",
+            "Stale.kt" to "fun ComponentActivity.stale() = CompositionLocalProvider(LocalToasts provides t) { Screen() }",
         )
         assertEquals(
             listOf(
@@ -76,10 +94,17 @@ class AndroidChromeTest {
                 "Referenced.kt names setContent", "Viewed.kt names ComposeView", "Configured.kt names ComposeUIViewController",
                 "Primary.kt names PrimaryView", "Secondary.kt names SecondaryView",
                 "Qualified.kt names QualifiedView", "AliasedBase.kt names AbstractComposeView", "LyricsCard.kt names LyricsCard",
-                "Nested.kt provides no LocalToasts in code", "Quoted.kt provides no LocalToasts in code",
-                "Unclosed.kt provides no LocalToasts in code",
+                "Nested.kt has 0 LocalToasts providers in code for 1 roots", "Quoted.kt has 0 LocalToasts providers in code for 1 roots",
+                "Unclosed.kt has 0 LocalToasts providers in code for 1 roots",
+                "Mentioned.kt names setContent", "Templated.kt names setContent", "Slashed.kt names setContent",
+                "TemplateRoot.kt has 0 LocalToasts providers in code for 1 roots", "Mime.kt has 1 LocalToasts providers in code for 2 roots",
+                "Char.kt has 0 LocalToasts providers in code for 1 roots", "Raw.kt has 0 LocalToasts providers in code for 2 roots",
+                "Stale.kt is on the list but names no root",
             ),
-            rootRuleBreaks(probe, setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt")).map { it.substringBefore(":") },
+            rootRuleBreaks(
+                probe,
+                setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt", "TemplateRoot.kt", "Mime.kt", "Char.kt", "Raw.kt", "Stale.kt"),
+            ).map { it.substringBefore(":") },
         )
     }
 
