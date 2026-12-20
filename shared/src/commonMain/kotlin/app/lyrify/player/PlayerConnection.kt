@@ -55,14 +55,15 @@ data class PlayerUi(
 }
 
 /**
- * A list's tap made while this phone's Camp plays ([PlayerConnection.campPick]): [songs] from [start], made from [source].
+ * A list's tap made while this phone's Camp plays ([PlayerUiPort.campPick]): [songs] from [start], made from [source].
  * [own] plays it just here when it is not a play of [songs] (a Shuffle, another queue, a mood, a friend's song); the Camp
  * then takes all [songs], in their order. [note] is said and [ahead] runs with the songs that went only once the sheet lets
- * it play or add, never on Cancel ([PlayerConnection.campPickAhead]). [tap] is this tap's own, so a tap equal to the one
+ * it play or add, never on Cancel ([PlayerUiPort.campPickAhead]). [tap] is this tap's own, so a tap equal to the one
  * waiting is still a new one.
  */
 data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource, val own: (() -> Unit)? = null, val note: String? = null, val ahead: (suspend (List<SongRef>) -> Unit)? = null, val tap: Any = Any())
 
+/** KJB's player as the Huddle and Camp screens use it (u-plan.md U2a); [PlayerConnection] implements it. */
 interface PlayerUiPort : PlaybackCommands {
     val ui: StateFlow<PlayerUi?>
 
@@ -82,16 +83,16 @@ interface PlayerUiPort : PlaybackCommands {
     fun picked(play: Boolean): CampPicked?
 
     /** The tap just made to wait for the Camp's sheet ([campPick]) says [note] and runs [ahead] once it goes ahead. */
-    fun campPickAhead(note: String?, ahead: suspend (List<SongRef>) -> Unit): Unit
+    fun campPickAhead(note: String?, ahead: suspend (List<SongRef>) -> Unit)
 
     /** A member's "Listen on my own": the Camp's copy playing is this phone's own queue from now ([PlayerCore.ownCopy]). */
-    fun ownCopy(): Unit
+    fun ownCopy()
 
-    fun next(): Unit
+    fun next()
 
     /** A friend's [song] from [positionMs], in their one queue ([source], [QueueBook.playAlong]): Huddle's Play on a friend's song. */
-    fun playAlong(song: SongRef, positionMs: Long, source: QueueSource): Unit
+    fun playAlong(song: SongRef, positionMs: Long, source: QueueSource)
 
     /** "Save as playlist": a new playlist named [name] of [songs], in their order; [done] with its name, null when it could not be stored. */
-    fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit): Unit
+    fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit)
 }

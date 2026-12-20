@@ -19,4 +19,3 @@ data class Candidate(
     val synced: Boolean,
     val differingLines: Int? = null,
 )
-
