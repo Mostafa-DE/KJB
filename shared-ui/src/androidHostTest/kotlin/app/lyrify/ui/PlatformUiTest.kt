@@ -5,6 +5,9 @@ import android.os.PowerManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
@@ -123,6 +126,44 @@ class PlatformUiTest {
         val pixels = compose.onNodeWithTag("glyph").captureToImage().toPixelMap()
         // At rest the sung part fills 65% of the middle line; a sweep starts it empty, all track.
         assertNotEquals(pixels[pixels.width * 3 / 10, pixels.height / 2], pixels[pixels.width * 95 / 100, pixels.height / 2])
+    }
+
+    @Test
+    fun `a swipe under way when PredictiveBack leaves ends in a cancel and the next back is the outer one's`() {
+        var shown by mutableStateOf(true)
+        val ends = mutableListOf<String>()
+        compose.setContent {
+            PredictiveBack { events ->
+                events.collect {}
+                ends += "outer back"
+            }
+            if (shown) {
+                PredictiveBack { events ->
+                    try {
+                        events.collect {}
+                        ends += "back"
+                    } catch (cancel: CancellationException) {
+                        ends += "cancelled"
+                        throw cancel
+                    }
+                }
+            }
+        }
+        val back = compose.activity.onBackPressedDispatcher
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { shown = false }
+        compose.waitForIdle()
+        // The swipe ends with PredictiveBack: its let-go is a back for no one. The next back is the outer one's,
+        // which a handler left behind would take.
+        compose.runOnUiThread { back.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(listOf("cancelled"), ends)
+        swipe(BackEventCompat.EDGE_LEFT, commit = true)
+        assertEquals(listOf("cancelled", "outer back"), ends)
     }
 
     @Test(timeout = 60_000)
