@@ -11,7 +11,7 @@ import java.io.File
  */
 class ComposeStabilityTest {
     @Test
-    fun `every class moved into shared so far is listed stable once`() {
+    fun `the I3a, I4a and U2a moves' lines are listed stable once`() {
         val lines = File("../compose-stability.conf").readLines().map { it.trim() }
         assertEquals(emptyList<String>(), MOVED.filter { name -> lines.count { it == name } != 1 })
     }
