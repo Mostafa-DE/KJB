@@ -15,9 +15,10 @@ class LedgerStateTest {
         val ledger = LedgerState()
             .put(entry("/due.mp3", LyricsStatus.ERROR, now))
             .put(entry("/later.mp3", LyricsStatus.ERROR, now + 1))
+            .put(entry("/never.mp3", LyricsStatus.ERROR, null))
             .put(entry("/unasked.mp3", LyricsStatus.PLAIN_ONLY, now - 1))
             .put(entry("/answered.mp3", LyricsStatus.PLAIN_ONLY, now - 1, attempts = 0))
-            .put(entry("/found.mp3", LyricsStatus.NOT_FOUND, now - 1, attempts = 0))
+            .put(entry("/notfound.mp3", LyricsStatus.NOT_FOUND, now - 1, attempts = 0))
         assertEquals(setOf("/due.mp3", "/unasked.mp3"), ledger.retryDue(now).map { it.path }.toSet())
     }
 }
