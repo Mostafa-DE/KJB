@@ -328,7 +328,7 @@ class AndroidChromeTest {
         assertTrue(button, "val live = LocalDockBar.current.huddleLive?.value ?: HuddleLive()" in button)
         val ui = uiSources().map { it.readText() }
         assertEquals(1, ui.sumOf { text -> Regex("(?<!fun )rememberHuddleLive\\(\\)").findAll(text).count() })
-        val shell = java.io.File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        val shell = java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText()
         assertTrue("LocalDockBar provides DockBar(items, dot, offers, huddleLive)" in shell && "live = huddleLive.value.playing.isNotEmpty()" in shell)
         assertNull(DockBar().huddleLive)
     }

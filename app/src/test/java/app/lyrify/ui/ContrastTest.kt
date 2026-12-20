@@ -367,6 +367,7 @@ class ContrastTest {
     private val blackOrWhite = mapOf(
         // The dim under a page or a view while another goes over it.
         "AppShell.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
+        "AndroidShell.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
         // The fades at a list's edges: masks (DstIn), never drawn.
         "LyricsViews.kt" to Regex("BlendMode\\.DstIn"),
         "PlayerScreen.kt" to Regex("BlendMode\\.DstIn"),

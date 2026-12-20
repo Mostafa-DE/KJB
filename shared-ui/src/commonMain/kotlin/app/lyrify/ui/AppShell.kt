@@ -1,4 +1,3 @@
-@file:kotlin.jvm.JvmName("AppShellShared")
 @file:OptIn(ExperimentalObjCRefinement::class)
 
 package app.lyrify.ui

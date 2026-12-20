@@ -691,7 +691,7 @@ class HuddleScreenTest {
         assertTrue(sent.contains("nav.open(Page.HuddleCards)"))
         // KJB's headings all say View all.
         assertTrue(sent.contains("LyrifyButton(stringResource(R.string.lib_view_all)"))
-        assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("is Page.HuddlePages -> HuddleHistoryPage(page)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("is Page.HuddlePages -> HuddleHistoryPage(page)"))
     }
 
     @Test

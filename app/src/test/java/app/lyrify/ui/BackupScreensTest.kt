@@ -84,7 +84,7 @@ class BackupScreensTest {
     @Test
     fun `Settings, Backup has Back up now, Restore and Automatic backup, each wired to its action`() {
         val settings = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
-        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        val shell = File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText()
         val screens = File("src/main/java/app/lyrify/ui/BackupScreens.kt").readText()
 
         listOf(

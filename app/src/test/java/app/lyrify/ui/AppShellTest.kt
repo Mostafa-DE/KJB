@@ -100,7 +100,7 @@ class AppShellTest {
         // The next start opens on it; settings.json does not hold it, so coming back sends the screens no new settings.
         assertEquals(DockTab.PLAYLISTS, StartCopy.tab(context))
         assertFalse("lastTab" in SettingsJson.encode(Settings()))
-        assertTrue("remember(context) { StartCopy.tab(context) }" in File("src/main/java/app/lyrify/ui/AppShell.kt").readText())
+        assertTrue("remember(context) { StartCopy.tab(context) }" in File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
     }
 
     @Test
@@ -117,7 +117,7 @@ class AppShellTest {
         // Counted once at the start as before (no "All done" the first time Tools or the AI page opens), then only where
         // they show or the dock's dot needs them, never in MainActivity (area council u1, item 9). The first count waits
         // for the ledger's first read: an empty ledger before it would count 0 and stay "All done" (Grok on w1fix).
-        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        val shell = File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText()
         listOf(
             "val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED",
             "produceState<Pair<Int, Int>?>(null, ledger, ledgerRead, ai.enabled, aiCounted) {",

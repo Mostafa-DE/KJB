@@ -1990,7 +1990,7 @@ internal fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, on
 // Once, anywhere
 
 /**
- * The Camp in the app, once (the shell, AppShell.kt): what it says once as messages ("Kit is hosting now", "Auk added
+ * The Camp in the app, once (the shell, AndroidShell.kt): what it says once as messages ("Kit is hosting now", "Auk added
  * Paper Lantern"), the Camp ending, the host's answer to a member asking to skip or to its suggestion (4.5), the sheet
  * for a song tapped in a Camp ([CampPickSheet]), and Delete mine or Keep both for another version of a Camp song once the
  * host's copy is here.
