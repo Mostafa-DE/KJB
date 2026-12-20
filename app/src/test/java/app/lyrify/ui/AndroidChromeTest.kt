@@ -147,7 +147,7 @@ class AndroidChromeTest {
             listOf(DockTab.QUEUES, DockTab.FAVOURITES, DockTab.DOWNLOADS, DockTab.BOOKS).map { it.label },
         )
         assertEquals(DockTab.entries.size, DockTab.entries.map { it.label }.distinct().size)
-        val strings = java.io.File("src/main/res/values/strings_bar.xml").readText()
+        val strings = java.io.File("../shared-ui/src/commonMain/composeResources/values/strings_bar.xml").readText()
         listOf("Queues", "Favourites", "Downloads", "Books").forEach { assertTrue(it, ">$it</string>" in strings) }
     }
 
