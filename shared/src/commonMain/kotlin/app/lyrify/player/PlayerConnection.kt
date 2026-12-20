@@ -1,4 +1,5 @@
 @file:kotlin.jvm.JvmName("PlayerConnectionShared")
+@file:OptIn(ExperimentalObjCRefinement::class)
 
 package app.lyrify.player
 
@@ -6,8 +7,11 @@ import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 
 /** Media3's C.TIME_UNSET: no length known yet; a test in :app pins the two equal. */
+@HiddenFromObjC
 const val TIME_UNSET: Long = Long.MIN_VALUE + 1
 
 /** What the session's player says, through the screens' MediaController: playing or not, where, and how long the song is. */
@@ -41,7 +45,7 @@ data class PlayerUi(
     val durationMs: Long,
     val repeat: Repeat,
     val library: Library?,
-    /** The tags of a file another app opened, while the library lacks it ([OpenedFiles]); [song] stays null: it is in no library. */
+    /** The tags of a file another app opened, while the library lacks it (`OpenedFiles` in :app); [song] stays null: it is in no library. */
     val opened: Song? = null,
 ) {
     /** The tags the screens name the song by: the library's song, else an opened file's own ([opened]). */
@@ -63,7 +67,8 @@ data class PlayerUi(
  */
 data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource, val own: (() -> Unit)? = null, val note: String? = null, val ahead: (suspend (List<SongRef>) -> Unit)? = null, val tap: Any = Any())
 
-/** KJB's player as the Huddle and Camp screens use it (u-plan.md U2a); [PlayerConnection] implements it. */
+/** KJB's player as the Huddle and Camp screens use it (lyrify-bench handoff/ios/u-plan.md U2a); :app's `PlayerConnection` implements it. */
+@HiddenFromObjC
 interface PlayerUiPort : PlaybackCommands {
     val ui: StateFlow<PlayerUi?>
 
@@ -71,7 +76,7 @@ interface PlayerUiPort : PlaybackCommands {
     val book: StateFlow<QueueBook>
 
     /**
-     * A list's tap while this phone's Camp plays ([campAsks]): it waits for the Camp's sheet (Add to the Camp, Play it now
+     * A list's tap while this phone's Camp plays (`campAsks` in :app): it waits for the Camp's sheet (Add to the Camp, Play it now
      * in the Camp, Play just for me or Cancel; ui/CampSheets.kt), which plays it or lets it go ([picked]). Null when none waits.
      */
     val campPick: StateFlow<CampPicked?>
@@ -88,6 +93,7 @@ interface PlayerUiPort : PlaybackCommands {
     /** A member's "Listen on my own": the Camp's copy playing is this phone's own queue from now ([PlayerCore.ownCopy]). */
     fun ownCopy()
 
+    /** The next song in the queue playing. */
     fun next()
 
     /** A friend's [song] from [positionMs], in their one queue ([source], [QueueBook.playAlong]): Huddle's Play on a friend's song. */
