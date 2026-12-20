@@ -392,7 +392,8 @@ internal class DriverSql(
  * Never deletes, and never overwrites: when a name is taken, the next millisecond's is used. Its started-over note,
  * `<name>-started-over` in [noteDir] as StartedOver names it, is made first, so backups keep the ones that still hold the
  * plays. The journals move before [file]: SQLite deletes one it finds beside a new, empty file. Null when there is no
- * file, or the note could not be made or a file moved; [file] then stays where it is.
+ * file, or the note could not be made or a file moved; [file] then stays where it is, and the journals already moved go
+ * back beside it, so the next open does not lose its WAL.
  */
 internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: Path): Path? {
     val dir = file.parent
@@ -404,9 +405,14 @@ internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: P
     }
     val ends = listOf("-wal", "-shm", "-journal", "")
     val aside = generateSequence(now) { it + 1 }.map { "plays-unreadable-$it.db" }.first { taken -> ends.none { fileSystem.exists(dir / "$taken$it") } }
+    val moved = ArrayList<String>()
     try {
-        ends.filter { fileSystem.exists(dir / "${file.name}$it") }.forEach { end -> fileSystem.atomicMove(dir / "${file.name}$end", dir / "$aside$end") }
+        ends.filter { fileSystem.exists(dir / "${file.name}$it") }.forEach { end ->
+            fileSystem.atomicMove(dir / "${file.name}$end", dir / "$aside$end")
+            moved += end
+        }
     } catch (_: IOException) {
+        moved.forEach { end -> runCatching { fileSystem.atomicMove(dir / "$aside$end", dir / "${file.name}$end") } }
         return null
     }
     return dir / aside
