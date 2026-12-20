@@ -1,0 +1,104 @@
+# KJB's Android gate on GitHub (lyrify-bench handoff/gates/README-ci.md): gates a, b, c, d and g of gate-v2.sh in lane
+# mode, the same Gradle tasks and checks, so ios/* lanes stop queueing on legion's build lock. Gate f (the Camp timeline
+# stress run and its memo) stays on legion. No secret, no environment, and no pull_request, pull_request_target or
+# workflow_run trigger, so a fork's code never runs here; WorkflowRulesTest checks that on every gate.
+name: Android gate
+
+on:
+  push:
+    branches: ['ios/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    # x64, 4 CPUs, 16 GB (runner-images ubuntu-24.04). gate-v2.sh's timeout 3h.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.ref != 'refs/heads/ios/spike' }}
+      - name: Debug key
+        # legion builds with a debug keystore in place, so the debug certificate pins (root build.gradle.kts certPins)
+        # are set; AGP's own key parameters.
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android \
+            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
+      - name: Gradle (gates a, b, c, d, g)
+        # gate-v2.sh's task list. Every test task gets --rerun: the read check (test-reads-check.py) lives on legion, and
+        # without it gate-v2 reruns them too.
+        run: |
+          set -o pipefail
+          ui=(); grep -q '":shared-ui"' settings.gradle.kts && ui=(shared-ui)
+          tests=(:app:testDebugUnitTest :shared:testAndroidHostTest ${ui:+:shared-ui:testAndroidHostTest} :ai-shared:testDebugUnitTest :ai-addon:testDebugUnitTest :addon-shared:testDebugUnitTest :dl-addon:testDebugUnitTest)
+          tasks=()
+          for t in "${tests[@]}"; do tasks+=("$t" --rerun); done
+          tasks+=(:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :shared:lint ${ui:+:shared-ui:lint}
+            :shared:compileCommonMainKotlinMetadata --rerun :shared:compileKotlinIosSimulatorArm64 --rerun :shared:compileKotlinIosArm64 --rerun
+            :shared:compileTestKotlinIosSimulatorArm64 ${ui:+:shared-ui:compileTestKotlinIosSimulatorArm64})
+          echo "${tests[*]}" > "$RUNNER_TEMP/tests.txt"
+          ./gradlew --continue "${tasks[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle.log"
+      - name: dexdup
+        # handoff/ios/dexdup.sh: no class defined twice across the debug APK's dex files.
+        run: |
+          dexdump=$ANDROID_HOME/build-tools/36.0.0/dexdump
+          [ -x "$dexdump" ] || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0' > /dev/null
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          d=$(mktemp -d)
+          (cd "$d" && unzip -q "$GITHUB_WORKSPACE/$apk" 'classes*.dex')
+          dex=("$d"/classes*.dex)
+          for f in "${dex[@]}"; do "$dexdump" "$f" | sed -n "s/^  Class descriptor  : '\(.*\)'$/\1/p"; done | sort > "$d/all.txt"
+          dup=$(uniq -d "$d/all.txt" | wc -l)
+          echo "dex files ${#dex[@]}, classes $(wc -l < "$d/all.txt"), defined twice or more: $dup"
+          uniq -d "$d/all.txt" | head -20
+          echo "dexdup exit $([ "$dup" = 0 ] && echo 0 || echo 1) $(stat -c %s "$apk") B" > "$RUNNER_TEMP/dexdup.txt"
+          [ "$dup" = 0 ]
+      - name: Counts
+        # gate-v2.sh's count lines, to the log and the job summary, then each failed test with its message.
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            read -ra tests < "$RUNNER_TEMP/tests.txt"
+            for t in "${tests[@]}"; do
+              line=$(grep -E "^> Task $t( |$)" "$RUNNER_TEMP/gradle.log" | tail -1)
+              outcome=${line#"> Task $t"}
+              if [ -z "$line" ]; then echo "  $t not run"; else echo "  $t ${outcome:- EXECUTED}"; fi
+            done
+            cat "$RUNNER_TEMP/dexdup.txt" 2>/dev/null || echo "dexdup not run"
+            ui=(); grep -q '":shared-ui"' settings.gradle.kts && ui=(shared-ui)
+            python3 -I - app shared "${ui[@]}" ai-shared ai-addon addon-shared dl-addon <<'PY'
+          import sys, glob, xml.etree.ElementTree as ET
+          failed = []
+          for m in sys.argv[1:]:
+              task = "testAndroidHostTest" if m in ("shared", "shared-ui") else "testDebugUnitTest"
+              s = [ET.parse(f).getroot() for f in glob.glob(f"{m}/build/test-results/{task}/*.xml")]
+              n = lambda k: sum(int(r.get(k, 0)) for r in s)
+              print("  tests %s: %d run, %d failed, %d skipped" % (m, n("tests"), n("failures") + n("errors"), n("skipped")))
+              for case in (c for r in s for c in r.iter("testcase")):
+                  for bad in [*case.findall("failure"), *case.findall("error")]:
+                      failed.append(f"FAILED {m} {case.get('classname')} > {case.get('name')}: {next(iter((bad.get('message') or '').splitlines()), '')}")
+          print("\n".join(failed[:100]))
+          PY
+            lint=app/build/reports/lint-results-debug.xml
+            echo "  lint app: $(grep -c 'severity="Error"' $lint 2>/dev/null) errors, $(grep -c '<issue' $lint 2>/dev/null) issues"
+            lint=shared-ui/build/reports/lint-results-androidMain.xml
+            [ -n "${ui[*]}" ] && echo "  lint shared-ui: $(grep -c 'severity="Error"' $lint 2>/dev/null) errors, $(grep -c '<issue' $lint 2>/dev/null) issues"
+            grep -E 'BUILD \w+ in' "$RUNNER_TEMP/gradle.log"
+          } | tee "$RUNNER_TEMP/counts.txt"
+          { echo '```'; cat "$RUNNER_TEMP/counts.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
