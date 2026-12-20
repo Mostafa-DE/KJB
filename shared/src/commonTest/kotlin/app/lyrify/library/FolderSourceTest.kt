@@ -110,6 +110,13 @@ class FolderSourceTest {
 
         files.delete(root / "Music/Paper Lantern.flac".toPath())
         assertEquals(before, source.stamp())
+
+        files.atomicMove(root / "Music/Tide Bell.mp3".toPath(), root / "Music/Tide Bells.mp3".toPath())
+        val renamed = assertNotNull(source.stamp())
+        assertNotEquals(before, renamed)
+        files.createDirectories(root / "Rips")
+        files.atomicMove(root / "Music/Tide Bells.mp3".toPath(), root / "Rips/Tide Bells.mp3".toPath())
+        assertNotEquals(renamed, source.stamp())
         assertEquals(0, tagReads)
     }
 
@@ -145,10 +152,14 @@ class FolderSourceTest {
         write("Music/Paper Lantern.lrc")
         write("Music/cover.jpg")
         write("Application Support/Kit Tin Roof.mp3")
+        write("application support/Auk Lowtide.mp3")
 
         assertEquals(listOf("Paper Lantern"), songs().map { it.title })
         assertEquals(emptyList(), source.notPlayable())
         assertEquals(before, source.stamp())
+
+        write("Music/Application Support/Rook Lowtide.mp3")
+        assertEquals(listOf("Rook Lowtide", "Paper Lantern"), songs().map { it.title })
     }
 
     @Test
