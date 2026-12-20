@@ -2,6 +2,8 @@ package app.lyrify.library
 
 import kotlinx.coroutines.flow.emptyFlow
 import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 import kotlin.random.Random
@@ -52,7 +54,7 @@ class FolderSourceTest {
         assertEquals(
             listOf(
                 Song(
-                    ref = SongRef(intro.toString()),
+                    ref = SongRef("kjb-docs:/Intro.MP3"),
                     title = "Intro",
                     artist = null,
                     album = null,
@@ -69,7 +71,7 @@ class FolderSourceTest {
                     mimeType = "audio/mpeg",
                 ),
                 Song(
-                    ref = SongRef(lantern.toString()),
+                    ref = SongRef("kjb-docs:/Music/Harbour Glass/01 Paper Lantern.mp3"),
                     title = "Paper Lantern",
                     artist = "Wren",
                     album = "Harbour Glass",
@@ -118,10 +120,10 @@ class FolderSourceTest {
         write("Music/Tide Bell.mp3")
 
         assertEquals(
-            listOf("Audiobooks/Night Ferry/01.mp3" to true, "Music/Tide Bell.mp3" to false, "Rips/Lantern Keeper.m4b" to true),
-            songs().map { it.path.removePrefix("$root/") to it.isAudiobook },
+            listOf("kjb-docs:/Audiobooks/Night Ferry/01.mp3" to true, "kjb-docs:/Music/Tide Bell.mp3" to false, "kjb-docs:/Rips/Lantern Keeper.m4b" to true),
+            songs().map { it.path to it.isAudiobook },
         )
-        assertEquals("audio/mp4", songs().last().mimeType)
+        assertEquals("audio/mp4", songs().single { it.fileName == "Lantern Keeper.m4b" }.mimeType)
     }
 
     @Test
@@ -158,7 +160,7 @@ class FolderSourceTest {
         assertEquals(
             listOf(
                 Song(
-                    ref = SongRef(roof.toString()),
+                    ref = SongRef("kjb-docs:/Kit - Tin Roof.flac"),
                     title = "Kit - Tin Roof",
                     artist = null,
                     album = null,
@@ -175,9 +177,9 @@ class FolderSourceTest {
                     mimeType = "audio/flac",
                 ),
             ),
-            songs().filter { it.path == roof.toString() },
+            songs().filter { it.fileName == roof.name },
         )
-        assertEquals(listOf("Blank Take" to "Rook"), songs().filter { it.path == blank.toString() }.map { it.title to it.artist })
+        assertEquals(listOf("Blank Take" to "Rook"), songs().filter { it.fileName == blank.name }.map { it.title to it.artist })
     }
 
     @Test
@@ -188,5 +190,53 @@ class FolderSourceTest {
         assertFalse(root.name in read.cause || "/" in read.cause)
         assertNull(source.stamp())
         assertEquals(emptyList(), source.notPlayable())
+    }
+
+    @Test
+    fun `a dot folder or Application Support that cannot be listed is never entered`() {
+        write("Music/Paper Lantern.mp3")
+        write(".Trash/Tide Bell.mp3")
+        write("Application Support/Kit Tin Roof.mp3")
+        val listed = mutableListOf<Path>()
+        val locked = object : ForwardingFileSystem(files) {
+            override fun list(dir: Path): List<Path> {
+                listed += dir
+                if (dir.name == ".Trash" || dir.name == "Application Support") throw IOException("no access to ${dir.name}")
+                return super.list(dir)
+            }
+
+            override fun listOrNull(dir: Path): List<Path> = list(dir)
+
+            // ForwardingFileSystem hands the whole walk to its delegate; walk through this listing, as FileSystem's own default does.
+            override fun listRecursively(dir: Path, followSymlinks: Boolean): Sequence<Path> = sequence {
+                for (child in list(dir)) {
+                    yield(child)
+                    if (metadataOrNull(child)?.isDirectory == true) yieldAll(listRecursively(child, followSymlinks))
+                }
+            }
+        }
+        val lockedSource = FolderSource(locked, root, lanternTags, emptyFlow())
+
+        assertEquals(listOf("Paper Lantern"), assertIs<SongsRead.Songs>(lockedSource.read()).songs.map { it.title })
+        assertNotNull(lockedSource.stamp())
+        assertEquals(listOf(root, root / "Music"), listed.distinct().sorted())
+    }
+
+    @Test
+    fun `a kept song still finds its file after iOS moves KJB's folder to a new container`() {
+        write("Music/Harbour Glass/01 Paper Lantern.mp3")
+        val kept = songs().single().ref
+        val moved = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-folder-${Random.nextLong().toULong()}"
+        files.atomicMove(root, moved)
+        try {
+            val after = FolderSource(files, moved, lanternTags, emptyFlow())
+
+            assertEquals("Paper Lantern", assertNotNull(SongResolver(assertIs<SongsRead.Songs>(after.read()).songs).find(kept)).title)
+            assertEquals(moved / "Music/Harbour Glass/01 Paper Lantern.mp3", after.fileOf(kept))
+            assertNull(after.fileOf(SongRef("kjb-docs:/../Tide Bell.mp3")))
+            assertNull(after.fileOf(SongRef("/storage/emulated/0/Music/Tide Bell.mp3")))
+        } finally {
+            files.deleteRecursively(moved)
+        }
     }
 }

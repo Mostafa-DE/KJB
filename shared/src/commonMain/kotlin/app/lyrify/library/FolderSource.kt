@@ -7,6 +7,7 @@ import okio.FileMetadata
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import okio.Path.Companion.toPath
 
 /** Reads a song file's tags into [song], the song as its file alone gives it; returns [song] as it is when it can't. Blocking. */
 fun interface TagReader {
@@ -66,6 +67,8 @@ class FolderSource(
     } catch (e: IOException) {
         emptyList()
     }
+
+    fun fileOf(ref: SongRef): Path? = ref.path.toPath()
 
     /** Every song file and not-playable file under [root] with its metadata, by path. Throws when [root] can't be listed. */
     private fun scan(): List<Pair<Path, FileMetadata>> =
