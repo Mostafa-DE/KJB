@@ -68,7 +68,8 @@ internal class IosHuddleGraph(
     http: HttpPort = KtorHttp(),
     sockets: SocketPort = KtorSockets(),
 ) {
-    private val log: (String) -> Unit = { NSLog("KJB: %@", it) }
+    // The line as the format, no varargs: a Kotlin String through NSLog's "%@" crashed the simulator (signal 11).
+    private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
     private val keys = (folder / "huddle").also { dir ->
         FileSystem.SYSTEM.createDirectories(dir)
