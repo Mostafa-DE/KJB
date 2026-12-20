@@ -2,7 +2,14 @@
 
 package app.lyrify.player
 
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.core.okio.OkioSerializer
+import androidx.datastore.core.okio.OkioStorage
 import app.lyrify.data.writeWithRetries
+import app.lyrify.huddle.keepAside
+import app.lyrify.huddle.writeSynced
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -22,8 +29,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.BufferedSink
+import okio.BufferedSource
 import okio.FileSystem
+import okio.IOException
 import okio.Path
+import okio.Path.Companion.toPath
 import kotlin.random.Random
 
 /** Where the player is: the song [uid] of the queue playing, [positionMs] in. */
@@ -40,7 +51,12 @@ interface QueueStorage {
     suspend fun savePlace(place: PlaybackPlace)
 }
 
-/** I3c stub: [QueueStorage] over Okio, the reds first. */
+/**
+ * [QueueStorage] over Okio, Android's QueueFiles on the iPhone: `queues.json` at [file] in a DataStore holding the JSON
+ * Android writes (one that is not queues at all first kept aside in [backupDir], [keepAside], then started over; a
+ * failed write tried again a few times, then false), and the place at [placeFile] written whole or not at all, as
+ * PlaceFile writes it. `syncFile` syncs by path, so [fileSystem]'s paths are FileSystem.SYSTEM's.
+ */
 internal class OkioQueueFiles(
     private val fileSystem: FileSystem,
     file: Path,
@@ -51,12 +67,61 @@ internal class OkioQueueFiles(
     private val clock: () -> Long,
     private val log: (String) -> Unit,
 ) : QueueStorage {
-    override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook() to Repeat.OFF
+    private val store = DataStoreFactory.create(
+        storage = OkioStorage(fileSystem, JsonFile()) { file },
+        corruptionHandler = ReplaceFileCorruptionHandler { QueueBook() },
+        scope = scope,
+    )
 
-    override suspend fun saveBook(book: QueueBook): Boolean = false
+    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
+    override suspend fun load(): Pair<QueueBook, Repeat> = withContext(io) {
+        val book = store.data.first()
+        val text = try {
+            if (fileSystem.exists(placeFile)) fileSystem.read(placeFile) { readUtf8() } else null
+        } catch (e: IOException) {
+            log("playback place not readable (${e::class.simpleName})")
+            null
+        }
+        val place = text?.let { PlaybackJson.decode(it) ?: null.also { log("playback place unreadable (${text.length} chars)") } }
+        withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
+    }
 
+    override suspend fun saveBook(book: QueueBook): Boolean =
+        writeWithRetries(onFailure = { log("queues not written: ${it::class.simpleName}") }) { store.updateData { book } }
+
+    /** Aside, then moved over: the place before stays when it cannot be written. */
     override suspend fun savePlace(place: PlaybackPlace) {
-        fileSystem.write(placeFile) { writeUtf8(PlaybackJson.encode(place)) }
+        val aside = "$placeFile.tmp".toPath()
+        withContext(io) {
+            try {
+                placeFile.parent?.let { fileSystem.createDirectories(it) }
+                // On storage before the move: a power cut after it must not leave an empty file, which loses Repeat.
+                writeSynced(fileSystem, aside, PlaybackJson.encode(place).encodeToByteArray())
+                fileSystem.atomicMove(aside, placeFile)
+            } catch (e: IOException) {
+                try {
+                    fileSystem.delete(aside, mustExist = false)
+                } catch (_: IOException) {
+                    // safe: the place write already failed and is logged below; a leftover is written over next time
+                }
+                log("playback place not written (${e::class.simpleName})")
+            }
+        }
+    }
+
+    /** The JSON in the file, as QueuesSerializer reads and writes it on Android: only the song lists changed are encoded. */
+    private inner class JsonFile : OkioSerializer<QueueBook> {
+        private val encoder = QueuesJson.Encoder()
+
+        override val defaultValue: QueueBook = QueueBook()
+
+        override suspend fun readFrom(source: BufferedSource): QueueBook {
+            val bytes = source.readByteArray()
+            return QueuesJson.decode(bytes.decodeToString()) { log("queues: $it queues or songs this version cannot read left out") }
+                ?: throw CorruptionException("Unreadable queues, kept as ${keepAside(fileSystem, backupDir, "queues", bytes, clock, log)}")
+        }
+
+        override suspend fun writeTo(t: QueueBook, sink: BufferedSink) = encoder.write(t, sink)
     }
 }
 

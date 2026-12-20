@@ -39,7 +39,7 @@ data class Payload(
 /** The start of a song's audio payload, hashed ([PayloadHash.slice]); [whole] when that was all of it. */
 data class PayloadSlice(val format: AudioFormat, val sha256: String, val whole: Boolean)
 
-/** I3c stub: an MP3's encoder delay and padding. */
+/** An MP3's encoder [delay] and [padding] in samples: what a gapless player trims from its start and its end. */
 data class Mp3Gapless(val delay: Int, val padding: Int)
 
 /**
@@ -110,8 +110,38 @@ object PayloadHash {
         return Read(Payload(format, file.hash(from, stop)), stop == to)
     }
 
-    /** I3c stub. */
-    fun mp3Gapless(path: Path): Mp3Gapless? = Mp3Gapless(0, 0)
+    /**
+     * The encoder delay and padding of the MP3 at [path], from the LAME tag after the Xing or Info header of its first
+     * frame (LAME's, or FFmpeg's "Lavf"/"Lavc", as FFmpeg reads them), as the encoder wrote them: a player adds its own
+     * decoder's delay. Null when it has none (it plays untrimmed), is not an MP3, or cannot be read.
+     */
+    fun mp3Gapless(path: Path): Mp3Gapless? {
+        if (path.name.substringAfterLast('.', "").lowercase() != "mp3") return null
+        return try {
+            handle(path).use { handle ->
+                val file = Reader(handle)
+                val start = id3v2End(file, 0)
+                val head = file.read(start, minOf(SYNC_WINDOW, file.size - start).toInt())
+                val at = (0 until head.size - 3).firstOrNull { mpegFrameHeader(head, it) } ?: return null
+                val b1 = head[at + 1].toInt() and 0xFF
+                if (b1 and 0x06 != 0x02) return null
+                // The header follows the side info: MPEG-1's is longer than MPEG-2's and 2.5's, mono's shorter than stereo's.
+                val mono = head[at + 3].toInt() and 0xC0 == 0xC0
+                val xing = at + 4 + if (b1 and 0x18 == 0x18) (if (mono) 17 else 32) else (if (mono) 9 else 17)
+                if (xing + 8 > head.size || head.decodeToString(xing, xing + 4) !in XING_IDS) return null
+                val flags = Buffer().write(head, xing + 4, Int.SIZE_BYTES).readInt()
+                val lame = xing + 8 + XING_FIELDS.sumOf { (flag, bytes) -> if (flags and flag != 0) bytes else 0 }
+                val delays = lame + LAME_DELAYS_AT
+                if (delays + 3 > head.size || head.decodeToString(lame, lame + 4) !in LAME_ENCODERS) return null
+                val bits = (head[delays].toInt() and 0xFF shl 16) or (head[delays + 1].toInt() and 0xFF shl 8) or (head[delays + 2].toInt() and 0xFF)
+                Mp3Gapless(bits shr 12, bits and 0xFFF)
+            }
+        } catch (_: IOException) {
+            null // safe: a song that cannot be read plays untrimmed, and the player tells its own read error
+        } catch (_: Malformed) {
+            null
+        }
+    }
 
     /** SHA-256 (hex) of every byte of the file at [path]. */
     fun fileSha256(path: Path): String = fileHash(path).second
@@ -433,6 +463,15 @@ object PayloadHash {
     private const val APE_MAX_KEY: Int = 255
     private const val ID3V1_BYTES: Long = 128
     private const val STREAMINFO: Int = 0
+
+    private val XING_IDS = setOf("Xing", "Info")
+
+    /** The Xing header's optional fields after its flags, each there when its flag is set: frames, bytes, TOC, quality. */
+    private val XING_FIELDS = listOf(0x01 to 4, 0x02 to 4, 0x04 to 100, 0x08 to 4)
+    private val LAME_ENCODERS = setOf("LAME", "Lavf", "Lavc")
+
+    /** Where the LAME tag's 12-bit delay and 12-bit padding sit, from its encoder name. */
+    private const val LAME_DELAYS_AT: Int = 21
 
     /** How far after the tag the first MPEG frame may start (some encoders leave a little junk). */
     private const val SYNC_WINDOW: Long = 64 * 1024

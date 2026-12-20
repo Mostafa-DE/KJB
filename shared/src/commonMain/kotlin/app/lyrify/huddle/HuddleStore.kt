@@ -647,40 +647,13 @@ internal class OkioHuddleFiles(
             return try {
                 HuddleJson.decode(text)
             } catch (e: SerializationException) {
-                throw CorruptionException("Unreadable huddle, kept as ${keep(bytes)}", e)
+                throw CorruptionException("Unreadable huddle, kept as ${keepAside(fileSystem, backupDir, "huddle", bytes, clock, log)}", e)
             }
         }
 
         override suspend fun writeTo(t: HuddleState, sink: BufferedSink) {
             sink.write(HuddleJson.encode(t).encodeToByteArray())
         }
-
-        /** [bytes] copied to [backupDir], and the note StartedOver reads on Android made first; the copy's name. */
-        private fun keep(bytes: ByteArray): String {
-            writeSynced(fileSystem, backupDir / "$NOTE$NOTE_SUFFIX", ByteArray(0))
-            val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
-            copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
-            val copy = backupDir / "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX"
-            // On storage before Huddle starts over.
-            writeSynced(fileSystem, copy, bytes, mustCreate = true)
-            log("huddle unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
-            copies.forEach { old ->
-                try {
-                    fileSystem.delete(old, mustExist = false)
-                } catch (e: IOException) {
-                    log("huddle: old copy ${old.name} not removed: ${e::class.simpleName}")
-                }
-            }
-            return copy.name
-        }
-    }
-
-    private companion object {
-        /** HuddleSerializer's on Android: the note's name and StartedOver's suffix, so the two read alike. */
-        const val NOTE: String = "huddle"
-        const val NOTE_SUFFIX: String = "-started-over"
-        const val BACKUP_PREFIX: String = "huddle-corrupt-"
-        const val BACKUP_SUFFIX: String = ".json"
     }
 }
 
@@ -785,10 +758,33 @@ internal class OkioHuddlePhotos(
 }
 
 /**
+ * The unreadable [bytes] of the store [name] (`huddle`, `queues`) copied to [backupDir] as `<name>-corrupt-<epochMillis>.json`,
+ * the newest copy only, and first the note Android's StartedOver reads (`<name>-started-over`), as its serializers do; the
+ * copy's name. Throws an IOException when the note or the copy cannot be made: the store then stays as it is.
+ */
+internal fun keepAside(fileSystem: FileSystem, backupDir: Path, name: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit): String {
+    writeSynced(fileSystem, backupDir / "$name-started-over", ByteArray(0))
+    val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$name-corrupt-") && it.name.endsWith(".json") }
+    copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
+    val copy = backupDir / "$name-corrupt-${clock()}.json"
+    // On storage before the store starts over.
+    writeSynced(fileSystem, copy, bytes, mustCreate = true)
+    log("$name unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
+    copies.forEach { old ->
+        try {
+            fileSystem.delete(old, mustExist = false)
+        } catch (e: IOException) {
+            log("$name: old copy ${old.name} not removed: ${e::class.simpleName}")
+        }
+    }
+    return copy.name
+}
+
+/**
  * [bytes] written to [path] and synced to storage ([syncFile]) before this returns, as Android's SYNC writes (a file there
  * already is replaced, unless [mustCreate]).
  */
-private fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
+internal fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
     fileSystem.openReadWrite(path, mustCreate = mustCreate).use { handle ->
         handle.resize(0)
         handle.write(0, bytes, 0, bytes.size)

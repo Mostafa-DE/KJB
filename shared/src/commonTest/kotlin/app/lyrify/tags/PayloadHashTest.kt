@@ -132,6 +132,11 @@ class PayloadHashTest {
         assertNull(PayloadHash.mp3Gapless(file("plain.mp3", mp3())))
         // An Xing header whose encoder is neither LAME nor FFmpeg holds no delay or padding.
         assertNull(PayloadHash.mp3Gapless(file("other.mp3", mp3(audio = lameFrame(576, 1_234, encoder = "Xing1.5") + mp3Audio()))))
+        // LAME's name where its tag would be, in a frame with no Xing or Info header (Fraunhofer's VBRI).
+        assertNull(PayloadHash.mp3Gapless(file("vbri.mp3", mp3(audio = lameFrame(576, 1_234, id = "VBRI") + mp3Audio()))))
+        // A Layer II frame has no side info, so no LAME tag where Layer III's would be.
+        val layer2 = byteArrayOf(0xFF.toByte(), 0xFD.toByte(), 0x90.toByte(), 0x00)
+        assertNull(PayloadHash.mp3Gapless(file("layer 2.mp3", mp3(audio = lameFrame(576, 1_234, header = layer2) + mp3Audio()))))
         assertNull(PayloadHash.mp3Gapless(file("no audio.mp3", mp3(audio = ByteArray(2_000)))))
         assertNull(PayloadHash.mp3Gapless(file("Paper Lantern.flac", flac())))
     }
