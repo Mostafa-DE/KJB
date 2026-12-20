@@ -313,7 +313,7 @@ class ChromeTest {
         assertEquals(DOCK_TABS.map { it.label }, DOCK_TABS.map { headerPage(it) })
         val chrome = java.io.File("src/main/java/app/lyrify/ui/Chrome.kt").readText()
         val logo = chrome.substringAfter("private fun HeaderLogo(").substringBefore("\n}\n")
-        // The launcher's black tile with the Note arm K, default cover A, decorative.
+        // The launcher's black tile with Note pocket, default cover A, decorative.
         assertTrue(logo, "R.drawable.kjb_default_cover" in logo && "contentDescription = null" in logo)
         val strings = java.io.File("src/main/res/values/strings.xml").readText()
         // No brand words in the header any more, and the visible app name stays KJB.
