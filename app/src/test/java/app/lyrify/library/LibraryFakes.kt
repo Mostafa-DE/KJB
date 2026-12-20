@@ -3,6 +3,8 @@ package app.lyrify.library
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 
+// :shared's commonTest LibraryFakes.kt holds a copy of VOLUME and song for the tests that moved there.
+
 /** The phone's main volume, as MediaStore's paths start. */
 const val VOLUME: String = "/storage/emulated/0/"
 
