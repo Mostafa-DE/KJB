@@ -498,7 +498,7 @@ class OwnPlaybackTest {
     }
 
     @Test
-    fun `shared TIME_UNSET equals Media3's C.TIME_UNSET`() {
+    fun `shared TIME_UNSET equals Media3's`() {
         assertEquals(C.TIME_UNSET, TIME_UNSET)
     }
 }
