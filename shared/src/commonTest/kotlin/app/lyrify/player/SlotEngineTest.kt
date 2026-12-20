@@ -35,8 +35,8 @@ class SlotEngineTest {
 
         override fun open(path: String): SongFormat? = formats[path]
 
-        override fun schedule(slot: Int, path: String, fromFrame: Long, atFrame: Long, done: () -> Unit) {
-            val call = "schedule $slot ${name(path)} from $fromFrame at $atFrame"
+        override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) {
+            val call = "schedule $slot ${name(path)} from $fromFrame"
             calls += call
             held += Triple(slot, call, done)
         }
@@ -83,7 +83,7 @@ class SlotEngineTest {
 
     private val songs: List<Song> = (1..4).map { song("Music/Harbour Glass/0$it Paper Lantern $it.flac", album = "Harbour Glass", track = it, durationMs = 180_000) }
     private val items = songs.mapIndexed { at, song -> Projected(at + 1L, song) }
-    private val graph = FakeNodeGraph().apply { songs.forEach { formats[it.path] = SongFormat(48_000, 2, frames(180)) } }
+    private val graph = FakeNodeGraph().apply { songs.forEach { formats[it.path] = SongFormat(48_000, frames(180)) } }
     private val heard = mutableListOf<String>()
     private var following = false
     private val engine = SlotEngine(
@@ -125,11 +125,11 @@ class SlotEngineTest {
         graph.render(0, frames(170), atNs = 1_000, node = 9_000_000)
         engine.tick()
         // 10 s from its end the next song waits: till then a queue edit costs the graph nothing.
-        assertEquals(listOf("schedule 0 01 from 0 at 0", "play 0 now"), graph.calls)
+        assertEquals(listOf("schedule 0 01 from 0", "play 0 now"), graph.calls)
         graph.render(0, frames(176), atNs = 2_000, node = 9_000_000 + frames(6))
         engine.tick()
         // 4 s of the first song left at its last render: the second starts on the node sample right after them.
-        assertEquals(listOf("schedule 1 02 from 0 at 0", "play 1 at node ${9_000_000 + frames(10)}"), graph.calls.drop(2))
+        assertEquals(listOf("schedule 1 02 from 0", "play 1 at node ${9_000_000 + frames(10)}"), graph.calls.drop(2))
         graph.finish(0)
         assertEquals("stop 0", graph.calls.last())
         assertEquals(1, engine.index)
@@ -137,18 +137,18 @@ class SlotEngineTest {
         // The song after it goes back to the first slot, timed on the second's clock.
         graph.render(1, frames(176), atNs = 3_000, node = 20_000_000)
         engine.tick()
-        assertEquals(listOf("schedule 0 03 from 0 at 0", "play 0 at node ${20_000_000 + frames(4)}"), graph.calls.takeLast(2))
+        assertEquals(listOf("schedule 0 03 from 0", "play 0 at node ${20_000_000 + frames(4)}"), graph.calls.takeLast(2))
     }
 
     @Test
     fun `T-I3-2 a different sample rate sends the next song to the other slot started at the boundary`() {
-        graph.formats[songs[1].path] = SongFormat(44_100, 2, 180L * 44_100)
-        graph.formats[songs[2].path] = SongFormat(44_100, 2, 180L * 44_100)
+        graph.formats[songs[1].path] = SongFormat(44_100, 180L * 44_100)
+        graph.formats[songs[2].path] = SongFormat(44_100, 180L * 44_100)
         playing()
         graph.render(0, frames(178), atNs = 50_000_000_000, node = 1_000_000)
         engine.tick()
         // 2 s of the first song left, counted at its own 48 kHz.
-        assertEquals(listOf("schedule 1 02 from 0 at 0", "play 1 at node ${1_000_000 + frames(2)}"), graph.calls.drop(2))
+        assertEquals(listOf("schedule 1 02 from 0", "play 1 at node ${1_000_000 + frames(2)}"), graph.calls.drop(2))
         graph.finish(0)
         assertEquals("stop 0", graph.calls.last())
         assertEquals(1, engine.index)
@@ -156,7 +156,7 @@ class SlotEngineTest {
         // The song after it, at the same 44.1 kHz, is counted at that rate.
         graph.render(1, 176L * 44_100, atNs = 228_000_000_000, node = 3_000_000)
         engine.tick()
-        assertEquals(listOf("schedule 0 03 from 0 at 0", "play 0 at node ${3_000_000 + 4L * 44_100}"), graph.calls.takeLast(2))
+        assertEquals(listOf("schedule 0 03 from 0", "play 0 at node ${3_000_000 + 4L * 44_100}"), graph.calls.takeLast(2))
     }
 
     @Test
@@ -165,7 +165,7 @@ class SlotEngineTest {
         engine.volume = 0.5f
         graph.render(0, frames(178), atNs = 50_000_000_000)
         engine.tick()
-        assertEquals(listOf("schedule 1 02 from 0 at 0", "play 1 at node ${frames(180)}"), graph.calls.drop(2))
+        assertEquals(listOf("schedule 1 02 from 0", "play 1 at node ${frames(180)}"), graph.calls.drop(2))
         assertEquals(mapOf(0 to 0.5f, 1 to 0.5f), graph.gains)
         graph.calls.clear()
         // The node time counts song frames before the speed unit, so the boundary's sample stays the boundary's.
@@ -187,12 +187,12 @@ class SlotEngineTest {
         graph.nowNs = 1_100
         engine.apply(Edit.Move(1, 3))
         assertEquals(listOf("stop 1"), graph.calls)
-        assertEquals(listOf("schedule 0 01 from 0 at 0"), graph.scheduled(0))
+        assertEquals(listOf("schedule 0 01 from 0"), graph.scheduled(0))
         assertTrue(engine.isPlaying)
         assertEquals(176_000L, engine.positionMs)
         engine.tick()
-        assertEquals(listOf("stop 1", "schedule 1 03 from 0 at 0", "play 1 at node ${frames(180)}"), graph.calls)
-        assertEquals(listOf("schedule 0 01 from 0 at 0"), graph.scheduled(0))
+        assertEquals(listOf("stop 1", "schedule 1 03 from 0", "play 1 at node ${frames(180)}"), graph.calls)
+        assertEquals(listOf("schedule 0 01 from 0"), graph.scheduled(0))
         graph.finish(0)
         assertEquals(listOf("started 3 lap false natural true"), heard)
         assertEquals(listOf(1L, 3L, 4L, 2L), engine.loaded)
@@ -205,10 +205,10 @@ class SlotEngineTest {
         engine.tick()
         graph.calls.clear()
         val moved = song("Music/Harbour Glass/Disc 1/02 Paper Lantern 2.flac", album = "Harbour Glass", track = 2, durationMs = 180_000)
-        graph.formats[moved.path] = SongFormat(48_000, 2, frames(180))
+        graph.formats[moved.path] = SongFormat(48_000, frames(180))
         engine.apply(Edit.Replace(1, Projected(2, moved)))
         assertEquals(emptyList(), graph.calls)
-        assertEquals(listOf("schedule 0 02 from 0 at 0"), graph.scheduled(0))
+        assertEquals(listOf("schedule 0 02 from 0"), graph.scheduled(0))
         assertTrue(engine.isPlaying)
         assertEquals(30_000L, engine.positionMs)
         engine.memoryWarning()
@@ -223,7 +223,7 @@ class SlotEngineTest {
         graph.calls.clear()
         heard.clear()
         engine.apply(Edit.Remove(1, 2))
-        assertEquals(listOf("stop 0", "schedule 0 04 from 0 at 0", "play 0 now"), graph.calls)
+        assertEquals(listOf("stop 0", "schedule 0 04 from 0", "play 0 now"), graph.calls)
         assertEquals(listOf("started 4 lap false natural false"), heard)
         assertEquals(1, engine.index)
     }
@@ -252,7 +252,7 @@ class SlotEngineTest {
         heard.clear()
         graph.nowNs = 1_500
         engine.seek(0, 60_000)
-        assertEquals(listOf("stop 0", "schedule 0 01 from ${frames(60)} at 0", "play 0 now"), graph.calls)
+        assertEquals(listOf("stop 0", "schedule 0 01 from ${frames(60)}", "play 0 now"), graph.calls)
         assertEquals(listOf("seeked 10000 60000"), heard)
         // The render from before the seek is not the new place's.
         assertFalse(engine.isPlaying)
@@ -280,7 +280,7 @@ class SlotEngineTest {
         graph.finish(0)
         // Waits at its first song, paused, nothing scheduled.
         assertEquals(listOf("started 2 lap false natural false", "playing true", "playing false", "ended", "started 1 lap false natural false"), heard)
-        assertEquals(listOf("schedule 0 02 from 0 at 0", "play 0 now", "stop 0"), graph.calls)
+        assertEquals(listOf("schedule 0 02 from 0", "play 0 now", "stop 0"), graph.calls)
         assertEquals(0, engine.index)
         assertEquals(0L, engine.positionMs)
         assertFalse(engine.playWhenReady)
@@ -290,7 +290,7 @@ class SlotEngineTest {
         engine.setPlayWhenReady(true)
         graph.render(0, frames(178), atNs = 2_000)
         engine.tick()
-        assertEquals(listOf("schedule 1 01 from 0 at 0", "play 1 at node ${frames(180)}"), graph.calls.takeLast(2))
+        assertEquals(listOf("schedule 1 01 from 0", "play 1 at node ${frames(180)}"), graph.calls.takeLast(2))
         graph.finish(0)
         assertEquals(0, engine.index)
         assertEquals("started 1 lap false natural true", heard.last())
@@ -298,7 +298,7 @@ class SlotEngineTest {
         engine.setRepeat(Repeat.ONE)
         graph.render(1, frames(178), atNs = 3_000)
         engine.tick()
-        assertEquals(listOf("schedule 0 01 from 0 at 0", "play 0 at node ${frames(180)}"), graph.calls.takeLast(2))
+        assertEquals(listOf("schedule 0 01 from 0", "play 0 at node ${frames(180)}"), graph.calls.takeLast(2))
         graph.finish(1)
         assertEquals("started 1 lap true natural true", heard.last())
         assertEquals(1, heard.count { it == "ended" })
@@ -325,7 +325,7 @@ class SlotEngineTest {
         graph.finish(0)
         assertEquals(listOf("started 2 lap false natural true", "error UNREADABLE next 2", "started 3 lap false natural false"), heard.takeLast(3))
         assertEquals(2, engine.index)
-        assertEquals(listOf("schedule 0 03 from 0 at 0", "play 0 now"), graph.calls.takeLast(2))
+        assertEquals(listOf("schedule 0 03 from 0", "play 0 now"), graph.calls.takeLast(2))
 
         // Song 3 sounds: the failures in a row start again. Then every song is unreadable, and after each failed once the
         // engine stops instead of going round.
@@ -379,7 +379,7 @@ class SlotEngineTest {
         val next = assertNotNull(projected.getOrNull(engine.index + 1))
         graph.render(0, frames(176), atNs = 2_000)
         engine.tick()
-        assertEquals(listOf("schedule 1 ${next.song.path.substringAfterLast('/').take(2)} from 0 at 0", "play 1 at node ${frames(180)}"), graph.calls)
+        assertEquals(listOf("schedule 1 ${next.song.path.substringAfterLast('/').take(2)} from 0", "play 1 at node ${frames(180)}"), graph.calls)
     }
 
     @Test
@@ -396,7 +396,7 @@ class SlotEngineTest {
 
         book = book.jump(book.currentId!!, 2, now = 2).book
         bridge.sync(book, find)
-        assertEquals(listOf("stop 0", "schedule 0 03 from 0 at 0", "play 0 now"), graph.calls)
+        assertEquals(listOf("stop 0", "schedule 0 03 from 0", "play 0 now"), graph.calls)
         assertEquals(listOf("started 3 lap false natural false"), heard)
         assertEquals(2, engine.index)
 

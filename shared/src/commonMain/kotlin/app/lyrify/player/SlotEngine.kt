@@ -1,7 +1,7 @@
 package app.lyrify.player
 
-/** A song's audio as the graph reads it ([NodeGraph.open]): [frames] long at [sampleRate] Hz, with [channels]. */
-data class SongFormat(val sampleRate: Int, val channels: Int, val frames: Long)
+/** A song's audio as the graph reads it ([NodeGraph.open]): [frames] long at [sampleRate] Hz. */
+data class SongFormat(val sampleRate: Int, val frames: Long)
 
 /** A slot's last render: [frame] of its player time and [nodeFrame] of its node time (the render clock), at host time [hostNs]. */
 data class Render(val frame: Long, val nodeFrame: Long, val hostNs: Long)
@@ -14,8 +14,8 @@ interface NodeGraph {
     /** The format of the song at [path]; null when it cannot be read (a file gone or unreadable). */
     fun open(path: String): SongFormat?
 
-    /** [path] from [fromFrame] to its end on [slot], from [atFrame] of the slot's player time; [done] once played, on the main thread. */
-    fun schedule(slot: Int, path: String, fromFrame: Long, atFrame: Long, done: () -> Unit)
+    /** [path] from [fromFrame] to its end on [slot], from the slot's player time 0; [done] once played, on the main thread. */
+    fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit)
 
     /**
      * [slot] plays now (null), or from sample [atNodeFrame] of the other slot's node time ([Render.nodeFrame], at that
@@ -63,15 +63,16 @@ interface SlotListener {
 }
 
 /**
- * Before its song's end, this long in time, the next song is scheduled on its slot. AVAudioPlayerNode cannot take back
- * one segment, only all of them, so a queue edit until then reaches the graph as nothing at all.
+ * Before its song's end, this long in time, the next song is scheduled on the other slot: a queue edit until then reaches
+ * the graph as nothing at all, and after it stops and schedules that slot alone.
  */
 const val NEXT_AHEAD_MS: Long = 5_000
 
 /**
  * The iPhone's player over [graph] (design 6.3): the songs [loaded] as the queue bridge hands them, the song playing on a
- * slot and the next one scheduled after it on the same slot, gapless, or on the other slot from the boundary's host time
- * when its sample rate or channel count differs. At the queue's end it waits at the first song, paused, unless a live
+ * slot and the next one on the other slot, started on the sample after the boundary, gapless whatever its format. A queue
+ * edit never touches the slot playing, since AVAudioPlayerNode can take back only all of a slot's segments, never one
+ * (lead ruling 2026-12-20). At the queue's end it waits at the first song, paused, unless a live
  * Camp's follower drives it ([following]); a song that cannot be read is skipped as [afterError] says. Main thread only;
  * [tick] at least every second while it plays.
  */
@@ -80,8 +81,8 @@ class SlotEngine(
     private val listener: SlotListener,
     private val following: () -> Boolean = { false },
 ) : PlayerPort {
-    /** What a slot holds of song [uid]: from its [fromFrame] on, from [atFrame] of the slot's player time. */
-    private class Segment(val slot: Int, val uid: Long, val path: String, val format: SongFormat, val fromFrame: Long, val atFrame: Long)
+    /** What a slot holds of song [uid]: from its [fromFrame] on, from the slot's player time 0. */
+    private class Segment(val slot: Int, val uid: Long, val path: String, val format: SongFormat, val fromFrame: Long)
 
     private var items: List<Projected> = emptyList()
     private var current: Segment? = null
@@ -119,7 +120,7 @@ class SlotEngine(
             val render = rendered(segment) ?: return heldMs
             val sampleRate = segment.format.sampleRate
             val heard = render.frame - (graph.pathDelayUs * sampleRate * rate.toDouble() / 1_000_000).toLong()
-            return (segment.fromFrame + heard - segment.atFrame).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / sampleRate
+            return (segment.fromFrame + heard).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / sampleRate
         }
 
     override fun load(items: List<Projected>, index: Int, positionMs: Long) {
@@ -170,12 +171,10 @@ class SlotEngine(
         settle(items, index)
     }
 
-    /** Speed and pitch ([NodeGraph.setRate]); a next song waiting on the other slot is taken back, its start timed at the old rate. */
+    /** Speed and pitch ([NodeGraph.setRate]); the next song's start, a node sample before the speed unit, stays on the boundary. */
     fun setSpeed(speed: Float, pitch: Float, keepPitch: Boolean) {
         rate = speed
         graph.setRate(speed, pitch, keepPitch)
-        val waiting = next ?: return
-        if (waiting.slot != current?.slot) takeBack(waiting)
     }
 
     /** Tells a change of [isPlaying], and schedules the next song once the one playing is [NEXT_AHEAD_MS] from its end. */
@@ -188,13 +187,13 @@ class SlotEngine(
         val segment = current ?: return
         val render = rendered(segment) ?: return
         failedInARow = 0
-        val end = segment.atFrame + segment.format.frames - segment.fromFrame
+        val end = segment.format.frames - segment.fromFrame
         if (next == null && (end - render.frame) * 1000 / segment.format.sampleRate <= NEXT_AHEAD_MS * rate) scheduleNext(segment, render, end)
     }
 
-    /** F-14: every decoded buffer goes but the song playing's and the next one's. */
+    /** F-14: every decoded buffer goes but the song playing's and the next one's, by the files their slots read. */
     fun memoryWarning() {
-        graph.keepBuffers(setOfNotNull(items.getOrNull(index)?.song?.path, items.getOrNull(nextIndex())?.song?.path))
+        graph.keepBuffers(setOfNotNull(current?.path ?: items.getOrNull(index)?.song?.path, next?.path ?: items.getOrNull(nextIndex())?.song?.path))
     }
 
     private fun currentUid(): Long? = items.getOrNull(index)?.uid
@@ -219,9 +218,9 @@ class SlotEngine(
     }
 
     /**
-     * After the songs changed from [before], song [at] then: the song playing keeps its place in the new list, read again
-     * from a new path; taken out, the next song after it that stayed plays from its start, as Media3 goes on. A next song
-     * scheduled that is no longer the next is taken back.
+     * After the songs changed from [before], song [at] then: the song playing keeps its place in the new list and its slot,
+     * a moved file read on from the file it opened; taken out, the next song after it that stayed plays from its start, as
+     * Media3 goes on. A next song scheduled that is no longer the next is taken back.
      */
     private fun settle(before: List<Projected>, at: Int) {
         val uid = before.getOrNull(at)?.uid ?: return run { index = index.coerceAtMost(items.lastIndex) }
@@ -233,25 +232,11 @@ class SlotEngine(
             return end()
         }
         index = now
-        val segment = current ?: return
-        if (items[now].song.path != segment.path) return restart()
         val waiting = next ?: return
         val wanted = items.getOrNull(nextIndex())
         if (wanted?.uid == waiting.uid && wanted.song.path == waiting.path) return
-        if (waiting.slot == segment.slot) restart() else takeBack(waiting)
-    }
-
-    private fun takeBack(waiting: Segment) {
         graph.stop(waiting.slot)
         next = null
-    }
-
-    /** The song playing scheduled again from where it is heard: its slot cannot take back the next song alone. */
-    private fun restart() {
-        val at = positionMs
-        drop()
-        heldMs = at
-        begin()
     }
 
     /** Song [at] from [positionMs], told as a song started when it is not [before]'s. */
@@ -268,30 +253,27 @@ class SlotEngine(
     private fun begin() {
         val item = items.getOrNull(index) ?: return
         val format = graph.open(item.song.path) ?: return failed()
-        val segment = Segment(0, item.uid, item.song.path, format, (heldMs * format.sampleRate / 1000).coerceIn(0, format.frames), 0)
+        val segment = Segment(0, item.uid, item.song.path, format, (heldMs * format.sampleRate / 1000).coerceIn(0, format.frames))
         current = segment
         graph.setGain(0, volume)
-        graph.schedule(0, segment.path, segment.fromFrame, 0) { ended(segment) }
+        graph.schedule(0, segment.path, segment.fromFrame) { ended(segment) }
         startedAtNs = graph.nowNs
         graph.play(0, null)
     }
 
     /**
-     * The next song, on the slot of [segment] right after its [end] frame when their formats match, else on the other slot
-     * from the host time of that boundary (its render's, on by the frames left at the rate). One that cannot be read is
-     * left for its turn, which tells the error.
+     * The next song on the slot [segment] does not play on, from the node sample after its [end] frame: its render's, on
+     * by the frames left. One that cannot be read is left for its turn, which tells the error.
      */
     private fun scheduleNext(segment: Segment, render: Render, end: Long) {
         val at = nextIndex().takeIf { it >= 0 } ?: return
         val item = items[at]
         val format = graph.open(item.song.path) ?: return
-        val sameSlot = format.sampleRate == segment.format.sampleRate && format.channels == segment.format.channels
-        val slot = if (sameSlot) segment.slot else 1 - segment.slot
-        val waiting = Segment(slot, item.uid, item.song.path, format, 0, if (sameSlot) end else 0)
+        val waiting = Segment(1 - segment.slot, item.uid, item.song.path, format, 0)
         next = waiting
-        graph.setGain(slot, volume)
-        graph.schedule(slot, waiting.path, 0, waiting.atFrame) { ended(waiting) }
-        if (!sameSlot) graph.play(slot, render.nodeFrame + end - render.frame)
+        graph.setGain(waiting.slot, volume)
+        graph.schedule(waiting.slot, waiting.path, 0) { ended(waiting) }
+        graph.play(waiting.slot, render.nodeFrame + end - render.frame)
     }
 
     /** [segment] played to its end: on to the next song, already scheduled or started now, or the queue's end. */
@@ -304,7 +286,7 @@ class SlotEngine(
         index = at
         listener.onSongStarted(items[at].uid, lap = at == from, natural = true)
         if (waiting != null) {
-            if (waiting.slot != segment.slot) graph.stop(segment.slot)
+            graph.stop(segment.slot)
             current = waiting
             next = null
         } else {
