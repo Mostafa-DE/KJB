@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.lyrify.R
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import org.junit.Assert.assertEquals
@@ -97,7 +98,7 @@ class DockDeviceTest {
     @Test
     fun holdingASlimItemShowsItsNameAboveIt() {
         start(Bar(360.dp, items = 6, selected = 0))
-        val name = context.getString(DockTab.PLAYLISTS.label)
+        val name = context.getString(R.string.nav_playlists)
         val item = compose.onNodeWithContentDescription(name)
         compose.mainClock.autoAdvance = false
         item.performSemanticsAction(SemanticsActions.OnLongClick)
@@ -170,7 +171,18 @@ class DockDeviceTest {
     private fun assertLaidOut() {
         val shown = bar
         val tabs = tabsOf(shown.items)
-        val slots = tabs.map { placed(compose.onNodeWithContentDescription(context.getString(it.label))) }
+        val slots = tabs.map { placed(compose.onNodeWithContentDescription(context.getString(when (it) {
+            DockTab.LIBRARY -> R.string.nav_library
+            DockTab.PLAYLISTS -> R.string.nav_playlists
+            DockTab.QUEUES -> R.string.nav_queues
+            DockTab.FAVOURITES -> R.string.nav_favourites
+            DockTab.DOWNLOADS -> R.string.nav_downloads
+            DockTab.BOOKS -> R.string.nav_books
+            DockTab.INSIGHTS -> R.string.nav_insights
+            DockTab.HUDDLE -> R.string.huddle_title
+            DockTab.SEARCH -> R.string.nav_search
+            DockTab.TOOLS -> R.string.nav_tools
+        }))) }
         val widths = slots.map { it.width }
         assertTrue("$shown: slots $widths wide", widths.max() - widths.min() <= 1.5f)
         val leftToRight = if (shown.rtl) slots.reversed() else slots
@@ -180,7 +192,18 @@ class DockDeviceTest {
         assertEquals("$shown: slots $widths wide", whole.width - 36 * pxPerDp, widths.sum(), 2f)
 
         tabs.forEachIndexed { index, tab ->
-            val name = context.getString(tab.label)
+            val name = context.getString(when (tab) {
+            DockTab.LIBRARY -> R.string.nav_library
+            DockTab.PLAYLISTS -> R.string.nav_playlists
+            DockTab.QUEUES -> R.string.nav_queues
+            DockTab.FAVOURITES -> R.string.nav_favourites
+            DockTab.DOWNLOADS -> R.string.nav_downloads
+            DockTab.BOOKS -> R.string.nav_books
+            DockTab.INSIGHTS -> R.string.nav_insights
+            DockTab.HUDDLE -> R.string.huddle_title
+            DockTab.SEARCH -> R.string.nav_search
+            DockTab.TOOLS -> R.string.nav_tools
+        })
             val icon = placed(compose.onNode(hasTestTag(DOCK_ICON_TAG) and hasAnyAncestor(hasContentDescription(name)), useUnmergedTree = true))
             assertEquals("$shown: $name's icon", 24 * pxPerDp, icon.width, 1f)
             assertEquals("$shown: $name's icon in its slot", slots[index].center.x, icon.center.x, 1f)

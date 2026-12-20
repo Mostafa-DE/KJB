@@ -199,8 +199,8 @@ class VectorIconsTest {
     fun `every queue shows the Queue icon, and Playlists keep theirs`() {
         val ui = uiSources().associate { it.name to it.readText() }
         // The bar's Queues item in both states, Playlists' its own.
-        assertEquals(R.drawable.ic_queues, DockTab.QUEUES.icon)
-        assertEquals(R.drawable.ic_queue_music, DockTab.PLAYLISTS.icon)
+        assertEquals(app.lyrify.sharedui.R.drawable.ic_queues, DockTab.QUEUES.icon)
+        assertEquals(app.lyrify.sharedui.R.drawable.ic_queue_music, DockTab.PLAYLISTS.icon)
         // The player's Queue button, the Queue sheet and every queue page.
         assertTrue(Regex("""PlayerButton\.QUEUE -> RoundButton\(R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("PlayerControls.kt")))
         assertFalse("ic_queue_music" in ui.getValue("QueueScreens.kt"))

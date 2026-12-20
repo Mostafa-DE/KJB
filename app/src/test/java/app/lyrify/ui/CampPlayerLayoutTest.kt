@@ -3680,7 +3680,7 @@ class CampPlayerLayoutTest {
         inTheAppsCamp(listOf(kit.copy(level = Messages.CAMP_LEVEL))) {
             compose.waitForIdle()
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_suggest_song)).assertDoesNotExist()
-            compose.onNodeWithContentDescription(activity.getString(DockTab.LIBRARY.label)).assertExists()
+            compose.onNodeWithContentDescription(activity.getString(R.string.nav_library)).assertExists()
         }
     }
 

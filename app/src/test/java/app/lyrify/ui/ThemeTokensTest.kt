@@ -211,7 +211,7 @@ class ThemeTokensTest {
         val androidChrome = source("AndroidChrome.kt")
         val chromeKt = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
         assertTrue(Regex("GlassSurface\\(null, CircleShape, [^\\n]*, solid = true\\)").containsMatchIn(nowBar))
-        assertTrue(Regex("fun Dock\\([^\\n]*\\n\\s*GlassSurface\\([^\\n]*solid = true\\)").containsMatchIn(androidChrome))
+        assertTrue(Regex("fun Dock\\([^\\n]*\\n\\s*GlassSurface\\([^\\n]*solid = true\\)").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/BottomBar.kt").readText()))
         assertTrue(chromeKt.contains("drawRect(if (solid) chrome.bar else chrome.glassSolid)"))
         // The bar's words take the ink, never the colour left by whatever is around them.
         assertTrue(nowBar.contains("color = ink.title"))
@@ -252,7 +252,7 @@ class ThemeTokensTest {
         // Surface, so the Surface must still hand its content the page's ink, or every word and icon without a colour of
         // its own (the lyrics' "Aa") falls back to black.
         val source = { name: String -> java.io.File("src/main/java/app/lyrify/ui/$name").readText() }
-        assertTrue(Regex("color = Color\\.Transparent,\\s*(//[^\\n]*\\s*)?contentColor = MaterialTheme\\.colorScheme\\.onBackground,").containsMatchIn(source("AppShell.kt")))
+        assertTrue(Regex("color = Color\\.Transparent,\\s*(//[^\\n]*\\s*)?contentColor = MaterialTheme\\.colorScheme\\.onBackground,").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/AppShell.kt").readText()))
         listOf(LightColors, DarkColors).forEach { scheme -> assertTrue(contrast(scheme.onBackground, scheme.background) >= 4.5f) }
         // And "Aa", on the lyrics panel and on full lyrics, is one button in the surface's own ink.
         assertTrue(source("LyricsViews.kt").contains("Text(\"Aa\", style = AaLetters, color = MaterialTheme.colorScheme.onSurface)"))

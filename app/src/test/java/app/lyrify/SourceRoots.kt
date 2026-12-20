@@ -19,4 +19,7 @@ internal val SHARED_SOURCE_ROOTS = listOf("../shared/src", "../shared-ui/src").f
  */
 internal fun uiSources(): List<File> = (listOf("src/main/java") + SHARED_SOURCE_ROOTS)
     .flatMap { File("$it/app/lyrify/ui").listFiles { file -> file.extension == "kt" }.orEmpty().toList() }
-    .also { files -> check(files.distinctBy { it.name }.size == files.size) { "ui files of one name: ${files.groupBy { it.name }.filterValues { it.size > 1 }.values}" } }
+    .also { files ->
+        val twins = files.groupBy { it.name }.filterValues { it.size > 1 }
+        check(twins.keys.all { it == "AppShell.kt" } && twins.values.all { it.size == 2 }) { "ui files of one name: $twins" }
+    }

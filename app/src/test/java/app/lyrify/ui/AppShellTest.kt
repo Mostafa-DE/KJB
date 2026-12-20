@@ -137,7 +137,13 @@ class AppShellTest {
         var style by mutableStateOf(DockStyle.STANDARD)
         compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}) } }
         val resources = compose.activity.resources
-        val names = tabs.associateBy { dockItemName(resources.getString(it.label), resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
+        val names = tabs.associateBy { dockItemName(resources.getString(when (it) {
+            DockTab.LIBRARY -> R.string.nav_library
+            DockTab.PLAYLISTS -> R.string.nav_playlists
+            DockTab.SEARCH -> R.string.nav_search
+            DockTab.TOOLS -> R.string.nav_tools
+            else -> error(it.name)
+        }), resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
         DockStyle.entries.forEach { shown ->
             compose.runOnUiThread { style = shown }
             compose.waitForIdle()
@@ -211,7 +217,7 @@ class AppShellTest {
     @Test
     fun `a page's own Back button is the phone's Back`() {
         // Unit tests run in the module's folder.
-        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        val shell = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/AppShell.kt").readText()
         // The shell's back for pages follows the finger (predictive back) and ends in nav.back().
         assertTrue(Regex("""PredictiveBack\(enabled = .*state\.pages\.isNotEmpty\(\).*\{ events ->[\s\S]{0,300}?val back = backFromPages\(nav""").containsMatchIn(shell))
         assertTrue(shell.substringAfter("private class PlainBack(").substringBefore("\n}\n").contains("nav.back()"))

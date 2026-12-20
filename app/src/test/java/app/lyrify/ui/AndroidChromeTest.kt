@@ -2,6 +2,15 @@ package app.lyrify.ui
 
 import androidx.compose.animation.core.CubicBezierEasing
 import app.lyrify.R
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.nav_books
+import app.lyrify.sharedui.nav_downloads
+import app.lyrify.sharedui.nav_favourites
+import app.lyrify.sharedui.nav_library
+import app.lyrify.sharedui.nav_playlists
+import app.lyrify.sharedui.nav_queues
+import app.lyrify.sharedui.nav_search
+import app.lyrify.sharedui.nav_tools
 import app.lyrify.huddle.HuddleState
 import app.lyrify.settings.DockTab
 import app.lyrify.uiSources
@@ -132,7 +141,7 @@ class AndroidChromeTest {
     @Test
     fun `the dock has four destinations, Library, Playlists, Search and Tools`() {
         assertEquals(listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS), DOCK_TABS)
-        assertEquals(listOf(R.string.nav_library, R.string.nav_playlists, R.string.nav_search, R.string.nav_tools), DOCK_TABS.map { it.label })
+        assertEquals(listOf(Res.string.nav_library, Res.string.nav_playlists, Res.string.nav_search, Res.string.nav_tools), DOCK_TABS.map { it.label })
         // Unit tests run in the module's folder.
         val strings = java.io.File("src/main/res/values/strings.xml").readText()
         assertTrue("""<string name="nav_playlists">Playlists</string>""" in strings)
@@ -141,7 +150,7 @@ class AndroidChromeTest {
     @Test
     fun `every item the bar can hold has a name of its own, Queues, Favourites, Downloads and Books among them`() {
         assertEquals(
-            listOf(R.string.nav_queues, R.string.nav_favourites, R.string.nav_downloads, R.string.nav_books),
+            listOf(Res.string.nav_queues, Res.string.nav_favourites, Res.string.nav_downloads, Res.string.nav_books),
             listOf(DockTab.QUEUES, DockTab.FAVOURITES, DockTab.DOWNLOADS, DockTab.BOOKS).map { it.label },
         )
         assertEquals(DockTab.entries.size, DockTab.entries.map { it.label }.distinct().size)
