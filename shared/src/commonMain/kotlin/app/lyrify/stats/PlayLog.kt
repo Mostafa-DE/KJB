@@ -289,11 +289,11 @@ internal class DriverSql(
         return try {
             work(connection)
         } catch (e: Exception) {
-            throw e
+            if (depth > 0 || !unreadable(e)) throw e
             opened = null
             runCatching { connection.close() }
-            if (!keptAside()) throw e
-            work(connection())
+            keptAside()
+            throw e
         }
     }
 
