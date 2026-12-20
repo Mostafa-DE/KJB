@@ -243,6 +243,13 @@ class ChromeTest {
         assertNull(toasts.current)
     }
 
+    /** The lock screen and an editor not yet on screen (EditTagsScreen) hold Detached: no slot ends a message there. */
+    @Test
+    fun `Detached drops a message at once instead of waiting for ever`() = runTest {
+        assertEquals(false, withTimeoutOrNull(1_000) { ToastState.Detached.show(Toast("Tone deleted", action = "Undo")) })
+        assertNull(ToastState.Detached.current)
+    }
+
     @Test
     fun `a screen with no ToastState above it fails loud in any build`() {
         assertThrows(IllegalStateException::class.java) { compose.setContent { LocalToasts.current } }
