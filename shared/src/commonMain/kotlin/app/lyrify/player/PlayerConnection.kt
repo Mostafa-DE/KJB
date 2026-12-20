@@ -5,6 +5,7 @@ package app.lyrify.player
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import kotlinx.coroutines.flow.StateFlow
 
 /** Media3's C.TIME_UNSET: no length known yet; a test in :app pins the two equal. */
 const val TIME_UNSET: Long = Long.MIN_VALUE + 1
@@ -61,3 +62,36 @@ data class PlayerUi(
  * waiting is still a new one.
  */
 data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource, val own: (() -> Unit)? = null, val note: String? = null, val ahead: (suspend (List<SongRef>) -> Unit)? = null, val tap: Any = Any())
+
+interface PlayerUiPort : PlaybackCommands {
+    val ui: StateFlow<PlayerUi?>
+
+    /** Every queue, for the queue pages. */
+    val book: StateFlow<QueueBook>
+
+    /**
+     * A list's tap while this phone's Camp plays ([campAsks]): it waits for the Camp's sheet (Add to the Camp, Play it now
+     * in the Camp, Play just for me or Cancel; ui/CampSheets.kt), which plays it or lets it go ([picked]). Null when none waits.
+     */
+    val campPick: StateFlow<CampPicked?>
+
+    /**
+     * The tap waiting for the Camp's sheet ([campPick]) plays after all ([play]), or goes (Add to the Camp, Cancel). The
+     * tap it let go, so only one of two answers racing acts on it; null when none waited.
+     */
+    fun picked(play: Boolean): CampPicked?
+
+    /** The tap just made to wait for the Camp's sheet ([campPick]) says [note] and runs [ahead] once it goes ahead. */
+    fun campPickAhead(note: String?, ahead: suspend (List<SongRef>) -> Unit): Unit
+
+    /** A member's "Listen on my own": the Camp's copy playing is this phone's own queue from now ([PlayerCore.ownCopy]). */
+    fun ownCopy(): Unit
+
+    fun next(): Unit
+
+    /** A friend's [song] from [positionMs], in their one queue ([source], [QueueBook.playAlong]): Huddle's Play on a friend's song. */
+    fun playAlong(song: SongRef, positionMs: Long, source: QueueSource): Unit
+
+    /** "Save as playlist": a new playlist named [name] of [songs], in their order; [done] with its name, null when it could not be stored. */
+    fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit): Unit
+}
