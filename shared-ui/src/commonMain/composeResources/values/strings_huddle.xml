@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="huddle_title">Huddle</string>
+    <string name="huddle_live_dot">a friend is playing</string>
+</resources>

@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -1000,13 +1001,11 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
         }
         RoundButton(
             if (adds || suggests) R.drawable.ic_playlist_add else DockTab.LIBRARY.icon,
-            stringResource(
-                when {
-                    adds -> R.string.camp_add_song
-                    suggests -> R.string.camp_suggest_song
-                    else -> DockTab.LIBRARY.label
-                },
-            ),
+            when {
+                adds -> stringResource(R.string.camp_add_song)
+                suggests -> stringResource(R.string.camp_suggest_song)
+                else -> stringResource(DockTab.LIBRARY.label)
+            },
             onClick = onLibrary,
         )
         RoundButton(R.drawable.ic_more_horiz, if (own != null) stringResource(R.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f)) {

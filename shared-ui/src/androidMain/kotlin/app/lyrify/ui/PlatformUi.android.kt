@@ -101,6 +101,16 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SMARTPHONE -> R.drawable.ic_smartphone
     Glyph.LOCK -> R.drawable.ic_lock
     Glyph.INFO -> R.drawable.ic_info
+    Glyph.QUEUE_MUSIC -> R.drawable.ic_queue_music
+    Glyph.QUEUES -> R.drawable.ic_queues
+    Glyph.FAVORITE -> R.drawable.ic_favorite
+    Glyph.DOWNLOAD -> R.drawable.ic_download
+    Glyph.AUTO_STORIES -> R.drawable.ic_auto_stories
+    Glyph.BAR_CHART -> R.drawable.ic_bar_chart
+    Glyph.GROUP -> R.drawable.ic_group
+    Glyph.HANDYMAN -> R.drawable.ic_handyman
+    Glyph.LIBRARY_MUSIC_FILL -> R.drawable.ic_library_music_fill
+    Glyph.HANDYMAN_FILL -> R.drawable.ic_handyman_fill
 }
 
 @Composable

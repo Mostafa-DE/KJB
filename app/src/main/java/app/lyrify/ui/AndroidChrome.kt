@@ -71,6 +71,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -125,8 +127,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 
-// The parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app (where each goes: u-plan.md, U2b and U2c).
-
+// The main pages' header, say and messageToast, covers, rememberDockOffers and OffBarButtons: the parts of
+// Chrome.kt, Components.kt and BottomBar.kt that still need :app. The header moves at U2c with HuddleParts; say
+// moves with the screens that call it; covers at I4.
 
 @Composable
 fun rememberDockOffers(): DockOffers {
@@ -159,236 +162,6 @@ fun OffBarButtons(bar: DockBar, onSelect: (DockTab) -> Unit) {
         }
     }
 }
-
-// The dock
-
-@get:StringRes
-val DockTab.label: Int
-    get() = when (this) {
-        DockTab.LIBRARY -> R.string.nav_library
-        DockTab.PLAYLISTS -> R.string.nav_playlists
-        DockTab.QUEUES -> R.string.nav_queues
-        DockTab.FAVOURITES -> R.string.nav_favourites
-        DockTab.DOWNLOADS -> R.string.nav_downloads
-        DockTab.BOOKS -> R.string.nav_books
-        DockTab.INSIGHTS -> R.string.nav_insights
-        DockTab.HUDDLE -> R.string.huddle_title
-        DockTab.SEARCH -> R.string.nav_search
-        DockTab.TOOLS -> R.string.nav_tools
-    }
-
-@get:DrawableRes
-val DockTab.icon: Int
-    get() = when (this) {
-        DockTab.LIBRARY -> R.drawable.ic_library_music
-        DockTab.PLAYLISTS -> R.drawable.ic_queue_music
-        DockTab.QUEUES -> R.drawable.ic_queues
-        DockTab.FAVOURITES -> R.drawable.ic_favorite
-        DockTab.DOWNLOADS -> R.drawable.ic_download
-        DockTab.BOOKS -> R.drawable.ic_auto_stories
-        DockTab.INSIGHTS -> R.drawable.ic_bar_chart
-        DockTab.HUDDLE -> R.drawable.ic_group
-        DockTab.SEARCH -> R.drawable.ic_search
-        DockTab.TOOLS -> R.drawable.ic_handyman
-    }
-
-@get:DrawableRes
-private val DockTab.selectedIcon: Int
-    get() = when (this) {
-        DockTab.LIBRARY -> R.drawable.ic_library_music_fill
-        DockTab.FAVOURITES -> R.drawable.ic_favorite_fill
-        DockTab.TOOLS -> R.drawable.ic_handyman_fill
-        // Material Symbols' filled queue_music, download, auto_stories and search are the outlined shapes (or KJB has none);
-        // Queues' Up next is strokes, the same in both states.
-        else -> icon
-    }
-
-/** The dot on Tools: songs to check, duplicate groups not opened yet, or the AI needing the user. */
-fun toolsDot(checks: Int, duplicates: Int, aiAttention: Boolean): Boolean = checks > 0 || duplicates > 0 || aiAttention
-
-/**
- * The dot on a dock item: it pops in and out, never appearing at once. [ping]: a ring spreads from it and fades, again
- * and again (Huddle's "a friend is playing now"); not when motion is off.
- */
-@Composable
-private fun DockDot(dot: Boolean, modifier: Modifier, ping: Boolean = false) {
-    val reduced = LocalReducedMotion.current
-    val highlight = LocalBrandColors.current.highlight
-    AnimatedVisibility(dot, modifier, enter = badgeIn(reduced), exit = badgeOut(reduced)) {
-        val spread = if (ping && !reduced) rememberInfiniteTransition(label = "ping").animateFloat(0f, 1f, infiniteRepeatable(tween(PING_MS, easing = Motion.EmphasizedIn)), label = "spread") else null
-        DotBadge(
-            Modifier.drawBehind {
-                spread?.let { drawCircle(highlight.copy(alpha = 0.7f * (1f - it.value)), radius = size.minDimension / 2 * (1f + 1.6f * it.value)) }
-            },
-        )
-    }
-}
-
-/** A dock item's name for TalkBack: its label, then its dot when it has one. */
-fun dockItemName(vararg parts: String?): String = parts.filterNotNull().joinToString(", ")
-
-/**
- * The dock: a glass capsule with the user's [items] (Library, Playlists, Search and Tools by default), the selected one
- * marked by the sung line, none while the tab shown is off the bar; a dot on Tools when something there needs the user,
- * and a pinging one on Huddle while a friend plays now ([live]).
- * [style]: Standard, 64 dp, each icon over its name (all names a little smaller when one would not fit, else icons
- * only), or Slim, 48 dp, icons only (user 2026-11-18); without names, holding an icon shows its name. TalkBack hears
- * every item's name either way.
- */
-@Composable
-fun Dock(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, modifier: Modifier = Modifier, live: Boolean = false) {
-    GlassSurface(null, CircleShape, modifier.fillMaxWidth().padding(horizontal = 12.dp).tourChrome(), solid = true) {
-        DockItems(items, selected, style, dot, onSelect, live)
-    }
-}
-
-/**
- * The items in equal slots ([DockSlots]), and the sung line under the selected one; its leading end travels faster, so
- * it stretches on the way. The names' size is one for all ([dockLabelShare]), measured at the selected weight so none
- * grows past its room when picked.
- */
-@Composable
-private fun DockItems(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, live: Boolean) {
-    val highlight = LocalBrandColors.current.highlight
-    val reduced = LocalReducedMotion.current
-    val density = LocalDensity.current
-    val line = items.indexOf(selected)
-    // Made again whenever the line comes back after a tab off the bar, so it shows at its item at once.
-    val start = remember(line >= 0) { Animatable(line.toFloat()) }
-    val end = remember(line >= 0) { Animatable(line.toFloat()) }
-    LaunchedEffect(line, reduced) {
-        if (line < 0) return@LaunchedEffect
-        val target = line.toFloat()
-        if (reduced) {
-            start.snapTo(target)
-            end.snapTo(target)
-            return@LaunchedEffect
-        }
-        val forward = target > start.value
-        launch { start.animateTo(target, if (forward) LINE_TRAIL else LINE_LEAD) }
-        launch { end.animateTo(target, if (forward) LINE_LEAD else LINE_TRAIL) }
-    }
-    val slim = style == DockStyle.SLIM
-    val labels = items.map { stringResource(it.label) }
-    val full = MaterialTheme.typography.labelSmall
-    val measurer = rememberTextMeasurer()
-    BoxWithConstraints {
-        val room = (maxWidth - DOCK_SIDE * 2) / items.size.coerceAtLeast(1) - DOCK_LABEL_SIDE * 2
-        val share = if (slim) null else remember(labels, room, full, density) {
-            val widest = labels.maxOfOrNull { measurer.measure(it, full.copy(fontWeight = FontWeight(650)), maxLines = 1, softWrap = false).size.width } ?: 0
-            dockLabelShare(widest.toFloat(), with(density) { room.toPx() })
-        }
-        val names = share?.let { full.copy(fontSize = full.fontSize * it, lineHeight = full.lineHeight * it) }
-        val height = if (slim) SLIM_DOCK_HEIGHT else DOCK_HEIGHT
-        Layout(
-            content = {
-                items.forEachIndexed { index, tab ->
-                    DockItem(tab, labels[index], tab == selected, dot && tab == DockTab.TOOLS, live && tab == DockTab.HUDDLE, names, height, Modifier.tourTarget(dockStop(tab))) { onSelect(tab) }
-                }
-            },
-            modifier = Modifier
-                .selectableGroup()
-                .heightIn(min = height)
-                .padding(horizontal = DOCK_SIDE)
-                .drawWithCache {
-                    // Built again only when the bar's size or items change; while the line travels only the draw runs.
-                    val slots = DockSlots(items.size, size.width.roundToInt())
-                    val half = SUNG_LINE_WIDTH.toPx() / 2
-                    val thick = SUNG_LINE_HEIGHT.toPx()
-                    val top = size.height - (if (slim) SLIM_LINE_BOTTOM else LINE_BOTTOM).toPx() - thick
-                    onDrawBehind {
-                        if (line < 0) return@onDrawBehind
-                        val left = slots.middle(min(start.value, end.value)) - half
-                        val right = slots.middle(max(start.value, end.value)) + half
-                        val x = if (layoutDirection == LayoutDirection.Rtl) size.width - right else left
-                        drawRoundRect(highlight, Offset(x, top), Size(right - left, thick), CornerRadius(thick / 2))
-                    }
-                },
-        ) { measurables, constraints ->
-            // Each item gets its slot here, not from a Row's weight: Material's TooltipBox puts the modifier it is
-            // given on a box inside one of its own, so the weight of an item without a name (Slim, or Standard with
-            // its names left out) never reached the Row, and the first such item took the whole bar (user 2026-11-19).
-            val slots = DockSlots(measurables.size, constraints.maxWidth)
-            val placeables = measurables.mapIndexed { index, item ->
-                item.measure(Constraints(minWidth = slots.size(index), maxWidth = slots.size(index), maxHeight = constraints.maxHeight))
-            }
-            val tallest = (placeables.maxOfOrNull { it.height } ?: 0).coerceIn(constraints.minHeight, constraints.maxHeight)
-            layout(constraints.maxWidth, tallest) {
-                placeables.forEachIndexed { index, item -> item.placeRelative(slots.start(index), 0) }
-            }
-        }
-    }
-}
-
-/**
- * One item: its icon (filled while selected, maybe with its dot) over its name in [names]' style, or, with no [names],
- * the icon alone in the middle of the bar's [height], where a hold shows the name in a tooltip.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DockItem(tab: DockTab, label: String, selected: Boolean, dot: Boolean, live: Boolean, names: TextStyle?, height: Dp, modifier: Modifier, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val brand = LocalBrandColors.current
-    // The label and icon take the selected look over the line's own travel time, never at once.
-    val lit by animateFloatAsState(if (selected) 1f else 0f, motion(tween(Motion.SHORT_MS, easing = Motion.Standard), LocalReducedMotion.current), label = "dock item")
-    val name = dockItemName(label, if (dot) stringResource(R.string.nav_attention) else null, if (live) stringResource(R.string.huddle_live_dot) else null)
-    val press = PressIndication(RoundedCornerShape(20.dp), 0.92f)
-    val icon: @Composable () -> Unit = {
-        Box(Modifier.testTag(DOCK_ICON_TAG)) {
-            Icon(
-                painterResource(if (selected) tab.selectedIcon else tab.icon),
-                contentDescription = null,
-                tint = lerp(colors.onSurfaceVariant, brand.highlight, lit),
-                modifier = Modifier.size(24.dp),
-            )
-            DockDot(dot || live, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp), ping = live)
-        }
-    }
-    if (names != null) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = modifier
-                .selectable(selected, interactionSource = null, indication = press, role = Role.Tab, onClick = onClick)
-                .semantics { contentDescription = name }
-                .heightIn(min = 56.dp)
-                .padding(top = 9.dp, bottom = 14.dp),
-        ) {
-            icon()
-            Text(
-                label,
-                style = names,
-                fontWeight = lerp(FontWeight.Medium, FontWeight(650), lit),
-                color = lerp(colors.onSurfaceVariant, colors.onSurface, lit),
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(top = 2.dp).clearAndSetSemantics {},
-            )
-        }
-        return
-    }
-    val tip = rememberTooltipState()
-    val scope = rememberCoroutineScope()
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-        tooltip = { PlainTooltip { Text(label) } },
-        state = tip,
-        modifier = modifier,
-        enableUserInput = false,
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .semantics { this.selected = selected }
-                .combinedClickable(interactionSource = null, indication = press, role = Role.Tab, onLongClick = { scope.launch { tip.show() } }, onClick = onClick)
-                .semantics { contentDescription = name }
-                .fillMaxWidth()
-                .heightIn(min = height),
-        ) { icon() }
-    }
-}
-
-/** A bar item's icon's test tag: it is no TalkBack stop of its own, so device tests find it by this. */
-const val DOCK_ICON_TAG: String = "dock icon"
 
 // Top bars
 
@@ -450,7 +223,7 @@ fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: 
 fun huddleWord(maxWidth: Int, title: Int, buttons: Int, huddle: Int): Boolean = title + buttons + huddle <= maxWidth
 
 /** The name a dock destination's header shows after the logo: the dock's own word for it. */
-fun headerPage(tab: DockTab): Int = tab.label
+fun headerPage(tab: DockTab): StringResource = tab.label
 
 /** The header's logo: the launcher's black tile with the Note arm K, as default cover A. */
 val HEADER_LOGO = 30.dp
@@ -693,19 +466,3 @@ fun SongCover(
     }
 }
 
-/** One spread of the live dot's ring (the mockup's ping). */
-private const val PING_MS = 1_800
-
-/** The sung line sits this far above the capsule's bottom edge, under the labels; on the Slim bar a little lower. */
-private val LINE_BOTTOM = 7.dp
-private val SLIM_LINE_BOTTOM = 5.dp
-
-/** The bar's height: Standard, and Slim (user 2026-11-18). */
-private val DOCK_HEIGHT = 64.dp
-private val SLIM_DOCK_HEIGHT = 48.dp
-
-/** The room at the capsule's ends, and at each side of a name, so neighbours' names never touch. */
-private val DOCK_SIDE = 6.dp
-private val DOCK_LABEL_SIDE = 2.dp
-private val LINE_LEAD = spring(dampingRatio = 0.8f, stiffness = 700f, visibilityThreshold = 0.001f)
-private val LINE_TRAIL = spring(dampingRatio = 0.8f, stiffness = 260f, visibilityThreshold = 0.001f)

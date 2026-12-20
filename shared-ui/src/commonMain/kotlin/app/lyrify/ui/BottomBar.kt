@@ -1,24 +1,97 @@
 package app.lyrify.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.lerp
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
+import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.huddle_live_dot
+import app.lyrify.sharedui.huddle_title
+import app.lyrify.sharedui.nav_attention
+import app.lyrify.sharedui.nav_books
+import app.lyrify.sharedui.nav_downloads
+import app.lyrify.sharedui.nav_favourites
+import app.lyrify.sharedui.nav_insights
+import app.lyrify.sharedui.nav_library
+import app.lyrify.sharedui.nav_playlists
+import app.lyrify.sharedui.nav_queues
+import app.lyrify.sharedui.nav_search
+import app.lyrify.sharedui.nav_tools
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 // The bottom bar the user makes (KJB 3.1, user 2026-11-18): which items it holds and in what order, how its names fit,
 // and hiding it while a page scrolls. The rules are pure, so they are tested on the JVM; the bar itself is in Chrome.kt.
@@ -234,3 +307,248 @@ fun rememberDockHide(): DockHide {
 
 /** How far a page scrolls one way before the bar hides or comes back: past a finger's wobble. */
 private val DOCK_HIDE_TRAVEL = 16.dp
+
+// The dock
+
+val DockTab.label: StringResource
+    get() = when (this) {
+        DockTab.LIBRARY -> Res.string.nav_library
+        DockTab.PLAYLISTS -> Res.string.nav_playlists
+        DockTab.QUEUES -> Res.string.nav_queues
+        DockTab.FAVOURITES -> Res.string.nav_favourites
+        DockTab.DOWNLOADS -> Res.string.nav_downloads
+        DockTab.BOOKS -> Res.string.nav_books
+        DockTab.INSIGHTS -> Res.string.nav_insights
+        DockTab.HUDDLE -> Res.string.huddle_title
+        DockTab.SEARCH -> Res.string.nav_search
+        DockTab.TOOLS -> Res.string.nav_tools
+    }
+
+val DockTab.icon: Int
+    get() = when (this) {
+        DockTab.LIBRARY -> glyph(Glyph.LIBRARY_MUSIC)
+        DockTab.PLAYLISTS -> glyph(Glyph.QUEUE_MUSIC)
+        DockTab.QUEUES -> glyph(Glyph.QUEUES)
+        DockTab.FAVOURITES -> glyph(Glyph.FAVORITE)
+        DockTab.DOWNLOADS -> glyph(Glyph.DOWNLOAD)
+        DockTab.BOOKS -> glyph(Glyph.AUTO_STORIES)
+        DockTab.INSIGHTS -> glyph(Glyph.BAR_CHART)
+        DockTab.HUDDLE -> glyph(Glyph.GROUP)
+        DockTab.SEARCH -> glyph(Glyph.SEARCH)
+        DockTab.TOOLS -> glyph(Glyph.HANDYMAN)
+    }
+
+private val DockTab.selectedIcon: Int
+    get() = when (this) {
+        DockTab.LIBRARY -> glyph(Glyph.LIBRARY_MUSIC_FILL)
+        DockTab.FAVOURITES -> glyph(Glyph.FAVORITE_FILL)
+        DockTab.TOOLS -> glyph(Glyph.HANDYMAN_FILL)
+        // Material Symbols' filled queue_music, download, auto_stories and search are the outlined shapes (or KJB has none);
+        // Queues' Up next is strokes, the same in both states.
+        else -> icon
+    }
+
+/** The dot on Tools: songs to check, duplicate groups not opened yet, or the AI needing the user. */
+fun toolsDot(checks: Int, duplicates: Int, aiAttention: Boolean): Boolean = checks > 0 || duplicates > 0 || aiAttention
+
+/**
+ * The dot on a dock item: it pops in and out, never appearing at once. [ping]: a ring spreads from it and fades, again
+ * and again (Huddle's "a friend is playing now"); not when motion is off.
+ */
+@Composable
+private fun DockDot(dot: Boolean, modifier: Modifier, ping: Boolean = false) {
+    val reduced = LocalReducedMotion.current
+    val highlight = LocalBrandColors.current.highlight
+    AnimatedVisibility(dot, modifier, enter = badgeIn(reduced), exit = badgeOut(reduced)) {
+        val spread = if (ping && !reduced) rememberInfiniteTransition(label = "ping").animateFloat(0f, 1f, infiniteRepeatable(tween(PING_MS, easing = Motion.EmphasizedIn)), label = "spread") else null
+        DotBadge(
+            Modifier.drawBehind {
+                spread?.let { drawCircle(highlight.copy(alpha = 0.7f * (1f - it.value)), radius = size.minDimension / 2 * (1f + 1.6f * it.value)) }
+            },
+        )
+    }
+}
+
+/** A dock item's name for TalkBack: its label, then its dot when it has one. */
+fun dockItemName(vararg parts: String?): String = parts.filterNotNull().joinToString(", ")
+
+/**
+ * The dock: a glass capsule with the user's [items] (Library, Playlists, Search and Tools by default), the selected one
+ * marked by the sung line, none while the tab shown is off the bar; a dot on Tools when something there needs the user,
+ * and a pinging one on Huddle while a friend plays now ([live]).
+ * [style]: Standard, 64 dp, each icon over its name (all names a little smaller when one would not fit, else icons
+ * only), or Slim, 48 dp, icons only (user 2026-11-18); without names, holding an icon shows its name. TalkBack hears
+ * every item's name either way.
+ * [chrome] and [itemTarget] are the tour's marks.
+ */
+@Composable
+fun Dock(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, modifier: Modifier = Modifier, live: Boolean = false, chrome: Modifier = Modifier, itemTarget: (DockTab) -> Modifier = { Modifier }) {
+    GlassSurface(null, CircleShape, modifier.fillMaxWidth().padding(horizontal = 12.dp).then(chrome), solid = true) {
+        DockItems(items, selected, style, dot, onSelect, live, itemTarget)
+    }
+}
+
+/**
+ * The items in equal slots ([DockSlots]), and the sung line under the selected one; its leading end travels faster, so
+ * it stretches on the way. The names' size is one for all ([dockLabelShare]), measured at the selected weight so none
+ * grows past its room when picked.
+ */
+@Composable
+private fun DockItems(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, live: Boolean, itemTarget: (DockTab) -> Modifier) {
+    val highlight = LocalBrandColors.current.highlight
+    val reduced = LocalReducedMotion.current
+    val density = LocalDensity.current
+    val line = items.indexOf(selected)
+    // Made again whenever the line comes back after a tab off the bar, so it shows at its item at once.
+    val start = remember(line >= 0) { Animatable(line.toFloat()) }
+    val end = remember(line >= 0) { Animatable(line.toFloat()) }
+    LaunchedEffect(line, reduced) {
+        if (line < 0) return@LaunchedEffect
+        val target = line.toFloat()
+        if (reduced) {
+            start.snapTo(target)
+            end.snapTo(target)
+            return@LaunchedEffect
+        }
+        val forward = target > start.value
+        launch { start.animateTo(target, if (forward) LINE_TRAIL else LINE_LEAD) }
+        launch { end.animateTo(target, if (forward) LINE_LEAD else LINE_TRAIL) }
+    }
+    val slim = style == DockStyle.SLIM
+    val labels = items.map { stringResource(it.label) }
+    val full = MaterialTheme.typography.labelSmall
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints {
+        val room = (maxWidth - DOCK_SIDE * 2) / items.size.coerceAtLeast(1) - DOCK_LABEL_SIDE * 2
+        val share = if (slim) null else remember(labels, room, full, density) {
+            val widest = labels.maxOfOrNull { measurer.measure(it, full.copy(fontWeight = FontWeight(650)), maxLines = 1, softWrap = false).size.width } ?: 0
+            dockLabelShare(widest.toFloat(), with(density) { room.toPx() })
+        }
+        val names = share?.let { full.copy(fontSize = full.fontSize * it, lineHeight = full.lineHeight * it) }
+        val height = if (slim) SLIM_DOCK_HEIGHT else DOCK_HEIGHT
+        Layout(
+            content = {
+                items.forEachIndexed { index, tab ->
+                    DockItem(tab, labels[index], tab == selected, dot && tab == DockTab.TOOLS, live && tab == DockTab.HUDDLE, names, height, itemTarget(tab)) { onSelect(tab) }
+                }
+            },
+            modifier = Modifier
+                .selectableGroup()
+                .heightIn(min = height)
+                .padding(horizontal = DOCK_SIDE)
+                .drawWithCache {
+                    // Built again only when the bar's size or items change; while the line travels only the draw runs.
+                    val slots = DockSlots(items.size, size.width.roundToInt())
+                    val half = SUNG_LINE_WIDTH.toPx() / 2
+                    val thick = SUNG_LINE_HEIGHT.toPx()
+                    val top = size.height - (if (slim) SLIM_LINE_BOTTOM else LINE_BOTTOM).toPx() - thick
+                    onDrawBehind {
+                        if (line < 0) return@onDrawBehind
+                        val left = slots.middle(min(start.value, end.value)) - half
+                        val right = slots.middle(max(start.value, end.value)) + half
+                        val x = if (layoutDirection == LayoutDirection.Rtl) size.width - right else left
+                        drawRoundRect(highlight, Offset(x, top), Size(right - left, thick), CornerRadius(thick / 2))
+                    }
+                },
+        ) { measurables, constraints ->
+            // Each item gets its slot here, not from a Row's weight: Material's TooltipBox puts the modifier it is
+            // given on a box inside one of its own, so the weight of an item without a name (Slim, or Standard with
+            // its names left out) never reached the Row, and the first such item took the whole bar (user 2026-11-19).
+            val slots = DockSlots(measurables.size, constraints.maxWidth)
+            val placeables = measurables.mapIndexed { index, item ->
+                item.measure(Constraints(minWidth = slots.size(index), maxWidth = slots.size(index), maxHeight = constraints.maxHeight))
+            }
+            val tallest = (placeables.maxOfOrNull { it.height } ?: 0).coerceIn(constraints.minHeight, constraints.maxHeight)
+            layout(constraints.maxWidth, tallest) {
+                placeables.forEachIndexed { index, item -> item.placeRelative(slots.start(index), 0) }
+            }
+        }
+    }
+}
+
+/**
+ * One item: its icon (filled while selected, maybe with its dot) over its name in [names]' style, or, with no [names],
+ * the icon alone in the middle of the bar's [height], where a hold shows the name in a tooltip.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DockItem(tab: DockTab, label: String, selected: Boolean, dot: Boolean, live: Boolean, names: TextStyle?, height: Dp, modifier: Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val brand = LocalBrandColors.current
+    // The label and icon take the selected look over the line's own travel time, never at once.
+    val lit by animateFloatAsState(if (selected) 1f else 0f, motion(tween(Motion.SHORT_MS, easing = Motion.Standard), LocalReducedMotion.current), label = "dock item")
+    val name = dockItemName(label, if (dot) stringResource(Res.string.nav_attention) else null, if (live) stringResource(Res.string.huddle_live_dot) else null)
+    val press = PressIndication(RoundedCornerShape(20.dp), 0.92f)
+    val icon: @Composable () -> Unit = {
+        Box(Modifier.testTag(DOCK_ICON_TAG)) {
+            Icon(
+                painterOf(if (selected) tab.selectedIcon else tab.icon),
+                contentDescription = null,
+                tint = lerp(colors.onSurfaceVariant, brand.highlight, lit),
+                modifier = Modifier.size(24.dp),
+            )
+            DockDot(dot || live, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp), ping = live)
+        }
+    }
+    if (names != null) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = modifier
+                .selectable(selected, interactionSource = null, indication = press, role = Role.Tab, onClick = onClick)
+                .semantics { contentDescription = name }
+                .heightIn(min = 56.dp)
+                .padding(top = 9.dp, bottom = 14.dp),
+        ) {
+            icon()
+            Text(
+                label,
+                style = names,
+                fontWeight = lerp(FontWeight.Medium, FontWeight(650), lit),
+                color = lerp(colors.onSurfaceVariant, colors.onSurface, lit),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(top = 2.dp).clearAndSetSemantics {},
+            )
+        }
+        return
+    }
+    val tip = rememberTooltipState()
+    val scope = rememberCoroutineScope()
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = tip,
+        modifier = modifier,
+        enableUserInput = false,
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .semantics { this.selected = selected }
+                .combinedClickable(interactionSource = null, indication = press, role = Role.Tab, onLongClick = { scope.launch { tip.show() } }, onClick = onClick)
+                .semantics { contentDescription = name }
+                .fillMaxWidth()
+                .heightIn(min = height),
+        ) { icon() }
+    }
+}
+
+/** A bar item's icon's test tag: it is no TalkBack stop of its own, so device tests find it by this. */
+const val DOCK_ICON_TAG: String = "dock icon"
+
+/** One spread of the live dot's ring (the mockup's ping). */
+private const val PING_MS = 1_800
+
+/** The sung line sits this far above the capsule's bottom edge, under the labels; on the Slim bar a little lower. */
+private val LINE_BOTTOM = 7.dp
+private val SLIM_LINE_BOTTOM = 5.dp
+
+/** The bar's height: Standard, and Slim (user 2026-11-18). */
+private val DOCK_HEIGHT = 64.dp
+private val SLIM_DOCK_HEIGHT = 48.dp
+
+/** The room at the capsule's ends, and at each side of a name, so neighbours' names never touch. */
+private val DOCK_SIDE = 6.dp
+private val DOCK_LABEL_SIDE = 2.dp
+private val LINE_LEAD = spring(dampingRatio = 0.8f, stiffness = 700f, visibilityThreshold = 0.001f)
+private val LINE_TRAIL = spring(dampingRatio = 0.8f, stiffness = 260f, visibilityThreshold = 0.001f)

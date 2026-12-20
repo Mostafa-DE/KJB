@@ -349,7 +349,7 @@ fun AppShell(
                             )
                         }
                     },
-                    dock = { Dock(items, state.tab, display.dockStyle, dot = dot, onSelect = nav::select, live = huddleLive.value.playing.isNotEmpty()) },
+                    dock = { Dock(items, state.tab, display.dockStyle, dot = dot, onSelect = nav::select, live = huddleLive.value.playing.isNotEmpty(), chrome = Modifier.tourChrome(), itemTarget = { Modifier.tourTarget(dockStop(it)) }) },
                 )
             }
             // The views a back swipe from a page goes back to dim under it as the page does over a view.
