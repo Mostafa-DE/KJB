@@ -51,9 +51,6 @@ const val BOOK_SKIP_MS: Long = 30_000
 /** How often the place of the book playing is kept while it plays: a crash loses at most this much. */
 const val BOOK_SAVE_EVERY_MS: Long = 15_000
 
-/** Whether [queue] is a book's: book mode. */
-fun inBook(queue: Queue?): Boolean = queue?.source?.kind == SourceKind.BOOK
-
 /** The seek buttons' jumps for [queue]: 30 s in a book, else the music's "Skip amounts" ([playback]). */
 fun skipsFor(queue: Queue?, playback: PlaybackSettings): SkipAmounts = if (inBook(queue)) SkipAmounts(BOOK_SKIP_MS, BOOK_SKIP_MS) else skipAmounts(playback)
 
