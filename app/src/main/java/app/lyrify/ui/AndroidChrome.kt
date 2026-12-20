@@ -113,8 +113,52 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lyrify.addon.AddonState
+import app.lyrify.addon.KjbAddons
+import app.lyrify.addon.packageChanges
+import app.lyrify.downloads.DlAddon
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.withContext
 
-// The parts of Chrome.kt and Components.kt that still need :app (where each goes: u-plan.md, U2b and U2c).
+// The parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app (where each goes: u-plan.md, U2b and U2c).
+
+
+@Composable
+fun rememberDockOffers(): DockOffers {
+    val context = LocalContext.current
+    val downloads by remember(context) {
+        packageChanges(context.applicationContext, KjbAddons.DOWNLOADS.packageName).onStart { emit(Unit) }
+            .map { withContext(Dispatchers.IO) { DlAddon.peek(context) != AddonState.Missing } }
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
+    val books = when (val read = library) {
+        is LibraryState.Ready -> read.library.books.isNotEmpty()
+        LibraryState.Unreadable -> false
+        LibraryState.Loading -> null
+    }
+    return DockOffers(downloads, books)
+}
+
+/**
+ * Library's top bar buttons for Search and Tools while the bar leaves them off ([offBar]), so both, and Settings in
+ * Tools, stay in reach; Tools' button carries its dot, and TalkBack hears it as on the bar. The tour points at them.
+ */
+@Composable
+fun OffBarButtons(bar: DockBar, onSelect: (DockTab) -> Unit) {
+    offBar(bar.items).forEach { tab ->
+        val dot = tab == DockTab.TOOLS && bar.toolsDot
+        val name = dockItemName(stringResource(tab.label), if (dot) stringResource(R.string.nav_attention) else null)
+        Box(Modifier.tourTarget(dockStop(tab))) {
+            ChromeIconButton(tab.icon, name, { onSelect(tab) })
+            if (dot) DotBadge(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
+        }
+    }
+}
 
 // The dock
 

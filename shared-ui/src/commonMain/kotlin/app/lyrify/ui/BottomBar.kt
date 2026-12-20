@@ -1,7 +1,5 @@
 package app.lyrify.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
@@ -11,30 +9,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.lyrify.R
-import app.lyrify.addon.AddonState
-import app.lyrify.addon.KjbAddons
-import app.lyrify.addon.packageChanges
-import app.lyrify.downloads.DlAddon
-import app.lyrify.library.LibraryGraph
-import app.lyrify.library.LibraryState
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.floor
 
@@ -200,6 +182,13 @@ data class DockBar(
 val LocalDockBar = compositionLocalOf { DockBar() }
 
 /**
+ * What the bar's Huddle item and the headers' Huddle show: whether a name is picked ([joined]; the headers' plus until
+ * then), and the friends still here playing now by the names you see, those begun last first ([playing]; the bar's live
+ * dot, the headers' bars, their count, TalkBack's name).
+ */
+data class HuddleLive(val joined: Boolean = true, val playing: List<String> = emptyList())
+
+/**
  * What the phone can put on the bar now: whether KJB Downloads is installed (looked at again whenever it is installed or
  * removed, and as the app comes back) and whether the library holds a book; each null until known.
  */
@@ -207,38 +196,6 @@ val LocalDockBar = compositionLocalOf { DockBar() }
 data class DockOffers(val downloads: Boolean?, val books: Boolean?) {
     /** Whether [tab] is on offer: until the phone has said, it is, so the bar never fills in a moment after each start. */
     fun offers(tab: DockTab): Boolean = dockOffers(tab, downloads != false, books != false)
-}
-
-@Composable
-fun rememberDockOffers(): DockOffers {
-    val context = LocalContext.current
-    val downloads by remember(context) {
-        packageChanges(context.applicationContext, KjbAddons.DOWNLOADS.packageName).onStart { emit(Unit) }
-            .map { withContext(Dispatchers.IO) { DlAddon.peek(context) != AddonState.Missing } }
-    }.collectAsStateWithLifecycle(initialValue = null)
-    val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val books = when (val read = library) {
-        is LibraryState.Ready -> read.library.books.isNotEmpty()
-        LibraryState.Unreadable -> false
-        LibraryState.Loading -> null
-    }
-    return DockOffers(downloads, books)
-}
-
-/**
- * Library's top bar buttons for Search and Tools while the bar leaves them off ([offBar]), so both, and Settings in
- * Tools, stay in reach; Tools' button carries its dot, and TalkBack hears it as on the bar. The tour points at them.
- */
-@Composable
-fun OffBarButtons(bar: DockBar, onSelect: (DockTab) -> Unit) {
-    offBar(bar.items).forEach { tab ->
-        val dot = tab == DockTab.TOOLS && bar.toolsDot
-        val name = dockItemName(stringResource(tab.label), if (dot) stringResource(R.string.nav_attention) else null)
-        Box(Modifier.tourTarget(dockStop(tab))) {
-            ChromeIconButton(tab.icon, name, { onSelect(tab) })
-            if (dot) DotBadge(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
-        }
-    }
 }
 
 /**
