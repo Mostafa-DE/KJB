@@ -19,11 +19,14 @@ class FolderSourceTest {
     private val files = FileSystem.SYSTEM
     private val root = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-folder-${Random.nextLong().toULong()}").also { files.createDirectories(it) }
 
+    private var tagReads = 0
+
     private val lanternTags = TagReader { path, song ->
-        if (path.name == "01 Paper Lantern.mp3") {
-            song.copy(title = "Paper Lantern", artist = "Wren", album = "Harbour Glass", albumArtist = "Wren", durationMs = 201_000, track = 1, disc = 1, year = 2024, genre = "Folk")
-        } else {
-            song
+        tagReads++
+        when (path.name) {
+            "01 Paper Lantern.mp3" -> song.copy(title = "Paper Lantern", artist = "Wren", album = "Harbour Glass", albumArtist = "Wren", durationMs = 201_000, track = 1, disc = 1, year = 2024, genre = "Folk")
+            "Blank Take.mp3" -> song.copy(title = "  ", artist = "Rook")
+            else -> song
         }
     }
 
@@ -105,6 +108,7 @@ class FolderSourceTest {
 
         files.delete(root / "Music/Paper Lantern.flac".toPath())
         assertEquals(before, source.stamp())
+        assertEquals(0, tagReads)
     }
 
     @Test
@@ -132,20 +136,23 @@ class FolderSourceTest {
 
     @Test
     fun `dot files and lrc files and Application Support are never songs`() {
+        write("Music/Paper Lantern.wav")
+        val before = source.stamp()
         write(".Tide Bell.mp3")
         write(".Trash/Paper Lantern.mp3")
         write("Music/Paper Lantern.lrc")
         write("Music/cover.jpg")
         write("Application Support/Kit Tin Roof.mp3")
-        write("Music/Paper Lantern.wav")
 
         assertEquals(listOf("Paper Lantern"), songs().map { it.title })
         assertEquals(emptyList(), source.notPlayable())
+        assertEquals(before, source.stamp())
     }
 
     @Test
     fun `a file the tag reader cannot read lists by its file name with no tags`() {
         val roof = write("Kit - Tin Roof.flac")
+        val blank = write("Blank Take.mp3")
         val file = files.metadata(roof)
 
         assertEquals(
@@ -168,8 +175,9 @@ class FolderSourceTest {
                     mimeType = "audio/flac",
                 ),
             ),
-            songs(),
+            songs().filter { it.path == roof.toString() },
         )
+        assertEquals(listOf("Blank Take" to "Rook"), songs().filter { it.path == blank.toString() }.map { it.title to it.artist })
     }
 
     @Test
@@ -177,7 +185,7 @@ class FolderSourceTest {
         files.deleteRecursively(root)
 
         val read = assertIs<SongsRead.Unavailable>(source.read())
-        assertFalse(root.name in read.cause)
+        assertFalse(root.name in read.cause || "/" in read.cause)
         assertNull(source.stamp())
         assertEquals(emptyList(), source.notPlayable())
     }
