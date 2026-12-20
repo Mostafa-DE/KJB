@@ -27,6 +27,8 @@ import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -137,13 +139,7 @@ class AppShellTest {
         var style by mutableStateOf(DockStyle.STANDARD)
         compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}) } }
         val resources = compose.activity.resources
-        val names = tabs.associateBy { dockItemName(resources.getString(when (it) {
-            DockTab.LIBRARY -> R.string.nav_library
-            DockTab.PLAYLISTS -> R.string.nav_playlists
-            DockTab.SEARCH -> R.string.nav_search
-            DockTab.TOOLS -> R.string.nav_tools
-            else -> error(it.name)
-        }), resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
+        val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
         DockStyle.entries.forEach { shown ->
             compose.runOnUiThread { style = shown }
             compose.waitForIdle()
