@@ -4,6 +4,8 @@ import androidx.sqlite.execSQL
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -71,6 +73,41 @@ class SqlRowsIosTest {
         assertEquals(listOf("plays.db-started-over"), FileSystem.SYSTEM.list(notes).map { it.name })
         assertContentEquals(damaged, FileSystem.SYSTEM.read(folder / "plays-unreadable-$NOW.db") { readByteArray() })
         assertEquals(listOf("/music/Kit Calloway/Paper Lantern.mp3"), buildList<String?> { kept.query("SELECT path FROM plays", emptyArray()) { add(it.text(0)) } })
+    }
+
+    @Test
+    fun `a plays db SQLite finds corrupt after a read handed over some rows is kept aside and the read fails as on Android`() = runBlocking {
+        val made = DriverSql(driver, (folder / "made.db").toString())
+        made.transaction {
+            for (at in 0 until 200) {
+                val number = at.toString().padStart(3, '0')
+                made.execute(
+                    "INSERT INTO plays (path, started_at, heard_ms, counted, song_key) VALUES (?, ?, 190000, 1, ?)",
+                    arrayOf<Any?>("/music/Rook/Song $number.mp3", NOW + at, "rook-$number-" + "x".repeat(80)),
+                )
+            }
+        }
+        val file = folder / PlaysSchema.NAME
+        made.execute("VACUUM INTO ?", arrayOf(file.toString()))
+        driver.open(file.toString()).apply {
+            execSQL("PRAGMA journal_mode=WAL")
+            close()
+        }
+        val size = checkNotNull(buildList { made.query("PRAGMA page_size", emptyArray()) { add(it.number(0)) } }.single()).toInt()
+        // The plays leaf with song 150: the read hands over the songs before it first.
+        val damaged = FileSystem.SYSTEM.read(file) { readByteArray() }.also { bytes ->
+            val page = bytes.toByteString().indexOf("rook-150-".encodeUtf8()) / size
+            for (at in page * size until (page + 1) * size) bytes[at] = (at * 31 + 7).toByte()
+        }
+        FileSystem.SYSTEM.write(file) { write(damaged) }
+        val notes = (folder / "support").also(FileSystem.SYSTEM::createDirectories)
+        val logged = ArrayList<String>()
+        val plays = SqlPlayLog(DriverSql(driver, file.toString(), FileSystem.SYSTEM, { NOW }, notes, { logged += it }), Dispatchers.Unconfined)
+
+        assertEquals(null, plays.all()?.size)
+        assertEquals(listOf("plays: plays.db unreadable, kept aside"), logged)
+        assertContentEquals(damaged, FileSystem.SYSTEM.read(folder / "plays-unreadable-$NOW.db") { readByteArray() })
+        assertEquals(emptyList(), plays.all())
     }
 
     private companion object {
