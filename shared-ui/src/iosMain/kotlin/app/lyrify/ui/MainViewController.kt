@@ -23,42 +23,44 @@ import platform.UIKit.UIViewController
 
 /** The iPhone app (iosApp/Sources/KJBApp.swift): onboarding's Welcome, then You're ready, then the shell ([IosApp]). */
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
-fun MainViewController(): UIViewController = ComposeUIViewController { IosApp() }
+fun MainViewController(): UIViewController = ComposeUIViewController {
+    CompositionLocalProvider(LocalUiGraph provides IosUiGraph, LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
+        IosApp()
+    }
+}
 
 /** Onboarding, then the shell: the bottom bar over its tabs, each empty until its screens come (u-plan.md U2b). */
 @Composable
 internal fun IosApp() {
-    CompositionLocalProvider(LocalUiGraph provides IosUiGraph, LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
-        LyrifyTheme {
-            var setUp by rememberSaveable { mutableStateOf(false) }
-            if (!setUp) {
-                OnboardingScreen(
-                    access = Access(notifications = false, allFiles = true),
-                    setupDone = false,
-                    grants = false,
-                    appName = "KJB",
-                    onOpenAllFilesAccess = {},
-                    onOpenNotificationAccess = {},
-                    onOpenAppInfo = {},
-                    onLeave = null,
-                    onFinish = { setUp = true },
-                )
-            } else {
-                val nav = rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) }
-                val items = remember { dockItems(DisplaySettings.DEFAULT_DOCK, IosUiGraph.features::offers) }
-                SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    Box(Modifier.fillMaxSize()) {
-                        BottomChrome(
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                            barTop = remember { Kept(0f) },
-                            slot = BottomSlot.BAR_AND_DOCK,
-                            still = false,
-                            hidden = false,
-                            selection = null,
-                            bar = {},
-                            dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select) },
-                        )
-                    }
+    LyrifyTheme {
+        var setUp by rememberSaveable { mutableStateOf(false) }
+        if (!setUp) {
+            OnboardingScreen(
+                access = Access(notifications = false, allFiles = true),
+                setupDone = false,
+                grants = false,
+                appName = "KJB",
+                onOpenAllFilesAccess = {},
+                onOpenNotificationAccess = {},
+                onOpenAppInfo = {},
+                onLeave = null,
+                onFinish = { setUp = true },
+            )
+        } else {
+            val nav = rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) }
+            val items = remember { dockItems(DisplaySettings.DEFAULT_DOCK, IosUiGraph.features::offers) }
+            SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                Box(Modifier.fillMaxSize()) {
+                    BottomChrome(
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        barTop = remember { Kept(0f) },
+                        slot = BottomSlot.BAR_AND_DOCK,
+                        still = false,
+                        hidden = false,
+                        selection = null,
+                        bar = {},
+                        dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select) },
+                    )
                 }
             }
         }

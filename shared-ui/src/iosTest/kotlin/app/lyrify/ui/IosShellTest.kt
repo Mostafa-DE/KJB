@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
@@ -27,7 +28,11 @@ class IosShellTest {
 
     @Test
     fun afterOnboardingTheBarShowsTheDefaultTabsAndEachOpens() = runComposeUiTest {
-        setContent { IosApp() }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                IosApp()
+            }
+        }
         waitForIdle()
         onNodeWithText("Get started").performClick()
         waitForIdle()
