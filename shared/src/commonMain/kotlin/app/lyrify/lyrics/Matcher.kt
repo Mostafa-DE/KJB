@@ -5,9 +5,9 @@ package app.lyrify.lyrics
 import kotlinx.serialization.Serializable
 
 /**
- * A record LRCLIB may have for a song, offered for the user to check ([Candidates]). Only what tells records apart:
+ * A record LRCLIB may have for a song, offered for the user to check (`Candidates` in :app). Only what tells records apart:
  * never their lyrics. [duration] is in seconds; [synced] is false for plain lyrics only. [differingLines]: how many lines
- * tell its lyrics from those of a card above that has most of them ([Candidates.differingLines]); null for none.
+ * tell its lyrics from those of a card above that has most of them (`Candidates.differingLines` in :app); null for none.
  */
 @Serializable
 data class Candidate(

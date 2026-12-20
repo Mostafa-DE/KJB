@@ -281,7 +281,7 @@ data class WholeWrite(
     val before: LedgerEntry? = null,
 )
 
-/** The ledger, stored by [LedgerJson]. */
+/** The ledger, stored by `LedgerJson` in :app. */
 data class LedgerState(
     val schemaVersion: Int = SCHEMA_VERSION,
     val entries: Map<String, LedgerEntry> = emptyMap(),
