@@ -15,6 +15,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The iPhone's library: the songs in KJB's folder, as LibraryReader lists MediaStore's on Android. */
 class FolderSourceTest {
@@ -248,6 +249,22 @@ class FolderSourceTest {
             assertNull(after.fileOf(SongRef("/storage/emulated/0/Music/Tide Bell.mp3")))
         } finally {
             files.deleteRecursively(moved)
+        }
+    }
+
+    @Test
+    fun `a ref that leads out of KJB's folder finds no file and deletes nothing`() {
+        val outside = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-outside-${Random.nextLong().toULong()}"
+        val bell = (outside / "Tide Bell.mp3").also { files.createDirectories(outside); files.write(it) { write(ByteArray(3)) } }
+        files.createSymlink(root / "Linked", outside)
+        try {
+            for (path in listOf("kjb-docs:/$bell", "kjb-docs:/../${outside.name}/Tide Bell.mp3", "kjb-docs:/Linked/Tide Bell.mp3", bell.toString(), "kjb-docs:/", "kjb-docs:/./Tide Bell.mp3")) {
+                assertNull(source.fileOf(SongRef(path)), path)
+                source.fileOf(SongRef(path))?.let(files::delete)
+                assertTrue(files.exists(bell), path)
+            }
+        } finally {
+            files.deleteRecursively(outside)
         }
     }
 }
