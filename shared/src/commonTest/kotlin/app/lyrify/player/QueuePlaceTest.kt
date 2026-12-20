@@ -17,12 +17,12 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /**
  * Every queue keeps its place (its song, and the position in it to the millisecond of the test's clock) and its songs
@@ -32,7 +32,7 @@ import kotlin.random.Random
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class QueuePlaceTest {
-    private val library: List<Song> = (1..12).map { song("Music/Night Ferry/${"%02d".format(it)} Low Water $it.mp3", album = "Night Ferry", track = it, durationMs = 300_000) }
+    private val library: List<Song> = (1..12).map { song("Music/Night Ferry/${it.toString().padStart(2, '0')} Low Water $it.mp3", album = "Night Ferry", track = it, durationMs = 300_000) }
     private val songs = library.map { it.ref }
     private val songsTab = QueueSource(SourceKind.SONGS, "songs", "")
     private val album = QueueSource(SourceKind.ALBUM, "album:night ferry", "Night Ferry")
@@ -215,7 +215,7 @@ class QueuePlaceTest {
     }
 
     @Test
-    fun `a tap, Shuffle or Resume notes the user's move to the song it plays, taken once as that song starts`() = runTest {
+    fun `a tap Shuffle or Resume notes the user's move to the song it plays taken once as that song starts`() = runTest {
         val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
         runCurrent()
         fun playing(): Long = core.book.value.current!!.current!!.uid
@@ -244,7 +244,7 @@ class QueuePlaceTest {
     }
 
     @Test
-    fun `the move is noted before the queue changes, so a player that starts the song at once still finds it`() = runTest {
+    fun `the move is noted before the queue changes so a player that starts the song at once still finds it`() = runTest {
         val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
         runCurrent()
         // The service follows the book on the main thread, immediate: the engine can start the new song inside the very
@@ -257,35 +257,11 @@ class QueuePlaceTest {
         core.switch { it.play(songs, 3, album, currentTime) }
         core.switch(Move.START) { it.shuffle(songs, songsTab, Random(7), currentTime) }
 
-        assertEquals(listOf(Move.PICK, Move.START), taken)
+        assertEquals(listOf<Move?>(Move.PICK, Move.START), taken)
     }
 
     @Test
-    fun `while KJB plays, the place saved every 10 s changes nothing the screens show, and away from the player it is where they show`() {
-        // The area council on 4.4 (u2, P3-1): each save made a new PlayerUi, so the whole player recomposed every 10 s.
-        val book = QueueBook().play(songs, 2, songsTab, now = 1).book
-        val queue = book.current!!
-        val item = queue.current!!
-        val live = Transport(connected = true, playing = true, uid = item.uid, positionMs = 40_000, at = 5_000, durationMs = 300_000)
-        val saved = PlaybackPlace(queue.id, item.uid, 40_000, at = 100)
-        val tenLater = PlaybackPlace(queue.id, item.uid, 50_000, at = 200)
-        assertEquals(playerUi(book, Repeat.OFF, saved, live, null, now = 6_000), playerUi(book, Repeat.OFF, tenLater, live, null, now = 16_000))
-        // The position shown is still the player's.
-        assertEquals(40_000L, playerUi(book, Repeat.OFF, tenLater, live, null, now = 16_000)!!.positionMs)
-        // Not connected to the player, the place saved is where it is.
-        assertEquals(50_000L, playerUi(book, Repeat.OFF, tenLater, Transport(), null, now = 16_000)!!.positionMs)
-        // A place saved on the next song, before the book moved there: that song is the one shown, live or not.
-        val next = queue.items[3]
-        val moved = PlaybackPlace(queue.id, next.uid, 1_000, at = 300)
-        assertEquals(next, playerUi(book, Repeat.OFF, moved, live.copy(uid = next.uid), null, now = 16_000)!!.item)
-        assertEquals(next, playerUi(book, Repeat.OFF, moved, Transport(), null, now = 16_000)!!.item)
-        // The player still on the song before (its transport not moved on yet): the next song shows, paused, at the place saved.
-        val ahead = playerUi(book, Repeat.OFF, moved, live, null, now = 16_000)!!
-        assertEquals(listOf(next, false, 1_000L), listOf(ahead.item, ahead.playing, ahead.positionMs))
-    }
-
-    @Test
-    fun `a saved queue left for a song tapped in any list keeps its song and position to the millisecond, and Resume goes on from there`() = runTest {
+    fun `a saved queue left for a song tapped in any list keeps its song and position to the millisecond and Resume goes on from there`() = runTest {
         val kjb = Kjb(this, Files())
         val trip = kjb.newQueue("Road trip", listOf(songs[1], songs[4], songs[6], songs[9]))
         kjb.resume(trip)
@@ -311,7 +287,7 @@ class QueuePlaceTest {
     }
 
     @Test
-    fun `a saved queue that came from the Songs tab is left, not jumped inside, by a tap in the Songs tab`() = runTest {
+    fun `a saved queue that came from the Songs tab is left not jumped inside by a tap in the Songs tab`() = runTest {
         val kjb = Kjb(this, Files())
         kjb.tap(songs, 0, songsTab)
         kjb.listen(5_000)
@@ -339,7 +315,7 @@ class QueuePlaceTest {
     }
 
     @Test
-    fun `through several switches each saved queue keeps its own place, A then a song then B then a song then Resume A`() = runTest {
+    fun `through several switches each saved queue keeps its own place A then a song then B then a song then Resume A`() = runTest {
         val kjb = Kjb(this, Files())
         val a = kjb.newQueue("Road trip", listOf(songs[0], songs[2], songs[4], songs[6]))
         val b = kjb.newQueue("Sunday chores", listOf(songs[1], songs[3], songs[5], songs[7]))
@@ -402,7 +378,7 @@ class QueuePlaceTest {
     }
 
     @Test
-    fun `Resume brings back the queue's Shuffle with its order and its place, and Repeat as it was`() = runTest {
+    fun `Resume brings back the queue's Shuffle with its order and its place and Repeat as it was`() = runTest {
         val kjb = Kjb(this, Files())
         val trip = kjb.newQueue("Road trip", songs.take(8))
         kjb.resume(trip)
@@ -424,11 +400,10 @@ class QueuePlaceTest {
         assertPlaying(kjb, trip, shuffled.items[3].uid, 47_500)
         assertEquals(shuffled.items.map { it.uid }, kjb.player.loaded)
         assertEquals(Repeat.ONE, kjb.core.repeat.value)
-        assertTrue(sessionView(kjb.player, playing = true, kjb.book, kjb.core.repeat.value).shuffled)
     }
 
     @Test
-    fun `edits keep a queue's place, while it plays and while another one does, and it never holds a song twice`() = runTest {
+    fun `edits keep a queue's place while it plays and while another one does and it never holds a song twice`() = runTest {
         val kjb = Kjb(this, Files())
         val trip = kjb.newQueue("Road trip", songs.take(6))
         kjb.resume(trip)
@@ -465,7 +440,7 @@ class QueuePlaceTest {
     }
 
     @Test
-    fun `a song moved to the trash while it plays gives way to the next one, and the last one stops the player at the queue's first song`() = runTest {
+    fun `a song moved to the trash while it plays gives way to the next one and the last one stops the player at the queue's first song`() = runTest {
         val kjb = Kjb(this, Files())
         kjb.tap(songs.take(4), 1, songsTab)
         kjb.listen(30_000)

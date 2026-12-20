@@ -7,6 +7,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 import kotlin.math.abs
 
 /**
@@ -33,9 +35,12 @@ class PlatformTest {
 
     @Test
     fun `sinceBootNanos is SystemClock's clock that counts sleep`() {
+        ShadowSystemClock.simulateDeepSleep(Duration.ofSeconds(1))
         val android = SystemClock.elapsedRealtimeNanos()
+        val awake = SystemClock.uptimeMillis() * 1_000_000
         val shared = sinceBootNanos()
         assertTrue("$shared against $android", abs(shared - android) < 5_000_000)
+        assertTrue("$shared against $awake awake", abs(shared - awake - 1_000_000_000) < 5_000_000)
     }
 
     private companion object {
