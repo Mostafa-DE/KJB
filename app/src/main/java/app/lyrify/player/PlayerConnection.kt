@@ -232,7 +232,8 @@ class PlayerConnection(
         val pick = _campPick.value ?: return null
         _campPick.value = null
         if (!play) return pick
-        if (pick.own != null) pick.own.invoke() else if (switchAsBook { it.play(pick.songs, pick.start, pick.source, core.now()) }) send { it.play() }
+        val own = pick.own
+        if (own != null) own.invoke() else if (switchAsBook { it.play(pick.songs, pick.start, pick.source, core.now()) }) send { it.play() }
         return pick
     }
 

@@ -233,9 +233,10 @@ class LyricsPipeline(
             val entry = ledger.entry(track.path)
             val effect = retagEffect(entry, namesChanged)
             val sidecar = LrcFormat.sidecarPath(track.path)?.let { File(it).toPath() }
+            val sha256 = entry?.sha256
             when {
                 effect != Retag.NEEDS_CHECK -> effect
-                entry?.sha256 == null || sidecar == null || SidecarFile.compare(sidecar, entry.sha256, log) != Compared.SAME -> Retag.NONE
+                entry == null || sha256 == null || sidecar == null || SidecarFile.compare(sidecar, sha256, log) != Compared.SAME -> Retag.NONE
                 ledger.put(entry.retagged(track, clock())) -> effect
                 else -> Retag.NONE
             }
