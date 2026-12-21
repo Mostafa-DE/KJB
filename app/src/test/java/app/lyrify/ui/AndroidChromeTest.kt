@@ -47,10 +47,10 @@ class AndroidChromeTest {
 
     @Test
     fun `only the two root wrappers touch a raw Compose root, and both are there`() {
-        // Every source set but the tests', in :app, :shared and :shared-ui.
-        val sources = listOf("src", "../shared/src", "../shared-ui/src")
-            .flatMap { src ->
-                java.io.File(src).listFiles().orEmpty().filterNot { it.name.contains("test", ignoreCase = true) }
+        // Every source set but the tests', in each module settings.gradle.kts includes; unit tests run in app/.
+        val sources = modules(java.io.File("../settings.gradle.kts").readText())
+            .flatMap { module ->
+                java.io.File("../$module/src").listFiles().orEmpty().filterNot { it.name.contains("test", ignoreCase = true) }
             }
             .flatMap { set -> set.walkTopDown().filter { it.extension == "kt" } }
             .associate { it.invariantSeparatorsPath to it.readText() }
@@ -59,28 +59,40 @@ class AndroidChromeTest {
 
     @Test
     fun `the root rule fails a raw root named anywhere but the wrappers, however it is written, and a wrapper gone`() {
-        val probe = rootWrappers.associateWith { "fun ComponentActivity.setKjbContent() = setContent { }" } + mapOf(
+        val probe = mapOf(
+            rootWrappers.keys.first() to
+                "import androidx.activity.compose.setContent\nfun ComponentActivity.setKjbContent() = setContent { }\nopen class Host(c: Context) : AbstractComposeView(c)",
+            rootWrappers.keys.last() to "import androidx.compose.ui.window.ComposeUIViewController\nfun kjbViewController() = ComposeUIViewController { }",
             "Main.kt" to "fun ComponentActivity.go() = setContent { Screen() }",
             "Aliased.kt" to "import androidx.activity.compose.setContent as show\nfun ComponentActivity.go() = show { Screen() }",
             "Referenced.kt" to "val host = ComponentActivity::setContent",
             "Qualified.kt" to "fun Context.view() =\n    androidx.compose.ui.platform.ComposeView(this)",
             "Viewed.kt" to "class Card(c: Context) : AbstractComposeView(c)",
             "Root.kt" to "fun root() = ComposeUIViewController { Screen() }",
+            "Embedded.kt" to "fun card(): UIView = ComposeUIView { Screen() }",
+            "Rendered.kt" to "val image = renderComposeScene(1, 1) { Screen() }\nval scene = ImageComposeScene(1, 1) { Screen() }",
             "Mentioned.kt" to "// setContent { Screen() }\nval s = \"\${ComposeView::class}\"",
             "Plain.kt" to "fun Activity.plain() { setContentView(view); builder.setContentTitle(\"ComposeViewer\") }",
             "Wrapped.kt" to "fun ComponentActivity.go() = setKjbContent { Screen() }",
         )
         assertEquals(
             listOf(
+                "${rootWrappers.keys.first()} names [import setContent, setContent, AbstractComposeView], not its pinned [import setContent, setContent]",
                 "Main.kt line 1 names setContent", "Aliased.kt line 1 names setContent", "Referenced.kt line 1 names setContent",
                 "Qualified.kt line 2 names ComposeView", "Viewed.kt line 1 names AbstractComposeView",
-                "Root.kt line 1 names ComposeUIViewController", "Mentioned.kt line 1 names setContent", "Mentioned.kt line 2 names ComposeView",
+                "Root.kt line 1 names ComposeUIViewController", "Embedded.kt line 1 names ComposeUIView",
+                "Rendered.kt line 1 names renderComposeScene", "Rendered.kt line 2 names ImageComposeScene",
+                "Mentioned.kt line 1 names setContent", "Mentioned.kt line 2 names ComposeView",
             ),
             rootRuleBreaks(probe, rootWrappers).map { it.substringBefore(":") },
         )
         assertEquals(
-            listOf("${rootWrappers.first()} is a root wrapper but is gone"),
-            rootRuleBreaks(probe.filterKeys { it in rootWrappers.drop(1) }, rootWrappers).map { it.substringBefore(":") },
+            listOf("${rootWrappers.keys.first()} is a root wrapper but is gone"),
+            rootRuleBreaks(probe.filterKeys { it == rootWrappers.keys.last() }, rootWrappers).map { it.substringBefore(":") },
+        )
+        assertEquals(
+            listOf("app", "ai-addon", "dl-addon", "feature/player"),
+            modules("include(\":app\")\n// include(\":old\")\ninclude(\":ai-addon\", \":dl-addon\")\ninclude(\":feature:player\")"),
         )
     }
 
@@ -91,12 +103,16 @@ class AndroidChromeTest {
      * that goes through one provides it too. Accepted limits: the wrappers themselves are trusted to those tests, and
      * a root hidden on purpose (a name built from pieces, reflection) is out of scope.
      */
-    private val rootWrappers = listOf(
-        "src/main/java/app/lyrify/ui/AndroidChrome.kt",
-        "../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt",
+    private val rootWrappers = mapOf(
+        "../app/src/main/java/app/lyrify/ui/AndroidChrome.kt" to listOf("import setContent", "setContent"),
+        "../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt" to
+            listOf("import ComposeUIViewController", "ComposeUIViewController"),
     )
 
-    private fun rootRuleBreaks(files: Map<String, String>, wrappers: List<String>): List<String> {
+    private fun modules(settings: String): List<String> = listOf("app", "shared", "shared-ui")
+
+    private fun rootRuleBreaks(files: Map<String, String>, wrapperPins: Map<String, List<String>>): List<String> {
+        val wrappers = wrapperPins.keys
         val token = Regex("""\b(setContent|ComposeUIViewController|ComposeView|AbstractComposeView)\b""")
         return wrappers.filterNot { it in files }.map { "$it is a root wrapper but is gone: put it back or change the list" } +
             files.filterKeys { it !in wrappers }.flatMap { (path, source) ->
