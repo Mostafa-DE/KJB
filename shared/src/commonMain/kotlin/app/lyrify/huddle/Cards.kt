@@ -351,6 +351,13 @@ sealed interface Message {
 class NowCover(val jpeg: ByteArray)
 
 /**
+ * The photo your profile carries (4.3, av1) from the square the owner cut, [jpegOf] encoding it at a side of px (scaled
+ * down only when larger) and a JPEG quality: at [Messages.PHOTO_PX], else [Messages.COVER_PX], at the best of 85, 70, 55
+ * and 40 within [Messages.PHOTO_MAX_BYTES]; null when none fits.
+ */
+fun photoOf(jpegOf: (px: Int, quality: Int) -> ByteArray): NowCover? = null
+
+/**
  * Messages as their sealed boxes hold them: JSON, then 0x80 and zero bytes up to one of a few sizes ([SIZES]), so the
  * server learns little from a box's length. Keys are short to fit long playlists: "v" format, "i" id, "t" time, "k" kind,
  * "c" card, "s" song or songs, "n" name, "m" note, "f" a favourite, "x" your name taken, "e" a now's state, "p" its place

@@ -118,6 +118,7 @@ import kotlinx.coroutines.launch
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToInt
 import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.StringResource
 
 // Glass
 
@@ -582,6 +583,9 @@ var newestToasts by mutableStateOf<ToastState?>(null)
  * full screens find it. A screen with none above it is a mistake and fails loud, in any build.
  */
 val LocalToasts = staticCompositionLocalOf<ToastState> { error("No ToastState: provide LocalToasts above this composable (each root does).") }
+
+/** Shows the words of the string [message] as a plain message; [ToastState.show]'s answer. */
+suspend fun ToastState.say(message: StringResource): Boolean = false
 
 /**
  * How long a message stays: 3 s, 6 s with an action or two lines, or the phone's accessibility timeout ([a11y], asked

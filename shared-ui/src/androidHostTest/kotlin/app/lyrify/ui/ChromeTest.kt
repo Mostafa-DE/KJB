@@ -11,13 +11,18 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import app.lyrify.settings.DockTab
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.nav_downloads
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -244,6 +249,17 @@ class ChromeTest {
     }
 
     /** The lock screen and an editor not yet on screen (EditTagsScreen) hold Detached: no slot ends a message there. */
+    @Test
+    fun `say shows a shared string's words as a plain message`() = runTest {
+        val toasts = ToastState()
+        val said = async { toasts.say(Res.string.nav_downloads) }
+        // The words are read off the main thread, so wait for them in real time.
+        val shown = withContext(Dispatchers.Default) { withTimeoutOrNull(5_000) { while (toasts.current == null) delay(10); toasts.current?.toast } }
+        assertEquals(Toast("Downloads"), shown)
+        toasts.current?.dismiss()
+        assertFalse(said.await())
+    }
+
     @Test
     fun `Detached drops a message at once instead of waiting for ever`() = runTest {
         assertEquals(false, withTimeoutOrNull(1_000) { ToastState.Detached.show(Toast("Tone deleted", action = "Undo")) })
