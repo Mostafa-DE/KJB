@@ -53,7 +53,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
@@ -81,6 +80,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.update.Updates
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Settings > Backup's actions; milestone B2 fills them ([rememberBackupActions] in BackupScreens.kt), lane IM1 Import from
