@@ -24,9 +24,12 @@ import platform.UIKit.UIViewController
 
 /** The iPhone app (iosApp/Sources/KJBApp.swift): onboarding's Welcome, then You're ready, then the shell ([IosApp]). */
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
-fun MainViewController(): UIViewController = ComposeUIViewController {
-    CompositionLocalProvider(LocalUiGraph provides IosUiGraph, LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
-        IosApp(DisplaySettings.DEFAULT_DOCK)
+fun MainViewController(): UIViewController {
+    coverPort = IosCovers
+    return ComposeUIViewController {
+        CompositionLocalProvider(LocalUiGraph provides IosUiGraph, LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
+            IosApp(DisplaySettings.DEFAULT_DOCK)
+        }
     }
 }
 

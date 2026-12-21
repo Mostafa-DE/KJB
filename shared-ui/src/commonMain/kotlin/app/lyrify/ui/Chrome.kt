@@ -121,7 +121,6 @@ import app.lyrify.sharedui.kjb_default_cover
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -771,9 +770,11 @@ private const val TOAST_OUT_MS = Motion.QUICK_MS
  * library's id for it, from the same MediaStore read: with it, a row's cover skips the lookup by path. [version] is the
  * cover's version in this process (`CoverVersions`): [SongCover] fills it in.
  */
+@HiddenFromObjC
 data class SongArt(val path: String, val mediaStoreId: Long? = null, val version: Int = 0)
 
 /** Where a [SongCover] is drawn, for where its bitmap is kept in memory (`songCoverRequest` in :app). */
+@HiddenFromObjC
 enum class CoverAt {
     /** The Now bar's orb: its bitmap under a key of its own (`barCoverKey` in :app), the one the player's cover starts on. */
     BAR,
@@ -785,7 +786,7 @@ enum class CoverAt {
     ELSEWHERE,
 }
 
-/** Where covers come from: the app sets its own at start (Android: today's Coil loader); none draws the default cover only. */
+/** Where covers come from: the app sets its own at start ([coverPort]; Android: today's Coil loader). */
 @HiddenFromObjC
 interface CoverPort {
     /** Each cover's version in this process by song path: Covers & tags bumps it, so a changed cover is a new key. */
@@ -796,23 +797,24 @@ interface CoverPort {
     fun Cover(model: Any, at: CoverAt, modifier: Modifier)
 }
 
-/** The app's covers ([CoverPort]); until it sets them, the default cover shows. */
+/**
+ * The app's covers ([CoverPort]), set once at start before anything is drawn: Android's Lyrify.onCreate, the iPhone's
+ * MainViewController (u-plan.md D4). Read before that, it fails, so a missing setter never shows blank covers.
+ */
 @HiddenFromObjC
-var coverPort: CoverPort = NoCovers
+var coverPort: CoverPort
+    get() = appCovers ?: error("No CoverPort: set coverPort at app start, before the first composition (the Application's onCreate, MainViewController).")
+    set(value) {
+        appCovers = value
+    }
 
 internal var appCovers: CoverPort? = null
-
-private object NoCovers : CoverPort {
-    override val versions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap())
-
-    @Composable
-    override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Unit
-}
 
 /**
  * [path]'s cover as the player's backdrop asks for it: its version in this process (`CoverVersions`) is in its key; by
  * the library's [mediaStoreId] when it has one, read with one MediaStore call (PW3).
  */
+@HiddenFromObjC
 @Composable
 fun backdropArt(path: String, mediaStoreId: Long? = null): SongArt {
     val versions by coverPort.versions.collectAsState()
@@ -827,6 +829,7 @@ fun backdropArt(path: String, mediaStoreId: Long? = null): SongArt {
  * place in memory (`songCoverRequest` in :app). With [status], its badge sits on the bottom-end corner. Decorative: the song's
  * name and status are text next to it.
  */
+@HiddenFromObjC
 @Composable
 fun SongCover(
     model: Any?,
