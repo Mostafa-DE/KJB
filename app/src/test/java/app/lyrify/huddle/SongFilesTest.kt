@@ -1410,7 +1410,6 @@ class SongFilesTest {
             assertEquals("played through its file id, never as a song of the library", SongRef("kjbfile://${temporary.fileId}"), files.playable(temporary.hash))
             val source = files.source(temporary.fileId)!!
             assertEquals(temporary.size, source.size)
-            // The parts go after the book says saved: waited for.
             withTimeoutOrNull(5_000) { while (receiver.dir.list().orEmpty().isNotEmpty()) kotlinx.coroutines.delay(10) }
             assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
         } finally {
@@ -1836,11 +1835,13 @@ class SongFilesTest {
                     assertEquals(name, saves, receiver.phone.saves.size)
                     // The friend's token is given back once the card no longer needs it, never while it does.
                     if (card?.file?.token != null) {
-                        // After the book says the file is saved: waited for.
                         if (after == After.FRIENDS) withTimeoutOrNull(5_000) { while (synchronized(server) { "t-card-$n" !in server.files.getValue(camp.fileId).acked }) delay(10) }
-                        assertEquals(name, after == After.FRIENDS, "t-card-$n" in server.files.getValue(camp.fileId).acked)
+                        assertEquals(name, after == After.FRIENDS, synchronized(server) { "t-card-$n" in server.files.getValue(camp.fileId).acked })
                     }
-                    if (ask) assertTrue(name, "t-ask-$n" in server.files.getValue(camp.fileId).acked)
+                    if (ask) {
+                        withTimeoutOrNull(5_000) { while (synchronized(server) { "t-ask-$n" !in server.files.getValue(camp.fileId).acked }) delay(10) }
+                        assertTrue(name, synchronized(server) { "t-ask-$n" in server.files.getValue(camp.fileId).acked })
+                    }
                 }
             }
         } finally {
@@ -5002,11 +5003,11 @@ class SongFilesTest {
     }
 
     private class FakeFriends(private val list: List<Friend>) : FileFriends {
-        val cards = ArrayList<Pair<String, Card>>()
+        val cards = CopyOnWriteArrayList<Pair<String, Card>>()
 
         /** The synced lyrics beside each card in [cards], by friend (4.3). */
-        val lyrics = ArrayList<Pair<String, CardLyrics?>>()
-        val posts = ArrayList<Triple<String, Boolean, Message>>()
+        val lyrics = CopyOnWriteArrayList<Pair<String, CardLyrics?>>()
+        val posts = CopyOnWriteArrayList<Triple<String, Boolean, Message>>()
         var answer = PostAnswer.POSTED
 
         override suspend fun friends(): List<Friend> = list
@@ -5052,19 +5053,19 @@ class SongFilesTest {
         var autoDownload = true
         var unreadable = false
         val library = ArrayList<Song>()
-        val saves = ArrayList<String>()
+        val saves = CopyOnWriteArrayList<String>()
 
         /** Each song whose audio was hashed to be compared with a friend's ([sameAudio], u6). */
-        val hashed = ArrayList<String>()
-        val uploads = ArrayList<String>()
+        val hashed = CopyOnWriteArrayList<String>()
+        val uploads = CopyOnWriteArrayList<String>()
         val receives = CopyOnWriteArrayList<Pair<String, Boolean>>()
 
         /** Each job queued after the one running for its file ([FilePhone.receiveLater]'s follow). */
-        val follows = ArrayList<String>()
+        val follows = CopyOnWriteArrayList<String>()
 
         /** This phone's `.lrc` for each song sent ([lyricsOf]), and the songs whose was asked for. */
         var ownLyrics: CardLyrics? = null
-        val lyricsAsked = ArrayList<String>()
+        val lyricsAsked = CopyOnWriteArrayList<String>()
 
         /** Each received song handed to the lyrics pipeline: where it was saved, as what, with the lyrics that came with it. */
         val pipeline = java.util.Collections.synchronizedList(ArrayList<Triple<String, CardSong, CardLyrics?>>())
@@ -5080,7 +5081,7 @@ class SongFilesTest {
         var onLyrics: () -> Unit = {}
 
         /** The thread each download's job was queued on: WorkManager's look-up waits for its database. */
-        val queuedOn = ArrayList<Thread>()
+        val queuedOn = CopyOnWriteArrayList<Thread>()
 
         fun hashOf(bytes: ByteArray): String = "test:" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
@@ -5161,10 +5162,9 @@ class SongFilesTest {
 
         val files = LinkedHashMap<String, Stored>()
         val objects = HashMap<String, ByteArray>()
-        // Polled by the tests while the files' own threads add to them.
         val calls = CopyOnWriteArrayList<String>()
-        val puts = ArrayList<Int>()
-        val gets = ArrayList<Get>()
+        val puts = CopyOnWriteArrayList<Int>()
+        val gets = CopyOnWriteArrayList<Get>()
         var getsLeft = Int.MAX_VALUE
         var putsLeft = Int.MAX_VALUE
         var downloadsLeft = Int.MAX_VALUE
