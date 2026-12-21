@@ -4,6 +4,8 @@ import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -14,6 +16,7 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -36,7 +39,7 @@ class OkioQueueFilesTest {
         files.deleteRecursively(folder)
     }
 
-    private fun queues() = OkioQueueFiles(files, queuesFile, placeFile, folder, scope, Dispatchers.Default, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+    private fun queues(backupDir: Path = folder) = OkioQueueFiles(files, queuesFile, placeFile, backupDir, scope, Dispatchers.Default, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
 
     private fun write(path: Path, text: String) {
         files.createDirectories(checkNotNull(path.parent))
@@ -61,8 +64,9 @@ class OkioQueueFilesTest {
         val book = book()
         val playing = checkNotNull(book.current)
         val place = PlaybackPlace(playing.id, playing.items[2].uid, 9_000, Repeat.ALL, at = 60)
-        write(queuesFile, QueuesJson.encode(book))
-        write(placeFile, PlaybackJson.encode(place))
+        // [book] and [place] as Android's QueuesSerializer and PlaceFile encode them, pinned as text on 2026-12-21.
+        write(queuesFile, ANDROID_QUEUES)
+        write(placeFile, """{"queueId":"q1","uid":4,"positionMs":9000,"repeat":"ALL","at":60}""")
         val queues = queues()
         assertEquals(withPlace(book.copy(jumps = 0), place) to Repeat.ALL, queues.load())
 
@@ -109,5 +113,60 @@ class OkioQueueFilesTest {
         assertEquals(PlaybackJson.encode(place), read(placeFile))
         assertTrue(logged.single().startsWith("playback place not written ("))
         assertFalse(files.exists(folder / "playback.json.tmp"))
+    }
+
+    @Test
+    fun `two places written at once land whole as one or the other with nothing aside`() = runBlocking {
+        val queues = queues()
+        val one = PlaybackPlace("q1", 2, 9_000, Repeat.ONE, at = 3)
+        val other = PlaybackPlace("q2", 5, 61_000, Repeat.ALL, at = 4)
+        repeat(300) {
+            listOf(one, other).map { scope.async { queues.savePlace(it) } }.awaitAll()
+            assertTrue(read(placeFile) in setOf(PlaybackJson.encode(one), PlaybackJson.encode(other)))
+            assertEquals(setOf("playback.json"), names())
+        }
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a queues file kept aside on a full disk stays as it is and the read fails`() = runBlocking {
+        write(queuesFile, "[not queues]")
+        // The note cannot be made where it goes.
+        files.createDirectory(folder / "queues-started-over")
+        assertTrue(runCatching { queues().load() }.isFailure)
+        assertContentEquals("[not queues]".encodeToByteArray(), files.read(queuesFile) { readByteArray() })
+        assertEquals(setOf("datastore", "queues-started-over"), names())
+    }
+
+    @Test
+    fun `a longer place file left aside by a crash is written over whole`() = runBlocking {
+        write(folder / "playback.json.tmp", "x".repeat(5_000))
+        val place = PlaybackPlace("q1", 2, 9_000, Repeat.ONE, at = 3)
+        queues().savePlace(place)
+        assertEquals(PlaybackJson.encode(place), read(placeFile))
+        assertEquals(setOf("playback.json"), names())
+    }
+
+    @Test
+    fun `a queues file kept aside makes its backup folder when there is none`() = runBlocking {
+        write(queuesFile, "[not queues]")
+        val aside = folder / "aside"
+        assertEquals(QueueBook() to Repeat.OFF, runCatching { queues(backupDir = aside).load() }.getOrNull())
+        assertEquals(setOf("queues-started-over", "queues-corrupt-1800000000000.json"), files.listOrNull(aside).orEmpty().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `a folder where the place file goes is no place as on Android`() = runBlocking {
+        val book = book()
+        write(queuesFile, QueuesJson.encode(book))
+        files.createDirectories(placeFile)
+        assertEquals(book.copy(jumps = 0) to Repeat.OFF, queues().load())
+        assertEquals(emptyList(), logged)
+    }
+
+    private companion object {
+        const val ANDROID_QUEUES: String = """{"schemaVersion":1,"current":"q1","recent":["q2"],"saved":[],"nextId":3,"nextUid":8,"queues":[""" +
+            """{"id":"q1","source":{"kind":"ALBUM","key":"album:lantern","name":"Paper Lantern"},"index":1,"positionMs":75000,"updatedAt":40,"startedAt":10,"unshuffled":[2,3,4,1],"items":[{"uid":2,"path":"/storage/emulated/0/Music/Paper Lantern 2.flac","mediaStoreId":2,"sourceIndex":1},{"uid":3,"path":"/storage/emulated/0/Music/Paper Lantern 3.flac","mediaStoreId":3,"sourceIndex":2},{"uid":4,"path":"/storage/emulated/0/Music/Paper Lantern 4.flac","mediaStoreId":4,"sourceIndex":3},{"uid":1,"path":"/storage/emulated/0/Music/Paper Lantern 1.flac","mediaStoreId":1,"sourceIndex":0}]}""" +
+            """,{"id":"q2","source":{"kind":"FOLDER","key":"folder:Music/Rips","name":"Rips"},"index":0,"positionMs":4000,"updatedAt":40,"startedAt":20,"items":[{"uid":5,"path":"/storage/emulated/0/Music/Rips 1.flac","sourceIndex":0},{"uid":6,"path":"/storage/emulated/0/Music/Rips 2.flac","sourceIndex":1},{"uid":7,"path":"/storage/emulated/0/Music/Rips 3.flac","sourceIndex":2}]}]}"""
     }
 }

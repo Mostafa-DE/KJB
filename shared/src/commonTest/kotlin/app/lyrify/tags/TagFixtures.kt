@@ -37,13 +37,15 @@ object TagFixtures {
         return out.readByteArray().copyOf(MP3_FRAME_BYTES)
     }
 
-    /** An ID3v2 tag ([version] 2.3 or 2.4) holding [body] (any bytes) and [padding] zeros. */
-    fun id3v2(body: ByteArray, version: Int = 3, padding: Int = 0, footer: Boolean = false): ByteArray {
-        val size = body.size + padding
+    /** An ID3v2 tag ([version] 2.3 or 2.4) holding [body] (any bytes) and [padding] zeros; [extended] adds 2.3's extended header. */
+    fun id3v2(body: ByteArray, version: Int = 3, padding: Int = 0, footer: Boolean = false, extended: Boolean = false): ByteArray {
+        val extendedHeader = if (extended) byteArrayOf(0, 0, 0, 6, 0, 0, 0, 0, 0, 0) else ByteArray(0)
+        val size = extendedHeader.size + body.size + padding
         val out = Buffer()
         out.write("ID3".encodeToByteArray())
-        out.write(byteArrayOf(version.toByte(), 0, if (footer) 0x10 else 0))
+        out.write(byteArrayOf(version.toByte(), 0, ((if (footer) 0x10 else 0) or (if (extended) 0x40 else 0)).toByte()))
         out.write(syncsafe(size))
+        out.write(extendedHeader)
         out.write(body)
         out.write(ByteArray(padding))
         if (footer) {

@@ -128,6 +128,28 @@ class PayloadHashTest {
     }
 
     @Test
+    fun `a LAME header is read in every first frame layout`() {
+        val audio = mp3Audio()
+        val tag = "TIT2 Paper Lantern".encodeToByteArray()
+        // A frame with a CRC (`lame -p`): LAME writes the header where it goes without one, and LAME, FFmpeg and Media3 read it there.
+        val crc = byteArrayOf(0xFF.toByte(), 0xFA.toByte(), 0x90.toByte(), 0x00)
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("crc.mp3", mp3(audio = lameFrame(576, 1_234, header = crc) + audio))))
+        val mpeg2Mono = byteArrayOf(0xFF.toByte(), 0xF3.toByte(), 0x90.toByte(), 0xC0.toByte())
+        assertEquals(Mp3Gapless(1_105, 7), PayloadHash.mp3Gapless(file("mpeg2 mono.mp3", mp3(audio = lameFrame(1_105, 7, header = mpeg2Mono, sideInfo = 9) + audio))))
+        // Frame count and TOC only: 4 and 100 bytes before the LAME tag.
+        assertEquals(Mp3Gapless(576, 33), PayloadHash.mp3Gapless(file("toc.mp3", mp3(audio = lameFrame(576, 33, flags = 0x05) + audio))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("footer.mp3", mp3(tag = id3v2(tag, version = 4, footer = true), audio = lameFrame(576, 1_234) + audio))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("extended.mp3", mp3(tag = id3v2(tag, extended = true), audio = lameFrame(576, 1_234) + audio))))
+    }
+
+    @Test
+    fun `a LAME header after bytes that look like a frame start is still read`() {
+        // A JPEG's APP2 marker left before the first frame reads as an MPEG-2.5 Layer III header.
+        val junk = byteArrayOf(0xFF.toByte(), 0xE2.toByte(), 0x00, 0x10) + ByteArray(12)
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("junk.mp3", mp3(audio = junk + lameFrame(576, 1_234) + mp3Audio()))))
+    }
+
+    @Test
     fun `an MP3 without a LAME header is not trimmed`() {
         assertNull(PayloadHash.mp3Gapless(file("plain.mp3", mp3())))
         // An Xing header whose encoder is neither LAME nor FFmpeg holds no delay or padding.
