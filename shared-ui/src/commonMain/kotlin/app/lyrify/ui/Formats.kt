@@ -4,8 +4,13 @@ package app.lyrify.ui
 
 // Numbers, dates and sizes as each phone writes them (lyrify-bench handoff/ios/u-plan.md 3, design.md 5.6).
 
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.lib_length_hours
+import app.lyrify.sharedui.lib_length_minutes
+import app.lyrify.sharedui.tones_seconds
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.PluralStringResource
 
 /**
  * [number] as Android's getString writes a %d: in the phone's own digits, ungrouped, with a plain minus. A shared string
@@ -56,3 +61,30 @@ expect fun signedNumber(number: Int): String
 /** [timeMillis] as an abbreviated month and a year: "Nov 2026". */
 @HiddenFromObjC
 expect fun monthYear(timeMillis: Long): String
+
+/** A time as the player shows it: "1:42", or "1:02:03" past an hour. */
+@HiddenFromObjC
+fun clock(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0) / 1_000
+    val minutes = seconds / 60
+    fun two(part: Long) = part.toString().padStart(2, '0')
+    return if (seconds >= 3_600) "${seconds / 3_600}:${two(minutes % 60)}:${two(seconds % 60)}" else "$minutes:${two(seconds % 60)}"
+}
+
+/**
+ * A song's length at the end of its row, as the player's time labels show it ([clock]): "5:07", "1:02:13" from an hour.
+ * None when the length is unknown (MediaStore's 0), or under a second, which would read "0:00".
+ */
+@HiddenFromObjC
+fun rowLength(ms: Long): String? = if (ms < 1_000) null else clock(ms)
+
+/** A song's length as TalkBack says it on its row, each part's plural and count, those at none left out: "5 minutes 7 seconds". */
+@HiddenFromObjC
+fun spokenLength(ms: Long): List<Pair<PluralStringResource, Int>> {
+    val seconds = (ms / 1_000).toInt()
+    return listOf(
+        Res.plurals.lib_length_hours to seconds / 3_600,
+        Res.plurals.lib_length_minutes to seconds / 60 % 60,
+        Res.plurals.tones_seconds to seconds % 60,
+    ).filter { it.second > 0 }
+}

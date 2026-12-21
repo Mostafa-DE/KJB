@@ -105,6 +105,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import org.jetbrains.compose.resources.pluralStringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -845,3 +847,19 @@ fun Modifier.linkUnderline(color: Color): Modifier = drawBehind {
 }
 
 private val LINK_LINE = 2.dp
+
+/**
+ * A song's length wherever a song shows, as its row shows it ([rowLength]): small print in [color] (the secondary ink),
+ * never wrapped or cut, which TalkBack says in words ([lengthWords]); nothing for a length unknown. It goes on the line
+ * under the title, so the title keeps its room.
+ */
+@Composable
+fun SongLength(ms: Long, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    val length = rowLength(ms) ?: return
+    val words = lengthWords(ms)
+    Text(length, style = MaterialTheme.typography.bodySmall.tabular(), color = color, maxLines = 1, softWrap = false, modifier = modifier.semantics { contentDescription = words })
+}
+
+/** A song's length as TalkBack says it ([spokenLength]): "5 minutes 7 seconds"; empty for a length unknown. */
+@Composable
+fun lengthWords(ms: Long): String = spokenLength(ms).map { (words, count) -> pluralStringResource(words, count, plainNumber(count.toLong())) }.joinToString(" ")

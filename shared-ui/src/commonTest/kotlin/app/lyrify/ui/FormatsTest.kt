@@ -1,6 +1,12 @@
 package app.lyrify.ui
 
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.lib_length_hours
+import app.lyrify.sharedui.lib_length_minutes
+import app.lyrify.sharedui.tones_seconds
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import org.jetbrains.compose.resources.getPluralString
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
@@ -181,4 +187,31 @@ internal fun aMonthAndYearMatchesAndroid() {
     assertEquals("Nov 2026", monthYear(at(2026, 11, 15, 12, 0)), "november")
     assertEquals("Mar 2025", monthYear(at(2025, 3, 15, 12, 0)), "march")
     assertEquals("Nov 2026", monthYear(at(2026, 12, 1, 2, 0, TimeZone.UTC)), "still november in new york")
+}
+
+/** A song row's length (LN1), as the player's clock writes it, and TalkBack's words for it: each part but those at none. */
+internal suspend fun songLengthsReadAsTheRowsDo() {
+    pin()
+    assertEquals("5:07", rowLength(307_000))
+    assertEquals("0:01", rowLength(1_000))
+    assertEquals("59:59", rowLength(3_599_999))
+    assertEquals("1:02:13", rowLength(3_733_000))
+    // MediaStore's 0 for a length it could not read, and under a second, which would say "0:00".
+    assertNull(rowLength(0))
+    assertNull(rowLength(-1))
+    assertNull(rowLength(999))
+    val (hours, minutes, seconds) = listOf(Res.plurals.lib_length_hours, Res.plurals.lib_length_minutes, Res.plurals.tones_seconds)
+    assertEquals(listOf(minutes to 5, seconds to 7), spokenLength(307_000))
+    assertEquals(listOf(hours to 1, minutes to 2, seconds to 13), spokenLength(3_733_000))
+    assertEquals(listOf(minutes to 3), spokenLength(180_000))
+    assertEquals(listOf(hours to 1, seconds to 5), spokenLength(3_605_000))
+    assertEquals(listOf(seconds to 45), spokenLength(45_900))
+    // A length the row hides is not said either.
+    assertEquals(emptyList(), spokenLength(0))
+    assertEquals(emptyList(), spokenLength(999))
+    assertEquals(emptyList(), spokenLength(-61_000))
+    assertEquals(
+        listOf("1 hour", "2 hours", "1 minute", "2 minutes", "1 second", "2 seconds"),
+        listOf(hours, minutes, seconds).flatMap { words -> listOf(1, 2).map { getPluralString(words, it, plainNumber(it.toLong())) } },
+    )
 }

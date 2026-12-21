@@ -194,7 +194,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -553,13 +552,6 @@ fun currentLine(lines: List<LrcLine>, positionMs: Long): Int {
     if (last < 0) return -1
     val time = lines[last].timeMs
     return lines.indexOfFirst { it.timeMs == time }
-}
-
-/** A time as the player shows it: "1:42", or "1:02:03" past an hour. */
-fun clock(ms: Long): String {
-    val seconds = ms.coerceAtLeast(0) / 1_000
-    val hours = seconds / 3_600
-    return if (hours > 0) String.format(Locale.ROOT, "%d:%02d:%02d", hours, seconds / 60 % 60, seconds % 60) else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
 }
 
 /**

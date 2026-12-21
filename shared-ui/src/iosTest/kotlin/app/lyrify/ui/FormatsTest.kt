@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
 
@@ -8,6 +9,8 @@ class FormatsTest {
     fun formatsUnpinned() = unpinFormats()
 
     @Test fun `relative minutes match Android`() = relativeMinutesMatchAndroid()
+
+    @Test fun `song lengths read as the rows do`() = runBlocking { songLengthsReadAsTheRowsDo() }
 
     @Test fun `relative days match Android`() = relativeDaysMatchAndroid()
 

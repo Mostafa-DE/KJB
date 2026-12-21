@@ -682,38 +682,6 @@ fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, 
     listOfNotNull(title, artist, lyrics, note, length, line, playing, mark, reason).joinToString(", ")
 
 /**
- * A song's length at the end of its row, as the player's time labels show it ([clock]): "5:07", "1:02:13" from an hour.
- * None when the length is unknown (MediaStore's 0), or under a second, which would read "0:00".
- */
-fun rowLength(ms: Long): String? = if (ms < 1_000) null else clock(ms)
-
-/** A song's length as TalkBack says it on its row, each part's plural and count, those at none left out: "5 minutes 7 seconds". */
-fun spokenLength(ms: Long): List<Pair<Int, Int>> {
-    val seconds = (ms / 1_000).toInt()
-    return listOf(
-        R.plurals.lib_length_hours to seconds / 3_600,
-        R.plurals.lib_length_minutes to seconds / 60 % 60,
-        R.plurals.tones_seconds to seconds % 60,
-    ).filter { it.second > 0 }
-}
-
-/**
- * A song's length wherever a song shows, as its row shows it ([rowLength]): small print in [color] (the secondary ink),
- * never wrapped or cut, which TalkBack says in words ([lengthWords]); nothing for a length unknown. It goes on the line
- * under the title, so the title keeps its room.
- */
-@Composable
-fun SongLength(ms: Long, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    val length = rowLength(ms) ?: return
-    val words = lengthWords(ms)
-    Text(length, style = MaterialTheme.typography.bodySmall.tabular(), color = color, maxLines = 1, softWrap = false, modifier = modifier.semantics { contentDescription = words })
-}
-
-/** A song's length as TalkBack says it ([spokenLength]): "5 minutes 7 seconds"; empty for a length unknown. */
-@Composable
-fun lengthWords(ms: Long): String = spokenLength(ms).map { (words, count) -> pluralStringResource(words, count, count) }.joinToString(" ")
-
-/**
  * The path of the song KJB's own player has loaded; the shell provides it, so its row shows it playing. A song change
  * redraws the rows that read it, not the whole shell under it (area council u1).
  */

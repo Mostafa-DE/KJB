@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,6 +14,8 @@ class FormatsTest {
     fun formatsUnpinned() = unpinFormats()
 
     @Test fun `relative minutes match Android`() = relativeMinutesMatchAndroid()
+
+    @Test fun `song lengths read as the rows do`() = runTest { songLengthsReadAsTheRowsDo() }
 
     @Test fun `relative days match Android`() = relativeDaysMatchAndroid()
 
