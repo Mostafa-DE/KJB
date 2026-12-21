@@ -2,10 +2,7 @@ package app.lyrify.huddle
 
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.cio.CIO
-import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.uri
@@ -23,7 +20,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
@@ -295,14 +291,4 @@ class HuddleClientIosTest {
 
     private fun ask(port: Int, path: String, method: String = "GET", body: ByteArray? = null, url: String = "http://127.0.0.1:$port$path", maxBytes: Int = 1_024, connectMs: Int = 1_000, readMs: Int = 1_000, reads: (Int) -> Boolean = { true }) =
         HttpRequest(method, url, emptyMap(), body, connectMs, readMs, maxBytes, reads)
-}
-
-/** [use] with the port of a stand-in server on 127.0.0.1 made by [module], stopped after. */
-internal fun <T> serve(module: Application.() -> Unit, use: suspend (port: Int) -> T): T = runBlocking {
-    val server = embeddedServer(CIO, port = 0, host = "127.0.0.1", module = module).start(wait = false)
-    try {
-        use(server.engine.resolvedConnectors().first().port)
-    } finally {
-        server.stop(0, 0)
-    }
 }
