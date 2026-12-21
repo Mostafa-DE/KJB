@@ -19,9 +19,9 @@ class SlotEngineTest {
     /**
      * Two slots as AVAudioPlayerNode holds them: what is called ([calls], each song by its track number), the files opened
      * ([opened]), what each slot still holds ([scheduled]), the gains, the last renders, each on the node time of the slot's
-     * last start, and the segments' completions. A segment played to its end ([finish]) and a stopped slot's segments post
-     * their completions, as AVAudioPlayerNode calls them, for [deliver] to run on the main thread. A stopped slot keeps its
-     * last render, as a stale render time would read.
+     * last start, and the segments' completions. A segment played to its end ([finish]) posts its completion for [deliver]
+     * to run on the main thread; a stop drops a slot's segments and posts none, as NodeGraph.schedule promises. A stopped
+     * slot keeps its last render, as a stale render time would read.
      */
     private class FakeNodeGraph : NodeGraph {
         val formats = mutableMapOf<String, SongFormat>()
@@ -60,7 +60,6 @@ class SlotEngineTest {
 
         override fun stop(slot: Int) {
             calls += "stop $slot"
-            posted += held.filter { it.first == slot }.map { it.third }
             held.removeAll { it.first == slot }
         }
 
@@ -466,10 +465,12 @@ class SlotEngineTest {
     }
 
     @Test
-    fun `the done a stop posts never moves the engine on after a pause or a seek or a next song taken back`() {
+    fun `a done posted before a pause or a seek or a next song taken back never moves the engine on`() {
         playing()
         graph.render(0, frames(176), atNs = 1_000)
         engine.tick()
+        // The song's end is on its way to the main thread as the pause lands.
+        graph.finish(0)
         engine.setPlayWhenReady(false)
         graph.calls.clear()
         heard.clear()
@@ -479,6 +480,7 @@ class SlotEngineTest {
         assertEquals(emptyList(), graph.calls)
 
         engine.setPlayWhenReady(true)
+        graph.finish(0)
         engine.seek(0, 60_000)
         graph.calls.clear()
         heard.clear()
@@ -489,6 +491,7 @@ class SlotEngineTest {
 
         graph.render(0, frames(116), atNs = 2_000)
         engine.tick()
+        graph.finish(1)
         engine.apply(Edit.Move(1, 3))
         graph.calls.clear()
         heard.clear()
