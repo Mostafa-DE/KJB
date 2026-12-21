@@ -119,6 +119,7 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToInt
 import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 
 // Glass
 
@@ -585,7 +586,7 @@ var newestToasts by mutableStateOf<ToastState?>(null)
 val LocalToasts = staticCompositionLocalOf<ToastState> { error("No ToastState: provide LocalToasts above this composable (each root does).") }
 
 /** Shows the words of the string [message] as a plain message; [ToastState.show]'s answer. */
-suspend fun ToastState.say(message: StringResource): Boolean = false
+suspend fun ToastState.say(message: StringResource): Boolean = show(Toast(getString(message)))
 
 /**
  * How long a message stays: 3 s, 6 s with an action or two lines, or the phone's accessibility timeout ([a11y], asked
