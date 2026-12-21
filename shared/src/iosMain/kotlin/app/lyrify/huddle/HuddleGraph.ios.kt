@@ -81,7 +81,7 @@ internal class IosHuddleGraph(
     val photos: HuddlePhotos = OkioHuddlePhotos(FileSystem.SYSTEM, folder / "huddle-photos", log = log).also { made -> scope.launch { made.load() } }
 
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
-    val history = SqlHuddleLog(DriverSql(BundledSQLiteDriver(), (folder / PlaysSchema.NAME).toString(), log = log), log = log)
+    val history = SqlHuddleLog(DriverSql(BundledSQLiteDriver(), (folder / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, noteDir = folder, log = log), log = log)
 
     private val socket = HuddleSocket("wss://$host/ws", userAgent, scope, sockets, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble)
 
