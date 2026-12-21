@@ -25,7 +25,8 @@ final class LaunchTest: XCTestCase {
         app.buttons["Skip tour"].tap()
         let library = app.descendants(matching: .any)["Library"]
         XCTAssertTrue(library.waitForExistence(timeout: 60))
-        XCTAssertTrue(library.isSelected)
+        let selected = NSPredicate(format: "isSelected == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: library)], timeout: 30), .completed)
         let atShell = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         atShell.name = "U2b shell"
         atShell.lifetime = .keepAlways
@@ -34,7 +35,7 @@ final class LaunchTest: XCTestCase {
             let tab = app.descendants(matching: .any)[name]
             XCTAssertTrue(tab.waitForExistence(timeout: 30), name)
             tab.tap()
-            XCTAssertTrue(tab.isSelected, name)
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: tab)], timeout: 30), .completed, name)
         }
         XCTAssertFalse(app.descendants(matching: .any)["Downloads"].exists)
     }

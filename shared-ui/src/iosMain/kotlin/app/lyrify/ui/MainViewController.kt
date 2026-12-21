@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.window.ComposeUIViewController
 import app.lyrify.settings.DisplaySettings
+import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import platform.UIKit.UIViewController
@@ -25,13 +26,16 @@ import platform.UIKit.UIViewController
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
 fun MainViewController(): UIViewController = ComposeUIViewController {
     CompositionLocalProvider(LocalUiGraph provides IosUiGraph, LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
-        IosApp()
+        IosApp(DisplaySettings.DEFAULT_DOCK)
     }
 }
 
-/** Onboarding, then the shell: the bottom bar over its tabs, each empty until its screens come (u-plan.md U2b). */
+/**
+ * Onboarding, then the shell: the bottom bar holding the tabs [dock] switches on that the graph's features offer, each
+ * empty until its screens come (u-plan.md U2b).
+ */
 @Composable
-internal fun IosApp() {
+internal fun IosApp(dock: List<DockItemSetting>) {
     LyrifyTheme {
         var setUp by rememberSaveable { mutableStateOf(false) }
         if (!setUp) {
@@ -48,18 +52,19 @@ internal fun IosApp() {
             )
         } else {
             val nav = rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) }
-            val items = remember { dockItems(DisplaySettings.DEFAULT_DOCK, IosUiGraph.features::offers) }
+            val features = LocalUiGraph.current.features
+            val items = remember(dock, features) { dockItems(dock, features::offers) }
             SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 Box(Modifier.fillMaxSize()) {
                     BottomChrome(
                         modifier = Modifier.align(Alignment.BottomCenter),
-                        barTop = remember { Kept(0f) },
+                        barTop = remember { Kept(Float.NaN) },
                         slot = BottomSlot.BAR_AND_DOCK,
                         still = false,
                         hidden = false,
                         selection = null,
                         bar = {},
-                        dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select) },
+                        dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier }) },
                     )
                 }
             }

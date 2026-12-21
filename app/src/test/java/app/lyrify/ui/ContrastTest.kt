@@ -377,7 +377,7 @@ class ContrastTest {
         "QueueScreens.kt" to Regex("tint = Color\\.White"),
     )
 
-    private fun source(name: String): String = uiSources().filter { it.name == name }.joinToString("\n") { it.readText() }
+    private fun source(name: String): String = uiSources().single { it.name == name }.readText()
 
     /** [text] without its comments, whose commas and brackets are not the code's; the lines stay where they were. */
     private fun code(text: String): String = text

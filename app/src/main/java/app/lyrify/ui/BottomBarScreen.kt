@@ -25,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,6 +33,7 @@ import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Settings > Display > Bottom bar (KJB 3.1, user 2026-11-18): its look, Standard or Slim; which items it holds and in

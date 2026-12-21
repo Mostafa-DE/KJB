@@ -1,6 +1,9 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
@@ -9,8 +12,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.settings.DisplaySettings
+import app.lyrify.settings.DockItemSetting
+import app.lyrify.settings.DockTab
 import kotlin.test.Test
-import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b). */
 @OptIn(ExperimentalTestApi::class)
@@ -18,19 +24,15 @@ class IosShellTest {
     @Test
     fun theIphoneHasNoneOfTheDroppedOrLaterFeatures() {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
-        // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40.
-        val none = UiFeatures(
-            ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
-            lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        )
-        assertEquals(none, IosUiGraph.features)
+        // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
+        assertFalse("=true" in IosUiGraph.features.toString(), IosUiGraph.features.toString())
     }
 
     @Test
     fun afterOnboardingTheBarShowsTheDefaultTabsAndEachOpens() = runComposeUiTest {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
-                IosApp()
+                IosApp(DisplaySettings.DEFAULT_DOCK)
             }
         }
         waitForIdle()
@@ -45,5 +47,33 @@ class IosShellTest {
             onNode(hasContentDescription(tab) and isSelectable()).assertIsSelected()
         }
         onNodeWithContentDescription("Downloads").assertDoesNotExist()
+    }
+
+    @Test
+    fun theBarLeavesOffEveryTabSwitchedOnThatTheGraphHasNoFeatureFor() = runComposeUiTest {
+        // Settings > Bottom bar on Android can switch on Downloads and Insights; a settings.json restored here keeps them.
+        val dock = DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.QUEUES, DockTab.DOWNLOADS, DockTab.INSIGHTS)) }
+        var graph by mutableStateOf<UiGraph>(IosUiGraph)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp(dock)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        waitForIdle()
+        onNode(hasContentDescription("Queues") and isSelectable()).assertExists()
+        onNodeWithContentDescription("Downloads").assertDoesNotExist()
+        onNodeWithContentDescription("Insights").assertDoesNotExist()
+        runOnUiThread {
+            graph = object : UiGraph by IosUiGraph {
+                override val features = IosUiGraph.features.copy(downloads = true)
+            }
+        }
+        waitForIdle()
+        onNode(hasContentDescription("Downloads") and isSelectable()).assertExists()
+        onNodeWithContentDescription("Insights").assertDoesNotExist()
     }
 }

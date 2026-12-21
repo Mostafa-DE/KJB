@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Huddle (huddle/, ui/HuddleScreen.kt, ui/HuddleSheets.kt): friends send each other songs, albums and playlists;
+         only song details travel, sealed on the phone. Labels are 3 words or fewer; sentences only in sheets and
+         dialogs. Never the words key, encrypt or relay in the main flow. -->
     <string name="huddle_title">Huddle</string>
+    <!-- The bar's Huddle item, for TalkBack while a friend plays now. -->
     <string name="huddle_live_dot">a friend is playing</string>
 </resources>

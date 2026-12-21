@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.animation.AnimatedVisibility
@@ -84,19 +86,22 @@ import app.lyrify.sharedui.nav_playlists
 import app.lyrify.sharedui.nav_queues
 import app.lyrify.sharedui.nav_search
 import app.lyrify.sharedui.nav_tools
+import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 // The bottom bar the user makes (KJB 3.1, user 2026-11-18): which items it holds and in what order, how its names fit,
-// and hiding it while a page scrolls. The rules are pure, so they are tested on the JVM; the bar itself is in Chrome.kt.
+// and hiding it while a page scrolls. The rules are pure, so they are tested on the JVM; the bar itself ([Dock]) is below.
 
 /** Whether the phone can offer [tab] on the bar now: Downloads while its add-on is installed, Books while the library holds a book. */
+@HiddenFromObjC
 fun dockOffers(tab: DockTab, downloads: Boolean, books: Boolean): Boolean = when (tab) {
     DockTab.DOWNLOADS -> downloads
     DockTab.BOOKS -> books
@@ -108,6 +113,7 @@ fun dockOffers(tab: DockTab, downloads: Boolean, books: Boolean): Boolean = when
  * Library always among them. More than that only once an item the phone could not offer is back (its add-on installed
  * again): then Library and the first others in the order, so the bar never grows past its size.
  */
+@HiddenFromObjC
 fun dockItems(setting: List<DockItemSetting>, offered: (DockTab) -> Boolean): List<DockTab> {
     val on = setting.filter { it.on && offered(it.tab) }.map { it.tab }
     if (on.size <= DisplaySettings.MAX_DOCK) return on
@@ -116,10 +122,12 @@ fun dockItems(setting: List<DockItemSetting>, offered: (DockTab) -> Boolean): Li
 }
 
 /** Whether one more item fits on the bar: fewer than [DisplaySettings.MAX_DOCK] of those switched on are [offered]. */
+@HiddenFromObjC
 fun dockHasRoom(setting: List<DockItemSetting>, offered: (DockTab) -> Boolean): Boolean =
     setting.count { it.on && offered(it.tab) } < DisplaySettings.MAX_DOCK
 
 /** [setting] with [tab] switched [on]; Library never goes off, and nothing goes on once the bar is full ([dockHasRoom]). */
+@HiddenFromObjC
 fun dockSwitched(setting: List<DockItemSetting>, tab: DockTab, on: Boolean, offered: (DockTab) -> Boolean): List<DockItemSetting> = when {
     tab == DockTab.LIBRARY -> setting
     on && setting.any { it.tab == tab && it.on } -> setting
@@ -131,6 +139,7 @@ fun dockSwitched(setting: List<DockItemSetting>, tab: DockTab, on: Boolean, offe
  * [setting] with [tab] moved one place [up] (or down) among the items [offered], as Settings lists them: it swaps with
  * the nearest of them that way, and the items not offered now (not listed) keep their places.
  */
+@HiddenFromObjC
 fun dockMoved(setting: List<DockItemSetting>, tab: DockTab, up: Boolean, offered: (DockTab) -> Boolean): List<DockItemSetting> {
     val at = setting.indexOfFirst { it.tab == tab }
     if (at < 0) return setting
@@ -149,15 +158,18 @@ fun dockMoved(setting: List<DockItemSetting>, tab: DockTab, up: Boolean, offered
  * The items switched on and [offered] that the bar has no room for ([dockItems]): only once an item the phone could not
  * offer is back on a full bar. Settings says so on their rows rather than show them as on the bar.
  */
+@HiddenFromObjC
 fun dockLeftOff(setting: List<DockItemSetting>, offered: (DockTab) -> Boolean): Set<DockTab> {
     val items = dockItems(setting, offered)
     return setting.filter { it.on && offered(it.tab) && it.tab !in items }.map { it.tab }.toSet()
 }
 
 /** Search and Tools when the bar ([items]) leaves them off: Library's top bar shows a button for each, so both stay in reach. */
+@HiddenFromObjC
 fun offBar(items: List<DockTab>): List<DockTab> = listOf(DockTab.SEARCH, DockTab.TOOLS).filter { it !in items }
 
 /** The tab the app opens on: the [last] one while it is on the bar ([items]), else Library. */
+@HiddenFromObjC
 fun dockStart(last: DockTab, items: List<DockTab>): DockTab = last.takeIf { it in items } ?: DockTab.LIBRARY
 
 /**
@@ -166,6 +178,7 @@ fun dockStart(last: DockTab, items: List<DockTab>): DockTab = last.takeIf { it i
  * null when even that is too wide, and the names are left out (icons only, a hold shows the name), so no name is ever
  * cut or wrapped.
  */
+@HiddenFromObjC
 fun dockLabelShare(widest: Float, room: Float): Float? {
     if (room <= 0f) return null
     if (widest <= room) return 1f
@@ -175,6 +188,7 @@ fun dockLabelShare(widest: Float, room: Float): Float? {
 }
 
 /** How small a Standard bar's names may get: a little (user 2026-11-18, "shrinks slightly"). */
+@HiddenFromObjC
 const val DOCK_LABEL_SMALLEST: Float = 0.75f
 
 /**
@@ -183,6 +197,7 @@ const val DOCK_LABEL_SMALLEST: Float = 0.75f
  * always under its item. Each slot starts on a whole pixel and together they cover the width exactly, none more than
  * a pixel wider than another.
  */
+@HiddenFromObjC
 class DockSlots(count: Int, private val width: Int) {
     private val count = count.coerceAtLeast(1)
 
@@ -204,6 +219,7 @@ class DockSlots(count: Int, private val width: Int) {
  * way since it last turned ([travel], px, toward its end when positive). Pure, so its rules are tested on the JVM.
  */
 @Immutable
+@HiddenFromObjC
 data class DockScroll(val hidden: Boolean = false, val travel: Float = 0f) {
     /**
      * After one scroll of a page: [consumedY] is what the page's list moved (Compose's sign: negative as the content goes
@@ -242,6 +258,7 @@ private val DockItemSetting.on: Boolean get() = shown || tab == DockTab.LIBRARY
  * so nothing else redraws; null outside the shell).
  */
 @Stable
+@HiddenFromObjC
 data class DockBar(
     val items: List<DockTab> = DOCK_TABS,
     val toolsDot: Boolean = false,
@@ -252,6 +269,7 @@ data class DockBar(
 }
 
 /** The shell's [DockBar], for Library's top bar and Settings > Bottom bar. */
+@HiddenFromObjC
 val LocalDockBar = compositionLocalOf { DockBar() }
 
 /**
@@ -259,6 +277,7 @@ val LocalDockBar = compositionLocalOf { DockBar() }
  * then), and the friends still here playing now by the names you see, those begun last first ([playing]; the bar's live
  * dot, the headers' bars, their count, TalkBack's name).
  */
+@HiddenFromObjC
 data class HuddleLive(val joined: Boolean = true, val playing: List<String> = emptyList())
 
 /**
@@ -266,6 +285,7 @@ data class HuddleLive(val joined: Boolean = true, val playing: List<String> = em
  * removed, and as the app comes back) and whether the library holds a book; each null until known.
  */
 @Immutable
+@HiddenFromObjC
 data class DockOffers(val downloads: Boolean?, val books: Boolean?) {
     /** Whether [tab] is on offer: until the phone has said, it is, so the bar never fills in a moment after each start. */
     fun offers(tab: DockTab): Boolean = dockOffers(tab, downloads != false, books != false)
@@ -278,6 +298,7 @@ data class DockOffers(val downloads: Boolean?, val books: Boolean?) {
  * brings it back. While [on] is false (the setting, the tour, TalkBack) it stays shown.
  */
 @Stable
+@HiddenFromObjC
 class DockHide(private val threshold: Float) : NestedScrollConnection {
     var on: Boolean = false
     private var scroll = DockScroll()
@@ -300,6 +321,7 @@ class DockHide(private val threshold: Float) : NestedScrollConnection {
 }
 
 @Composable
+@HiddenFromObjC
 fun rememberDockHide(): DockHide {
     val density = LocalDensity.current
     return remember(density) { DockHide(with(density) { DOCK_HIDE_TRAVEL.toPx() }) }
@@ -310,6 +332,7 @@ private val DOCK_HIDE_TRAVEL = 16.dp
 
 // The dock
 
+@HiddenFromObjC
 val DockTab.label: StringResource
     get() = when (this) {
         DockTab.LIBRARY -> Res.string.nav_library
@@ -324,6 +347,7 @@ val DockTab.label: StringResource
         DockTab.TOOLS -> Res.string.nav_tools
     }
 
+@HiddenFromObjC
 val DockTab.icon: Int
     get() = when (this) {
         DockTab.LIBRARY -> glyph(Glyph.LIBRARY_MUSIC)
@@ -349,6 +373,7 @@ private val DockTab.selectedIcon: Int
     }
 
 /** The dot on Tools: songs to check, duplicate groups not opened yet, or the AI needing the user. */
+@HiddenFromObjC
 fun toolsDot(checks: Int, duplicates: Int, aiAttention: Boolean): Boolean = checks > 0 || duplicates > 0 || aiAttention
 
 /**
@@ -370,6 +395,7 @@ private fun DockDot(dot: Boolean, modifier: Modifier, ping: Boolean = false) {
 }
 
 /** A dock item's name for TalkBack: its label, then its dot when it has one. */
+@HiddenFromObjC
 fun dockItemName(vararg parts: String?): String = parts.filterNotNull().joinToString(", ")
 
 /**
@@ -379,11 +405,12 @@ fun dockItemName(vararg parts: String?): String = parts.filterNotNull().joinToSt
  * [style]: Standard, 64 dp, each icon over its name (all names a little smaller when one would not fit, else icons
  * only), or Slim, 48 dp, icons only (user 2026-11-18); without names, holding an icon shows its name. TalkBack hears
  * every item's name either way.
- * [chrome] and [itemTarget] are the tour's marks.
+ * [capsule] and [itemTarget]: the first-run tour's marks on the capsule and on each item.
  */
 @Composable
-fun Dock(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, modifier: Modifier = Modifier, live: Boolean = false, chrome: Modifier = Modifier, itemTarget: (DockTab) -> Modifier = { Modifier }) {
-    GlassSurface(null, CircleShape, modifier.fillMaxWidth().padding(horizontal = 12.dp).then(chrome), solid = true) {
+@HiddenFromObjC
+fun Dock(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, capsule: Modifier, itemTarget: (DockTab) -> Modifier, modifier: Modifier = Modifier, live: Boolean = false) {
+    GlassSurface(null, CircleShape, modifier.fillMaxWidth().padding(horizontal = 12.dp).then(capsule), solid = true) {
         DockItems(items, selected, style, dot, onSelect, live, itemTarget)
     }
 }
@@ -534,6 +561,7 @@ private fun DockItem(tab: DockTab, label: String, selected: Boolean, dot: Boolea
 }
 
 /** A bar item's icon's test tag: it is no TalkBack stop of its own, so device tests find it by this. */
+@HiddenFromObjC
 const val DOCK_ICON_TAG: String = "dock icon"
 
 /** One spread of the live dot's ring (the mockup's ping). */
