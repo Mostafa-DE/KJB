@@ -164,6 +164,34 @@ class SlotEngineTest {
         heard.clear()
     }
 
+    /**
+     * Song 3 250 ms in after the player went on by itself from song 2, song 2's done still on its way, through a bridge
+     * that synced [first] of the album played from song 1. The book follows the player to song 2 as the owner does, a
+     * change of place only, so it never reaches sync. Calls and heard cleared.
+     */
+    private fun wentOnByItself(first: (QueueBook) -> QueueBook = { it }): Triple<QueueBridge, QueueBook, List<Long>> {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        val book = first(QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book)
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.finish(0)
+        graph.deliver()
+        val uids = engine.loaded
+        val atSong2 = book.at(uids[1], now = 2)
+        assertTrue(movedOnly(book, atSong2))
+        graph.pathDelayUs = 150_000
+        graph.render(1, frames(176), atNs = 2_000)
+        engine.tick()
+        graph.render(1, frames(180), atNs = 3_000)
+        graph.render(0, 19_200, atNs = 3_000)
+        graph.calls.clear()
+        heard.clear()
+        return Triple(bridge, atSong2, uids)
+    }
+
     @Test
     fun `T-I3-1 the next song is scheduled on the other slot and starts on the sample after the boundary`() {
         graph.nodeNow = 9_000_000
@@ -921,25 +949,7 @@ class SlotEngineTest {
     @Test
     fun `the queue's song taken out after the player went on by itself leaves the next song sounding where it is`() {
         val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
-        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
-        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
-        bridge.sync(book, find)
-        engine.setPlayWhenReady(true)
-        graph.render(0, frames(176), atNs = 1_000)
-        engine.tick()
-        graph.finish(0)
-        graph.deliver()
-        val uids = engine.loaded
-        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
-        book = book.at(uids[1], now = 2)
-        graph.pathDelayUs = 150_000
-        graph.render(1, frames(176), atNs = 2_000)
-        engine.tick()
-        graph.render(1, frames(180), atNs = 3_000)
-        graph.render(0, 19_200, atNs = 3_000)
-        graph.calls.clear()
-        heard.clear()
-
+        var (bridge, book, uids) = wentOnByItself()
         book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
         bridge.sync(book, find)
         assertEquals(listOf("stop 1"), graph.calls)
@@ -951,22 +961,7 @@ class SlotEngineTest {
     @Test
     fun `Remember my place seeking as the next song starts after the player went on by itself keeps that place through the edit`() {
         val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
-        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
-        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
-        bridge.sync(book, find)
-        engine.setPlayWhenReady(true)
-        graph.render(0, frames(176), atNs = 1_000)
-        engine.tick()
-        graph.finish(0)
-        graph.deliver()
-        val uids = engine.loaded
-        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
-        book = book.at(uids[1], now = 2)
-        graph.pathDelayUs = 150_000
-        graph.render(1, frames(176), atNs = 2_000)
-        engine.tick()
-        graph.render(1, frames(180), atNs = 3_000)
-        graph.render(0, 19_200, atNs = 3_000)
+        var (bridge, book, uids) = wentOnByItself()
         atStart = { uid -> if (uid == uids[2]) engine.seek(engine.index, 90_000) }
 
         book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
@@ -1021,25 +1016,7 @@ class SlotEngineTest {
     @Test
     fun `the queue's song moved to the trash after the player went on by itself leaves the next song sounding where it is`() {
         val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
-        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
-        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
-        bridge.sync(book, find)
-        engine.setPlayWhenReady(true)
-        graph.render(0, frames(176), atNs = 1_000)
-        engine.tick()
-        graph.finish(0)
-        graph.deliver()
-        val uids = engine.loaded
-        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
-        book = book.at(uids[1], now = 2)
-        graph.pathDelayUs = 150_000
-        graph.render(1, frames(176), atNs = 2_000)
-        engine.tick()
-        graph.render(1, frames(180), atNs = 3_000)
-        graph.render(0, 19_200, atNs = 3_000)
-        graph.calls.clear()
-        heard.clear()
-
+        var (bridge, book, _) = wentOnByItself()
         book = book.forget(setOf(songs[1].path))
         bridge.sync(book, find)
         assertEquals(listOf("stop 1"), graph.calls)
@@ -1050,26 +1027,8 @@ class SlotEngineTest {
     @Test
     fun `the queue's song taken out after the player went on by itself in a queue loaded after an edit leaves the next song sounding`() {
         val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
-        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
-        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
         // Taken out before the player loads the queue: an edit's jump already in the book.
-        book = assertNotNull(book.remove(assertNotNull(book.currentId), assertNotNull(book.current?.current).uid)).book
-        bridge.sync(book, find)
-        engine.setPlayWhenReady(true)
-        graph.render(0, frames(176), atNs = 1_000)
-        engine.tick()
-        graph.finish(0)
-        graph.deliver()
-        val uids = engine.loaded
-        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
-        book = book.at(uids[1], now = 2)
-        graph.pathDelayUs = 150_000
-        graph.render(1, frames(176), atNs = 2_000)
-        engine.tick()
-        graph.render(1, frames(180), atNs = 3_000)
-        graph.render(0, 19_200, atNs = 3_000)
-        graph.calls.clear()
-
+        var (bridge, book, uids) = wentOnByItself { assertNotNull(it.remove(assertNotNull(it.currentId), assertNotNull(it.current?.current).uid)).book }
         book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
         bridge.sync(book, find)
         assertEquals(listOf("stop 1"), graph.calls)
@@ -1088,22 +1047,7 @@ class SlotEngineTest {
     @Test
     fun `a tap on the song playing after an edit's jump restarts it`() {
         val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
-        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
-        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
-        bridge.sync(book, find)
-        engine.setPlayWhenReady(true)
-        graph.render(0, frames(176), atNs = 1_000)
-        engine.tick()
-        graph.finish(0)
-        graph.deliver()
-        val uids = engine.loaded
-        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
-        book = book.at(uids[1], now = 2)
-        graph.pathDelayUs = 150_000
-        graph.render(1, frames(176), atNs = 2_000)
-        engine.tick()
-        graph.render(1, frames(180), atNs = 3_000)
-        graph.render(0, 19_200, atNs = 3_000)
+        var (bridge, book, uids) = wentOnByItself()
         book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
         bridge.sync(book, find)
         heard.clear()
@@ -1111,5 +1055,28 @@ class SlotEngineTest {
         book = book.jump(assertNotNull(book.currentId), 1, now = 3).book
         bridge.sync(book, find)
         assertEquals(listOf("seeked 250 0"), heard)
+    }
+
+    @Test
+    fun `a tap in the same sync as an edit's jump after the player went on by itself restarts the song`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        var (bridge, book, uids) = wentOnByItself()
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
+        book = book.jump(assertNotNull(book.currentId), 1, now = 3).book
+        bridge.sync(book, find)
+        assertEquals(listOf("started ${uids[2]} lap false natural true", "seeked 250 0"), heard)
+        assertEquals(listOf("schedule 0 03 from 0"), graph.scheduled(0))
+    }
+
+    @Test
+    fun `the queue's song taken out while paused after the player went on by itself waits at the next song's start`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        var (bridge, book, uids) = wentOnByItself()
+        engine.setPlayWhenReady(false)
+        heard.clear()
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
+        bridge.sync(book, find)
+        assertEquals(listOf("seeked 250 0"), heard)
+        assertEquals(0L, engine.positionMs)
     }
 }

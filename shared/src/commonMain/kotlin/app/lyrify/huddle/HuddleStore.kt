@@ -655,6 +655,11 @@ internal class OkioHuddleFiles(
             sink.write(HuddleJson.encode(t).encodeToByteArray())
         }
     }
+
+    internal companion object {
+        /** HuddleSerializer's on Android: StartedOver's suffix, so the iPhone's notes read alike. */
+        const val NOTE_SUFFIX: String = "-started-over"
+    }
 }
 
 /**

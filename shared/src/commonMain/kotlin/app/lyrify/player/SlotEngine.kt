@@ -272,7 +272,8 @@ class SlotEngine(
     /**
      * Runs a call from outside (a public member or a done), then tells the listener what it did, in order, once its state
      * is final; the listener's own calls back in run inside it, and what they tell joins the same queue. A listener that
-     * calls back on every call it is told never ends the queue; KJB's owners do not. On a throw, what is left is dropped.
+     * calls back on every call it is told never ends the queue; KJB's owners do not. On a throw, what is left is dropped:
+     * an owner that throws may miss a call.
      */
     private fun <T> entry(body: () -> T): T {
         if (entered) return body()
