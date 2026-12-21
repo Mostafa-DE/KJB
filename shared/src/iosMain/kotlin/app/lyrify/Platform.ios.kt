@@ -16,8 +16,10 @@ import platform.Foundation.localizedCompare
 import platform.Foundation.precomposedStringWithCanonicalMapping
 import platform.Foundation.precomposedStringWithCompatibilityMapping
 import platform.Foundation.uppercaseString
+import platform.posix.CLOCK_MONOTONIC_RAW
 import platform.posix.F_FULLFSYNC
 import platform.posix.O_RDONLY
+import platform.posix.clock_gettime_nsec_np
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.fcntl
@@ -128,6 +130,10 @@ internal actual fun syncFile(path: Path) {
         close(fd)
     }
 }
+
+// mach_continuous_time: the awake clock's base plus sleep (design.md F-T1), never Darwin's CLOCK_MONOTONIC on another base.
+@OptIn(ExperimentalForeignApi::class)
+actual fun sinceBootNanos(): Long = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW.toUInt()).toLong()
 
 // In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
 // non-base characters M.
