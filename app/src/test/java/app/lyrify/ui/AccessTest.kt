@@ -17,12 +17,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.player.PlaybackService
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.uiSources
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -278,16 +281,28 @@ class AccessTest {
 @Config(sdk = [35])
 class MainActivitySetupTest {
     /**
-     * Before KJB opens: a shared storage to ask about, the update check done a moment ago (no GitHub from a test), and
-     * the playback service binding to nothing (ReorderHandleTest), as a controller left by an earlier test binds at once.
+     * Before KJB opens: a shared storage to ask about, the update check done a moment ago (no GitHub from a test), the
+     * playback service binding to nothing (ReorderHandleTest), as a controller left by an earlier test binds at once, and
+     * a new install's settings. The settings' DataStore lives as long as the JVM, so an earlier class may have finished
+     * setup; with All files access, which Robolectric reports as allowed, KJB would skip Welcome. They are put back after.
      */
     @get:Rule(order = 0)
     val phone = object : ExternalResource() {
+        private var kept: Settings? = null
+
         override fun before() {
             val app = ApplicationProvider.getApplicationContext<Application>()
             ShadowEnvironment.addExternalDir("music")
             app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
             shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+            val store = Lyrify.settings(app)
+            kept = runBlocking { store.settings.first() }
+            assertTrue(runBlocking { store.update { Settings() } })
+        }
+
+        override fun after() {
+            val before = kept ?: return
+            runBlocking { Lyrify.settings(ApplicationProvider.getApplicationContext()).update { before } }
         }
     }
 
