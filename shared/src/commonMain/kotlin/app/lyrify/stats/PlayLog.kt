@@ -9,8 +9,8 @@ import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 import app.lyrify.audio.OutputKind
+import app.lyrify.data.writeSynced
 import app.lyrify.huddle.OkioHuddleFiles
-import app.lyrify.huddle.writeSynced
 import app.lyrify.library.SongRef
 import app.lyrify.player.OWN_QUEUE_KEY
 import app.lyrify.player.SourceKind

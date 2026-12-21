@@ -12,6 +12,8 @@ import app.lyrify.backup.JsonFields.int
 import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.ZipLimits
+import app.lyrify.data.keepAside
+import app.lyrify.data.writeSynced
 import app.lyrify.data.writeWithRetries
 import app.lyrify.stats.PlayRow
 import app.lyrify.stats.PlaysSchema
@@ -760,44 +762,6 @@ internal class OkioHuddlePhotos(
         const val SUFFIX = ".jpg"
         const val PART = ".part"
     }
-}
-
-/**
- * The unreadable [bytes] of [store] (`huddle`, `queues`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
- * the newest copy only, and first the note Android's StartedOver reads (`<store>-started-over`), as its serializers do; the
- * copy's name. [backupDir] is made when missing. Throws an IOException when the note or the copy cannot be made: the store
- * then stays as it is.
- */
-internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit): String {
-    fileSystem.createDirectories(backupDir)
-    writeSynced(fileSystem, backupDir / "$store-started-over", ByteArray(0))
-    val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }
-    copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
-    val copy = backupDir / "$store-corrupt-${clock()}.json"
-    // On storage before the store starts over.
-    writeSynced(fileSystem, copy, bytes, mustCreate = true)
-    log("$store unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
-    copies.forEach { old ->
-        try {
-            fileSystem.delete(old, mustExist = false)
-        } catch (e: IOException) {
-            log("$store: old copy ${old.name} not removed: ${e::class.simpleName}")
-        }
-    }
-    return copy.name
-}
-
-/**
- * [bytes] written to [path] and synced to storage ([syncFile]) before this returns, as Android's SYNC writes (a file there
- * already is replaced, unless [mustCreate]).
- */
-internal fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
-    fileSystem.openReadWrite(path, mustCreate = mustCreate).use { handle ->
-        handle.resize(0)
-        handle.write(0, bytes, 0, bytes.size)
-        handle.flush()
-    }
-    syncFile(path)
 }
 
 /**
