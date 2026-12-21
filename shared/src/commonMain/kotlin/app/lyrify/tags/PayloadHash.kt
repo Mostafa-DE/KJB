@@ -40,7 +40,7 @@ data class Payload(
 data class PayloadSlice(val format: AudioFormat, val sha256: String, val whole: Boolean)
 
 /** An MP3's encoder [delay] and [padding] in samples: what a gapless player trims from its start and its end. */
-data class Mp3Gapless(val delay: Int, val padding: Int)
+internal data class Mp3Gapless(val delay: Int, val padding: Int)
 
 /**
  * The one audio payload hash, used by the writer's checks, by Undo and by Duplicates. It covers the audio data only,
@@ -115,26 +115,29 @@ object PayloadHash {
      * frame (LAME's, or FFmpeg's "Lavf"/"Lavc", as FFmpeg reads them), as the encoder wrote them: a player adds its own
      * decoder's delay. Null when it has none (it plays untrimmed), is not an MP3, or cannot be read.
      */
-    fun mp3Gapless(path: Path): Mp3Gapless? {
+    internal fun mp3Gapless(path: Path): Mp3Gapless? {
         if (path.name.substringAfterLast('.', "").lowercase() != "mp3") return null
         return try {
             handle(path).use { handle ->
                 val file = Reader(handle)
                 val start = id3v2End(file, 0)
                 val head = file.read(start, minOf(SYNC_WINDOW, file.size - start).toInt())
-                val at = (0 until head.size - 3).firstOrNull { mpegFrameHeader(head, it) } ?: return null
-                val b1 = head[at + 1].toInt() and 0xFF
-                if (b1 and 0x06 != 0x02) return null
-                // The header follows the side info: MPEG-1's is longer than MPEG-2's and 2.5's, mono's shorter than stereo's.
-                val mono = head[at + 3].toInt() and 0xC0 == 0xC0
-                val xing = at + 4 + if (b1 and 0x18 == 0x18) (if (mono) 17 else 32) else (if (mono) 9 else 17)
-                if (xing + 8 > head.size || head.decodeToString(xing, xing + 4) !in XING_IDS) return null
-                val flags = Buffer().write(head, xing + 4, Int.SIZE_BYTES).readInt()
-                val lame = xing + 8 + XING_FIELDS.sumOf { (flag, bytes) -> if (flags and flag != 0) bytes else 0 }
-                val delays = lame + LAME_DELAYS_AT
-                if (delays + 3 > head.size || head.decodeToString(lame, lame + 4) !in LAME_ENCODERS) return null
-                val bits = (head[delays].toInt() and 0xFF shl 16) or (head[delays + 1].toInt() and 0xFF shl 8) or (head[delays + 2].toInt() and 0xFF)
-                Mp3Gapless(bits shr 12, bits and 0xFFF)
+                // The first frame start whose LAME tag reads: bytes before the first frame may look like a frame start.
+                (0 until head.size - 3).firstNotNullOfOrNull { at ->
+                    val b1 = head[at + 1].toInt() and 0xFF
+                    if (!mpegFrameHeader(head, at) || b1 and 0x06 != 0x02) return@firstNotNullOfOrNull null
+                    // The header follows the side info: MPEG-1's is longer than MPEG-2's and 2.5's, mono's shorter than stereo's.
+                    // A frame's CRC is not counted: LAME writes the header at the same place, where FFmpeg and Media3 read it.
+                    val mono = head[at + 3].toInt() and 0xC0 == 0xC0
+                    val xing = at + 4 + if (b1 and 0x18 == 0x18) (if (mono) 17 else 32) else (if (mono) 9 else 17)
+                    if (xing + 8 > head.size || head.decodeToString(xing, xing + 4) !in XING_IDS) return@firstNotNullOfOrNull null
+                    val flags = Buffer().write(head, xing + 4, Int.SIZE_BYTES).readInt()
+                    val lame = xing + 8 + XING_FIELDS.sumOf { (flag, bytes) -> if (flags and flag != 0) bytes else 0 }
+                    val delays = lame + LAME_DELAYS_AT
+                    if (delays + 3 > head.size || head.decodeToString(lame, lame + 4) !in LAME_ENCODERS) return@firstNotNullOfOrNull null
+                    val bits = (head[delays].toInt() and 0xFF shl 16) or (head[delays + 1].toInt() and 0xFF shl 8) or (head[delays + 2].toInt() and 0xFF)
+                    Mp3Gapless(bits shr 12, bits and 0xFFF)
+                }
             }
         } catch (_: IOException) {
             null // safe: a song that cannot be read plays untrimmed, and the player tells its own read error

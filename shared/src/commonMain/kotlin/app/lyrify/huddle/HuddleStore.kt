@@ -765,9 +765,11 @@ internal class OkioHuddlePhotos(
 /**
  * The unreadable [bytes] of [store] (`huddle`, `queues`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
  * the newest copy only, and first the note Android's StartedOver reads (`<store>-started-over`), as its serializers do; the
- * copy's name. Throws an IOException when the note or the copy cannot be made: the store then stays as it is.
+ * copy's name. [backupDir] is made when missing. Throws an IOException when the note or the copy cannot be made: the store
+ * then stays as it is.
  */
 internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit): String {
+    fileSystem.createDirectories(backupDir)
     writeSynced(fileSystem, backupDir / "$store-started-over", ByteArray(0))
     val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }
     copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }

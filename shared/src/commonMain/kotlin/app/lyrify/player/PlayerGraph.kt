@@ -73,11 +73,14 @@ internal class OkioQueueFiles(
         scope = scope,
     )
 
+    /** One place write at a time, whatever [io] runs at once: they all write [placeFile]'s one aside file. */
+    private val placeWrites = Mutex()
+
     /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
     override suspend fun load(): Pair<QueueBook, Repeat> = withContext(io) {
         val book = store.data.first()
         val text = try {
-            if (fileSystem.exists(placeFile)) fileSystem.read(placeFile) { readUtf8() } else null
+            if (fileSystem.metadataOrNull(placeFile)?.isRegularFile == true) fileSystem.read(placeFile) { readUtf8() } else null
         } catch (e: IOException) {
             log("playback place not readable (${e::class.simpleName})")
             null
@@ -92,19 +95,21 @@ internal class OkioQueueFiles(
     /** Aside, then moved over: the place before stays when it cannot be written. */
     override suspend fun savePlace(place: PlaybackPlace) {
         val aside = "$placeFile.tmp".toPath()
-        withContext(io) {
-            try {
-                placeFile.parent?.let { fileSystem.createDirectories(it) }
-                // On storage before the move: a power cut after it must not leave an empty file, which loses Repeat.
-                writeSynced(fileSystem, aside, PlaybackJson.encode(place).encodeToByteArray())
-                fileSystem.atomicMove(aside, placeFile)
-            } catch (e: IOException) {
+        placeWrites.withLock {
+            withContext(io) {
                 try {
-                    fileSystem.delete(aside, mustExist = false)
-                } catch (_: IOException) {
-                    // safe: the place write already failed and is logged below; a leftover is written over next time
+                    placeFile.parent?.let { fileSystem.createDirectories(it) }
+                    // On storage before the move: a power cut after it must not leave an empty file, which loses Repeat.
+                    writeSynced(fileSystem, aside, PlaybackJson.encode(place).encodeToByteArray())
+                    fileSystem.atomicMove(aside, placeFile)
+                } catch (e: IOException) {
+                    try {
+                        fileSystem.delete(aside, mustExist = false)
+                    } catch (_: IOException) {
+                        // safe: the place write already failed and is logged below; a leftover is written over next time
+                    }
+                    log("playback place not written (${e::class.simpleName})")
                 }
-                log("playback place not written (${e::class.simpleName})")
             }
         }
     }
