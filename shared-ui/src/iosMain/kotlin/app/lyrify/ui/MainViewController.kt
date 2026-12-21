@@ -58,7 +58,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 Box(Modifier.fillMaxSize()) {
                     BottomChrome(
                         modifier = Modifier.align(Alignment.BottomCenter),
-                        barTop = remember { Kept(0f) },
+                        barTop = remember { Kept(Float.NaN) },
                         slot = BottomSlot.BAR_AND_DOCK,
                         still = false,
                         hidden = false,
