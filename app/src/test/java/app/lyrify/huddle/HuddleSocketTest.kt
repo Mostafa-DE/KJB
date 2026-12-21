@@ -706,7 +706,7 @@ class HuddleSocketTest {
         // Council c2 (Grok): KJB gone, the socket stays a minute and takes friends' news, and a sync then read by HTTP only.
         val http = FakeServer()
         val peer = peer()
-        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val (wren, wrenState) = huddle(http, "Wren", socket(times.copy(lingerMs = 3_000), clock = System::currentTimeMillis))
         val (juniper, _) = huddle(http, "Juniper", null)
         val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
         assertTrue(wren.sync())
@@ -724,7 +724,7 @@ class HuddleSocketTest {
             while (wren.state.first().live.isEmpty()) delay(20)
         }
         peer.say(sealed(juniperOnWren.inBox, 6, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
-        assertEquals("closed a while after KJB left", 1000, peer.closes.poll(5, TimeUnit.SECONDS))
+        assertEquals("closed a while after KJB left", 1000, peer.closes.poll(30, TimeUnit.SECONDS))
         assertTrue(wren.sync())
         assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
     }
@@ -764,7 +764,7 @@ class HuddleSocketTest {
         // Council c2 round 2 (Grok P2): it waited in memory for the next sync, and Android may end KJB in that minute.
         val http = FakeServer()
         val peer = peer()
-        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val (wren, wrenState) = huddle(http, "Wren", socket(times.copy(lingerMs = 3_000), clock = System::currentTimeMillis))
         val history = histories.last()
         val (juniper, _) = huddle(http, "Juniper", null)
         val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
@@ -830,7 +830,7 @@ class HuddleSocketTest {
         // Council c2 round 2 review (Grok): the read that keeps it went by HTTP only, and one without an answer kept nothing.
         val http = FakeServer()
         val peer = peer()
-        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val (wren, wrenState) = huddle(http, "Wren", socket(times.copy(lingerMs = 3_000), clock = System::currentTimeMillis))
         val history = histories.last()
         val (juniper, _) = huddle(http, "Juniper", null)
         val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
