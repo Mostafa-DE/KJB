@@ -19,7 +19,11 @@ struct KJBApp: App {
 
 struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController()
+        #if DEBUG
+        // Huddle's debug screen (I2c-c), until the Huddle tab replaces it (U2h).
+        if ProcessInfo.processInfo.arguments.contains("-KJBHuddleDebug") { return HuddleDebugKt.HuddleDebugController() }
+        #endif
+        return MainViewControllerKt.MainViewController()
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
