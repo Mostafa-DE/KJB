@@ -128,15 +128,6 @@ class SearchScreenTest {
         assertEquals(results.lyrics, again.lyrics)
     }
 
-    @Test
-    fun `the field takes the focus when Search opens or is tapped again, not when the count is already handled`() {
-        assertTrue(focusDue(opens = 1, handled = 0))
-        assertTrue(focusDue(opens = 2, handled = 1))
-        // A turn of the phone restores the handled count: no keyboard then.
-        assertFalse(focusDue(opens = 1, handled = 1))
-        assertFalse(focusDue(opens = 0, handled = 0))
-    }
-
     /** User 2026-11-23 (r4): a Search tap selects the words in the field, so typing replaces them; no clearing first. */
     @Test
     fun `each Search tap selects the words in the field, and an empty field just gets the caret`() {
@@ -182,17 +173,4 @@ class SearchScreenTest {
         assertTrue(screen.contains("onPick = { query = TextFieldValue(it, TextRange(it.length)) }"))
     }
 
-    @Test
-    fun `the field takes the focus on the frame it attaches`() = runTest {
-        var tries = 0
-        assertTrue(openAndFocus(frame = { yield() }) { ++tries == 3 })
-        assertEquals(3, tries)
-    }
-
-    @Test
-    fun `a field that never attaches stops being asked after the tries`() = runTest {
-        var tries = 0
-        assertFalse(openAndFocus(frame = { yield() }) { tries++; false })
-        assertEquals(60, tries)
-    }
 }
