@@ -29,12 +29,12 @@ internal fun kjbViewController(content: @Composable () -> Unit): UIViewControlle
 /** What [kjbViewController] shows; PlatformUiIosTest composes it alone, as an iPhone test cannot draw a controller. */
 @Composable
 internal fun KjbRoot(content: @Composable () -> Unit) {
-    content()
+    CompositionLocalProvider(LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) { content() }
 }
 
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
-fun MainViewController(): UIViewController = ComposeUIViewController {
-    CompositionLocalProvider(LocalUiGraph provides IosUiGraph, LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
+fun MainViewController(): UIViewController = kjbViewController {
+    CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             BasicText("KJB is coming to iPhone.", Modifier.testTag("placeholder"), style = TextStyle(color = Color.White, fontSize = 20.sp))
         }

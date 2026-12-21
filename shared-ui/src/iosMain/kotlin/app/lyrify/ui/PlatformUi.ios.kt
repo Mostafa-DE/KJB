@@ -137,7 +137,7 @@ private class PredictiveHandler(
 }
 
 /**
- * ComposeUIViewController provides the dispatcher, its back swipe being on by default; without one this fails, as a
+ * The iPhone's root controller provides the dispatcher, its back swipe being on by default; without one this fails, as a
  * missing UiGraph does, never a back that silently does nothing. Leaving mid-swipe cancels the collector with the
  * composition's scope.
  */
