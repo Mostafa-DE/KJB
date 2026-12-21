@@ -1833,7 +1833,11 @@ class SongFilesTest {
                     }
                     assertEquals(name, saves, receiver.phone.saves.size)
                     // The friend's token is given back once the card no longer needs it, never while it does.
-                    if (card?.file?.token != null) assertEquals(name, after == After.FRIENDS, "t-card-$n" in server.files.getValue(camp.fileId).acked)
+                    if (card?.file?.token != null) {
+                        // After the book says the file is saved: waited for.
+                        if (after == After.FRIENDS) withTimeoutOrNull(5_000) { while (synchronized(server) { "t-card-$n" !in server.files.getValue(camp.fileId).acked }) delay(10) }
+                        assertEquals(name, after == After.FRIENDS, "t-card-$n" in server.files.getValue(camp.fileId).acked)
+                    }
                     if (ask) assertTrue(name, "t-ask-$n" in server.files.getValue(camp.fileId).acked)
                 }
             }
