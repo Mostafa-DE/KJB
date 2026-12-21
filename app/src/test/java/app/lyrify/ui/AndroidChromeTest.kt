@@ -55,6 +55,8 @@ class AndroidChromeTest {
             .flatMap { set -> set.walkTopDown().filter { it.extension == "kt" } }
             .associate { it.invariantSeparatorsPath to it.readText() }
         assertEquals(emptyList<String>(), rootRuleBreaks(sources, rootWrappers))
+        // No iPhone unit test can open kjbViewController (a11b-progress.log, U1e r8 fixes), so its one line is read here.
+        assertTrue(sources.getValue(rootWrappers.keys.last()).contains(" = ComposeUIViewController { KjbRoot(content) }\n"))
     }
 
     @Test
@@ -97,11 +99,13 @@ class AndroidChromeTest {
     }
 
     /**
-     * What breaks the root rule in [files] (path to source): any line outside [wrappers] that names setContent,
-     * ComposeUIViewController, ComposeView or AbstractComposeView, in code, a comment or a string alike, and a wrapper
-     * that is gone. Each wrapper provides LocalToasts, as KjbRootTest and PlatformUiIosTest check by running it, so a root
-     * that goes through one provides it too. Accepted limits: the wrappers themselves are trusted to those tests, and
-     * a root hidden on purpose (a name built from pieces, reflection) is out of scope.
+     * What breaks the root rule in [files] (path to source): any line outside the wrappers that names a public root API
+     * of Compose 1.13 (setContent, ComposeView, AbstractComposeView; on the iPhone ComposeUIViewController, ComposeUIView,
+     * renderComposeScene, ImageComposeScene), in code, a comment or a string alike; a wrapper whose names differ from its
+     * pin in [wrapperPins] (its import and its one call); and a wrapper that is gone. Each wrapper provides LocalToasts, as
+     * KjbRootTest and PlatformUiIosTest check, so a root that goes through one provides it too. Accepted limits: a root
+     * hidden on purpose (a name built from pieces, reflection) is out of scope, and compositions with no screen (Glance's
+     * provideContent in Widgets.kt, the runtime's Composition) cannot show a KJB screen.
      */
     private val rootWrappers = mapOf(
         "../app/src/main/java/app/lyrify/ui/AndroidChrome.kt" to listOf("import setContent", "setContent"),
@@ -109,17 +113,27 @@ class AndroidChromeTest {
             listOf("import ComposeUIViewController", "ComposeUIViewController"),
     )
 
-    private fun modules(settings: String): List<String> = listOf("app", "shared", "shared-ui")
+    /** The modules [settings] (a settings.gradle.kts) includes, as folders: ":a:b" is a/b. */
+    private fun modules(settings: String): List<String> =
+        Regex("""^include\((.*)\)""", RegexOption.MULTILINE).findAll(settings)
+            .flatMap { Regex("\":([^\"]+)\"").findAll(it.groupValues[1]) }
+            .map { it.groupValues[1].replace(':', '/') }
+            .toList()
 
     private fun rootRuleBreaks(files: Map<String, String>, wrapperPins: Map<String, List<String>>): List<String> {
-        val wrappers = wrapperPins.keys
-        val token = Regex("""\b(setContent|ComposeUIViewController|ComposeView|AbstractComposeView)\b""")
-        return wrappers.filterNot { it in files }.map { "$it is a root wrapper but is gone: put it back or change the list" } +
-            files.filterKeys { it !in wrappers }.flatMap { (path, source) ->
-                source.lines().flatMapIndexed { index, line ->
-                    token.findAll(line).map {
-                        "$path line ${index + 1} names ${it.value}: set the root through setKjbContent or kjbViewController"
+        val token = Regex("""\b(setContent|ComposeUIViewController|ComposeUIView|ComposeView|AbstractComposeView|renderComposeScene|ImageComposeScene)\b""")
+        return wrapperPins.keys.filterNot { it in files }.map { "$it is a root wrapper but is gone: put it back or change the list" } +
+            files.flatMap { (path, source) ->
+                val hits = source.lines().flatMapIndexed { index, line ->
+                    token.findAll(line).map { index + 1 to if (line.trimStart().startsWith("import ")) "import ${it.value}" else it.value }
+                }
+                val pin = wrapperPins[path]
+                when {
+                    pin == null -> hits.map { (line, name) ->
+                        "$path line $line names ${name.removePrefix("import ")}: set the root through setKjbContent or kjbViewController"
                     }
+                    hits.map { it.second } != pin -> listOf("$path names ${hits.map { it.second }}, not its pinned $pin: a wrapper holds one root")
+                    else -> emptyList()
                 }
             }
     }
