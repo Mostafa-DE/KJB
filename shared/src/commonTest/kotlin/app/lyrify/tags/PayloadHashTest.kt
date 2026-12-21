@@ -150,6 +150,27 @@ class PayloadHashTest {
     }
 
     @Test
+    fun `a LAME header reads alike with MPEG-2_5 or a free-format frame and with tags or a cut frame at the end`() {
+        val audio = mp3Audio()
+        val mpeg25 = byteArrayOf(0xFF.toByte(), 0xE3.toByte(), 0x80.toByte(), 0x00)
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("mpeg2.5.mp3", mp3(audio = lameFrame(576, 1_234, header = mpeg25, sideInfo = 17) + audio))))
+        val freeFormat = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x00, 0x00)
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("free.mp3", mp3(audio = lameFrame(576, 1_234, header = freeFormat) + audio))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("v1.mp3", mp3(audio = lameFrame(576, 1_234) + audio, v1 = id3v1()))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("ape.mp3", mp3(audio = lameFrame(576, 1_234) + audio, v1 = TagFixtures.ape(mapOf("Title" to "Paper Lantern"))))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("cut.mp3", mp3(audio = (lameFrame(576, 1_234) + audio).copyOf(TagFixtures.MP3_FRAME_BYTES * 5 + 100)))))
+    }
+
+    @Test
+    fun `the first Xing or Info header decides and a later LAME tag is not read`() {
+        // As Media3 reads only the first frame: another encoder's Info header, then a LAME frame later on.
+        assertNull(PayloadHash.mp3Gapless(file("other first.mp3", mp3(audio = lameFrame(576, 1_234, encoder = "Xing1.5") + mp3Audio(frames = 2) + lameFrame(1_105, 2) + mp3Audio()))))
+        // Two songs joined: the first one's Xing header has no LAME tag, the second one's has.
+        val joined = lameFrame(576, 1_234, encoder = "", id = "Xing") + mp3Audio(frames = 3) + lameFrame(1_105, 2) + mp3Audio(frames = 3, seed = 4)
+        assertNull(PayloadHash.mp3Gapless(file("joined.mp3", mp3(audio = joined))))
+    }
+
+    @Test
     fun `an MP3 without a LAME header is not trimmed`() {
         assertNull(PayloadHash.mp3Gapless(file("plain.mp3", mp3())))
         // An Xing header whose encoder is neither LAME nor FFmpeg holds no delay or padding.

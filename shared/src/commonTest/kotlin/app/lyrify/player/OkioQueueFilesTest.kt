@@ -1,6 +1,7 @@
 package app.lyrify.player
 
 import app.lyrify.library.SongRef
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -8,16 +9,25 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
 import okio.Path
+import okio.Source
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -39,7 +49,7 @@ class OkioQueueFilesTest {
         files.deleteRecursively(folder)
     }
 
-    private fun queues(backupDir: Path = folder) = OkioQueueFiles(files, queuesFile, placeFile, backupDir, scope, Dispatchers.Default, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+    private fun queues(backupDir: Path = folder, fileSystem: FileSystem = files) = OkioQueueFiles(fileSystem, queuesFile, placeFile, backupDir, scope, Dispatchers.Default, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
 
     private fun write(path: Path, text: String) {
         files.createDirectories(checkNotNull(path.parent))
@@ -69,6 +79,7 @@ class OkioQueueFilesTest {
         write(placeFile, """{"queueId":"q1","uid":4,"positionMs":9000,"repeat":"ALL","at":60}""")
         val queues = queues()
         assertEquals(withPlace(book.copy(jumps = 0), place) to Repeat.ALL, queues.load())
+        assertEquals(ANDROID_QUEUES, read(queuesFile))
 
         // Written back as Android writes them: the same text, and the place whole with nothing left aside.
         val next = book.place(0, 1_000)
@@ -133,7 +144,7 @@ class OkioQueueFilesTest {
         write(queuesFile, "[not queues]")
         // The note cannot be made where it goes.
         files.createDirectory(folder / "queues-started-over")
-        assertTrue(runCatching { queues().load() }.isFailure)
+        assertIs<IOException>(runCatching { queues().load() }.exceptionOrNull())
         assertContentEquals("[not queues]".encodeToByteArray(), files.read(queuesFile) { readByteArray() })
         assertEquals(setOf("datastore", "queues-started-over"), names())
     }
@@ -162,6 +173,35 @@ class OkioQueueFilesTest {
         files.createDirectories(placeFile)
         assertEquals(book.copy(jumps = 0) to Repeat.OFF, queues().load())
         assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a place said at once while one is on its way returns on a one thread main`() = runBlocking {
+        val main = Dispatchers.Default.limitedParallelism(1)
+        val core = PlayerCore(queues(), CoroutineScope(scope.coroutineContext + main), wall = { 70 })
+        core.ready.first { it }
+        val done = CompletableDeferred<Unit>()
+        // As on the iPhone's main thread: a launched write starts and leaves for io, then the session's end writes at once.
+        scope.launch(main) {
+            core.savePlace(2, 1_000)
+            yield()
+            core.savePlaceNow(3, 2_000)
+            done.complete(Unit)
+        }
+        assertNotNull(withTimeoutOrNull(5_000) { done.await() }, "savePlaceNow still blocked")
+        assertEquals(PlaybackJson.encode(PlaybackPlace(null, 3, 2_000, Repeat.OFF, at = 70)), read(placeFile))
+    }
+
+    @Test
+    fun `a place file the phone cannot read is no place and is logged`() = runBlocking {
+        val book = book()
+        write(queuesFile, QueuesJson.encode(book))
+        write(placeFile, PlaybackJson.encode(PlaybackPlace("q1", 2, 9_000, Repeat.ONE, at = 3)))
+        val refusing = object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = if (file == placeFile) throw IOException("denied") else super.source(file)
+        }
+        assertEquals(book.copy(jumps = 0) to Repeat.OFF, queues(fileSystem = refusing).load())
+        assertEquals(listOf("playback place not readable (IOException)"), logged)
     }
 
     private companion object {
