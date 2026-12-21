@@ -1410,6 +1410,8 @@ class SongFilesTest {
             assertEquals("played through its file id, never as a song of the library", SongRef("kjbfile://${temporary.fileId}"), files.playable(temporary.hash))
             val source = files.source(temporary.fileId)!!
             assertEquals(temporary.size, source.size)
+            // The parts go after the book says saved: waited for.
+            withTimeoutOrNull(5_000) { while (receiver.dir.list().orEmpty().isNotEmpty()) kotlinx.coroutines.delay(10) }
             assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
         } finally {
             scope.cancel()
