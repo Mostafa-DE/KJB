@@ -40,8 +40,12 @@ data class UiFeatures(
     val trash: Boolean = true,
     val insights: Boolean = true,
 ) {
-    /** Whether the bottom bar may hold [tab] at all: Downloads only where its feature is. */
-    fun offers(tab: DockTab): Boolean = tab != DockTab.DOWNLOADS || downloads
+    /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
+    fun offers(tab: DockTab): Boolean = when (tab) {
+        DockTab.DOWNLOADS -> downloads
+        DockTab.INSIGHTS -> insights
+        else -> true
+    }
 }
 
 @HiddenFromObjC

@@ -31,8 +31,8 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
 }
 
 /**
- * Onboarding, then the shell: the bottom bar holding the tabs [dock] switches on, each empty until its screens come
- * (u-plan.md U2b).
+ * Onboarding, then the shell: the bottom bar holding the tabs [dock] switches on that the graph's features offer, each
+ * empty until its screens come (u-plan.md U2b).
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
@@ -52,7 +52,8 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             )
         } else {
             val nav = rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) }
-            val items = remember { dockItems(dock, IosUiGraph.features::offers) }
+            val features = LocalUiGraph.current.features
+            val items = remember(dock, features) { dockItems(dock, features::offers) }
             SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 Box(Modifier.fillMaxSize()) {
                     BottomChrome(
