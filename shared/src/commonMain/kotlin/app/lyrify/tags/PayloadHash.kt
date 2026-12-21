@@ -122,22 +122,23 @@ object PayloadHash {
                 val file = Reader(handle)
                 val start = id3v2End(file, 0)
                 val head = file.read(start, minOf(SYNC_WINDOW, file.size - start).toInt())
-                // The first frame start whose LAME tag reads: bytes before the first frame may look like a frame start.
-                (0 until head.size - 3).firstNotNullOfOrNull { at ->
+                // The first frame start with an Xing or Info header decides, as Media3 reads the first frame only: bytes before
+                // the first frame may look like a frame start.
+                val xing = (0 until head.size - 3).firstNotNullOfOrNull { at ->
                     val b1 = head[at + 1].toInt() and 0xFF
                     if (!mpegFrameHeader(head, at) || b1 and 0x06 != 0x02) return@firstNotNullOfOrNull null
                     // The header follows the side info: MPEG-1's is longer than MPEG-2's and 2.5's, mono's shorter than stereo's.
                     // A frame's CRC is not counted: LAME writes the header at the same place, where FFmpeg and Media3 read it.
                     val mono = head[at + 3].toInt() and 0xC0 == 0xC0
                     val xing = at + 4 + if (b1 and 0x18 == 0x18) (if (mono) 17 else 32) else (if (mono) 9 else 17)
-                    if (xing + 8 > head.size || head.decodeToString(xing, xing + 4) !in XING_IDS) return@firstNotNullOfOrNull null
-                    val flags = Buffer().write(head, xing + 4, Int.SIZE_BYTES).readInt()
-                    val lame = xing + 8 + XING_FIELDS.sumOf { (flag, bytes) -> if (flags and flag != 0) bytes else 0 }
-                    val delays = lame + LAME_DELAYS_AT
-                    if (delays + 3 > head.size || head.decodeToString(lame, lame + 4) !in LAME_ENCODERS) return@firstNotNullOfOrNull null
-                    val bits = (head[delays].toInt() and 0xFF shl 16) or (head[delays + 1].toInt() and 0xFF shl 8) or (head[delays + 2].toInt() and 0xFF)
-                    Mp3Gapless(bits shr 12, bits and 0xFFF)
-                }
+                    xing.takeIf { it + 8 <= head.size && head.decodeToString(it, it + 4) in XING_IDS }
+                } ?: return null
+                val flags = Buffer().write(head, xing + 4, Int.SIZE_BYTES).readInt()
+                val lame = xing + 8 + XING_FIELDS.sumOf { (flag, bytes) -> if (flags and flag != 0) bytes else 0 }
+                val delays = lame + LAME_DELAYS_AT
+                if (delays + 3 > head.size || head.decodeToString(lame, lame + 4) !in LAME_ENCODERS) return null
+                val bits = (head[delays].toInt() and 0xFF shl 16) or (head[delays + 1].toInt() and 0xFF shl 8) or (head[delays + 2].toInt() and 0xFF)
+                Mp3Gapless(bits shr 12, bits and 0xFFF)
             }
         } catch (_: IOException) {
             null // safe: a song that cannot be read plays untrimmed, and the player tells its own read error

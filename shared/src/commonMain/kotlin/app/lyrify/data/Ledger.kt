@@ -145,6 +145,9 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
     }
 }
 
+/** Android's StartedOver note's suffix: the note of the store `<store>` is `<store>-started-over`. */
+internal const val STARTED_OVER_SUFFIX: String = "-started-over"
+
 /**
  * The unreadable [bytes] of [store] (`huddle`, `queues`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
  * the newest copy only, and first the note Android's StartedOver reads (`<store>-started-over`), as its serializers do; the
@@ -153,7 +156,7 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
  */
 internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit): String {
     fileSystem.createDirectories(backupDir)
-    writeSynced(fileSystem, backupDir / "$store-started-over", ByteArray(0))
+    writeSynced(fileSystem, backupDir / "$store$STARTED_OVER_SUFFIX", ByteArray(0))
     val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }
     copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
     val copy = backupDir / "$store-corrupt-${clock()}.json"
