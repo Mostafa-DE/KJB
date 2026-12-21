@@ -58,6 +58,9 @@ class HuddleSocketTest {
     private val ticks = AtomicLong()
     private val histories = ArrayList<JdbcHuddleLog>()
     private val logged = CopyOnWriteArrayList<String>()
+
+    /** Each frame the phone's socket went through, in order: a frame [Peer.say] sent may not have come yet. */
+    private val took = LinkedBlockingQueue<String>()
     private val times = SocketTimes(pingMs = 0, stepMs = 50, maxStepMs = 400, steadyMs = 60_000, failWindowMs = 5_000, fallbackMs = 1_500, lingerMs = 300, answerMs = 1_000, readyMs = 2_000)
     private val push = "cXk1:APA91b" + "Qx_7-z".repeat(25)
     private val ready = """{"t":"ready","v":1,"now":$now,"pingMs":25000}"""
@@ -76,7 +79,14 @@ class HuddleSocketTest {
         clock: () -> Long = { now },
         sockets: SocketPort = OkHttpSockets(times.pingMs),
     ): HuddleSocket =
-        HuddleSocket(url, "KJB/test", scope, sockets, clock = clock, ticks = { ticks.addAndGet(1_000_000) }, log = { logged += it }, jitter = { 1.0 }, times = times)
+        HuddleSocket(url, "KJB/test", scope, SocketPort { at, headers, protocol, events ->
+            sockets.open(at, headers, protocol, object : SocketEvents by events {
+                override fun text(link: SocketLink, text: String) {
+                    events.text(link, text)
+                    took += text
+                }
+            })
+        }, clock = clock, ticks = { ticks.addAndGet(1_000_000) }, log = { logged += it }, jitter = { 1.0 }, times = times)
 
     /** huddle-server's side of one socket: the frames the phone sent, in order, and what it says back; with [drops], a close from the phone gets no answer but a dropped connection. */
     private class Peer(private val drops: Boolean = false) : WebSocketListener() {
@@ -106,10 +116,10 @@ class HuddleSocketTest {
             failures += t
         }
 
-        fun next(): JsonObject = checkNotNull(frames.poll(5, TimeUnit.SECONDS)) { "no frame" }
+        fun next(): JsonObject = checkNotNull(frames.poll(30, TimeUnit.SECONDS)) { "no frame" }
 
         fun say(text: String) {
-            check(opened.await(5, TimeUnit.SECONDS))
+            check(opened.await(30, TimeUnit.SECONDS))
             check(socket.send(text))
         }
     }
@@ -151,7 +161,12 @@ class HuddleSocketTest {
     private fun refuse(code: Int) = server.enqueue(MockResponse.Builder().code(code).build())
 
     /** The next request the server took, waited for a few seconds, so a phone that asks nothing fails the test rather than hangs it. */
-    private fun nextRequest(): RecordedRequest = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) { "no request" }
+    private fun nextRequest(): RecordedRequest = checkNotNull(server.takeRequest(30, TimeUnit.SECONDS)) { "no request" }
+
+    /** Waits till the phone's socket went through [text], the frames before it too. */
+    private fun taken(text: String) {
+        while (checkNotNull(took.poll(30, TimeUnit.SECONDS)) { "not taken: $text" } != text) continue
+    }
 
     /** A `msgs` frame of [box]'s messages [seqs], each a card sent 500 ms before the server's now. */
     private fun msgs(box: String, vararg seqs: Long, more: Boolean = false): String =
@@ -159,11 +174,13 @@ class HuddleSocketTest {
 
     /** The socket open and ready, through a first read of [box]. */
     private suspend fun opened(socket: HuddleSocket, peer: Peer): JsonObject {
+        took.clear()
         socket.open()
         val read = scope.async { socket.inbox(listOf(box), emptyMap(), 200) }
         val hello = peer.next()
         peer.say(ready)
         read.await()
+        taken(ready)
         return hello
     }
 
@@ -334,17 +351,17 @@ class HuddleSocketTest {
         opened(socket, peer)
         peer.say("""{"t":"synced"}""")
         peer.say(msgs(box, 5))
-        delay(200)
+        taken(msgs(box, 5))
         assertEquals("the old socket's buffer, there before the change", listOf(5L), socket.inbox(listOf(box), emptyMap(), 0)?.get(box)?.map { it.seq })
         socket.networkChanged()
         assertNull("not the old socket's buffer", socket.inbox(listOf(box), emptyMap(), 0))
         assertEquals("hello", moved.next().text("t"))
         moved.say(ready)
         moved.say(msgs(box, 5, 6))
-        delay(300)
+        taken(msgs(box, 5, 6))
         assertNull("its replay not through", socket.inbox(listOf(box), emptyMap(), 0))
         moved.say("""{"t":"synced"}""")
-        delay(300)
+        taken("""{"t":"synced"}""")
         assertEquals("the new socket's replay", listOf(5L, 6L), socket.inbox(listOf(box), emptyMap(), 0)?.get(box)?.map { it.seq })
         val at = System.nanoTime()
         socket.close()
@@ -366,12 +383,13 @@ class HuddleSocketTest {
         second.next()
         assertTrue("${elapsedMs(at)}", elapsedMs(at) < 400)
         second.say(ready)
-        delay(100)
+        taken(ready)
         second.socket.close(1001, null)
         at = System.nanoTime()
         third.next()
         assertTrue("a step, as for any drop: ${elapsedMs(at)}", elapsedMs(at) >= 900)
         third.say(ready)
+        taken(ready)
         delay(1_300)
         third.socket.close(1001, null)
         at = System.nanoTime()
@@ -416,7 +434,7 @@ class HuddleSocketTest {
         socket.inbox(listOf(other), emptyMap(), 100)
         assertEquals("boxes", peer.next().text("t"))
         peer.say(msgs(box, 9))
-        delay(200)
+        taken(msgs(box, 9))
         assertNotNull(socket.inbox(listOf(other), emptyMap(), 0))
     }
 
@@ -425,7 +443,8 @@ class HuddleSocketTest {
         // T-A7-2: the ready wait calls dropped, which takes the socket's lock again on the same thread.
         val silent = peer()
         val later = peer()
-        val socket = socket(times.copy(readyMs = 200))
+        // The later socket's ready has to come within it too, on a loaded CI runner as well.
+        val socket = socket(times.copy(readyMs = 1_000))
         socket.open()
         val read = scope.async { socket.inbox(listOf(box), emptyMap(), 3_000) }
         silent.next()
@@ -498,6 +517,7 @@ class HuddleSocketTest {
         }
         peer.next()
         peer.say(ready)
+        taken(ready)
         delay(spaced.steadyMs + 100)
         // Not a deploy's close (1001), which comes back at once anyway: one too slow.
         peer.socket.close(4408, null)
@@ -695,6 +715,7 @@ class HuddleSocketTest {
         peer.next()
         peer.say(ready)
         peer.say("""{"t":"synced"}""")
+        taken("""{"t":"synced"}""")
         front.cancel()
         delay(100)
         // The read held when KJB left answers with Juniper's now; no sync reads after it.
@@ -722,6 +743,7 @@ class HuddleSocketTest {
         val front = wren.syncWhileInFront()
         peer.next()
         peer.say(ready)
+        taken(ready)
         sockets.hold = true
         val card = Card(CardKind.SONG, listOf(lantern), note = "for the drive")
         wren.send(juniperOnWren.id, card)
@@ -752,6 +774,7 @@ class HuddleSocketTest {
         peer.next()
         peer.say(ready)
         peer.say("""{"t":"synced"}""")
+        taken("""{"t":"synced"}""")
         front.cancel()
         delay(100)
         // The read held when KJB left answers with Juniper's now; no sync reads after it.
@@ -784,6 +807,7 @@ class HuddleSocketTest {
         peer.next()
         peer.say(ready)
         peer.say("""{"t":"synced"}""")
+        taken("""{"t":"synced"}""")
         front.cancel()
         delay(100)
         // The read held when KJB left answers with Juniper's now, then the sync that was not reading yet reads.
@@ -816,6 +840,7 @@ class HuddleSocketTest {
         peer.next()
         peer.say(ready)
         peer.say("""{"t":"synced"}""")
+        taken("""{"t":"synced"}""")
         front.cancel()
         delay(100)
         peer.say(sealed(juniperOnWren.inBox, 5, joined.friend, Message.Now("n1", now, bell, NowState.PLAYING, 0)))
@@ -849,8 +874,9 @@ class HuddleSocketTest {
         peer.say(ready)
         peer.say("""{"t":"synced"}""")
         first.await()
-        peer.say(sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
-        delay(200)
+        val play = sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern))
+        peer.say(play)
+        taken(play)
         history.failing = true
         assertFalse(wren.sync())
         history.failing = false
@@ -875,8 +901,9 @@ class HuddleSocketTest {
         peer.say(ready)
         peer.say("""{"t":"synced"}""")
         first.await()
-        peer.say(sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis() + 3_600_000, lantern)))
-        delay(200)
+        val play = sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis() + 3_600_000, lantern))
+        peer.say(play)
+        taken(play)
         wrenState.writable = false
         assertFalse(wren.sync())
         wrenState.writable = true
