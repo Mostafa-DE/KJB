@@ -56,6 +56,7 @@ import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -5050,7 +5051,7 @@ class SongFilesTest {
         /** Each song whose audio was hashed to be compared with a friend's ([sameAudio], u6). */
         val hashed = ArrayList<String>()
         val uploads = ArrayList<String>()
-        val receives = ArrayList<Pair<String, Boolean>>()
+        val receives = CopyOnWriteArrayList<Pair<String, Boolean>>()
 
         /** Each job queued after the one running for its file ([FilePhone.receiveLater]'s follow). */
         val follows = ArrayList<String>()
@@ -5154,7 +5155,8 @@ class SongFilesTest {
 
         val files = LinkedHashMap<String, Stored>()
         val objects = HashMap<String, ByteArray>()
-        val calls = ArrayList<String>()
+        // Polled by the tests while the files' own threads add to them.
+        val calls = CopyOnWriteArrayList<String>()
         val puts = ArrayList<Int>()
         val gets = ArrayList<Get>()
         var getsLeft = Int.MAX_VALUE
