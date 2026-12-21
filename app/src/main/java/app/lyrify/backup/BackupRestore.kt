@@ -679,7 +679,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
          * saved queue added stays pinned, after the phone's own pins.
          */
         internal fun mergeQueues(now: QueueBook, restored: QueueBook): QueueBook {
-            if (now.queues.isEmpty()) return restored.copy(jumps = now.jumps, nextId = maxOf(restored.nextId, now.nextId), nextUid = maxOf(restored.nextUid, now.nextUid))
+            if (now.queues.isEmpty()) return restored.copy(jumps = now.jumps, leftJumps = now.leftJumps, nextId = maxOf(restored.nextId, now.nextId), nextUid = maxOf(restored.nextUid, now.nextUid))
             fun songs(queue: Queue) = queue.items.map { it.song.path }
             val savedNow = now.saved.mapNotNull(now::queue)
             val savedHere = savedNow.map(::songs).toMutableSet()

@@ -193,6 +193,7 @@ class PlayerCore(
         val kept = after.copy(
             queues = after.queues.map { queue -> before.queue(queue.id)?.takeIf(copy) ?: queue },
             jumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.jumps else after.jumps,
+            leftJumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.leftJumps else after.leftJumps,
         ).let { book -> book.queues.filter { copy(it) && before.queue(it.id) == null && it.id != book.currentId }.fold(book) { made, queue -> made.delete(queue.id) } }
         if (!touches(before, kept)) put(kept)
         false
@@ -359,11 +360,11 @@ class PlayerCore(
 private const val PLACES_EVERY_MS: Long = 10_000
 
 /**
- * Whether [after] is [before] with only places moved: each queue's song, position and last play, and the jumps, which are
- * not stored. Lists count as the same only as the same lists, so any edit of a queue's songs is more than that.
+ * Whether [after] is [before] with only places moved: each queue's song, position and last play, and both jump counts,
+ * which are not stored. Lists count as the same only as the same lists, so any edit of a queue's songs is more than that.
  */
 private fun placesOnly(before: QueueBook, after: QueueBook): Boolean =
-    before.copy(queues = after.queues, jumps = after.jumps) == after && before.queues.size == after.queues.size &&
+    before.copy(queues = after.queues, jumps = after.jumps, leftJumps = after.leftJumps) == after && before.queues.size == after.queues.size &&
         before.queues.indices.all { i ->
             val was = before.queues[i]
             val now = after.queues[i]

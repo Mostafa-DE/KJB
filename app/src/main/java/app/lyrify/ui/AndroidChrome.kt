@@ -5,6 +5,8 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.res.Resources
 import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
@@ -66,6 +68,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -420,6 +423,14 @@ private fun HeaderLogo() {
 }
 
 // Toasts
+
+/**
+ * KJB's one Compose root on Android: each activity sets its content here, under LocalToasts ([toasts], or a live
+ * [ToastState] when none is given). AndroidChromeTest's root rule keeps the raw root APIs to this file and the iPhone's.
+ */
+fun ComponentActivity.setKjbContent(toasts: ToastState? = null, content: @Composable () -> Unit) = setContent {
+    CompositionLocalProvider(LocalToasts provides (toasts ?: rememberToastState(LocalAccessibilityManager.current))) { content() }
+}
 
 /** Shows the string [message] with the icon and tone that fit it ([messageToast]). */
 suspend fun ToastState.say(resources: Resources, @StringRes message: Int, vararg args: Any): Boolean =
