@@ -253,6 +253,12 @@ interface PlayerPort {
     fun applyAll(edits: List<Edit>) = edits.forEach(::apply)
 
     fun seek(index: Int, positionMs: Long)
+
+    /**
+     * The jump a queue edit made (the queue's song taken out): to the song at [index] from its start. An engine whose next
+     * song already sounds there may go on with it instead.
+     */
+    fun jumpAfterEdit(index: Int) = seek(index, 0)
 }
 
 /**

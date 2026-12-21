@@ -115,11 +115,15 @@ class SlotEngineTest {
             engine.seek(0, 0)
         }
     }
+
+    /** The owner hearing a song start: nothing, or Remember my place's seek (PlaybackExtras.songStarted on Android). */
+    private var atStart: (Long) -> Unit = {}
     private val engine = SlotEngine(
         graph,
         object : SlotListener {
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
                 heard += "started $uid lap $lap natural $natural"
+                atStart(uid)
             }
 
             override fun onSeeked(fromMs: Long, toMs: Long) {
@@ -147,6 +151,17 @@ class SlotEngineTest {
     private fun playing(from: List<Projected> = items, index: Int = 0) {
         engine.load(from, index, 0)
         engine.setPlayWhenReady(true)
+    }
+
+    /** Song 1 rendered to its last frame and song 2 [frame] into slot 1, song 1's done still on its way; calls and heard cleared. */
+    private fun nextStarted(frame: Long = 4_800) {
+        playing()
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.render(0, frames(180), atNs = 2_000)
+        graph.render(1, frame, atNs = 2_000)
+        graph.calls.clear()
+        heard.clear()
     }
 
     @Test
@@ -644,5 +659,258 @@ class SlotEngineTest {
         assertTrue(engine.playWhenReady)
         assertEquals(0, engine.index)
         assertEquals(listOf("schedule 0 01 from ${frames(90)}", "play 0 now"), graph.calls.takeLast(2))
+    }
+
+    @Test
+    fun `the song playing taken out after the next one sounded 400 ms leaves that song sounding where it is`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.pathDelayUs = 150_000
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        val uids = engine.loaded
+        graph.render(0, frames(180), atNs = 2_000)
+        graph.render(1, 19_200, atNs = 2_000)
+        graph.calls.clear()
+        heard.clear()
+
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[0])).book
+        bridge.sync(book, find)
+        assertEquals(listOf("stop 0"), graph.calls)
+        assertEquals(listOf("schedule 1 02 from 0"), graph.scheduled(1))
+        assertEquals(listOf("started ${uids[1]} lap false natural true"), heard)
+        assertEquals(250L, engine.positionMs)
+    }
+
+    @Test
+    fun `a tap on the next song sounding 400 ms restarts it through QueueBridge whatever the path delay`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.pathDelayUs = 500_000
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.render(0, frames(180), atNs = 2_000)
+        graph.render(1, 19_200, atNs = 2_000)
+        graph.calls.clear()
+
+        book = book.jump(assertNotNull(book.currentId), 1, now = 2).book
+        bridge.sync(book, find)
+        assertEquals(listOf("stop 0", "stop 1", "schedule 0 02 from 0", "play 0 now"), graph.calls)
+    }
+
+    @Test
+    fun `a seek to the start of the next song sounding 400 ms restarts it whatever the path delay`() {
+        graph.pathDelayUs = 500_000
+        nextStarted(frame = 19_200)
+        engine.seek(1, 0)
+        assertEquals(listOf("stop 0", "stop 1", "schedule 0 02 from 0", "play 0 now"), graph.calls)
+        assertEquals(listOf("started 2 lap false natural true", "seeked 0 0"), heard)
+    }
+
+    @Test
+    fun `a seek a second ahead on a two second path reschedules and is told`() {
+        graph.pathDelayUs = 2_000_000
+        playing()
+        graph.render(0, frames(10), atNs = 1_000)
+        graph.calls.clear()
+        engine.seek(0, 9_000)
+        assertEquals(listOf("stop 0", "schedule 0 01 from ${frames(9)}", "play 0 now"), graph.calls)
+        assertEquals("seeked 8000 9000", heard.last())
+    }
+
+    @Test
+    fun `a live Camp's catch-up of 450 ms on a 500 ms path moves the song`() {
+        following = true
+        graph.pathDelayUs = 500_000
+        playing()
+        graph.render(0, frames(10), atNs = 1_000)
+        graph.calls.clear()
+        engine.seek(engine.index, 9_950)
+        assertEquals(listOf("stop 0", "schedule 0 01 from 477600", "play 0 now"), graph.calls)
+        assertEquals("seeked 9500 9950", heard.last())
+    }
+
+    @Test
+    fun `a jump an edit made to the next song sounding leaves it sounding and one to another song seeks there`() {
+        nextStarted()
+        engine.jumpAfterEdit(1)
+        assertEquals(listOf("stop 0"), graph.calls)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+        engine.jumpAfterEdit(2)
+        assertEquals(listOf("stop 0", "stop 1", "schedule 0 03 from 0", "play 0 now"), graph.calls)
+        assertEquals("started 3 lap false natural false", heard.last())
+    }
+
+    @Test
+    fun `Remember my place seeking as a tapped song starts leaves one segment from that place`() {
+        playing()
+        graph.render(0, frames(10), atNs = 1_000)
+        engine.tick()
+        atStart = { uid -> if (uid == 2L) engine.seek(engine.index, 90_000) }
+        engine.seek(1, 0)
+        assertEquals(listOf("schedule 0 02 from ${frames(90)}"), graph.scheduled(0))
+        assertEquals(90_000L, engine.positionMs)
+    }
+
+    @Test
+    fun `Remember my place seeking as a song starts at the end of the one before leaves one segment from that place`() {
+        graph.ioBufferUs = 20_000
+        playing()
+        graph.render(0, frames(10), atNs = 1_000)
+        engine.tick()
+        engine.seek(0, 179_990)
+        atStart = { uid -> if (uid == 2L) engine.seek(engine.index, 90_000) }
+        graph.finish(0)
+        graph.deliver()
+        assertEquals(1, engine.index)
+        assertEquals(listOf("schedule 0 02 from ${frames(90)}"), graph.scheduled(0))
+        assertEquals(90_000L, engine.positionMs)
+    }
+
+    @Test
+    fun `Remember my place seeking as a start is read through QueueBridge leaves one segment from that place`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.pathDelayUs = 150_000
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        val uids = engine.loaded
+        graph.render(0, frames(180), atNs = 2_000)
+        graph.render(1, 19_200, atNs = 2_000)
+        atStart = { uid -> if (uid == uids[1]) engine.seek(engine.index, 90_000) }
+
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[0])).book
+        bridge.sync(book, find)
+        assertEquals(listOf("schedule 0 02 from ${frames(90)}"), graph.scheduled(0))
+        assertEquals(emptyList(), graph.scheduled(1))
+        assertEquals(90_000L, engine.positionMs)
+    }
+
+    @Test
+    fun `a load after the next song started tells that song started after the one before played to its end`() {
+        nextStarted()
+        engine.load(items, 2, 0)
+        assertEquals(listOf("started 2 lap false natural true", "started 3 lap false natural false"), heard)
+    }
+
+    @Test
+    fun `Repeat all or a song added with the last song half a second from its end schedules the next song at once`() {
+        playing(items.take(2), index = 1)
+        graph.render(0, frames(179) + 24_000, atNs = 1_000)
+        engine.tick()
+        graph.calls.clear()
+        engine.setRepeat(Repeat.ALL)
+        assertEquals(listOf("schedule 1 01 from 0", "play 1 at node ${frames(180)}"), graph.calls)
+        engine.setRepeat(Repeat.OFF)
+        engine.apply(Edit.Insert(2, listOf(items[2])))
+        assertEquals(listOf("stop 1", "schedule 1 03 from 0", "play 1 at node ${frames(180)}"), graph.calls.drop(2))
+    }
+
+    @Test
+    fun `a seek or a load at the song's end ends it as if it played there`() {
+        playing()
+        graph.render(0, frames(10), atNs = 1_000)
+        engine.tick()
+        heard.clear()
+        engine.seek(0, 180_000)
+        assertEquals(listOf("seeked 10000 180000", "started 2 lap false natural true"), heard)
+        assertEquals(listOf("schedule 0 02 from 0"), graph.scheduled(0))
+        assertEquals(1, engine.index)
+        heard.clear()
+        // The last song from past its end ends the queue, and the owner parks.
+        engine.load(items, 3, 200_000)
+        assertEquals(listOf("started 4 lap false natural false", "playing false", "ended", "started 1 lap false natural false"), heard)
+        assertEquals(emptyList(), graph.scheduled(0))
+        assertFalse(engine.playWhenReady)
+    }
+
+    @Test
+    fun `the next song taken on at the done before its first frame reads as not playing till it renders past its start`() {
+        playing()
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.render(1, -2_400, atNs = 2_000)
+        graph.finish(0)
+        graph.deliver()
+        assertEquals(1, engine.index)
+        assertFalse(engine.isPlaying)
+        assertEquals(0L, engine.positionMs)
+        graph.render(1, 2_400, atNs = 3_000)
+        assertTrue(engine.isPlaying)
+        assertEquals(50L, engine.positionMs)
+    }
+
+    @Test
+    fun `a next song that cannot be read is opened once till the queue changes`() {
+        graph.formats.remove(songs[1].path)
+        playing()
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.render(0, frames(177), atNs = 2_000)
+        engine.tick()
+        assertEquals(listOf("01", "02"), graph.opened)
+        val moved = song("Music/Harbour Glass/Disc 1/02 Paper Lantern 2.flac", album = "Harbour Glass", track = 2, durationMs = 180_000)
+        graph.formats[moved.path] = SongFormat(48_000, frames(180))
+        engine.apply(Edit.Replace(1, Projected(2, moved)))
+        assertEquals(listOf("01", "02", "02"), graph.opened)
+        assertEquals(listOf("schedule 1 02 from 0", "play 1 at node ${frames(180)}"), graph.calls.takeLast(2))
+    }
+
+    @Test
+    fun `a read of the song's place after the next song started reads that song`() {
+        nextStarted()
+        assertEquals(1, engine.index)
+        assertEquals(100L, engine.positionMs)
+        assertEquals(listOf("stop 0"), graph.calls)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+    }
+
+    @Test
+    fun `a tick after the next song started tells that song started`() {
+        nextStarted()
+        engine.tick()
+        assertEquals(listOf("stop 0"), graph.calls)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+    }
+
+    @Test
+    fun `a seek inside the next song started is told after that song started after the one before played to its end`() {
+        nextStarted()
+        engine.seek(1, 30_000)
+        assertEquals(listOf("started 2 lap false natural true", "seeked 100 30000"), heard)
+    }
+
+    @Test
+    fun `Repeat one after the next song started repeats that song and never cuts it`() {
+        nextStarted()
+        engine.setRepeat(Repeat.ONE)
+        assertEquals(listOf("stop 0"), graph.calls)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+    }
+
+    @Test
+    fun `a speed change after the next song started tells that song started first`() {
+        nextStarted()
+        engine.setSpeed(2f, 1f, keepPitch = false)
+        assertEquals(listOf("stop 0", "rate 2.0 1.0 false"), graph.calls)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+    }
+
+    @Test
+    fun `a queue edit after the next song started moves that song and never cuts it`() {
+        nextStarted()
+        engine.apply(Edit.Move(1, 3))
+        assertEquals(listOf("stop 0"), graph.calls)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+        assertEquals(3, engine.index)
     }
 }
