@@ -63,6 +63,8 @@ kotlin {
             implementation(libs.junit)
             // The bundled SQLite the iPhone runs, built for the laptop: DriverSql's tests run here too.
             implementation(libs.androidx.sqlite.bundled.jvm)
+            // PlatformTest reads Android's SystemClock for sinceBootNanos.
+            implementation(libs.robolectric)
         }
     }
 }

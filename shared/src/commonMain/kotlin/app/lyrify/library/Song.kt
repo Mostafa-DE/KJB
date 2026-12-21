@@ -3,8 +3,9 @@ package app.lyrify.library
 import kotlinx.serialization.Serializable
 
 /**
- * A song as queues, playlists, Favourites and plays keep it: by its absolute [path], with MediaStore's id as a hint only,
- * because ids change when a file moves or MediaStore rebuilds. library/SongResolver.kt (milestone LC) finds the song
+ * A song as queues, playlists, Favourites and plays keep it: by its [path], absolute on Android and relative to KJB's folder
+ * on the iPhone (library/FolderSource.kt), with MediaStore's id as a hint only, because ids change when a file moves or
+ * MediaStore rebuilds. library/SongResolver.kt (milestone LC) finds the song
  * again from one.
  */
 @Serializable

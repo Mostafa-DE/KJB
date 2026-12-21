@@ -672,7 +672,7 @@ class BookStartTest {
         // Unit tests run in the module's folder.
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText()
         assertTrue(service.contains("core.openedIntoBook(known, books, { path -> OpenedFiles.libraryCopyOf(this@PlaybackService, path, known.all) }) { !engine.playWhenReady }"))
-        // The headset's answer is built from the queue only after this, inside resumption's ready (QueueBridgeTest).
+        // The headset's answer is built from the queue only after this, inside resumption's ready (QueueBridgeServiceTest).
         assertTrue(Regex("ready = \\{[^}]*core\\.ready[\\s\\S]*?core\\.openedIntoBook[\\s\\S]*?\\}\\) \\{ playing\\(\\) \\}").containsMatchIn(service))
         val part = File("src/main/java/app/lyrify/books/BookPlayback.kt").readText()
         assertTrue(part.contains("scope.launch { core.openedIntoBooks(library, paused, store) { known, path -> OpenedFiles.libraryCopyOf(service, path, known.all) } }"))
