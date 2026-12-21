@@ -317,7 +317,7 @@ class QueueBridgeTest {
         assertEquals(0L, port.positionMs)
     }
 
-    /** A Media3 port keeps PlayerPort.jumpAfterEdit's seek: the jump an edit made reaches it as the seek it always was. */
+    /** A pin, green on the old bridge too: a Media3 port keeps jumpAfterEdit's seek, so an edit's jump reaches it as before. */
     @Test
     fun `the queue's song taken out as the player already went on to the next one seeks that one from its start`() {
         var book = QueueBook().play(refs.take(4), 1, playlistSource, now = 1).book

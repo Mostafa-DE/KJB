@@ -7,6 +7,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -915,5 +916,105 @@ class SlotEngineTest {
         assertEquals(listOf("stop 0"), graph.calls)
         assertEquals(listOf("started 2 lap false natural true"), heard)
         assertEquals(3, engine.index)
+    }
+
+    @Test
+    fun `the queue's song taken out after the player went on by itself leaves the next song sounding where it is`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.finish(0)
+        graph.deliver()
+        val uids = engine.loaded
+        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
+        book = book.at(uids[1], now = 2)
+        graph.pathDelayUs = 150_000
+        graph.render(1, frames(176), atNs = 2_000)
+        engine.tick()
+        graph.render(1, frames(180), atNs = 3_000)
+        graph.render(0, 19_200, atNs = 3_000)
+        graph.calls.clear()
+        heard.clear()
+
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
+        bridge.sync(book, find)
+        assertEquals(listOf("stop 1"), graph.calls)
+        assertEquals(listOf("schedule 0 03 from 0"), graph.scheduled(0))
+        assertEquals(listOf("started ${uids[2]} lap false natural true"), heard)
+        assertEquals(250L, engine.positionMs)
+    }
+
+    @Test
+    fun `Remember my place seeking as the next song starts after the player went on by itself keeps that place through the edit`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.finish(0)
+        graph.deliver()
+        val uids = engine.loaded
+        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
+        book = book.at(uids[1], now = 2)
+        graph.pathDelayUs = 150_000
+        graph.render(1, frames(176), atNs = 2_000)
+        engine.tick()
+        graph.render(1, frames(180), atNs = 3_000)
+        graph.render(0, 19_200, atNs = 3_000)
+        atStart = { uid -> if (uid == uids[2]) engine.seek(engine.index, 90_000) }
+
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
+        bridge.sync(book, find)
+        assertEquals(listOf("schedule 0 03 from ${frames(90)}"), graph.scheduled(0))
+        assertEquals(90_000L, engine.positionMs)
+    }
+
+    @Test
+    fun `the first read of the place after Remember my place seeks as the next song starts reads that place`() {
+        nextStarted()
+        atStart = { uid -> if (uid == 2L) engine.seek(engine.index, 90_000) }
+        assertEquals(90_000L, engine.positionMs)
+    }
+
+    @Test
+    fun `the first read of playing after Remember my place seeks as the next song starts reads not playing till it renders`() {
+        nextStarted()
+        atStart = { uid -> if (uid == 2L) engine.seek(engine.index, 90_000) }
+        assertFalse(engine.isPlaying)
+    }
+
+    @Test
+    fun `a Play while playing after the next song started tells that song started`() {
+        nextStarted()
+        engine.setPlayWhenReady(true)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+    }
+
+    @Test
+    fun `a seek out of the queue after the next song started tells that song started`() {
+        nextStarted()
+        engine.seek(99, 0)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+    }
+
+    @Test
+    fun `an owner failing as it hears a song start leaves no call behind for the next read`() {
+        graph.formats.remove(songs[1].path)
+        playing()
+        graph.render(0, frames(178), atNs = 1_000)
+        engine.tick()
+        graph.finish(0)
+        atStart = { uid -> check(uid != 2L) { "the owner failed" } }
+        assertFailsWith<IllegalStateException> { graph.deliver() }
+        atStart = {}
+        heard.clear()
+        assertEquals(2, engine.index)
+        assertEquals(emptyList(), heard)
     }
 }
