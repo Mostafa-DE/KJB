@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -90,7 +91,7 @@ class FavouritesHeadDeviceTest {
             LyrifyTheme {
                 Box(Modifier.requiredWidth(width).testTag(PAGE)) {
                     FavouritesHead(title, META) {
-                        ListHeader(COUNT, R.plurals.lib_noun_songs, {}, {}, onAddAll = {}, sort = context.getString(R.string.lib_sort_custom), gutter = 0.dp)
+                        ListHeader(COUNT, pluralStringResource(R.plurals.lib_noun_songs, COUNT), {}, {}, onAddAll = {}, sort = context.getString(R.string.lib_sort_custom), gutter = 0.dp)
                     }
                 }
             }
