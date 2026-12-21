@@ -26,7 +26,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.onSuccess
 import kotlinx.coroutines.job
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -121,7 +120,6 @@ internal class IosHuddleGraph(
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
-    val pushes = kotlinx.coroutines.flow.MutableStateFlow<String?>(null).also { flow -> scope.launch { flow.filterNotNull().collect { tokens.send(it) } } }
 
     /** Held so the phone keeps telling it each network change. */
     private var networks: nw_path_monitor_t = null
@@ -247,5 +245,5 @@ fun startHuddle() {
  * is gone: kept in your profile and told to friends ([Huddle.setPush]) by the graph's one writer ([IosHuddleGraph.tokens]).
  */
 fun pushToken(token: String?) {
-    IosHuddleGraph.graph().pushes.value = token
+    IosHuddleGraph.graph().tokens.trySend(token)
 }
