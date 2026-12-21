@@ -87,25 +87,45 @@ class AndroidChromeTest {
                 fun ComponentActivity.bare() = setContent { Screen() }
             """,
             "Char.kt" to "fun ComponentActivity.q(c: Char) = if (c == '\"' || c == '\\'') setContent { Screen() } else Unit",
-            "Raw.kt" to "val note = \"\"\"a \" LocalToasts provides \${setContent { Screen() }} \"\"\"\nfun ComponentActivity.r() = setContent { Screen() }",
+            "Raw.kt" to "val note = \"\"\"a \" LocalToasts provides \${setContent { Screen() }} \"\"\"\n" +
+                "fun ComponentActivity.r() = setContent { Screen() }",
+            "AliasedRoot.kt" to "import androidx.activity.compose.setContent as show\nfun ComponentActivity.a() = show { Screen() }",
+            "AliasedView.kt" to """
+                import androidx.compose.ui.platform.AbstractComposeView as Base
+                class PanelView(c: Context) : Base(c) {
+                    @Composable override fun Content() = Screen()
+                }
+            """,
+            "Hosted.kt" to "typealias Host = androidx.compose.ui.platform.ComposeView\n" +
+                "fun Context.shown() = Host(this).also { CompositionLocalProvider(LocalToasts provides t) {} }\nfun Context.bare() = Host(this)",
+            "Quotes.kt" to "val s = \"\"\"say \"hi\"\"\"\"; fun ComponentActivity.q() = setContent { Screen() }",
+            "Dollars.kt" to "val s = \$\$\"\"\"\${ LocalToasts provides x } \$\${setContent { Screen() }}\"\"\"\n" +
+                "fun ComponentActivity.d() = setContent { Screen() }",
+            "Backtick.kt" to "fun ComponentActivity.`user's page`() = setContent { Screen() }",
             "Stale.kt" to "fun ComponentActivity.stale() = CompositionLocalProvider(LocalToasts provides t) { Screen() }",
         )
         assertEquals(
             listOf(
-                "Wrapped.kt names setContent", "Later.kt names setContent", "Aliased.kt names setContent",
+                "Wrapped.kt names setContent", "Later.kt names setContent",
+                "Aliased.kt line 1 renames setContent", "Aliased.kt names setContent",
                 "Referenced.kt names setContent", "Viewed.kt names ComposeView", "Configured.kt names ComposeUIViewController",
-                "Primary.kt names PrimaryView", "Secondary.kt names SecondaryView",
-                "Qualified.kt names QualifiedView", "AliasedBase.kt names AbstractComposeView", "LyricsCard.kt names LyricsCard",
+                "Primary.kt names PrimaryView", "Secondary.kt names SecondaryView", "Qualified.kt names QualifiedView",
+                "AliasedBase.kt line 1 renames AbstractComposeView", "AliasedBase.kt names AbstractComposeView",
+                "LyricsCard.kt names LyricsCard",
                 "Nested.kt has 0 LocalToasts providers in code for 1 roots", "Quoted.kt has 0 LocalToasts providers in code for 1 roots",
                 "Unclosed.kt has 0 LocalToasts providers in code for 1 roots",
                 "Mentioned.kt names setContent", "Templated.kt names setContent", "Slashed.kt names setContent",
                 "TemplateRoot.kt has 0 LocalToasts providers in code for 1 roots", "Mime.kt has 1 LocalToasts providers in code for 2 roots",
                 "Char.kt has 0 LocalToasts providers in code for 1 roots", "Raw.kt has 0 LocalToasts providers in code for 2 roots",
+                "AliasedRoot.kt line 1 renames setContent", "AliasedView.kt line 2 renames AbstractComposeView",
+                "Hosted.kt line 1 renames ComposeView", "Quotes.kt has 0 LocalToasts providers in code for 1 roots",
+                "Dollars.kt has 0 LocalToasts providers in code for 2 roots", "Backtick.kt has 0 LocalToasts providers in code for 1 roots",
                 "Stale.kt is on the list but names no root",
             ),
             rootRuleBreaks(
                 probe,
-                setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt", "TemplateRoot.kt", "Mime.kt", "Char.kt", "Raw.kt", "Stale.kt"),
+                setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt", "TemplateRoot.kt", "Mime.kt", "Char.kt", "Raw.kt") +
+                    setOf("AliasedRoot.kt", "AliasedView.kt", "Hosted.kt", "Quotes.kt", "Dollars.kt", "Backtick.kt", "Stale.kt"),
             ).map { it.substringBefore(":") },
         )
     }
