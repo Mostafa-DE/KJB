@@ -92,7 +92,7 @@ class OkioQueueFilesTest {
     }
 
     @Test
-    fun `a place file that cannot be read is no place and the queues open at their own places`() = runBlocking {
+    fun `a place file that is not JSON is no place and the queues open at their own places`() = runBlocking {
         val book = book()
         write(queuesFile, QueuesJson.encode(book))
         write(placeFile, "{broken")
@@ -124,6 +124,13 @@ class OkioQueueFilesTest {
         assertEquals(PlaybackJson.encode(place), read(placeFile))
         assertTrue(logged.single().startsWith("playback place not written ("))
         assertFalse(files.exists(folder / "playback.json.tmp"))
+    }
+
+    @Test
+    fun `a queues file that cannot be written is tried 4 times in all and then gives false and never throws`() = runBlocking {
+        write(folder / "datastore", "a file where the folder should be")
+        assertFalse(queues().saveBook(book()))
+        assertEquals(4, logged.count { it.startsWith("queues not written: ") })
     }
 
     @Test

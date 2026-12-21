@@ -165,7 +165,10 @@ class PayloadHashTest {
     fun `the first Xing or Info header decides and a later LAME tag is not read`() {
         // As Media3 reads only the first frame: another encoder's Info header, then a LAME frame later on.
         assertNull(PayloadHash.mp3Gapless(file("other first.mp3", mp3(audio = lameFrame(576, 1_234, encoder = "Xing1.5") + mp3Audio(frames = 2) + lameFrame(1_105, 2) + mp3Audio()))))
-        // Two songs joined: the first one's Xing header has no LAME tag, the second one's has.
+    }
+
+    @Test
+    fun `two songs joined are not trimmed by the second one's LAME tag when the first one's Xing header has none`() {
         val joined = lameFrame(576, 1_234, encoder = "", id = "Xing") + mp3Audio(frames = 3) + lameFrame(1_105, 2) + mp3Audio(frames = 3, seed = 4)
         assertNull(PayloadHash.mp3Gapless(file("joined.mp3", mp3(audio = joined))))
     }

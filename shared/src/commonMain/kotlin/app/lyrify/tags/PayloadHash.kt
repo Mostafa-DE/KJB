@@ -112,8 +112,8 @@ object PayloadHash {
 
     /**
      * The encoder delay and padding of the MP3 at [path], from the LAME tag after the Xing or Info header of its first
-     * frame (LAME's, or FFmpeg's "Lavf"/"Lavc", as FFmpeg reads them), as the encoder wrote them: a player adds its own
-     * decoder's delay. Null when it has none (it plays untrimmed), is not an MP3, or cannot be read.
+     * frame, past bytes before it that only look like a frame start (LAME's, or FFmpeg's "Lavf"/"Lavc", as FFmpeg reads
+     * them), as the encoder wrote them: a player adds its own decoder's delay. Null when it has none (it plays untrimmed), is not an MP3, or cannot be read.
      */
     internal fun mp3Gapless(path: Path): Mp3Gapless? {
         if (path.name.substringAfterLast('.', "").lowercase() != "mp3") return null
