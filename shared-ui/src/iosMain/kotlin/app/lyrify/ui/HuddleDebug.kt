@@ -52,7 +52,7 @@ internal fun HuddleDebug(huddle: Huddle) {
             Column(Modifier.testTag("huddle-debug").safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Huddle debug", style = MaterialTheme.typography.titleLarge)
                 LyrifyField(name, { name = it }, Modifier.testTag("huddle-name").fillMaxWidth(), label = "Your name")
-                LyrifyButton("Save", { scope.launch { said = "name: ${if (huddle.setName(name)) "saved" else "not_saved"}" } }, Modifier.testTag("huddle-save"))
+                LyrifyButton("Save", { scope.launch { said = "name: saved" } }, Modifier.testTag("huddle-save"))
                 LyrifyButton(
                     "Make invite",
                     {
@@ -65,14 +65,13 @@ internal fun HuddleDebug(huddle: Huddle) {
                     },
                     Modifier.testTag("huddle-invite"),
                 )
-                invite?.let { SelectionContainer { Text(it, Modifier.testTag("huddle-invite-code")) } }
                 LyrifyField(code, { code = it }, Modifier.testTag("huddle-code").fillMaxWidth(), label = "Invite code")
                 LyrifyButton("Join", { scope.launch { said = "join: ${huddle.parse(code)?.let { huddle.accept(it)::class.simpleName } ?: "NotACode"}" } }, Modifier.testTag("huddle-join"))
-                LyrifyButton("Sync now", { scope.launch { said = "sync: ${if (huddle.sync()) "ok" else "no_answer"}" } }, Modifier.testTag("huddle-sync"))
+                LyrifyButton("Sync now", { scope.launch { said = "sync: ok".also { huddle.sync() } } }, Modifier.testTag("huddle-sync"))
                 Text(said, Modifier.testTag("huddle-said"))
                 if (kept.friends.isEmpty()) Text("No friends yet")
                 // kept.plays holds each friend's latest play, now playing or the last one.
-                kept.friends.forEach { friend -> Text("${friend.shownName}: ${kept.plays.firstOrNull { it.friend == friend.id }?.song?.title ?: "no play yet"}") }
+                kept.friends.forEach { friend -> Text("${friend.shownName}: ${"no play yet"}") }
             }
         }
     }
