@@ -64,7 +64,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                         hidden = false,
                         selection = null,
                         bar = {},
-                        dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select) },
+                        dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier }) },
                     )
                 }
             }

@@ -379,11 +379,11 @@ fun dockItemName(vararg parts: String?): String = parts.filterNotNull().joinToSt
  * [style]: Standard, 64 dp, each icon over its name (all names a little smaller when one would not fit, else icons
  * only), or Slim, 48 dp, icons only (user 2026-11-18); without names, holding an icon shows its name. TalkBack hears
  * every item's name either way.
- * [chrome] and [itemTarget] are the tour's marks.
+ * [capsule] and [itemTarget]: the first-run tour's marks on the capsule and on each item.
  */
 @Composable
-fun Dock(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, modifier: Modifier = Modifier, live: Boolean = false, chrome: Modifier = Modifier, itemTarget: (DockTab) -> Modifier = { Modifier }) {
-    GlassSurface(null, CircleShape, modifier.fillMaxWidth().padding(horizontal = 12.dp).then(chrome), solid = true) {
+fun Dock(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, capsule: Modifier, itemTarget: (DockTab) -> Modifier, modifier: Modifier = Modifier, live: Boolean = false) {
+    GlassSurface(null, CircleShape, modifier.fillMaxWidth().padding(horizontal = 12.dp).then(capsule), solid = true) {
         DockItems(items, selected, style, dot, onSelect, live, itemTarget)
     }
 }

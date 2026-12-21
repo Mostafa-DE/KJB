@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.graphics.drawable.ColorDrawable
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
@@ -13,6 +14,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -23,8 +25,12 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
+import app.lyrify.data.LedgerState
+import app.lyrify.lyrics.Removal
+import app.lyrify.player.PlaybackService
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import kotlinx.coroutines.runBlocking
@@ -137,7 +143,7 @@ class AppShellTest {
         // bp1's dump on the phone (2026-12-02): an item's click and its name on two nodes. Both looks, both trees.
         val tabs = listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
         var style by mutableStateOf(DockStyle.STANDARD)
-        compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}) } }
+        compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}, capsule = Modifier, itemTarget = { Modifier }) } }
         val resources = compose.activity.resources
         val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
         DockStyle.entries.forEach { shown ->
@@ -158,6 +164,49 @@ class AppShellTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun theFirstRunTourFindsSearchToolsAndTheDocksCapsuleOnTheRealShell() {
+        // The marks are the shell's to pass (Dock has no defaults for them): without them the tour skips Search and Tools,
+        // and a song it points at may sit under the bar (Tour.kt dockStop, TourTargets.chrome).
+        val tour = Tour()
+        // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
+        Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            val scope = rememberCoroutineScope()
+            LyrifyTheme {
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalTour provides tour) {
+                    TourHost {
+                        AppShell(
+                            settings = Settings(nav = NavSettings(setupDone = true)),
+                            onSettings = {},
+                            ledger = LedgerState(),
+                            counts = emptyMap(),
+                            checks = 0,
+                            ledgerRead = true,
+                            track = null,
+                            connected = false,
+                            ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                            aiActions = AiActions({}, {}, {}, {}, { "" }),
+                            grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
+                            versionName = "4.6",
+                            checkActions = CheckActions({ _, _ -> error("not asked") }, { error("not asked") }, { error("not asked") }, { _, _ -> error("not asked") }),
+                            checkAnswers = remember(scope) { CheckAnswers(scope) },
+                            onRetryFailed = {},
+                            onRemove = { Removal.REMOVED },
+                            destination = null,
+                            onDestinationOpened = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, tour.targets.of(TourStop.SEARCH).size)
+        assertEquals(1, tour.targets.of(TourStop.TOOLS).size)
+        assertEquals(1, tour.targets.chrome().size)
     }
 
     @Test

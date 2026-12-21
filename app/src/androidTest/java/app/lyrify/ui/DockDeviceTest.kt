@@ -155,7 +155,7 @@ class DockDeviceTest {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                             key(shown) {
                                 Box(Modifier.fillMaxWidth().testTag(BAR)) {
-                                    Dock(tabs, tabs[shown.selected], shown.style, dot = false, onSelect = {})
+                                    Dock(tabs, tabs[shown.selected], shown.style, dot = false, onSelect = {}, capsule = Modifier, itemTarget = { Modifier })
                                 }
                             }
                         }
