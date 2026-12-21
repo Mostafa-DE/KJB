@@ -17,10 +17,6 @@ import androidx.compose.ui.window.ComposeUIViewController
 import platform.UIKit.UIViewController
 
 /**
- * The screen the iPhone app shows (iosApp/Sources/KJBApp.swift) until the shared screens arrive with :shared-ui
- * (lyrify-bench handoff/ios/design.md 4.3, rows I1 and U1). LaunchTest finds it by its tag.
- */
-/**
  * KJB's one Compose root on the iPhone: [content] under a live LocalToasts ([KjbRoot]), as setKjbContent on Android.
  * AndroidChromeTest's root rule keeps the raw root APIs to this file and Android's.
  */
@@ -32,6 +28,10 @@ internal fun KjbRoot(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) { content() }
 }
 
+/**
+ * The screen the iPhone app shows (iosApp/Sources/KJBApp.swift) until the shared screens arrive with :shared-ui
+ * (lyrify-bench handoff/ios/design.md 4.3, rows I1 and U1). LaunchTest finds it by its tag.
+ */
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
 fun MainViewController(): UIViewController = kjbViewController {
     CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
