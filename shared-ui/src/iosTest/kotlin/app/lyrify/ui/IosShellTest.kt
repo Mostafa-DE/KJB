@@ -17,7 +17,6 @@ import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
 import kotlin.test.Test
 import kotlin.test.assertFalse
-import kotlin.test.assertSame
 
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b). */
 @OptIn(ExperimentalTestApi::class)
@@ -27,19 +26,6 @@ class IosShellTest {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
         assertFalse("=true" in IosUiGraph.features.toString(), IosUiGraph.features.toString())
-    }
-
-    @Test
-    fun theIphonesRootSetsItsCoversAsItIsMade() {
-        // u-plan.md D4: coverPort is set once at start, before the first composition; read unset, it fails.
-        val old = appCovers
-        appCovers = null
-        try {
-            MainViewController()
-            assertSame<CoverPort?>(IosCovers, appCovers)
-        } finally {
-            appCovers = old
-        }
     }
 
     @Test

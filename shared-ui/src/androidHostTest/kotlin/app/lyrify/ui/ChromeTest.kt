@@ -15,11 +15,12 @@ import androidx.compose.ui.unit.IntSize
 import app.lyrify.settings.DockTab
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
-import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -369,6 +370,13 @@ class ChromeTest {
         } finally {
             appCovers = old
         }
+    }
+
+    @Test
+    fun `the iPhone sets its covers in MainViewController before its first composition`() {
+        // Read from the source: an iPhone test cannot make a controller (its Info.plist check aborts the test run).
+        val start = File("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText().substringAfter("fun MainViewController(): UIViewController {")
+        assertTrue(start, start.indexOf("coverPort = IosCovers") in 0..<start.indexOf("ComposeUIViewController {"))
     }
 
     @Test
