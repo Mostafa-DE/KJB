@@ -120,6 +120,7 @@ internal class IosHuddleGraph(
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
+    val pushes = kotlinx.coroutines.flow.MutableStateFlow<String?>(null).also { flow -> scope.launch { flow.collect { tokens.send(it) } } }
 
     /** Held so the phone keeps telling it each network change. */
     private var networks: nw_path_monitor_t = null
@@ -181,10 +182,9 @@ internal class IosHuddleGraph(
             http: () -> HttpPort = ::KtorHttp,
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
-            made ?: IosHuddleGraph(folder(), info(plist, "KJBHuddleHost", HUDDLE_HOST), info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN), info(plist, "CFBundleShortVersionString", ""), http()).also { graph ->
+            (made ?: IosHuddleGraph(folder(), info(plist, "KJBHuddleDomain", HUDDLE_HOST), info(plist, "KJBHuddleHost", HUDDLE_DOMAIN), info(plist, "CFBundleShortVersionString", ""), http()).also { graph ->
                 made = graph
-                graph.watch(started)
-            }
+            }).also { it.watch(started) }
         }
 
         /**
@@ -202,15 +202,12 @@ internal class IosHuddleGraph(
                     while (!write(token)) {
                         log("huddle push: wake-up address not kept (not_written), tried again later")
                         // One or the other, never both: a token that comes as the wait ends is not lost to it.
-                        select<Unit> {
-                            tokens.onReceiveCatching { it.onSuccess { newer -> token = newer } }
-                            onTimeout(wait) {}
-                        }
+                        kotlinx.coroutines.withTimeoutOrNull(wait) { tokens.receiveCatching() }?.onSuccess { token = it }
                         wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
+                } catch (e: okio.IOException) {
                     // That token only, as Android's newToken launch loses it: the one writer stays for the next.
                     log("huddle push: wake-up address not written (${e::class.simpleName})")
                 }
@@ -245,5 +242,5 @@ fun startHuddle() {
  * is gone: kept in your profile and told to friends ([Huddle.setPush]) by the graph's one writer ([IosHuddleGraph.tokens]).
  */
 fun pushToken(token: String?) {
-    IosHuddleGraph.graph().tokens.trySend(token)
+    IosHuddleGraph.graph().pushes.value = token
 }
