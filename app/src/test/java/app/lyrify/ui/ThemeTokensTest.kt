@@ -301,8 +301,8 @@ class ThemeTokensTest {
         assertTrue(main, "android:theme=\"@style/Theme.Lyrify.Main\"" in main)
         assertTrue(main, "android:configChanges=\"uiMode\"" in main)
         val activity = source("MainActivity.kt")
-        val content = activity.substring(activity.indexOf("setContent {"))
-        val read = content.indexOf("?: return@setContent")
+        val content = activity.substring(activity.indexOf("setKjbContent {"))
+        val read = content.indexOf("?: return@setKjbContent")
         assertTrue("MainActivity waits for the stored theme", read > 0 && read < content.indexOf("LyrifyTheme(display"))
         assertTrue(activity.contains("ThemeWindow(variant, chosen)"))
     }
@@ -319,7 +319,7 @@ class ThemeTokensTest {
         assertEquals(ThemeVariant.PURE_BLACK, themeVariant(storedDisplay("SYSTEM", pureBlack = true), phoneDark = true))
         val activity = source("MainActivity.kt")
         val create = activity.substring(activity.indexOf("override fun onCreate("))
-        assertTrue("the window is painted before setContent", create.indexOf("paintWindow(") in 0 until create.indexOf("setContent {"))
+        assertTrue("the window is painted before setKjbContent", create.indexOf("paintWindow(") in 0 until create.indexOf("setKjbContent {"))
         assertTrue(activity.contains("StartCopy.write(context, chosen)"))
     }
 
