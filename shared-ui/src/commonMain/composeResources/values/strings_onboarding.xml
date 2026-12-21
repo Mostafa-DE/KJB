@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- "2 of 4" on the first run, "2 of 5" on the tour card. -->
+    <!-- "2 of 4" on the first run. -->
     <string name="step_count">%1$s of %2$s</string>
 
     <!-- First run: Welcome. The three lines are KJB's own, written for it, from no song: the hero sings the middle one. -->

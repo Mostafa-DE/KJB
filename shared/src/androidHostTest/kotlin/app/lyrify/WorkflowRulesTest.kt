@@ -69,6 +69,7 @@ class WorkflowRulesTest {
                 "build's setup-gradle caches",
                 "artifact upload not build's one-day archive: build",
                 "artifact upload not build's one-day archive: sign",
+                "artifact upload not build's one-day archive: test",
                 "sign: no environment testflight",
                 "sign: no needs build",
                 "sign: checkout, Gradle, archive or cache",
@@ -113,7 +114,9 @@ class WorkflowRulesTest {
             jobs.forEach { (name, job) ->
                 stepsOf(job).filter { "actions/upload-artifact@" in it }.forEachIndexed { index, step ->
                     val archive = name == "build" && index == 0 && ".xcarchive.tar" in step && Regex("""retention-days:\s*1\s*$""", RegexOption.MULTILINE).containsMatchIn(step)
-                    val launch = name == "test" && "launch-test-xcresult" in step && Regex("""retention-days:\s*14\s*$""", RegexOption.MULTILINE).containsMatchIn(step)
+                    val launch = name == "test" && index == 0 &&
+                        listOf("name: launch-test-xcresult", "path: \${{ runner.temp }}/LaunchTest.xcresult", "retention-days: 14")
+                        .all { Regex("""^\s*${Regex.escape(it)}\s*$""", RegexOption.MULTILINE).containsMatchIn(step) }
                     if (!archive && !launch) add("artifact upload not build's one-day archive: $name")
                 }
             }
@@ -326,6 +329,16 @@ class WorkflowRulesTest {
             |      ALL: ${'$'}{{ toJSON(secrets) }}
             |    steps:
             |      - run: echo test
+            |      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+            |        with:
+            |          name: launch-test-xcresult
+            |          path: ${'$'}{{ runner.temp }}/LaunchTest.xcresult
+            |          retention-days: 14
+            |      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+            |        with:
+            |          name: launch-test-xcresult
+            |          path: ${'$'}{{ runner.temp }}/Other.xcresult
+            |          retention-days: 14
         """.trimMargin()
 
         /** Legal YAML that GitHub accepts, indented by four spaces. */

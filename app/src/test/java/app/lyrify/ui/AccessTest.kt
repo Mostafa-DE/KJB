@@ -9,8 +9,12 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.R
 import app.lyrify.settings.NavSettings
@@ -21,11 +25,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -107,7 +114,7 @@ class AccessTest {
     }
 
     @Test
-    fun `the first run's Welcome names the app as its launcher does, KJB dev in a debug build`() {
+    fun `the first run's Welcome shows the name its host passes, and Android passes its app_name, KJB dev in a debug build`() {
         val name = ApplicationProvider.getApplicationContext<Context>().getString(R.string.app_name)
         assertEquals("KJB dev", name)
         compose.setContent {
@@ -261,5 +268,35 @@ class AccessTest {
     fun `nothing in the tour or the asks mentions the AI add-on yet`() {
         assertFalse("add-on" in file.lowercase())
         assertFalse("add on" in file.lowercase())
+    }
+}
+
+/** Council U1f r1 (Opus B1): MainActivity's own setup call, so its grants and onLeave are what is tested. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainActivitySetupTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun phone() {
+        ShadowEnvironment.addExternalDir("music")
+        // Checked a moment ago: the shell's update check does not ask GitHub from a test.
+        ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("updates", Context.MODE_PRIVATE).edit()
+            .putLong("lastCheck", System.currentTimeMillis()).commit()
+    }
+
+    @Test
+    fun `a new install's Welcome names KJB dev and leaves with Back, and Get started reaches Find your music`() {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(SETUP_WELCOME_TAG).assertTextEquals("KJB dev")
+        compose.onNodeWithContentDescription("Back").assertExists()
+        compose.onNodeWithText("Get started").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Find your music").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        assertTrue(compose.activity.isFinishing)
     }
 }

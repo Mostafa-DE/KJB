@@ -62,6 +62,33 @@ class PlatformUiIosTest {
     }
 
     @Test
+    fun `BackHandler takes a back while enabled, and the one under it takes the next once it is not`() = runComposeUiTest {
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        var enabled by mutableStateOf(true)
+        val ends = mutableListOf<String>()
+        setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                PredictiveBack { events ->
+                    events.collect {}
+                    ends += "outer back"
+                }
+                BackHandler(enabled) { ends += "back" }
+            }
+        }
+        waitForIdle()
+        back.backCompleted()
+        waitForIdle()
+        enabled = false
+        waitForIdle()
+        back.backCompleted()
+        waitForIdle()
+        assertEquals(listOf("back", "outer back"), ends)
+    }
+
+    @Test
     fun `touch exploring follows VoiceOver when the phone says it changed`() = runComposeUiTest {
         val before = voiceOverOn
         var on = false
