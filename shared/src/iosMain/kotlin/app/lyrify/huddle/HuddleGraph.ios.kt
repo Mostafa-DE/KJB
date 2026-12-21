@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+@file:OptIn(ExperimentalForeignApi::class, BetaInteropApi::class, ExperimentalObjCRefinement::class)
 
 package app.lyrify.huddle
 
@@ -64,6 +64,8 @@ import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
 import platform.posix.QOS_CLASS_UTILITY
 import kotlin.experimental.ExperimentalNativeApi
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlin.random.Random
 import kotlin.time.Clock
 
@@ -73,9 +75,10 @@ import kotlin.time.Clock
  * matcher come with the items that bring plays, Camp and song files. Its files are in [folder] (I2c-D3): plays.db with the
  * started-over notes, and huddle-photos; huddle.json, which holds the keys, in a folder of its own that iCloud backups
  * leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with DataStore's
- * next write, which puts a new file in its place.
+ * next write, which puts a new file in its place. Public for :shared-ui's debug screen (I2c-c), never in Swift's header.
  */
-internal class IosHuddleGraph(
+@HiddenFromObjC
+class IosHuddleGraph(
     val folder: Path,
     host: String,
     domain: String,
