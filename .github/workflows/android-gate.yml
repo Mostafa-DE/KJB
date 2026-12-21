@@ -93,7 +93,8 @@ jobs:
               for case in (c for r in s for c in r.iter("testcase")):
                   for bad in [*case.findall("failure"), *case.findall("error")]:
                       failed.append(f"FAILED {m} {case.get('classname')} > {case.get('name')}: {next(iter((bad.get('message') or '').splitlines()), '')}")
-          print("\n".join(failed[:100]))
+          if failed:
+              print("\n".join(failed[:100]))
           PY
             lint=app/build/reports/lint-results-debug.xml
             echo "  lint app: $(grep -c 'severity="Error"' $lint 2>/dev/null) errors, $(grep -c '<issue' $lint 2>/dev/null) issues"
