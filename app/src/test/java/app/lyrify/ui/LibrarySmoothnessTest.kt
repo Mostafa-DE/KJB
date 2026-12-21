@@ -496,6 +496,15 @@ class LibrarySmoothnessTest {
         }
     }
 
+    /** U2d0a (ListHeader moved to shared-ui and takes its noun as words): the Songs tab says its count in the words for it. */
+    @Test
+    fun theSongsTabsHeadSaysItsCountInTheWordsForThatCount() {
+        useLibrary(songs)
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
+        compose.waitUntil(10_000) { rows().size == songs.size }
+        compose.onNodeWithContentDescription("5 songs").assertExists()
+    }
+
     @Test
     fun theMonthsRecapAnswerKeptFromItsFirstReadShowsTheCardWithTheFirstSongs() {
         // Council round 2 (Opus P3-C): each cold start of a month waited for a read of the whole play log before the
