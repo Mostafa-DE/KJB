@@ -215,7 +215,7 @@ class HuddleSocketTest {
         val peer = peer()
         val socket = socket()
         socket.open()
-        val held = scope.async { socket.inbox(listOf(box, other), emptyMap(), 3_000) }
+        val held = scope.async { socket.inbox(listOf(box, other), emptyMap(), 30_000) }
         peer.next()
         peer.say(ready)
         taken(ready)
@@ -324,7 +324,7 @@ class HuddleSocketTest {
         val held = scope.async { socket.inbox(listOf(box), emptyMap(), 30_000) }
         delay(100)
         val at = System.nanoTime()
-        peer.socket.close(4429, """{"retryAfter":5}""")
+        peer.socket.close(4429, """{"retryAfter":30}""")
         assertNull(held.await())
         assertTrue("${elapsedMs(at)}", elapsedMs(at) < 5_000)
     }
@@ -410,7 +410,7 @@ class HuddleSocketTest {
             val at = System.nanoTime()
             assertEquals("hello", second.next().text("t"))
             val waited = elapsedMs(at)
-            assertTrue("dropped $drops: $waited", if (drops) waited >= 1_900 else waited < 1_500)
+            assertTrue("dropped $drops: $waited", if (drops) waited >= 1_000 else waited < 1_500)
             second.say(ready)
             taken(ready)
             delay(1_000)

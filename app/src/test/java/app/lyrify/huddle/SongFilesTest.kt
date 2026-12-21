@@ -1700,7 +1700,7 @@ class SongFilesTest {
             // The one left on the server holds another token than the Camp's card: given back, once its download is queued (Grok review).
             files.putIncoming(stages.zip(camp).map { (stage, file) -> IncomingFile(file.fileId, juniper.id, lantern, file.copy(campId = null, onRequest = stage == FileStage.OTHER_COPY, token = if (stage == FileStage.HELD) "t-friend" else file.token), stage, at = 1_000) })
             server.files.getValue(camp[0].fileId).tokens += "t-friend"
-            val queuedAtAck = ArrayList<Set<String>>()
+            val queuedAtAck = CopyOnWriteArrayList<Set<String>>()
             server.beforeAck = { queuedAtAck += receiver.phone.receives.map { it.first }.toSet() }
             camp.forEach { files.fetch(it, CampFetch.KEEP) }
             for ((stage, file) in stages.zip(camp)) {
@@ -2823,7 +2823,7 @@ class SongFilesTest {
         files.received(juniper, Message.Share("m1", 2_000, card, lyrics))
         assertEquals("kept till the song is saved", lyrics, files.incoming.value.getValue(withLyrics).lyrics)
         // Written before the book says the song is here: the player then plays it, and its lookup must not get in first (Grok review).
-        val stages = ArrayList<FileStage?>()
+        val stages = CopyOnWriteArrayList<FileStage?>()
         receiver.phone.onLyrics = { stages += files.incoming.value[withLyrics]?.stage }
         assertEquals(FileStep.DONE, files.receive(withLyrics))
         assertEquals(listOf<FileStage?>(FileStage.RECEIVING), stages)
