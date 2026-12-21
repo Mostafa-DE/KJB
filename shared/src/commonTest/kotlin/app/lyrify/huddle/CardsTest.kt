@@ -1292,7 +1292,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a profile's photo is the first of 128 then 96 px, each at quality 85 70 55 then 40, that fits 2_5 KiB av1`() {
+    fun `a profile's photo is the first of 128 then 96 px each at quality 85 70 55 then 40 that fits 2_5 KiB av1`() {
         // Each try's bytes are its quality, so the photo shows which try it came from.
         fun ladder(size: (px: Int, quality: Int) -> Int): Pair<NowCover?, List<Pair<Int, Int>>> {
             val tried = mutableListOf<Pair<Int, Int>>()
