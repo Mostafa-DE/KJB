@@ -21,24 +21,24 @@ interface UiGraph {
 }
 
 /**
- * The features one platform drops or leaves for later (handoff/ios/design.md section 7, u-plan.md D5), all on for
- * Android. A row of a feature that is off is not drawn, never greyed.
+ * The features one platform drops or leaves for later (handoff/ios/design.md section 7, u-plan.md D5 and 8.1), all on for
+ * Android; no defaults, so each graph chooses every new one. A row of a feature that is off is not drawn, never greyed.
  */
 @HiddenFromObjC
 data class UiFeatures(
-    val ai: Boolean = true,
-    val downloads: Boolean = true,
-    val tones: Boolean = true,
-    val companion: Boolean = true,
-    val startWhenConnected: Boolean = true,
-    val widgets: Boolean = true,
-    val lockLyrics: Boolean = true,
-    val crossfade: Boolean = true,
-    val tagEditing: Boolean = true,
-    val coversTags: Boolean = true,
-    val updates: Boolean = true,
-    val trash: Boolean = true,
-    val insights: Boolean = true,
+    val ai: Boolean,
+    val downloads: Boolean,
+    val tones: Boolean,
+    val companion: Boolean,
+    val startWhenConnected: Boolean,
+    val widgets: Boolean,
+    val lockLyrics: Boolean,
+    val crossfade: Boolean,
+    val tagEditing: Boolean,
+    val coversTags: Boolean,
+    val updates: Boolean,
+    val trash: Boolean,
+    val insights: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
