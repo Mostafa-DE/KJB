@@ -758,23 +758,23 @@ internal class OkioHuddlePhotos(
 }
 
 /**
- * The unreadable [bytes] of the store [name] (`huddle`, `queues`) copied to [backupDir] as `<name>-corrupt-<epochMillis>.json`,
- * the newest copy only, and first the note Android's StartedOver reads (`<name>-started-over`), as its serializers do; the
+ * The unreadable [bytes] of [store] (`huddle`, `queues`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
+ * the newest copy only, and first the note Android's StartedOver reads (`<store>-started-over`), as its serializers do; the
  * copy's name. Throws an IOException when the note or the copy cannot be made: the store then stays as it is.
  */
-internal fun keepAside(fileSystem: FileSystem, backupDir: Path, name: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit): String {
-    writeSynced(fileSystem, backupDir / "$name-started-over", ByteArray(0))
-    val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$name-corrupt-") && it.name.endsWith(".json") }
+internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit): String {
+    writeSynced(fileSystem, backupDir / "$store-started-over", ByteArray(0))
+    val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }
     copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
-    val copy = backupDir / "$name-corrupt-${clock()}.json"
+    val copy = backupDir / "$store-corrupt-${clock()}.json"
     // On storage before the store starts over.
     writeSynced(fileSystem, copy, bytes, mustCreate = true)
-    log("$name unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
+    log("$store unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
     copies.forEach { old ->
         try {
             fileSystem.delete(old, mustExist = false)
         } catch (e: IOException) {
-            log("$name: old copy ${old.name} not removed: ${e::class.simpleName}")
+            log("$store: old copy ${old.name} not removed: ${e::class.simpleName}")
         }
     }
     return copy.name
