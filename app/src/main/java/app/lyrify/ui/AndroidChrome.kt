@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,14 +23,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
@@ -41,14 +38,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.addon.AddonState
 import app.lyrify.addon.KjbAddons
 import app.lyrify.addon.packageChanges
-import app.lyrify.data.LyricsStatus
 import app.lyrify.downloads.DlAddon
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
@@ -74,6 +69,7 @@ import coil3.size.pxOrElse
 import java.io.IOException
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
@@ -214,13 +210,6 @@ fun messageToast(message: Int, text: String): Toast = when (message) {
 // Covers
 
 /**
- * A song file's cover, by its path: MediaStore's thumbnail of the audio file (its embedded art). [mediaStoreId] is the
- * library's id for it, from the same MediaStore read: with it, a row's cover skips the lookup by path. [version] is the
- * cover's version in this process ([CoverVersions]): [SongCover] fills it in.
- */
-data class SongArt(val path: String, val mediaStoreId: Long? = null, val version: Int = 0)
-
-/**
  * Loads a [SongArt] through MediaStore, or a file another app opened from KJB's copy of it ([OpenedFiles.cover]); a song
  * without a cover fails, and the default cover under it shows.
  */
@@ -264,18 +253,6 @@ class SongArtKeyer : Keyer<SongArt> {
 /** A cover's key in the image loader: its path, and its version once Covers & tags changed the song (apply or Undo). */
 fun coverKey(art: SongArt): String = if (art.version == 0) art.path else "${art.path}#${art.version}"
 
-/** Where a [SongCover] is drawn, for where its bitmap is kept in memory ([songCoverRequest]). */
-enum class CoverAt {
-    /** The Now bar's orb: its bitmap under a key of its own ([barCoverKey]), the one the player's cover starts on. */
-    BAR,
-
-    /** The player's: its own size, starting on the bar's bitmap while it loads (as it grows out of the bar). */
-    PLAYER,
-
-    /** Anywhere else: starting on whatever size of the song's cover is already in memory. */
-    ELSEWHERE,
-}
-
 /**
  * The key the Now bar keeps [art]'s cover under in memory: the song's ([coverKey]) marked as the bar's, never the key
  * Coil makes itself for the song (the same, with no extras), so a size loaded elsewhere and the bar's small one never
@@ -304,16 +281,6 @@ fun songCoverRequest(context: Context, model: Any, at: CoverAt = CoverAt.ELSEWHE
 
 /** The extra on [barCoverKey] that sets the bar's bitmap apart. */
 private const val BAR_EXTRA = "kjb#bar"
-
-/**
- * [path]'s cover as the player's backdrop asks for it: its version in this process ([CoverVersions]) is in its key; by
- * the library's [mediaStoreId] when it has one, read with one MediaStore call (PW3).
- */
-@Composable
-fun backdropArt(path: String, mediaStoreId: Long? = null): SongArt {
-    val versions by CoverVersions.versions.collectAsState()
-    return SongArt(path, mediaStoreId, versions[path] ?: 0)
-}
 
 /**
  * The key the player's backdrop keeps [art]'s small cover under in memory: the song's ([coverKey], so a cover Covers &
@@ -386,36 +353,15 @@ private fun audioUri(context: Context, path: String): android.net.Uri? {
     }
 }
 
-/**
- * A song's cover ([model]: a [SongArt], the player's bitmap, or null) on KJB's default cover ([R.drawable.kjb_default_cover],
- * the one the widget, the notification and Android Auto show too): the default shows until the cover is in, and stays
- * when there is none. A song's cover already in memory at another size (the Now bar's, as the player's cover grows out
- * of it) shows while this size loads, never the default (phone test 2026-11-17); [at] says where it is drawn, for its
- * place in memory ([songCoverRequest]). With [status], its badge sits on the bottom-end corner. Decorative: the song's
- * name and status are text next to it.
- */
-@Composable
-fun SongCover(
-    model: Any?,
-    modifier: Modifier = Modifier,
-    size: Dp = 48.dp,
-    shape: Shape = MaterialTheme.shapes.small,
-    status: LyricsStatus? = null,
-    at: CoverAt = CoverAt.ELSEWHERE,
-) {
-    // A song Covers & tags changed gets its new cover at once: its version is part of the key.
-    val versions by CoverVersions.versions.collectAsState()
-    val shown = (model as? SongArt)?.let { it.copy(version = versions[it.path] ?: 0) } ?: model
-    val context = LocalContext.current
-    Box(modifier.size(size)) {
-        Box(Modifier.fillMaxSize().clip(shape)) {
-            Image(painterResource(R.drawable.kjb_default_cover), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (shown != null) {
-                val request = remember(shown, context, at) { songCoverRequest(context, shown, at) }
-                AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            }
-        }
-        if (status != null) StatusBadge(status, Modifier.align(Alignment.BottomEnd).padding(1.dp))
+/** The covers of [SongCover] and [backdropArt] on Android: Coil's loader ([songImageLoader]) and Covers & tags' versions. */
+object AndroidCovers : CoverPort {
+    override val versions: StateFlow<Map<String, Int>> get() = CoverVersions.versions
+
+    @Composable
+    override fun Cover(model: Any, at: CoverAt, modifier: Modifier) {
+        val context = LocalContext.current
+        val request = remember(model, context, at) { songCoverRequest(context, model, at) }
+        AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
     }
 }
 

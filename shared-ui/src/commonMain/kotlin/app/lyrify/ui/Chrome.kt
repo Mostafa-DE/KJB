@@ -13,6 +13,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -54,6 +56,7 @@ import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -80,6 +83,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.translate
@@ -112,6 +116,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LyricsStatus
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.kjb_default_cover
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -123,6 +129,7 @@ import kotlin.math.roundToInt
 import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.painterResource
 
 // Glass
 
@@ -807,7 +814,10 @@ private object NoCovers : CoverPort {
  * the library's [mediaStoreId] when it has one, read with one MediaStore call (PW3).
  */
 @Composable
-fun backdropArt(path: String, mediaStoreId: Long? = null): SongArt = SongArt(path, mediaStoreId)
+fun backdropArt(path: String, mediaStoreId: Long? = null): SongArt {
+    val versions by coverPort.versions.collectAsState()
+    return SongArt(path, mediaStoreId, versions[path] ?: 0)
+}
 
 /**
  * A song's cover ([model]: a [SongArt], the player's bitmap, or null) on KJB's default cover (`kjb_default_cover`,
@@ -826,5 +836,14 @@ fun SongCover(
     status: LyricsStatus? = null,
     at: CoverAt = CoverAt.ELSEWHERE,
 ) {
-    Box(modifier.size(size))
+    // A song Covers & tags changed gets its new cover at once: its version is part of the key.
+    val versions by coverPort.versions.collectAsState()
+    val shown = (model as? SongArt)?.let { it.copy(version = versions[it.path] ?: 0) } ?: model
+    Box(modifier.size(size)) {
+        Box(Modifier.fillMaxSize().clip(shape)) {
+            Image(painterResource(Res.drawable.kjb_default_cover), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (shown != null) coverPort.Cover(shown, at, Modifier.fillMaxSize())
+        }
+        if (status != null) StatusBadge(status, Modifier.align(Alignment.BottomEnd).padding(1.dp))
+    }
 }
