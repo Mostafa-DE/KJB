@@ -63,7 +63,7 @@ class HuddleGraphIosTest {
     private fun graph(host: String = "kjb-huddle.test", http: HttpPort = offline, retryMs: Long = 60_000) = IosHuddleGraph(folder, host, "kjb.test", "4.6.0", http, retryMs = retryMs).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
-    private fun launch(info: Map<String, String> = plist, started: Boolean = true) = IosHuddleGraph.graph(folder, info::get) {
+    private fun launch(info: Map<String, String> = plist, started: Boolean = false) = IosHuddleGraph.graph(folder, info::get) {
         startedAsked++
         started
     }
@@ -110,7 +110,7 @@ class HuddleGraphIosTest {
 
     @Test
     fun `KJB's launch builds the graph from Info plist over its folder and installs the front rule once`() = runBlocking {
-        val made = launch()
+        val made = launch(started = true)
 
         assertTrue(FileSystem.SYSTEM.exists(folder / "huddle"), "the folder is made")
         assertNotNull(made.huddle.parse(link("kjb-huddle.test")), "the host")
@@ -180,6 +180,26 @@ class HuddleGraphIosTest {
         }
 
         assertEquals("token-kit", withTimeoutOrNull(10_000) { made.huddle.state.first { it.push != null } }?.push)
+    }
+
+    @Test
+    fun `a newer token that comes while a failed one waits is the one kept`() = runBlocking {
+        val made = graph(retryMs = 200)
+        val keys = (folder / "huddle").toString()
+        chmod(keys, 320u)
+        try {
+            made.tokens.trySend("token-a")
+            // Three failed writes of token-a: it waits 800 ms for its fourth.
+            delay(3_000)
+        } finally {
+            chmod(keys, 493u)
+        }
+        made.tokens.trySend("token-c")
+
+        assertEquals("token-c", withTimeoutOrNull(5_000) { made.huddle.state.first { it.push == "token-c" } }?.push)
+        // Past that wait, so a write of token-a still waiting would have come.
+        delay(2_000)
+        assertEquals("token-c", made.huddle.state.first().push)
     }
 
     @Test
