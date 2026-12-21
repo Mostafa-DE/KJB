@@ -52,3 +52,16 @@ data class UiFeatures(
 val LocalUiGraph = staticCompositionLocalOf<UiGraph> {
     error("No UiGraph: provide LocalUiGraph above this composable.")
 }
+
+/**
+ * The app's [UiGraph], set once at start before anything is drawn: Android's Lyrify.onCreate, the iPhone's
+ * MainViewController (u-plan.md D4). Read before that, it fails.
+ */
+@HiddenFromObjC
+var uiGraph: UiGraph
+    get() = appGraph ?: error("No UiGraph: set uiGraph at app start, before the first composition (the Application's onCreate, MainViewController).")
+    set(value) {
+        appGraph = value
+    }
+
+internal var appGraph: UiGraph? = null

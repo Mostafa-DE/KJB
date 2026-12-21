@@ -379,6 +379,30 @@ class ChromeTest {
         assertTrue(start, start.indexOf("coverPort = IosCovers") in 0..<start.indexOf("ComposeUIViewController {"))
     }
 
+    // The app's graph
+
+    @Test
+    fun `a screen given no graph before the app sets one fails loudly`() {
+        val old = appGraph
+        appGraph = null
+        try {
+            val failed = assertThrows(IllegalStateException::class.java) {
+                compose.setContent { LocalUiGraph.current }
+                compose.waitForIdle()
+            }
+            assertTrue(failed.message.orEmpty(), failed.message.orEmpty().contains("set uiGraph at app start"))
+        } finally {
+            appGraph = old
+        }
+    }
+
+    @Test
+    fun `the iPhone sets its graph in MainViewController before its first composition, and provides none`() {
+        val start = File("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText().substringAfter("fun MainViewController(): UIViewController {")
+        assertTrue(start, start.indexOf("uiGraph = IosUiGraph") in 0..<start.indexOf("ComposeUIViewController {"))
+        assertFalse(start, "LocalUiGraph provides" in start)
+    }
+
     @Test
     fun `the backdrop's art carries the cover's version`() {
         val old = appCovers

@@ -174,6 +174,17 @@ class AppShellTest {
     }
 
     @Test
+    fun theAppSetsItsGraphAtStartAndAScreenWithNoGraphProvidedReadsIt() {
+        // u-plan.md D4: the Application's onCreate sets uiGraph, LocalUiGraph's default; a provider still overrides it.
+        val graph = runCatching { uiGraph }.getOrNull()
+        assertTrue("$graph", graph is AndroidUiGraph)
+        var read: UiGraph? = null
+        compose.setContent { read = LocalUiGraph.current }
+        compose.waitForIdle()
+        assertSame(graph, read)
+    }
+
+    @Test
     fun theFirstRunTourFindsSearchToolsAndTheDocksCapsuleOnTheRealShell() {
         // The marks are the shell's to pass (Dock has no defaults for them): without them the tour skips Search and Tools,
         // and a song it points at may sit under the bar (Tour.kt dockStop, TourTargets.chrome).
