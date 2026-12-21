@@ -2,6 +2,7 @@
 
 package app.lyrify.huddle
 
+import kotlinx.serialization.Serializable
 import okio.Buffer
 import okio.HashingSink
 import okio.blackholeSink
@@ -148,3 +149,57 @@ interface Bucket {
 
     suspend fun get(url: String, from: Long, to: Long): Got?
 }
+
+/**
+ * Where a received song file stands: waiting for its job (or Wi-Fi), arriving, saved, not to be had, or [HELD] on the server
+ * till the owner's Download, with "Download songs friends send me" off (fx13); or [OTHER_COPY], on the server till Get it or
+ * No thanks, as this phone has another version of the song (u6).
+ */
+enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD, OTHER_COPY }
+
+/**
+ * A song file a friend sent ([friendId]; none for a Camp's, which the Camp fetches): the card's [song] and [file], where it
+ * stands, how many of its records are [got], and the path it was [saved] at. A Camp's [temporary] copy (fx14) is saved in
+ * the app's own folder instead of the kjb folder, and goes on leave, end or the next start. The synced [lyrics] that came
+ * with it (4.3), till they go to the lyrics pipeline with the song saved; a temporary copy keeps them for Save. [had]: the
+ * same audio was on this phone already (u6), [saved] names that copy, and nothing was fetched or saved for it. [tries]: the
+ * runs whose save did not go, All files access given (c5). [yes]: another version of the song here, theirs was wanted all
+ * the same (Get <name>'s copy, or Get it to "Get theirs too?", c5): nothing else saves another version. [stalledAt]: since
+ * when a kept Camp song's upload brought none of it (council, Grok review). [card]: the friend's card as it was, while a
+ * Camp holds its file (c5 presence design): shown as it was (`SongFiles.cards`), and its row again when the Camp is over,
+ * unless the Camp's copy became that card's own.
+ */
+@Serializable
+data class IncomingFile(
+    val fileId: String,
+    val friendId: String?,
+    val song: CardSong,
+    val file: SongFile,
+    val stage: FileStage = FileStage.WAITING,
+    val got: Int = 0,
+    val saved: String? = null,
+    val at: Long = 0,
+    val temporary: Boolean = false,
+    val lyrics: CardLyrics? = null,
+    val had: Boolean = false,
+    val tries: Int = 0,
+    val yes: Boolean = false,
+    val stalledAt: Long = 0,
+    val card: IncomingFile? = null,
+)
+
+/**
+ * "Get <name>'s copy" asked of the friend [friendId] for [song] at [at] (item 140): waiting for their phone, until the song's
+ * file comes ([IncomingFile] of the same friend and song), or until they say it is [notHere], or [notNow] (fx13).
+ */
+@Serializable
+data class Want(val friendId: String, val song: CardSong, val at: Long, val notHere: Boolean = false, val notNow: Boolean = false)
+
+/** How a send went: sent (or under way), too big, the file not readable, or the server's no or none. */
+enum class SendAnswer { SENT, TOO_BIG, NOT_READ, REFUSED, NO_ANSWER }
+
+/**
+ * How a Camp's Save went (fx14, u6): saved, the same audio here already, another version here (asked first), not saved, or
+ * not saved as the library cannot be read now.
+ */
+enum class KeepAnswer { SAVED, HAD, OTHER_COPY, NOT_SAVED, NOT_READ }
