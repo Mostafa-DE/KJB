@@ -285,12 +285,12 @@ class AndroidChromeTest {
         val parts = java.io.File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
         val chrome = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
         val chip = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Controls.kt").readText().substringAfter("fun LyrifyChip(").substringBefore("\n}\n")
-        val sort = java.io.File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("private fun SortChip(").substringBefore("\n}\n")
+        val sort = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText().substringAfter("private fun SortChip(").substringBefore("\n}\n")
         // The user's pick (2026-11-24): a tonal pill like Library's "Title" sort chip, the same LyrifyChip at rest, the glyph
         // (idea B: two friends round a note) where its icon goes, padded as one, the sort icon's ink, and the word Huddle
         // unless the line is too narrow; the glass circle's own form went with it.
         assertTrue(parts, "internal fun HuddleButton(word: Boolean, onClick: () -> Unit)" in parts)
-        assertTrue(sort, "LyrifyChip(selected = false, onClick = onClick, role = Role.Button, icon = R.drawable.ic_sort, iconTint = MaterialTheme.colorScheme.onSurfaceVariant" in sort)
+        assertTrue(sort, "LyrifyChip(selected = false, onClick = onClick, role = Role.Button, icon = glyph(Glyph.SORT), iconTint = MaterialTheme.colorScheme.onSurfaceVariant" in sort)
         listOf("LyrifyChip(", "selected = false,", "onClick = onClick,", "role = Role.Button,", "leading = {", "val ink = colors.onSurfaceVariant").forEach { assertTrue(button, it in button) }
         assertTrue(button, "if (word) Text(stringResource(R.string.huddle_title), maxLines = 1, modifier = Modifier.clearAndSetSemantics {})" in button)
         assertTrue(chip, "start = if (icon != null || leading != null) 11.dp else 14.dp" in chip && "leading?.invoke()" in chip)

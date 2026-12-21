@@ -100,7 +100,6 @@ import app.lyrify.ui.LightColors
 import app.lyrify.ui.MainActivity
 import app.lyrify.ui.WidgetAddActivity
 import app.lyrify.ui.clock
-import app.lyrify.ui.heartLabel
 import app.lyrify.ui.queueDestination
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -786,7 +785,7 @@ private fun Heart(state: WidgetState.Loaded, size: Dp, ink: WidgetInk) {
     state.song.mediaStoreId?.let { parameters[SONG_ID] = it }
     CircleIconButton(
         imageProvider = ImageProvider(if (state.favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite),
-        contentDescription = LocalContext.current.getString(heartLabel(state.favourite)),
+        contentDescription = LocalContext.current.getString(if (state.favourite) R.string.lib_unfavourite else R.string.lib_favourite_song),
         onClick = actionRunCallback<WidgetHeart>(parameters),
         modifier = GlanceModifier.size(size),
         backgroundColor = null,

@@ -654,10 +654,6 @@ val ROW_FILL_CORNER = 12.dp
 /** The round check's test tag: TalkBack has it on the row, so device tests find it by this. */
 const val CHECK_TAG: String = "song check"
 
-/** A held row is lifted: a little larger, with a shadow (the queue's rows too). */
-const val LIFT_SCALE: Float = 0.03f
-val LIFT = 8.dp
-
 /** Within this of a list's edge a held row scrolls it, at most this fast a second (deepest in the edge). */
 private val SCROLL_EDGE = 64.dp
 private val SCROLL_FASTEST = 900.dp

@@ -117,6 +117,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 import java.text.BreakIterator
+import org.jetbrains.compose.resources.stringResource
 
 // The Camp's sheets (lane A4, the approved mockup's flows 1, 3, 4, 6, 7, 8, 9 and 10): Start a Camp with its invites and
 // switches and the first send's note, Camp settings with "My speaker is late", the Camp queue, a member's Next, the

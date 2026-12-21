@@ -4,13 +4,6 @@
     <!-- The list header -->
     <string name="lib_shuffle">Shuffle</string>
     <string name="lib_play">Play</string>
-    <!-- TalkBack name of Add all on a collection page. -->
-    <plurals name="lib_add_all">
-        <item quantity="one">Add all %d song</item>
-        <item quantity="other">Add all %d songs</item>
-    </plurals>
-    <!-- TalkBack name of the sort chip, "Sort by Title". -->
-    <string name="lib_sort_by">Sort by %1$s</string>
     <!-- The word under a list's count. -->
     <plurals name="lib_noun_songs">
         <item quantity="one">song</item>
@@ -137,10 +130,6 @@
     <string name="lib_skip_sentence">Songs in a skipped folder stay on your phone but leave your library.</string>
 
     <!-- Collection pages -->
-    <string name="lib_favourite_album">Favourite this album</string>
-    <string name="lib_favourite_artist">Favourite this artist</string>
-    <string name="lib_favourite_folder">Favourite this folder</string>
-    <string name="lib_favourite_playlist">Favourite this playlist</string>
     <string name="lib_favourite_song">Favourite this song</string>
     <!-- Every heart's label while it is on: a song's, or an album, artist, folder or playlist page's. -->
     <string name="lib_unfavourite">Remove from Favourites</string>
@@ -207,8 +196,6 @@
     <string name="lib_add_to_end">Add to end</string>
     <string name="lib_new_queue">New queue</string>
     <string name="lib_added">Added</string>
-    <string name="lib_name">Name</string>
-    <string name="lib_create">Create</string>
 
     <!-- Where a queue comes from, its name to start with: "Album · Harbour Glass". -->
     <string name="lib_source_album">Album · %1$s</string>

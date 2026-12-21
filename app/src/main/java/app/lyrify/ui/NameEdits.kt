@@ -108,7 +108,7 @@ private fun RenameArtist(library: Library, name: String, onDone: () -> Unit) {
     val plans = remember(library, to) { to?.let { TagEdits.rename(library.songs, listOf(name), it, library.artistSplitter) }.orEmpty() }
     val chosen = to
     if (chosen == null) {
-        NameDialog(stringResource(R.string.edit_rename_artist), name, R.drawable.ic_edit, onDismiss = onDone, confirm = R.string.edit_next) { typed ->
+        NameDialog(stringResource(R.string.edit_rename_artist), name, R.drawable.ic_edit, onDismiss = onDone, confirm = stringResource(R.string.edit_next)) { typed ->
             if (TagEdits.rename(library.songs, listOf(name), typed, library.artistSplitter).isEmpty()) {
                 onDone()
                 toasts.later(Toast(resources.getString(R.string.edit_nothing_changed), R.drawable.ic_person))

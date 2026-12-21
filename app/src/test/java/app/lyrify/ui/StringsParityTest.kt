@@ -54,14 +54,14 @@ class StringsParityTest {
         assertEquals(digits, String.format(resources.configuration.locales[0], "%d", 1234))
         assertEquals(minusFive, String.format(resources.configuration.locales[0], "%d", -5))
         val strings = sharedResources<StringResource>("getAllStringResources")
-        // The strings Status.kt, IndexStrip.kt, OnboardingScreen.kt and BottomBar.kt read.
-        val read = uiSources().filter { it.name == "Status.kt" || it.name == "IndexStrip.kt" || it.name == "OnboardingScreen.kt" || it.name == "BottomBar.kt" }
+        // The strings Status.kt, IndexStrip.kt, OnboardingScreen.kt, BottomBar.kt, Lists.kt, Sheets.kt and Controls.kt read.
+        val read = uiSources().filter { it.name in setOf("Status.kt", "IndexStrip.kt", "OnboardingScreen.kt", "BottomBar.kt", "Lists.kt", "Sheets.kt", "Controls.kt") }
             .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
-        assertEquals(92, read.size)
+        assertEquals(105, read.size)
         assertEquals(read, strings.keys.toSortedSet())
         assertEquals(emptyList<String>(), strings.filter { runBlocking { getString(it.value) }.isBlank() }.map { it.key })
         val (kept, onlyShared) = strings.entries.partition { resources.getIdentifier(it.key, "string", context.packageName) != 0 }
-        assertEquals(setOf("check_back", "group_to_check", "huddle_title", "index_row_state", "lib_no_year", "nav_attention", "nav_library", "nav_playlists", "ob_skip_tour", "open_app_info", "setup_done", "setup_not_now", "step_count"), kept.map { it.key }.toSet())
+        assertEquals(setOf("check_back", "group_to_check", "huddle_title", "index_row_state", "lib_favourite_song", "lib_no_year", "lib_play", "lib_shuffle", "lib_unfavourite", "nav_attention", "nav_library", "nav_playlists", "ob_skip_tour", "open_app_info", "remove_cancel", "setup_done", "setup_not_now", "step_count"), kept.map { it.key }.toSet())
         val (keptPlurals, onlySharedPlurals) = sharedResources<PluralStringResource>("getAllPluralStringResources").entries.partition { resources.getIdentifier(it.key, "plurals", context.packageName) != 0 }
         assertEquals(setOf("tones_seconds"), keptPlurals.map { it.key }.toSet())
         // A leftover %d would show as written; a %s is filled by the screen (ob_files_hint).

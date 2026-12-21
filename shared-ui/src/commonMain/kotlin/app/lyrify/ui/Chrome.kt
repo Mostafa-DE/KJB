@@ -749,7 +749,8 @@ private val GLASS_SHADOW = 16.dp
 val BAR_HEIGHT = 64.dp
 private const val BAND_FADE_MS = 180
 
-private const val DISABLED_ALPHA = 0.38f
+/** Material's disabled opacity: a dimmed icon button, a sheet row that cannot act now ([ActionRow]'s enabled). */
+internal const val DISABLED_ALPHA = 0.38f
 
 private const val SHORT_MS = 3_000L
 private const val LONG_MS = 6_000L

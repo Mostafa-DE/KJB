@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,7 +62,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -458,24 +456,6 @@ private fun repeatLabel(repeat: Repeat): Int = when (repeat) {
     Repeat.OFF -> R.string.player_repeat_off
     Repeat.ALL -> R.string.player_repeat_all
     Repeat.ONE -> R.string.player_repeat_one
-}
-
-/** A round icon button [size] across; [container] and [tint] fill it (Insights' play buttons), [modifier] places it. */
-@Composable
-internal fun RoundButton(
-    @DrawableRes icon: Int,
-    label: String,
-    modifier: Modifier = Modifier,
-    size: Dp = TOUCH,
-    iconSize: Dp = 26.dp,
-    container: Color = Color.Transparent,
-    tint: Color = LocalContentColor.current,
-    onClick: () -> Unit,
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier.size(size).clip(CircleShape).background(container).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
-    ) { Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(iconSize)) }
 }
 
 /** A toggle of the second row: in [onColor] (the highlight) with a bar while [on]; [badge]: the suggestion mark on its corner (Smart shuffle). */

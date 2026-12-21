@@ -399,7 +399,6 @@ class LibraryListsTest {
     @Test
     fun `a length shows as on the song rows, small in the secondary ink and on one line, and TalkBack hears it in words (the wiring, read from the source)`() {
         // No Compose renderer on the JVM: rowLength and spokenLength (shared-ui's FormatsTest) are the format and the words.
-        val parts = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText()
         val shared = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Components.kt").readText()
         assertTrue(shared.contains("fun SongLength(ms: Long, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {"))
         val shown = shared.substringAfter("fun SongLength(").substringBefore("\n}\n")
@@ -408,7 +407,7 @@ class LibraryListsTest {
         assertTrue(shown.contains("Text(length, style = MaterialTheme.typography.bodySmall.tabular(), color = color, maxLines = 1, softWrap = false, modifier = modifier.semantics { contentDescription = words })"))
         assertTrue(shared.substringAfter("fun lengthWords(").contains("spokenLength(ms).map { (words, count) -> pluralStringResource(words, count, plainNumber(count.toLong())) }.joinToString(\" \")"))
         // A row that opens something shows it at the end of its line when given one (What <name> played), and says it.
-        val nav = parts.substringAfter("fun NavRow(").substringBefore("\n}\n")
+        val nav = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText().substringAfter("fun NavRow(").substringBefore("\n}\n")
         assertTrue(nav.contains("lengthMs: Long = 0,"))
         assertTrue(nav.contains("SongLength(lengthMs, Modifier.padding(start = 8.dp))"))
         // Changed on purpose (council round 3): an empty line (a count still read) is not said.

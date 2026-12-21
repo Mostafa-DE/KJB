@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -217,7 +218,7 @@ class LibrarySmoothnessTest {
                 val sorted by produceState<List<Song>?>(null) { value = many }
                 val list = rememberLazyListState().also { state = it }
                 SongListFrame(ui, sorted.orEmpty(), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = list, loaded = sorted != null) { page ->
-                    item(key = "header") { ListHeader(page.songs.size, R.plurals.lib_noun_songs, page::shuffle, { page.play() }) }
+                    item(key = "header") { ListHeader(page.songs.size, pluralStringResource(R.plurals.lib_noun_songs, page.songs.size), page::shuffle, { page.play() }) }
                     songRows(page)
                 }
             }
@@ -275,7 +276,7 @@ class LibrarySmoothnessTest {
             }
             val newest = listOf(ash, cedar, birch).map { it.title }
             compose.waitUntil(5_000) { rows() == listOf(cedar, birch, ash).map { it.title } }
-            compose.onAllNodesWithContentDescription(activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_custom))).onFirst().performClick()
+            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_custom))).onFirst().performClick()
             compose.onAllNodesWithText(activity.getString(R.string.lib_sort_date_added)).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest }
             compose.onAllNodesWithText(activity.getString(R.string.lib_way_oldest)).onFirst().performClick()
@@ -574,7 +575,7 @@ class LibrarySmoothnessTest {
             runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.ALL, songSort = SortSongs.TITLE)) }) }
             compose.setContent { Shell(written, lyricsOnce = true) { LibraryPage() } }
             compose.waitUntil(10_000) { rows().size == 5 }
-            compose.onAllNodesWithContentDescription(activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_title))).onFirst().performClick()
+            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_title))).onFirst().performClick()
             val plain = activity.getString(R.string.lib_filter_plain)
             compose.waitUntil(5_000) { compose.onAllNodesWithText(plain, substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.runOnUiThread { written.value = LedgerState(entries = Counted(written.value.entries + (songs[1].path to synced(songs[1]))) { reads += Thread.currentThread() }) }
@@ -857,7 +858,7 @@ class LibrarySmoothnessTest {
             compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
             compose.waitUntil(10_000) { rows().size == 5 }
             compose.mainClock.autoAdvance = false
-            compose.onAllNodesWithContentDescription(activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_title))).onFirst().performClick()
+            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_title))).onFirst().performClick()
             val plain = activity.getString(R.string.lib_filter_plain)
             run {
                 repeat(500) {

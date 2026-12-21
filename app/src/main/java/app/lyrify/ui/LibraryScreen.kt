@@ -3,18 +3,13 @@ package app.lyrify.ui
 import android.text.format.DateUtils
 import androidx.activity.compose.ReportDrawn
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -24,8 +19,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -33,7 +26,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -45,8 +37,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,7 +44,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -98,8 +87,6 @@ import app.lyrify.stats.recapDue
 import app.lyrify.stats.recapMonthOf
 import app.lyrify.suggestions.WeeklyMix
 import app.lyrify.tags.NameKind
-import app.lyrify.huddle.HuddleState
-import app.lyrify.huddle.Received
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -173,14 +160,6 @@ fun LibraryPage() {
 }
 
 /**
- * What leads the tab Library opens on ([opensOn]): the month's recap card while it is due ([recap]), and the friends row
- * once there is a friend ([friends]), with Huddle's state and the cards friends sent for the row to draw as they change.
- * Equal while what shows is, so a friend starting a song redraws the row, never the tabs.
- */
-@Stable
-data class LibraryHead(val opensOn: LibraryTab, val recap: YearMonth?, val friends: Boolean, val huddle: State<HuddleState?>, val inbox: State<List<Received>?>)
-
-/**
  * [LibraryHead], null until Huddle, the cards friends sent and the month's recap are read: the tabs show no row until
  * then, so the friends row, a friend's card and the recap card are in the first frame with the songs and never push
  * them down a moment later (area council u4). Space kept for them instead would leave a gap for a user with no friends.
@@ -223,7 +202,7 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
         derivedStateOf(structuralEqualityPolicy()) {
             if (!waited && (state.value == null || inbox.value == null || (open && months == null && kept == null))) return@derivedStateOf null
             val recap = if (open) months.let { read -> if (read != null) read.first.takeIf { recapDue(it, read.second, seen) } else month.takeIf { kept == true } } else null
-            LibraryHead(opensOn, recap, state.value?.friends.orEmpty().isNotEmpty(), state, inbox)
+            LibraryHead(opensOn, recap?.toKotlinYearMonth(), state.value?.friends.orEmpty().isNotEmpty(), state, inbox)
         }
     }.value
 }
@@ -321,22 +300,6 @@ private fun LibraryUnavailable(state: LibraryState, modifier: Modifier) {
     }
 }
 
-/**
- * Scrolls [state] to the top whenever Library is tapped again at its root ([reselect] grows), on the tab shown only
- * ([LocalTabCurrent]: the others are kept, not shown); coming back keeps the place.
- */
-@Composable
-internal fun ReselectToTop(reselect: Int, top: suspend () -> Unit) {
-    var handled by rememberSaveable { mutableIntStateOf(reselect) }
-    val shown by rememberUpdatedState(LocalTabCurrent.current)
-    LaunchedEffect(reselect) {
-        if (reselect != handled) {
-            handled = reselect
-            if (shown) top()
-        }
-    }
-}
-
 /** Songs: every song in the chosen order and "Show" filter, with headings; the sort and filter sheet from the chip. */
 @Composable
 private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: Int, topBar: @Composable (Boolean, GlassBackdrop) -> Unit) {
@@ -407,7 +370,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         huddleFriends(LibraryTab.SONGS, head)
         item(key = "built for you", contentType = "built for you") { Box(rowMotion(reduced)) { BuiltForYouShelf(ui) } }
         item(key = "header", contentType = "header") {
-            Box(rowMotion(reduced)) { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = songsOrder(settings), onSort = { sorting = true }) }
+            Box(rowMotion(reduced)) { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, sort = songsOrder(settings), onSort = { sorting = true }) }
         }
         if (listed != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") {
@@ -496,21 +459,6 @@ private val AddedWhen.words: Int
         AddedWhen.EARLIER -> R.string.header_earlier
     }
 
-/** A heading over the rows as they scroll under it: a small capsule at the start (Library's lists, a friend's plays by day). */
-@Composable
-internal fun SectionChip(text: String) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding, vertical = 6.dp)) {
-        SectionTitle(
-            text,
-            Modifier
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
-                .heightIn(min = 28.dp)
-                .wrapContentHeight()
-                .padding(horizontal = 12.dp),
-        )
-    }
-}
-
 /** The Songs tab's chip: "Title", "Year · Oldest first" reversed, or "Title · Synced" while a filter is on. */
 @Composable
 private fun songsOrder(settings: LibrarySettings): String {
@@ -577,9 +525,10 @@ private fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, paddi
             huddleFriends(LibraryTab.ALBUMS, head)
             item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                 Box(rowMotion(reduced)) {
+                    val count = library.albums.size + if (library.unknownAlbum.isEmpty()) 0 else 1
                     ListHeader(
-                        library.albums.size + if (library.unknownAlbum.isEmpty()) 0 else 1,
-                        R.plurals.lib_noun_albums,
+                        count,
+                        pluralStringResource(R.plurals.lib_noun_albums, count),
                         onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
                         onPlay = { playback.play(songs.map { it.ref }, 0, source) },
                         songs = songs.size,
@@ -686,7 +635,7 @@ private fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padd
                 Box(rowMotion(reduced)) {
                     ListHeader(
                         library.artists.size,
-                        R.plurals.lib_noun_artists,
+                        pluralStringResource(R.plurals.lib_noun_artists, library.artists.size),
                         onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
                         onPlay = { playback.play(songs.map { it.ref }, 0, source) },
                         songs = songs.size,
@@ -740,7 +689,7 @@ private fun FoldersTab(library: Library, head: LibraryHead?, padding: PaddingVal
             recapCard(LibraryTab.FOLDERS, head)
             huddleFriends(LibraryTab.FOLDERS, head)
             item(key = "header", contentType = "header") {
-                Box(rowMotion(reduced)) { ListHeader(rows.size, R.plurals.lib_noun_folders, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
+                Box(rowMotion(reduced)) { ListHeader(rows.size, pluralStringResource(R.plurals.lib_noun_folders, rows.size), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
             }
             folderRows(rows, reduced)
         }
@@ -823,7 +772,10 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
             }
             item(key = "header", contentType = "header") {
                 // The lists Built for you shows: the built-in ones, On Repeat, and the Weekly mix while it is on.
-                Box(rowMotion(reduced)) { ListHeader(playlists.size + BuiltInList.entries.size + if (ui.settings.suggestions.weeklyMix) 2 else 1, R.plurals.lib_noun_playlists, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
+                Box(rowMotion(reduced)) {
+                    val count = playlists.size + BuiltInList.entries.size + if (ui.settings.suggestions.weeklyMix) 2 else 1
+                    ListHeader(count, pluralStringResource(R.plurals.lib_noun_playlists, count), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size)
+                }
             }
             item(key = "queues", contentType = "row") {
                 NavRow(stringResource(R.string.lib_queues), queuesCount(queues)?.let { pluralStringResource(R.plurals.lib_queues_count, it, it) }, rowMotion(reduced), lead = { Tile(R.drawable.ic_queues, brand.highlightContainer, brand.onHighlightContainer) }) {
@@ -940,7 +892,7 @@ private fun GenresTab(library: Library, head: LibraryHead?, padding: PaddingValu
             recapCard(LibraryTab.GENRES, head)
             huddleFriends(LibraryTab.GENRES, head)
             item(key = "header", contentType = "header") {
-                Box(rowMotion(reduced)) { ListHeader(library.genres.size, R.plurals.lib_noun_genres, { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
+                Box(rowMotion(reduced)) { ListHeader(library.genres.size, pluralStringResource(R.plurals.lib_noun_genres, library.genres.size), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
             }
             items(library.genres, key = { "genre ${it.name}" }, contentType = { "row" }) { genre ->
                 NavRow(genre.name, pluralStringResource(R.plurals.lib_songs, genre.songs.size, genre.songs.size), rowMotion(reduced), lead = { Tile(R.drawable.ic_category) }) { nav.open(Page.Genre(genre.name)) }
@@ -977,22 +929,10 @@ fun SongsPage(page: Page.Songs) {
     val source = QueueSource(SourceKind.SONGS, "status:${page.group}:${page.status}", title)
     val reduced = LocalReducedMotion.current
     SongListFrame(ui, songs, source, topBar = { under, backdrop -> BackTopBar(title, under, backdrop) { nav.back() } }, loaded = matching != null, index = rememberSongIndex(songs, SortSongs.TITLE, settings)) { list ->
-        item(key = "header", contentType = "header") { Box(rowMotion(reduced)) { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) } }
+        item(key = "header", contentType = "header") { Box(rowMotion(reduced)) { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) } }
         if (matching != null && songs.isEmpty()) item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.songs_no_match), rowMotion(reduced)) }
         songRows(list)
     }
-}
-
-/** A top bar with Back and [title]. */
-@Composable
-internal fun BackTopBar(title: String, under: Boolean, backdrop: GlassBackdrop, actions: @Composable RowScope.() -> Unit = {}, onBack: () -> Unit) {
-    LyrifyTopBar(
-        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        under = under,
-        backdrop = backdrop,
-        navigation = { ChromeIconButton(R.drawable.ic_arrow_back, stringResource(R.string.check_back), onBack) },
-        actions = actions,
-    )
 }
 
 // The lists, as pure functions

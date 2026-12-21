@@ -15,5 +15,5 @@ internal inline fun <reified T> sharedResources(getter: String): Map<String, T> 
     }
 }
 
-/** The words of :shared-ui's string [name] in the test's language, as its screens read them. */
-internal fun sharedWords(name: String): String = runBlocking { getString(sharedResources<StringResource>("getAllStringResources").getValue(name)) }
+/** The words of :shared-ui's string [name] in the test's language, filled with [args], as its screens read them. */
+internal fun sharedWords(name: String, vararg args: Any): String = runBlocking { getString(sharedResources<StringResource>("getAllStringResources").getValue(name), *args) }

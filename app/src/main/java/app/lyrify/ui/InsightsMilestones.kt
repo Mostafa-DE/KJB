@@ -92,6 +92,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.flow.first
+import kotlinx.datetime.toJavaYearMonth
 import kotlinx.datetime.toKotlinYearMonth
 
 // Insights' cards of what you keep and reach (the approved mockup, handoff/insights/preview-insights-v1.html): books and
@@ -579,7 +580,7 @@ private fun RecapStartCard(month: YearMonth, modifier: Modifier) {
 fun LazyListScope.recapCard(tab: LibraryTab, head: LibraryHead) {
     val month = head.recap?.takeIf { tab == head.opensOn } ?: return
     item(key = "recap", contentType = "recap") {
-        RecapStartCard(month, rowMotion(LocalReducedMotion.current).padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp, bottom = 4.dp))
+        RecapStartCard(month.toJavaYearMonth(), rowMotion(LocalReducedMotion.current).padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp, bottom = 4.dp))
     }
 }
 
@@ -587,7 +588,7 @@ fun LazyListScope.recapCard(tab: LibraryTab, head: LibraryHead) {
 fun LazyGridScope.recapCard(tab: LibraryTab, head: LibraryHead) {
     val month = head.recap?.takeIf { tab == head.opensOn } ?: return
     item(key = "recap", span = { GridItemSpan(maxLineSpan) }, contentType = "recap") {
-        RecapStartCard(month, rowMotion(LocalReducedMotion.current).padding(top = 8.dp, bottom = 4.dp))
+        RecapStartCard(month.toJavaYearMonth(), rowMotion(LocalReducedMotion.current).padding(top = 8.dp, bottom = 4.dp))
     }
 }
 

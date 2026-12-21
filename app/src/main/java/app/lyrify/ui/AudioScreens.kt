@@ -484,13 +484,13 @@ private fun EqualizerScreen(
     if (state == null) return
     if (outputs) OutputsSheet(state.outputs, onDismiss = { outputs = false })
     if (saving) {
-        NameDialog(stringResource(R.string.eq_save_preset), "", R.drawable.ic_save, onDismiss = { saving = false }, confirm = R.string.eq_save) { name ->
+        NameDialog(stringResource(R.string.eq_save_preset), "", R.drawable.ic_save, onDismiss = { saving = false }, confirm = stringResource(R.string.eq_save)) { name ->
             saving = false
             onAction(EqAction.SavePreset(name))
         }
     }
     renaming?.let { old ->
-        NameDialog(stringResource(R.string.eq_rename_preset), old, R.drawable.ic_edit, onDismiss = { renaming = null }, confirm = R.string.eq_rename) { name ->
+        NameDialog(stringResource(R.string.eq_rename_preset), old, R.drawable.ic_edit, onDismiss = { renaming = null }, confirm = stringResource(R.string.eq_rename)) { name ->
             renaming = null
             if (state.nameTaken(name, except = old)) onNameTaken() else onAction(EqAction.RenamePreset(old, name))
         }

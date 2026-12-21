@@ -138,7 +138,7 @@ class SearchScreenTest {
         val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
         assertTrue(screen.contains("var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }"))
         assertTrue(screen.contains("FocusOnOpen(focus, nav.state.searchOpens, onOpen = { query = nameField(query.text) })"))
-        val focusOnOpen = screen.substringAfter("fun FocusOnOpen(").substringBefore("\n}\n")
+        val focusOnOpen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Sheets.kt").readText().substringAfter("fun FocusOnOpen(").substringBefore("\n}\n")
         assertTrue(Regex("""if \(!focusDue\(opens, handled\)\) return@LaunchedEffect\s+handled = opens\s+onOpen\(\)""").containsMatchIn(focusOnOpen))
     }
 

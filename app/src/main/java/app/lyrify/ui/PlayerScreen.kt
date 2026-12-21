@@ -504,8 +504,6 @@ fun cutsSong(song: Song?, book: Boolean?): Boolean = song != null && book == fal
 /** The links row and the progress bar each take a 48 dp touch area; this much clear space separates them, chips or not. */
 private val LINKS_GAP = 16.dp
 private val CHIPS_GAP = 16.dp
-internal val TOUCH = 48.dp
-
 /** The cover's and the lyrics' room, which the details under it take from, for the tests (PlayerExtrasRowTest). */
 const val PLAYER_FLIP_TAG: String = "player flip"
 
@@ -553,12 +551,6 @@ fun currentLine(lines: List<LrcLine>, positionMs: Long): Int {
     val time = lines[last].timeMs
     return lines.indexOfFirst { it.timeMs == time }
 }
-
-/**
- * The song's name on every player surface ([displayTitle]): the library's song's, else the tags of the file another app
- * opened ([PlayerUi.named]), else the file's name.
- */
-fun shownTitle(ui: PlayerUi, settings: LibrarySettings): String = ui.named?.let { displayTitle(it, settings) } ?: ui.item.song.path.substringAfterLast('/')
 
 /**
  * KJB's own song for the Now bar: as every surface names it ([displayTitle]), and its cover, by the library's MediaStore
@@ -1786,26 +1778,6 @@ internal fun CoverFace(
     if (saving) CampSaveAsk(ui.item.song, onDismiss = { saving = false }) { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
 }
 
-/**
- * The chevron that closes the player ([onClose]), with TalkBack's dismiss on it: the labelled, clickable node TalkBack
- * focuses, so the dismiss reaches it (review 2026-11-17: on the player's unnamed frame it never did).
- */
-@Composable
-internal fun PlayerCloseButton(onClose: () -> Unit) {
-    val label = stringResource(R.string.player_close)
-    ChromeIconButton(
-        R.drawable.ic_keyboard_arrow_down,
-        label,
-        onClose,
-        modifier = Modifier.semantics {
-            dismiss(label) {
-                onClose()
-                true
-            }
-        },
-    )
-}
-
 /** "From [name]" with the name in semibold on-surface, as the prototype's .src b. */
 private fun fromLine(text: String, name: String, nameColor: Color): AnnotatedString = buildAnnotatedString {
     append(text)
@@ -2052,9 +2024,6 @@ private const val CAMERA = 16f
 /** The source line (.src, 13/18) and the artist and album line (.pmeta, 15/22). */
 private val SourceStyle = body(13f, 18)
 private val MetaStyle = body(15f, 22)
-
-/** The player's top bar: the chevron, "From ...", and "⋯". */
-internal val PLAYER_BAR = 64.dp
 
 /** The queue's handle at the player's foot: the dash alone (fx10, the owner's 4.2 r7), the next song for TalkBack only. */
 private val QUEUE_HANDLE = 16.dp

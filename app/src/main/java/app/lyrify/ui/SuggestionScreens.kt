@@ -537,7 +537,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
                 modifier = Modifier.padding(horizontal = ScreenPadding + 4.dp, vertical = 4.dp),
             )
         }
-        item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+        item(key = "header", contentType = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) }
         if (listed != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), title, text = stringResource(R.string.suggest_for_you_empty)) }
         }
@@ -591,7 +591,7 @@ private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
                         modifier = Modifier.padding(horizontal = ScreenPadding + 4.dp, vertical = 4.dp),
                     )
                 }
-                item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+                item(key = "header", contentType = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) }
                 item(key = "note", contentType = "note") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 8.dp)) {
                         Icon(painterResource(R.drawable.ic_explore), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.padding(top = 1.dp).size(18.dp))
@@ -646,7 +646,7 @@ private fun OnRepeatPage(ui: LibraryUi, library: Library) {
                         modifier = Modifier.padding(horizontal = ScreenPadding + 4.dp, vertical = 4.dp),
                     )
                 }
-                item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+                item(key = "header", contentType = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) }
                 item(key = "note", contentType = "note") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 8.dp)) {
                         Icon(painterResource(R.drawable.ic_repeat), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.padding(top = 1.dp).size(18.dp))
@@ -749,7 +749,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
                 }
             }
         }
-        item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+        item(key = "header", contentType = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) }
         if (found != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), stringResource(R.string.suggest_more_like), text = stringResource(R.string.suggest_more_like_empty)) }
         }

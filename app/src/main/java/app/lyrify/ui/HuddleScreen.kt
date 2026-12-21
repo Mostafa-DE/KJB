@@ -511,7 +511,7 @@ private fun NewNameDialog(state: HuddleState, onDone: () -> Unit) {
         state.name.orEmpty(),
         R.drawable.ic_person,
         onDismiss = onDone,
-        confirm = R.string.huddle_save,
+        confirm = stringResource(R.string.huddle_save),
         text = stringResource(R.string.huddle_new_name_text, friend.shownName, state.name.orEmpty()),
     ) { name ->
         onDone()
