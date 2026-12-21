@@ -266,7 +266,8 @@ interface PlayerPort {
  * its place; a change to the queue playing reaches the player as a few edits ([plan]), however large, so the song
  * playing never stops; a song whose file moved is replaced with its new path ([Edit.Replace]), and one whose tags (an
  * edit's new title) or cover ([coverVersion]: its version in this process, by path) changed is handed again in place
- * ([refreshes]); a jump in the book ([QueueBook.jumps]) moves the player to the current song at its position. The player
+ * ([refreshes]); a jump in the book ([QueueBook.jumps]) moves the player to the current song at its position, one an edit
+ * made by taking the queue's song out through [PlayerPort.jumpAfterEdit]. The player
  * moving on by itself comes back through [QueueBook.at], which leaves the player as it is.
  *
  * The song playing that leaves (Remove from queue, the trash, a controller's remove, its file gone from the phone) is
@@ -285,6 +286,9 @@ class QueueBridge(
     private var loadedId: String? = null
     private var jumps: Long = 0
 
+    /** The queue's song at the last sync: a jump off it once it left the queue is one an edit made. */
+    private var queueSong: Long? = null
+
     /** The path the player was handed for each song it holds, by uid. */
     private var paths: Map<Long, String> = emptyMap()
 
@@ -293,6 +297,8 @@ class QueueBridge(
 
     fun sync(book: QueueBook, find: (SongRef) -> Song?) {
         val queue = book.current
+        val was = queueSong
+        queueSong = queue?.current?.uid
         if (queue == null) {
             if (loadedId != null || port.loaded.isNotEmpty()) port.load(emptyList(), -1, 0)
             loadedId = null
@@ -346,7 +352,9 @@ class QueueBridge(
         val edits = plan + refreshes(projected, handed, now, plan)
         handed = now
         if (edits.isNotEmpty()) port.applyAll(edits)
-        if (jumped && !leaves && start >= 0) port.seek(start, position)
+        if (jumped && !leaves && start >= 0) {
+            if (queue.items.none { it.uid == was }) port.jumpAfterEdit(start) else port.seek(start, position)
+        }
     }
 }
 
