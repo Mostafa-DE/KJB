@@ -62,7 +62,7 @@ class PlatformUiIosTest {
     }
 
     @Test
-    fun `BackHandler takes a back while enabled, and the one under it takes the next once it is not`() = runComposeUiTest {
+    fun `BackHandler takes a back while enabled and the one under it takes the next once it is not`() = runComposeUiTest {
         val back = DirectNavigationEventInput()
         val owner = object : NavigationEventDispatcherOwner {
             override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
