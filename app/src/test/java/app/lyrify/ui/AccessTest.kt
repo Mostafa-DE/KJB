@@ -292,7 +292,8 @@ class MainActivitySetupTest {
         compose.onNodeWithTag(SETUP_WELCOME_TAG).assertTextEquals("KJB dev")
         compose.onNodeWithContentDescription("Back").assertExists()
         compose.onNodeWithText("Get started").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Find your music").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Find your music").assertExists()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Back").performClick()
