@@ -134,14 +134,15 @@ class AndroidChromeTest {
      * What breaks the root rule in [files] (path to source): a file whose text names a Compose root (setContent,
      * ComposeUIViewController, ComposeView, AbstractComposeView, or a class declared beside one) and is not in [roots], a
      * file in [roots] that names none, or one whose code has fewer LocalToasts providers than roots. Names are read in
-     * the raw text, comments and strings too; the count reads code only, so a provider in dead code still counts.
+     * the raw text, comments and strings too; the count reads code only, so a provider in dead code still counts. Any
+     * file renaming one of the four (an import alias or a typealias) breaks it too, at that line.
      */
     private fun rootRuleBreaks(files: Map<String, String>, roots: Set<String>): List<String> {
+        val opener = Regex("""\$*"(?:"")?""")
         val code = files.mapValues { (_, source) ->
             val text = source.toCharArray()
-            val str = -1
-            val raw = -2
-            // The strings and template code open at [at], innermost last: str, raw, or code holding its open braces.
+            // The strings and template code open at [at], innermost last. Code holds its count of open braces; a string
+            // holds minus twice the dollars its templates take ($$"..." takes $${), one less when raw.
             val modes = ArrayDeque(listOf(0))
             var at = 0
             fun blank(end: Int) {
@@ -150,11 +151,17 @@ class AndroidChromeTest {
             }
             while (at < source.length) {
                 val mode = modes.last()
+                val raw = mode < 0 && mode % 2 != 0
+                val dollars = -mode / 2
+                val opened = if (mode >= 0) opener.matchAt(source, at) else null
                 when {
-                    mode < 0 && source.startsWith("\${", at) -> { blank(at + 2); modes.addLast(0) }
-                    mode == raw && source.startsWith("\"\"\"", at) -> { blank(at + 3); modes.removeLast() }
-                    mode == str && (source[at] == '"' || source[at] == '\n') -> { blank(at + 1); modes.removeLast() }
-                    mode == str && source[at] == '\\' -> blank(minOf(at + 2, source.length))
+                    mode < 0 && source.startsWith("\$".repeat(dollars) + "{", at) -> { blank(at + dollars + 1); modes.addLast(0) }
+                    raw && source.startsWith("\"\"\"", at) -> {
+                        blank((at..source.length).first { it == source.length || source[it] != '"' })
+                        modes.removeLast()
+                    }
+                    mode < 0 && !raw && (source[at] == '"' || source[at] == '\n') -> { blank(at + 1); modes.removeLast() }
+                    mode < 0 && !raw && source[at] == '\\' -> blank(minOf(at + 2, source.length))
                     mode < 0 -> blank(at + 1)
                     source.startsWith("//", at) -> blank(source.indexOf('\n', at).takeIf { it >= 0 } ?: source.length)
                     source.startsWith("/*", at) -> {
@@ -169,13 +176,18 @@ class AndroidChromeTest {
                         }
                         blank(i)
                     }
-                    source.startsWith("\"\"\"", at) -> { blank(at + 3); modes.addLast(raw) }
-                    source[at] == '"' -> { blank(at + 1); modes.addLast(str) }
+                    opened != null -> {
+                        val quotes = opened.value.count { it == '"' }
+                        blank(opened.range.last + 1)
+                        modes.addLast(-2 * maxOf(opened.value.length - quotes, 1) - quotes / 3)
+                    }
                     source[at] == '\'' -> {
                         var i = at + 1
                         while (i < source.length && source[i] != '\'' && source[i] != '\n') i += if (source[i] == '\\') 2 else 1
                         blank(minOf(i + 1, source.length))
                     }
+                    // A backtick name is code, quotes in it too.
+                    source[at] == '`' -> at = source.indexOf('`', at + 1).let { if (it < 0) source.length else it + 1 }
                     source[at] == '}' && mode == 0 && modes.size > 1 -> { blank(at + 1); modes.removeLast() }
                     else -> {
                         if (source[at] == '{') modes[modes.lastIndex] = mode + 1
@@ -196,19 +208,27 @@ class AndroidChromeTest {
             views = more
         }
         val token = Regex("""\b(setContent|ComposeUIViewController|ComposeView|${views.joinToString("|")})\b""")
-        return files.mapNotNull { (path, source) ->
+        // The count drops import lines and never reads an alias, so a renamed root would hide from it.
+        val four = "setContent|ComposeUIViewController|ComposeView|AbstractComposeView"
+        val renamed = Regex("""\bimport[ \t]+[\w.` \t]*?\b($four)\b`?[ \t]+as\b|\btypealias\s+\w+[^=\n]*=\s*[\w.` \t]*?\b($four)\b""")
+        return files.flatMap { (path, source) ->
             val text = code.getValue(path).lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n")
             val providers = Regex("""\bLocalToasts\s+provides\b""").findAll(text).count()
             // A label (return@setContent) and a view class's own declaration are no root.
             val uses = Regex("""(?<!@)${token.pattern}""").findAll(text).count() - declared.findAll(text).count { it.groupValues[1] in views }
-            when {
-                path !in roots -> token.find(source)?.let {
-                    "$path names ${it.value}: provide LocalToasts at that root, then add the file to the list"
-                }
-                token.find(source) == null -> "$path is on the list but names no root: take it off the list"
-                providers < uses -> "$path has $providers LocalToasts providers in code for $uses roots: provide it at each root"
-                else -> null
-            }
+            renamed.findAll(source).map {
+                val line = source.take(it.range.first).count { c -> c == '\n' } + 1
+                "$path line $line renames ${it.groupValues[1].ifEmpty { it.groupValues[2] }}: write it without an alias"
+            }.toList() + listOfNotNull(
+                when {
+                    path !in roots -> token.find(source)?.let {
+                        "$path names ${it.value}: provide LocalToasts at that root, then add the file to the list"
+                    }
+                    token.find(source) == null -> "$path is on the list but names no root: take it off the list"
+                    providers < uses -> "$path has $providers LocalToasts providers in code for $uses roots: provide it at each root"
+                    else -> null
+                },
+            )
         }
     }
 
