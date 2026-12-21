@@ -6,8 +6,12 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
+import okio.Buffer
+import okio.EOFException
+import okio.ForwardingSource
 import okio.IOException
 import okio.Path
+import okio.Source
 import platform.Foundation.NSCharacterSet
 import platform.Foundation.NSString
 import platform.Foundation.decomposedStringWithCanonicalMapping
@@ -147,3 +151,7 @@ actual fun upperCodePoint(codePoint: Int): Int {
 }
 
 actual fun isLatin(codePoint: Int): Boolean = inLatinScript(codePoint)
+
+internal actual fun inflaterInput(data: ByteArray): Source = object : ForwardingSource(Buffer().write(data)) {
+    override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { if (it == -1L) throw EOFException("stream cut short") }
+}

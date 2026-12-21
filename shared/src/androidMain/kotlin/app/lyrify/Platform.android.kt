@@ -1,6 +1,8 @@
 package app.lyrify
 
+import okio.Buffer
 import okio.Path
+import okio.Source
 import java.text.Normalizer
 
 actual fun normalize(text: String, form: NormalForm): String = Normalizer.normalize(
@@ -56,3 +58,5 @@ actual fun isLetterCodePoint(codePoint: Int): Boolean = Character.isLetter(codeP
 actual fun upperCodePoint(codePoint: Int): Int = Character.toUpperCase(codePoint)
 
 actual fun isLatin(codePoint: Int): Boolean = Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN
+
+internal actual fun inflaterInput(data: ByteArray): Source = Buffer().write(data)

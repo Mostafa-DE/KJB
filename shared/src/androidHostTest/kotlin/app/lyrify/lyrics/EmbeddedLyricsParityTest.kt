@@ -65,31 +65,34 @@ class EmbeddedLyricsParityTest {
     }
 
     @Test
-    fun `Okio inflates as java util zip did, cut short, corrupt or with a preset dictionary`() {
-        val text = (1..400).joinToString(" ") { "made-up word $it" }.encodeToByteArray()
-        val stream = deflate(text)
+    fun `a compressed frame reads as java util zip inflated it, cut short, corrupt or with a preset dictionary`() {
+        val body = LyricsTagFixtures.uslt((1..400).joinToString("\n") { "Made-up line $it" })
+        val stream = deflate(body)
         val streams = mapOf(
             "whole" to stream,
             "empty" to deflate(ByteArray(0)),
-            "at the limit" to deflate(ByteArray(MAX_FRAME_BYTES) { (it % 7).toByte() }),
-            "over the limit" to deflate(ByteArray(MAX_FRAME_BYTES + 1) { (it % 7).toByte() }),
+            "at the limit" to deflate(body + ByteArray(MAX_FRAME_BYTES - body.size) { 0x41 }),
+            "over the limit" to deflate(body + ByteArray(MAX_FRAME_BYTES + 1 - body.size) { 0x41 }),
             "bytes after the end" to stream + "made-up junk".encodeToByteArray(),
-            "preset dictionary" to deflate(text, dictionary = "made-up word".encodeToByteArray()),
+            "preset dictionary" to deflate(body, dictionary = "Made-up line".encodeToByteArray()),
             "window size 64 KiB" to header(0x88) + stream.copyOfRange(2, stream.size),
             "method 7" to header(0x77) + stream.copyOfRange(2, stream.size),
             "nothing" to ByteArray(0),
         ) + (0 until stream.size).associate { "cut to $it" to stream.copyOf(it) } +
             stream.indices.flatMap { i -> listOf(0x01, 0x80, 0xFF).map { flip -> "byte $i ^ $flip" to stream.copyOf().also { it[i] = (it[i].toInt() xor flip).toByte() } } }
+        // ID3v2.3: the frame's size before inflating, then the stream; the frame as it reads uncompressed is the oracle.
         val wrong = streams.mapNotNull { (name, bytes) ->
-            val expected = javaInflate(bytes)?.toByteString()
-            val actual = EmbeddedLyrics.inflate(bytes)?.toByteString()
-            if (expected == actual) null else "$name: ${expected?.size} bytes != ${actual?.size} bytes"
+            val expected = javaInflate(bytes)?.let { read(it) }
+            val actual = read(byteArrayOf(0, 0, 0, 0) + bytes, compressed = true)
+            if (expected == actual) null else "$name: ${expected?.words?.length} != ${actual?.words?.length} characters"
         }
-        assertEquals("the first of ${wrong.size} streams inflated unlike java.util.zip", emptyList<String>(), wrong.take(10))
+        assertEquals("the first of ${wrong.size} streams read unlike java.util.zip inflated them", emptyList<String>(), wrong.take(10))
     }
 
-    private fun read(usltBody: ByteArray): TagLyrics? =
-        EmbeddedLyrics.read(File(folder.newFolder(), "a.mp3").apply { writeBytes(LyricsTagFixtures.mp3(frame("USLT", usltBody))) })
+    private fun read(usltBody: ByteArray, compressed: Boolean = false): TagLyrics? {
+        val frame = if (compressed) frame("USLT", usltBody, version = 3, flags = 0x80) else frame("USLT", usltBody, version = 3)
+        return EmbeddedLyrics.read(File(folder.newFolder(), "a.mp3").apply { writeBytes(LyricsTagFixtures.mp3(frame, version = 3)) })
+    }
 
     /** A USLT text in ID3v2 [encoding] 1 or 2 as EmbeddedLyrics decoded it before I4c (with no mark, little-endian). */
     private fun javaUtf16(encoding: Int, bytes: ByteArray): String {

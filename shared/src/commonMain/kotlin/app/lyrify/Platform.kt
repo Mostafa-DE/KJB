@@ -4,6 +4,7 @@ package app.lyrify
 // and iPhone actuals in Platform.android.kt and Platform.ios.kt.
 
 import okio.Path
+import okio.Source
 
 /** The Unicode normal forms KJB folds text with. */
 enum class NormalForm { NFC, NFD, NFKC, NFKD }
@@ -74,6 +75,12 @@ expect fun isLetterCodePoint(codePoint: Int): Boolean
 
 /** [codePoint]'s simple upper case, one code point in and one out, as Character.toUpperCase(int): "ß" stays "ß". */
 expect fun upperCodePoint(codePoint: Int): Int
+
+/**
+ * [data] as the input of Okio's InflaterSource. On the iPhone it throws EOFException when read past its end: Okio's native
+ * inflater ends a stream cut short quietly, where the JVM's throws (EmbeddedLyrics' compressed frames).
+ */
+internal expect fun inflaterInput(data: ByteArray): Source
 
 /** Whether [codePoint] is of Unicode's Latin script. */
 expect fun isLatin(codePoint: Int): Boolean

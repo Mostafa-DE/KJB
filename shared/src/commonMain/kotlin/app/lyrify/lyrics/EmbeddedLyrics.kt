@@ -1,9 +1,12 @@
 package app.lyrify.lyrics
 
+import app.lyrify.inflaterInput
 import app.lyrify.tags.PayloadFile
 import app.lyrify.tags.PayloadHash
 import okio.Buffer
 import okio.IOException
+import okio.Inflater
+import okio.InflaterSource
 import okio.Path
 import okio.use
 
@@ -412,14 +415,56 @@ object EmbeddedLyrics {
         return out.readByteArray()
     }
 
-    /** [data] inflated (zlib), at most [MAX_FRAME_BYTES]; null when broken or larger. */
-    internal fun inflate(data: ByteArray): ByteArray? = null
+    /** [data] inflated (zlib), at most [MAX_FRAME_BYTES]; null when broken, cut short or larger. */
+    internal fun inflate(data: ByteArray): ByteArray? {
+        val out = Buffer()
+        return try {
+            InflaterSource(inflaterInput(data), Inflater()).use { source ->
+                while (source.read(out, BUFFER_BYTES) != -1L) if (out.size > MAX_FRAME_BYTES) return null
+            }
+            out.readByteArray()
+        } catch (_: IOException) {
+            null
+        }
+    }
 
     /** [bytes] as ISO-8859-1, as java.nio decodes it. */
-    internal fun latin1(bytes: ByteArray): String = ""
+    internal fun latin1(bytes: ByteArray): String = CharArray(bytes.size) { (bytes[it].toInt() and 0xFF).toChar() }.concatToString()
 
-    /** [bytes] as UTF-16 of one byte order, as java.nio's UTF_16LE and UTF_16BE decode them: no byte order mark is read. */
-    internal fun utf16(bytes: ByteArray, littleEndian: Boolean): String = ""
+    /**
+     * [bytes] as UTF-16 of one byte order, as java.nio's UTF_16LE and UTF_16BE decode them: no byte order mark is read, and
+     * a lone low surrogate, a high surrogate with the unit after it, or what is left at the end is one U+FFFD each.
+     */
+    internal fun utf16(bytes: ByteArray, littleEndian: Boolean): String {
+        fun unit(at: Int): Char {
+            val first = bytes[at].toInt() and 0xFF
+            val second = bytes[at + 1].toInt() and 0xFF
+            return (if (littleEndian) second shl 8 or first else first shl 8 or second).toChar()
+        }
+        val text = StringBuilder(bytes.size / 2)
+        var at = 0
+        while (bytes.size - at >= 2) {
+            val unit = unit(at)
+            when {
+                unit.isHighSurrogate() && bytes.size - at < 4 -> break
+                unit.isHighSurrogate() -> {
+                    val next = unit(at + 2)
+                    if (next.isLowSurrogate()) text.append(unit).append(next) else text.append(REPLACEMENT)
+                    at += 4
+                }
+                unit.isLowSurrogate() -> {
+                    text.append(REPLACEMENT)
+                    at += 2
+                }
+                else -> {
+                    text.append(unit)
+                    at += 2
+                }
+            }
+        }
+        if (at < bytes.size) text.append(REPLACEMENT)
+        return text.toString()
+    }
 
     private fun ByteArray.startsWith(prefix: ByteArray): Boolean = size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
 
@@ -464,6 +509,8 @@ object EmbeddedLyrics {
 
     /** A tag unsynchronised as a whole is read into memory, up to this size. */
     private const val MAX_UNSYNCED_TAG: Long = 4L * 1024 * 1024
+    private const val BUFFER_BYTES: Long = 8 * 1024
+    private const val REPLACEMENT: Char = '\uFFFD'
     private const val FF: Byte = 0xFF.toByte()
     private const val FE: Byte = 0xFE.toByte()
     private val ID3_MAGIC = "ID3".encodeToByteArray()
