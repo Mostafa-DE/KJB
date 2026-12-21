@@ -1,6 +1,9 @@
 package app.lyrify.library
 
-// :app's LibraryFakes' VOLUME and song, for the tests that moved to commonTest (:app's tests keep their copy).
+// :app's LibraryFakes' VOLUME, song and FakeLibrarySource, for the tests that moved to commonTest (:app's tests keep their copy).
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 /** The phone's main volume, as MediaStore's paths start. */
 const val VOLUME: String = "/storage/emulated/0/"
@@ -45,3 +48,20 @@ fun song(
     isAudiobook = isAudiobook,
     isPodcast = isPodcast,
 )
+
+/** MediaStore made up: [result] for every read, [stamp] as its version, [changes] sent by the test. */
+class FakeLibrarySource(var result: SongsRead = SongsRead.Songs(emptyList()), var stampNow: String? = "v1:1") : LibrarySource {
+    var reads: Int = 0
+        private set
+
+    val signals: MutableSharedFlow<Unit> = MutableSharedFlow(extraBufferCapacity = 64)
+
+    override val changes: Flow<Unit> = signals
+
+    override fun read(): SongsRead {
+        reads++
+        return result
+    }
+
+    override fun stamp(): String? = stampNow
+}

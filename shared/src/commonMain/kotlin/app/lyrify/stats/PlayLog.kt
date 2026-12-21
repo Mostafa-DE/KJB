@@ -9,6 +9,8 @@ import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 import app.lyrify.audio.OutputKind
+import app.lyrify.huddle.OkioHuddleFiles
+import app.lyrify.huddle.writeSynced
 import app.lyrify.library.SongRef
 import app.lyrify.player.OWN_QUEUE_KEY
 import app.lyrify.player.SourceKind
@@ -19,6 +21,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
+import okio.ByteString.Companion.encodeUtf8
+import okio.FileSystem
+import okio.IOException
+import okio.Path
+import okio.Path.Companion.toPath
+import kotlin.time.Clock
 
 /**
  * Where plays are kept: `plays.db`, one row per play. Safe from any thread; a failure is false or an empty answer,
@@ -196,7 +204,14 @@ interface Sql {
  * waits for it and sees only what was committed. A file that does not open is tried again at the next call. One per file
  * and process.
  */
-internal class DriverSql(private val driver: SQLiteDriver, private val fileName: String) : Sql {
+internal class DriverSql(
+    private val driver: SQLiteDriver,
+    private val fileName: String,
+    private val fileSystem: FileSystem? = null,
+    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val noteDir: Path? = null,
+    private val log: (String) -> Unit = {},
+) : Sql {
     private val lock = SynchronizedObject()
     private var opened: SQLiteConnection? = null
 
@@ -207,38 +222,43 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
     private var childFailed = false
 
     override fun query(sql: String, args: Array<out String>, each: (PlayRow) -> Unit): Unit = synchronized(lock) {
-        connection().prepare(sql).use { statement ->
-            args.forEachIndexed { at, value -> statement.bindText(at + 1, value) }
-            val row = StatementRow(statement)
-            while (statement.step()) each(row)
+        connected(again = false) { connection ->
+            connection.prepare(sql).use { statement ->
+                args.forEachIndexed { at, value -> statement.bindText(at + 1, value) }
+                val row = StatementRow(statement)
+                while (statement.step()) each(row)
+            }
         }
     }
 
     override fun execute(sql: String, args: Array<out Any?>): Unit = synchronized(lock) {
-        connection().prepare(sql).use { statement ->
-            args.forEachIndexed { at, value ->
-                when (value) {
-                    null -> statement.bindNull(at + 1)
-                    is String -> statement.bindText(at + 1, value)
-                    is Long -> statement.bindLong(at + 1, value)
-                    is Int -> statement.bindLong(at + 1, value.toLong())
-                    is Double -> statement.bindDouble(at + 1, value)
-                    else -> throw IllegalArgumentException("cannot bind a ${value::class.simpleName}")
+        connected { connection ->
+            connection.prepare(sql).use { statement ->
+                args.forEachIndexed { at, value ->
+                    when (value) {
+                        null -> statement.bindNull(at + 1)
+                        is String -> statement.bindText(at + 1, value)
+                        is Long -> statement.bindLong(at + 1, value)
+                        is Int -> statement.bindLong(at + 1, value.toLong())
+                        is Double -> statement.bindDouble(at + 1, value)
+                        else -> throw IllegalArgumentException("cannot bind a ${value::class.simpleName}")
+                    }
                 }
+                statement.step()
             }
-            statement.step()
         }
     }
 
     override fun <T> transaction(work: () -> T): T = synchronized(lock) {
-        val connection = connection()
         if (depth > 0) return@synchronized nested(work)
-        connection.execSQL("BEGIN EXCLUSIVE")
-        childFailed = false
-        try {
-            nested(work).also { connection.execSQL(if (childFailed) "ROLLBACK" else "COMMIT") }
-        } catch (e: Throwable) {
-            rollBack(connection, e)
+        connected { connection ->
+            connection.execSQL("BEGIN EXCLUSIVE")
+            childFailed = false
+            try {
+                nested(work).also { connection.execSQL(if (childFailed) "ROLLBACK" else "COMMIT") }
+            } catch (e: Throwable) {
+                rollBack(connection, e)
+            }
         }
     }
 
@@ -260,8 +280,57 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
         throw failure
     }
 
-    /** The open connection; under [lock]. */
-    private fun connection(): SQLiteConnection = opened ?: driver.open(fileName).also { connection ->
+    /**
+     * [work] on the open connection, under [lock]. A file SQLite finds corrupt there, outside a running [transaction], is
+     * closed and kept aside ([keptAside]): Android's onCorruption runs at any statement. A write is then run [again] on a
+     * new one; a query throws on, as Android's does, since the rows it already handed over are not all of them.
+     */
+    private fun <T> connected(again: Boolean = true, work: (SQLiteConnection) -> T): T {
+        val connection = connection()
+        return try {
+            work(connection)
+        } catch (e: Exception) {
+            if (depth > 0 || !unreadable(e)) throw e
+            opened = null
+            runCatching { connection.close() }
+            if (!keptAside() || !again) throw e
+            work(connection())
+        }
+    }
+
+    /**
+     * The open connection. As PlaysDb's onCorruption on Android, with a [fileSystem] and a [noteDir] for the note: a file
+     * that is no database is kept aside ([keptAside]) before SQLite opens it, and one SQLite finds corrupt as it opens
+     * once closed; then a new one opens. Any other failure throws, as does a file that cannot be kept aside.
+     */
+    private fun connection(): SQLiteConnection = opened ?: run {
+        // SQLite's own test (the first 16 bytes), made first since closing a failed open removes its WAL. Not with a WAL
+        // or journal longer than its header: SQLite may read a good first page there.
+        val noDatabase = fileSystem != null && noteDir != null && try {
+            val file = fileName.toPath()
+            listOf("-wal", "-journal").none { (fileSystem.metadataOrNull("$fileName$it".toPath())?.size ?: 0) > 32 } &&
+                (fileSystem.metadataOrNull(file)?.size ?: 0) > 0 && fileSystem.read(file) { !request(16) || readByteString(16) != SQLITE_HEADER }
+        } catch (_: IOException) {
+            false
+        }
+        if (noDatabase && !keptAside()) throw IOException("$fileName is no database and could not be kept aside")
+        try {
+            open()
+        } catch (e: Exception) {
+            if (noDatabase || !unreadable(e) || !keptAside()) throw e
+            open()
+        }
+    }.also { opened = it }
+
+    /** [fileName] kept aside ([keepAside]) and logged as PlaysDb logs it on Android; false when it could not be, or without a [noteDir]. */
+    private fun keptAside(): Boolean {
+        val kept = keepAside(fileSystem ?: return false, fileName.toPath(), clock(), noteDir ?: return false) != null
+        log(if (kept) "plays: plays.db unreadable, kept aside" else "plays: plays.db unreadable, could not be kept aside")
+        return kept
+    }
+
+    /** A new connection to [fileName], set up as PlaysDb's and taken to [PlaysSchema.VERSION]; closed again when that fails. */
+    private fun open(): SQLiteConnection = driver.open(fileName).also { connection ->
         try {
             connection.execSQL("PRAGMA journal_mode=WAL")
             // Android's own for WAL: a commit is safe from a crash of the app, and waits for the disk only at checkpoints.
@@ -287,7 +356,6 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
             connection.close()
             throw e
         }
-        opened = connection
     }
 
     /** [table]'s columns now; none when it is not there. */
@@ -317,6 +385,44 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
         }
     }
 }
+
+/**
+ * Android's keepAside (app stats/PlayLog.kt) over Okio, for the iPhone's `plays.db`: [file] moved aside with its journal
+ * files as `plays-unreadable-<now>.db` (and `-wal`, `-shm`, `-journal`) beside it, so the next open starts a new file.
+ * Never deletes, and never overwrites: when a name is taken, the next millisecond's is used. Its started-over note,
+ * `<name>-started-over` in [noteDir] as StartedOver names it, is made first, so backups keep the ones that still hold the
+ * plays. The journals move before [file]: SQLite deletes one it finds beside a new, empty file. Null when there is no
+ * file, or the note could not be made or a file moved; [file] then stays where it is.
+ */
+internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: Path): Path? {
+    val dir = file.parent
+    if (dir == null || !fileSystem.exists(file)) return null
+    try {
+        writeSynced(fileSystem, noteDir / "${file.name}${OkioHuddleFiles.NOTE_SUFFIX}", ByteArray(0))
+    } catch (_: IOException) {
+        return null
+    }
+    val ends = listOf("-wal", "-shm", "-journal", "")
+    val aside = generateSequence(now) { it + 1 }.map { "plays-unreadable-$it.db" }.first { taken -> ends.none { fileSystem.exists(dir / "$taken$it") } }
+    try {
+        ends.filter { fileSystem.exists(dir / "${file.name}$it") }.forEach { end -> fileSystem.atomicMove(dir / "${file.name}$end", dir / "$aside$end") }
+    } catch (_: IOException) {
+        return null
+    }
+    return dir / aside
+}
+
+/** The first 16 bytes of every SQLite database file. */
+private val SQLITE_HEADER = "SQLite format 3\u0000".encodeUtf8()
+
+/** SQLite's result code in the bundled driver's error message. */
+private val SQLITE_CODE = Regex("""^Error code: (\d+)""")
+
+/** SQLITE_CORRUPT and SQLITE_NOTADB, as primary codes. */
+private val UNREADABLE_CODES = setOf(11, 26)
+
+/** SQLite found the file corrupt or no database: by the code the bundled driver names on the iPhone ("Error code: 11, ..."); the JVM host's names none. */
+private fun unreadable(e: Exception): Boolean = SQLITE_CODE.find(e.message.orEmpty())?.groupValues?.get(1)?.toIntOrNull()?.and(0xFF) in UNREADABLE_CODES
 
 /**
  * A play as a row of [PlaysSchema.ALL] has it, read as leniently as [storedPlayOf]: a code this version does not know is
