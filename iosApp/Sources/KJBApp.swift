@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, MessagingDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // Huddle starts with KJB, Firebase or not (I2c-b), as Android's MainActivity starts it.
+        HuddleGraph_iosKt.startHuddle()
         // Only the signed build carries the Firebase config (the sign job adds it); the build job's archive has none.
         guard Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil else { return true }
         FirebaseApp.configure()

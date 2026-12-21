@@ -21,8 +21,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.onSuccess
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -37,15 +39,19 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
+import platform.Network.nw_path_get_status
+import platform.Network.nw_path_is_equal
 import platform.Network.nw_path_monitor_create
 import platform.Network.nw_path_monitor_set_queue
 import platform.Network.nw_path_monitor_set_update_handler
 import platform.Network.nw_path_monitor_start
 import platform.Network.nw_path_monitor_t
+import platform.Network.nw_path_status_satisfied
+import platform.Network.nw_path_t
 import platform.UIKit.UIApplication
-import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
-import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIImage
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
@@ -55,7 +61,8 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]): no Camp and no song files yet (design I2c-D1). Its files are in [folder] (I2c-D3): plays.db with the
+ * ([graph]), made as KJB launches: no Camp and no song files yet (design I2c-D1); Android's SharedPlays, unmetered and
+ * matcher come with the items that bring plays, Camp and song files. Its files are in [folder] (I2c-D3): plays.db with the
  * started-over notes, and huddle-photos; huddle.json, which holds the keys, in a folder of its own that iCloud backups
  * leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with DataStore's
  * next write, which puts a new file in its place.
@@ -76,7 +83,7 @@ internal class IosHuddleGraph(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
     private val keys = (folder / "huddle").also { dir ->
         FileSystem.SYSTEM.createDirectories(dir)
-        NSURL.fileURLWithPath(dir.toString()).setResourceValue(true, NSURLIsExcludedFromBackupKey, null)
+        if (!NSURL.fileURLWithPath(dir.toString()).setResourceValue(true, NSURLIsExcludedFromBackupKey, null)) log("huddle: keys folder not left out of backups")
     }
     private val userAgent = "KJB/$version ( $REPOSITORY )"
 
@@ -103,10 +110,22 @@ internal class IosHuddleGraph(
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
     )
 
-    /** Firebase's tokens ([pushToken]). */
+    /**
+     * Firebase's tokens ([pushToken]), one writer, so the last wins: the newest waits while one is written. One huddle.json
+     * could not keep is tried again as Android's HuddlePush.newToken tries, after [retryMs], then twice as long each time
+     * up to an hour, at once with a newer token; kept or not, as the iPhone has no keepAddress yet (I5).
+     */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens ->
         scope.launch {
-            for (token in tokens) scope.launch { huddle.setPush(token) }
+            for (heard in tokens) {
+                var token = heard
+                var wait = retryMs
+                while (!huddle.setPush(token)) {
+                    log("huddle push: wake-up address not kept (not_written), tried again later")
+                    withTimeoutOrNull(wait) { tokens.receiveCatching() }?.onSuccess { token = it }
+                    wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+                }
+            }
         }
     }
 
@@ -119,20 +138,26 @@ internal class IosHuddleGraph(
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 
     /**
-     * Android's front rule (I2c-D7): Huddle syncs while KJB is active, from now when it is; and its live link hears each
-     * network the phone moves to, as Android's network callback tells it. On the main queue, where UIKit is read.
+     * Android's front rule (I2c-D7): Huddle syncs while KJB is in the foreground, as from Android's ON_START to ON_STOP, from
+     * now when it is ([started]); and its live link hears each new network the phone moves to, as Android's onAvailable
+     * tells it. On the main queue, where UIKit is read.
      */
     private fun watch(started: () -> Boolean) = dispatch_async(dispatch_get_main_queue()) {
         var front: Job? = null
         val center = NSNotificationCenter.defaultCenter
-        center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) { _ -> front = front ?: huddle.syncWhileInFront() }
-        center.addObserverForName(UIApplicationWillResignActiveNotification, null, NSOperationQueue.mainQueue) { _ ->
+        center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> front = front ?: huddle.syncWhileInFront() }
+        center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ ->
             front?.cancel()
             front = null
         }
         if (started()) front = huddle.syncWhileInFront()
+        var last: nw_path_t = null
         networks = nw_path_monitor_create().also { monitor ->
-            nw_path_monitor_set_update_handler(monitor) { _ -> socket.networkChanged() }
+            // Not the first path, the one KJB started on, nor a lost or unchanged one.
+            nw_path_monitor_set_update_handler(monitor) { path ->
+                if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) socket.networkChanged()
+                last = path
+            }
             nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
             nw_path_monitor_start(monitor)
         }
@@ -141,14 +166,14 @@ internal class IosHuddleGraph(
     companion object {
         private val lock = SynchronizedObject()
 
-        /** The process's graph, made at its first use ([graph]); a test puts its own. */
+        /** The process's graph, made at KJB's launch ([graph]). */
         internal var made: IosHuddleGraph? = null
 
-        /** The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4). */
+        /** The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its front rule. */
         fun graph(
             folder: Path = kjbFolder(),
             plist: (String) -> String? = { NSBundle.mainBundle.objectForInfoDictionaryKey(it) as? String },
-            started: () -> Boolean = { UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive },
+            started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
             made ?: IosHuddleGraph(folder, info(plist, "KJBHuddleHost", HUDDLE_HOST), info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN), info(plist, "CFBundleShortVersionString", "")).also { graph ->
                 made = graph
@@ -159,9 +184,9 @@ internal class IosHuddleGraph(
         /** Application Support's KJB folder, where the iPhone keeps what Android keeps in its app files (I2c-D3). */
         fun kjbFolder(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSApplicationSupportDirectory, NSUserDomainMask, null, true, null)?.path).toPath() / "KJB"
 
-        /** Info.plist's [key]; a build without it fails in debug and goes to Android's [fallback] in release. */
+        /** Info.plist's [key]; a build without it, or with it blank, fails in debug and goes to Android's [fallback] in release. */
         @OptIn(ExperimentalNativeApi::class)
-        private fun info(read: (String) -> String?, key: String, fallback: String): String = read(key) ?: fallback.also {
+        private fun info(read: (String) -> String?, key: String, fallback: String): String = read(key)?.takeIf(String::isNotBlank) ?: fallback.also {
             check(!kotlin.native.Platform.isDebugBinary) { "Info.plist has no $key" }
         }
 
@@ -170,12 +195,18 @@ internal class IosHuddleGraph(
         private const val HUDDLE_DOMAIN = "huddle.kjb.mostafade.com"
         private const val REPOSITORY = "https://github.com/Mostafa-DE/KJB"
         private const val RETRY_MS: Long = 60_000
+        private const val RETRY_MAX_MS: Long = 60 * 60_000
     }
+}
+
+/** Huddle started as KJB launches (KJBApp.swift), Firebase or not, as Android's MainActivity starts its graph. */
+fun startHuddle() {
+    IosHuddleGraph.graph()
 }
 
 /**
  * This phone's wake-up address, Firebase Messaging's registration token, as Swift hears it (KJBApp.swift), or null once it
- * is gone: kept in your profile and told to friends ([Huddle.setPush]).
+ * is gone: kept in your profile and told to friends ([Huddle.setPush]) by the graph's one writer ([IosHuddleGraph.tokens]).
  */
 fun pushToken(token: String?) {
     IosHuddleGraph.graph().tokens.trySend(token)
