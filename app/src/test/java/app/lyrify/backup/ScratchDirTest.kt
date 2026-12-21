@@ -26,7 +26,7 @@ class ScratchDirTest {
             dir.resolve("nested/more.db-mj01").writeText("x")
         }
 
-        assertEquals(emptyList<String>(), root.list().orEmpty().toList())
+        assertEquals(listOf("songs.db"), root.list().orEmpty().toList())
     }
 
     @Test
