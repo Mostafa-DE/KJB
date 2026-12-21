@@ -153,7 +153,7 @@ class AndroidChromeTest {
             "Named.kt" to "fun ComponentActivity.n() = setContent(content = { CompositionLocalProvider(LocalToasts provides t) { Screen() } })",
             "OwnAlias.kt" to "import app.lyrify.ui.CardBase as Base\nclass Mini(c: Context) : Base(c) {\n" +
                 "    @Composable override fun Content() = ToastSlot()\n}",
-            "Commented.kt" to "// class Ghost is gone\nclass Helper\n" +
+            "Commented.kt" to "// class Ghost(c: Context) : ComposeView(c) is gone\nclass Helper\n" +
                 "fun Context.v() = ComposeView(this).apply { setContent { CompositionLocalProvider(LocalToasts provides t) { Screen() } } }",
             "TwoViews.kt" to "class A(c: Context) : AbstractComposeView(c) {\n    @Composable override fun Content() = Screen()\n}\n" +
                 "class B(c: Context) : AbstractComposeView(c) {\n" +
