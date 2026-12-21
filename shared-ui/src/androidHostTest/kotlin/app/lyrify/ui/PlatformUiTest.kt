@@ -5,23 +5,31 @@ import android.os.PowerManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import app.lyrify.sharedui.R
 import kotlinx.coroutines.CancellationException
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
@@ -49,7 +57,7 @@ class PlatformUiTest {
     /** The iPhone reads only the font folder (build.gradle.kts). The icons the shared screens draw on Android are beside it. */
     @Test
     fun `the iPhone reads the font folder and the Android icons stay off it`() {
-        assertEquals(listOf("drawable", "font"), File("src/androidMain/res").list()?.sorted())
+        assertEquals(listOf("anim", "drawable", "font", "values"), File("src/androidMain/res").list()?.sorted())
         assertEquals(listOf("bricolage_grotesque.ttf", "roboto_flex.ttf"), File("src/androidMain/res/font").list()?.sorted())
         assertEquals(true, File("build.gradle.kts").readText().contains("src/iosFont"))
     }
@@ -63,7 +71,7 @@ class PlatformUiTest {
         val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
         assertEquals(icons.map { it.nameWithoutExtension }.sorted(), Glyph.entries.map { compose.activity.resources.getResourceEntryName(glyph(it)) }.sorted())
         val kept = icons.filter { File("../app/src/main/res/drawable", it.name).isFile }
-        assertEquals(17, kept.size)
+        assertEquals(20, kept.size)
         kept.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
     }
 
@@ -95,6 +103,17 @@ class PlatformUiTest {
         compose.waitForIdle()
         assertEquals(listOf(BackProgress(0.5f, true), BackProgress(0.5f, false)), seen)
         assertEquals(listOf("back", "cancelled", "back"), ends)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the looking-up glyph rests at its still frame while the phone has animations off`() {
+        animations(0f)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { LyrifyTheme { BrandGlyph(Modifier.testTag("glyph"), width = 48.dp, sweeping = true) } }
+        val pixels = compose.onNodeWithTag("glyph").captureToImage().toPixelMap()
+        // At rest the sung part fills 65% of the middle line; a sweep starts it empty, all track.
+        assertNotEquals(pixels[pixels.width * 3 / 10, pixels.height / 2], pixels[pixels.width * 95 / 100, pixels.height / 2])
     }
 
     @Test(timeout = 60_000)

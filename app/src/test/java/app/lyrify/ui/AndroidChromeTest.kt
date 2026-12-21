@@ -1,277 +1,42 @@
 package app.lyrify.ui
 
-import android.os.Build
+import android.app.Application
+import android.app.KeyguardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Looper
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.SnapSpec
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.platform.AccessibilityManager
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.R
 import app.lyrify.huddle.HuddleState
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.uiSources
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowEnvironment
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class ChromeTest {
-    // Toasts: the newest replaces the one on screen
-
-    @Test
-    fun `a newer message replaces the one on screen at once, never waiting behind it`() = runTest {
-        val toasts = ToastState()
-        val first = async { toasts.show(Toast("Added to a made-up list", action = "Undo")) }
-        runCurrent()
-        assertEquals("Added to a made-up list", toasts.current?.toast?.text)
-        val second = async { toasts.show(Toast("Shuffle on")) }
-        runCurrent()
-        assertEquals("Shuffle on", toasts.current?.toast?.text)
-        // Its Undo went away untapped; its caller hears so at the message's own time (the tests below).
-        assertFalse(first.await())
-        toasts.current?.dismiss()
-        runCurrent()
-        assertNull(toasts.current)
-        assertFalse(second.isActive)
-    }
-
-    @Test
-    fun `a replaced message ends once, and its late timer or tap does not touch the newer one`() = runTest {
-        val toasts = ToastState()
-        var ended = 0
-        var acted: Boolean? = null
-        launch {
-            acted = toasts.show(Toast("Removed from a made-up list", action = "Undo"))
-            ended++
-        }
-        runCurrent()
-        val replaced = toasts.current!!
-        val newer = async { toasts.show(Toast("Lyrics saved")) }
-        runCurrent()
-        // The replaced pill's own timer, or a tap on its Undo while it fades, arrives late: nothing changes.
-        replaced.dismiss(acted = true)
-        replaced.dismiss()
-        advanceUntilIdle()
-        assertEquals(1, ended)
-        assertEquals(false, acted)
-        assertEquals("Lyrics saved", toasts.current?.toast?.text)
-        assertTrue(newer.isActive)
-        toasts.current?.dismiss()
-        assertFalse(newer.await())
-    }
-
-    @Test
-    fun `three quick messages leave only the last on screen, each earlier caller ended once`() = runTest {
-        val toasts = ToastState()
-        val calls = (1..3).map { n -> async { toasts.show(Toast("Message $n")) } }
-        runCurrent()
-        assertEquals("Message 3", toasts.current?.toast?.text)
-        // Without an action there is nothing to keep: the replaced callers are done at once.
-        assertFalse(calls[0].isActive)
-        assertFalse(calls[1].isActive)
-        assertTrue(calls[2].isActive)
-        toasts.current?.dismiss()
-        runCurrent()
-        assertNull(toasts.current)
-    }
-
-    // Toasts: a compact pill just above the Now bar or the dock (phone test 2026-11-11)
-
-    @Test
-    fun `a message is a one-line pill 40 dp high, centred, floating 10 dp above the bar and never over it`() {
-        assertEquals(40f, TOAST_HEIGHT.value, 0f)
-        assertEquals(10f, TOAST_GAP.value, 0f)
-        // Up from its slot (the top of the Now bar, or of the dock when nothing plays): centred, its bottom edge the gap above.
-        assertEquals(IntOffset(300, -(120 + 30)), toastPlace(ToastFloat.UP, slotWidth = 1000, size = IntSize(400, 120), gap = 30))
-        // Down from its slot (under the player's top bar): centred, its top edge the gap below.
-        assertEquals(IntOffset(300, 30), toastPlace(ToastFloat.DOWN, slotWidth = 1000, size = IntSize(400, 120), gap = 30))
-        // As wide as its slot at most, never off its start.
-        assertEquals(0, toastPlace(ToastFloat.UP, slotWidth = 1000, size = IntSize(1000, 120), gap = 30).x)
-    }
-
-    // Toasts: what an Undo needs is never let go sooner than its message's own time
-
-    @Test
-    fun `a replaced Undo message lets go of what its Undo needs no sooner than its own time`() = runTest {
-        val toasts = ToastState()
-        var letGo = false
-        var undone = false
-        // As the sync editor's Save: Undo tapped, it is undone; else its backup is deleted.
-        launch {
-            val acted = toasts.show(Toast("Synced lyrics saved", action = "Undo"))
-            undone = acted
-            letGo = !acted
-        }
-        runCurrent()
-        val newer = async { toasts.show(Toast("Shuffle on")) }
-        runCurrent()
-        // Its Undo went away at once, as Snackbar's does; the backup stays until its 6 s are up.
-        assertEquals("Shuffle on", toasts.current?.toast?.text)
-        advanceTimeBy(5_999)
-        assertFalse(letGo)
-        advanceTimeBy(2)
-        assertTrue(letGo)
-        assertFalse(undone)
-        toasts.current?.dismiss()
-        assertFalse(newer.await())
-    }
-
-    @Test
-    fun `an Undo tapped still undoes at once, and one whose time ran out or was swiped away still lets go at once`() = runTest {
-        val toasts = ToastState()
-        val tapped = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
-        runCurrent()
-        toasts.current?.dismiss(acted = true)
-        runCurrent()
-        assertFalse(tapped.isActive)
-        assertTrue(tapped.await())
-        val gone = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
-        runCurrent()
-        toasts.current?.dismiss()
-        runCurrent()
-        assertFalse(gone.isActive)
-        assertFalse(gone.await())
-    }
-
-    @Test
-    fun `with a longer accessibility timeout a replaced Undo message keeps what its Undo needs that long`() = runTest {
-        val toasts = ToastState(phone { own, controls -> if (controls) 30_000L else own })
-        var letGo = false
-        launch { letGo = !toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
-        runCurrent()
-        // The pill on screen waits the same time.
-        assertEquals(30_000L, toasts.current?.millis)
-        val newer = async { toasts.show(Toast("Shuffle on")) }
-        runCurrent()
-        assertEquals(3_000L, toasts.current?.millis)
-        advanceTimeBy(29_999)
-        assertFalse(letGo)
-        advanceTimeBy(2)
-        assertTrue(letGo)
-        toasts.current?.dismiss()
-        assertFalse(newer.await())
-    }
-
-    @Test
-    fun `a message replaced after its own time was up ends for its caller at once`() = runTest {
-        val toasts = ToastState()
-        val held = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
-        runCurrent()
-        // Held under a finger past its 6 s, then replaced.
-        advanceTimeBy(7_000)
-        val newer = async { toasts.show("Shuffle on") }
-        runCurrent()
-        assertFalse(held.isActive)
-        assertFalse(held.await())
-        toasts.current?.dismiss()
-        assertFalse(newer.await())
-    }
-
-    @Test
-    fun `the caller hears whether the message's action was tapped`() = runTest {
-        val toasts = ToastState()
-        val acted = async { toasts.show(Toast("Song moved to trash", action = "Undo")) }
-        runCurrent()
-        toasts.current?.dismiss(acted = true)
-        assertTrue(acted.await())
-        val timedOut = async { toasts.show("Tone deleted") }
-        runCurrent()
-        toasts.current?.dismiss()
-        assertFalse(timedOut.await())
-    }
-
-    @Test
-    fun `a message whose caller went away leaves the screen`() = runTest {
-        val toasts = ToastState()
-        val shown = async { toasts.show("Tone deleted") }
-        runCurrent()
-        shown.cancel()
-        runCurrent()
-        assertNull(toasts.current)
-    }
-
-    @Test
-    fun `the newest slot on screen shows the message, and the one under it takes over when it leaves`() {
-        val toasts = ToastState()
-        val shell = Any()
-        val sheet = Any()
-        toasts.register(shell)
-        assertTrue(toasts.showsIn(shell))
-        toasts.register(sheet)
-        assertFalse(toasts.showsIn(shell))
-        assertTrue(toasts.showsIn(sheet))
-        toasts.unregister(sheet)
-        assertTrue(toasts.showsIn(shell))
-        toasts.unregister(shell)
-        assertFalse(toasts.showsIn(shell))
-    }
-
-    /** Council u7 r2 (Grok P3): a turn of the phone left a message's caller waiting for ever on a state no screen had. */
-    @Test
-    fun `a ToastState that ended lets its message's caller go, and drops any message shown after`() = runTest {
-        val toasts = ToastState()
-        val shown = async { toasts.show(Toast("Saved", action = "Undo")) }
-        runCurrent()
-
-        toasts.end()
-
-        assertFalse(shown.await())
-        assertTrue(toasts.ended)
-        assertEquals(false, withTimeoutOrNull(1_000) { toasts.show(Toast("Lyrics saved")) })
-        assertNull(toasts.current)
-    }
-
-    @Test
-    fun `without the app's ToastState a debug build fails loud`() {
-        assertThrows(IllegalStateException::class.java) { missingToasts(debug = true) }
-    }
-
-    @Test
-    fun `without it a release build drops a message at once instead of waiting for ever`() = runTest {
-        val toasts = missingToasts(debug = false)
-        assertEquals(false, withTimeoutOrNull(1_000) { toasts.show("Tone deleted") })
-        assertNull(toasts.current)
-    }
-
-    @Test
-    fun `a message stays 3 seconds, 6 with an action or two lines`() {
-        assertEquals(3_000L, toastMillis(Toast("Tone deleted"), a11y = null))
-        assertEquals(6_000L, toastMillis(Toast("Tone deleted", action = "Undo"), a11y = null))
-        assertEquals(6_000L, toastMillis(Toast("Couldn't open your Clock app. Open it from your home screen."), a11y = null))
-    }
-
-    @Test
-    fun `the phone's accessibility timeout stretches a message, an action asked as controls, and never shortens it`() {
-        val asked = mutableListOf<Boolean>()
-        // As Android's: one time for controls, another for text alone.
-        val slow = phone { own, controls ->
-            asked += controls
-            if (controls) 30_000L else maxOf(own, 10_000L)
-        }
-        assertEquals(30_000L, toastMillis(Toast("Song moved to trash", action = "Undo"), slow))
-        assertEquals(10_000L, toastMillis(Toast("Tone deleted"), slow))
-        assertEquals(listOf(true, false), asked)
-        // A phone that answers less than the message's own time never cuts it short.
-        val hasty = phone { _, _ -> 1_000L }
-        assertEquals(6_000L, toastMillis(Toast("Song moved to trash", action = "Undo"), hasty))
-        assertEquals(3_000L, toastMillis(Toast("Tone deleted"), hasty))
-    }
-
+class AndroidChromeTest {
     @Test
     fun `messages gain an icon and a tone where one fits, failures in the error tone`() {
         assertEquals(Toast("a", R.drawable.ic_lyrics, Tone.SYNCED), messageToast(R.string.check_done_synced, "a"))
@@ -283,6 +48,99 @@ class ChromeTest {
             assertEquals(Toast("a", R.drawable.ic_error, Tone.ERROR), messageToast(it, "a"))
         }
         assertEquals(Toast("a"), messageToast(R.string.check_changed, "a"))
+    }
+
+    @Test
+    fun `only the two root wrappers touch a raw Compose root, and both are there`() {
+        // Every source set but the tests', in each module settings.gradle.kts includes; unit tests run in app/.
+        val sources = modules(java.io.File("../settings.gradle.kts").readText())
+            .flatMap { module ->
+                java.io.File("../$module/src").listFiles().orEmpty().filterNot { it.name.contains("test", ignoreCase = true) }
+            }
+            .flatMap { set -> set.walkTopDown().filter { it.extension == "kt" } }
+            .associate { it.invariantSeparatorsPath to it.readText() }
+        assertEquals(emptyList<String>(), rootRuleBreaks(sources, rootWrappers))
+        // No iPhone unit test can open kjbViewController (a11b-progress.log, U1e r8 fixes), so its one line is read here.
+        assertTrue("kjbViewController shows KjbRoot", sources.getValue(rootWrappers.keys.last()).contains(" = ComposeUIViewController { KjbRoot(content) }\n"))
+    }
+
+    @Test
+    fun `the root rule fails a raw root named anywhere but the wrappers, however it is written, and a wrapper gone`() {
+        val probe = mapOf(
+            rootWrappers.keys.first() to
+                "import androidx.activity.compose.setContent\nfun ComponentActivity.setKjbContent() = setContent { }\nopen class Host(c: Context) : AbstractComposeView(c)",
+            rootWrappers.keys.last() to "import androidx.compose.ui.window.ComposeUIViewController\nfun kjbViewController() = ComposeUIViewController { }",
+            "Main.kt" to "fun ComponentActivity.go() = setContent { Screen() }",
+            "Aliased.kt" to "import androidx.activity.compose.setContent as show\nfun ComponentActivity.go() = show { Screen() }",
+            "Referenced.kt" to "val host = ComponentActivity::setContent",
+            "Qualified.kt" to "fun Context.view() =\n    androidx.compose.ui.platform.ComposeView(this)",
+            "Viewed.kt" to "class Card(c: Context) : AbstractComposeView(c)",
+            "Root.kt" to "fun root() = ComposeUIViewController { Screen() }",
+            "Embedded.kt" to "fun card(): UIView = ComposeUIView { Screen() }",
+            "Rendered.kt" to "val image = renderComposeScene(1, 1) { Screen() }\nval scene = ImageComposeScene(1, 1) { Screen() }",
+            "Mentioned.kt" to "// setContent { Screen() }\nval s = \"\${ComposeView::class}\"",
+            "Plain.kt" to "fun Activity.plain() { setContentView(view); builder.setContentTitle(\"ComposeViewer\") }",
+            "Wrapped.kt" to "fun ComponentActivity.go() = setKjbContent { Screen() }",
+        )
+        assertEquals(
+            listOf(
+                "${rootWrappers.keys.first()} names [import setContent, setContent, AbstractComposeView], not its pinned [import setContent, setContent]",
+                "Main.kt line 1 names setContent", "Aliased.kt line 1 names setContent", "Referenced.kt line 1 names setContent",
+                "Qualified.kt line 2 names ComposeView", "Viewed.kt line 1 names AbstractComposeView",
+                "Root.kt line 1 names ComposeUIViewController", "Embedded.kt line 1 names ComposeUIView",
+                "Rendered.kt line 1 names renderComposeScene", "Rendered.kt line 2 names ImageComposeScene",
+                "Mentioned.kt line 1 names setContent", "Mentioned.kt line 2 names ComposeView",
+            ),
+            rootRuleBreaks(probe, rootWrappers).map { it.substringBefore(":") },
+        )
+        assertEquals(
+            listOf("${rootWrappers.keys.first()} is a root wrapper but is gone"),
+            rootRuleBreaks(probe.filterKeys { it == rootWrappers.keys.last() }, rootWrappers).map { it.substringBefore(":") },
+        )
+        assertEquals(
+            listOf("app", "ai-addon", "dl-addon", "feature/player"),
+            modules("include(\":app\")\n// include(\":old\")\ninclude(\":ai-addon\", \":dl-addon\")\ninclude(\":feature:player\")"),
+        )
+    }
+
+    /**
+     * What breaks the root rule in [files] (path to source): any line outside the wrappers that names a public root API
+     * of Compose 1.13 (setContent, ComposeView, AbstractComposeView; on the iPhone ComposeUIViewController, ComposeUIView,
+     * renderComposeScene, ImageComposeScene), in code, a comment or a string alike; a wrapper whose names differ from its
+     * pin in [wrapperPins] (its import and its one call); and a wrapper that is gone. Each wrapper provides LocalToasts, as
+     * KjbRootTest and PlatformUiIosTest check, so a root that goes through one provides it too. Accepted limits: a root
+     * hidden on purpose (a name built from pieces, reflection) is out of scope, and compositions with no screen (Glance's
+     * provideContent in Widgets.kt, the runtime's Composition) cannot show a KJB screen.
+     */
+    private val rootWrappers = mapOf(
+        "../app/src/main/java/app/lyrify/ui/AndroidChrome.kt" to listOf("import setContent", "setContent"),
+        "../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt" to
+            listOf("import ComposeUIViewController", "ComposeUIViewController"),
+    )
+
+    /** The modules [settings] (a settings.gradle.kts) includes, as folders: ":a:b" is a/b. */
+    private fun modules(settings: String): List<String> =
+        Regex("""^include\((.*)\)""", RegexOption.MULTILINE).findAll(settings)
+            .flatMap { Regex("\":([^\"]+)\"").findAll(it.groupValues[1]) }
+            .map { it.groupValues[1].replace(':', '/') }
+            .toList()
+
+    private fun rootRuleBreaks(files: Map<String, String>, wrapperPins: Map<String, List<String>>): List<String> {
+        val token = Regex("""\b(setContent|ComposeUIViewController|ComposeUIView|ComposeView|AbstractComposeView|renderComposeScene|ImageComposeScene)\b""")
+        return wrapperPins.keys.filterNot { it in files }.map { "$it is a root wrapper but is gone: put it back or change the list" } +
+            files.flatMap { (path, source) ->
+                val hits = source.lines().flatMapIndexed { index, line ->
+                    token.findAll(line).map { index + 1 to if (line.trimStart().startsWith("import ")) "import ${it.value}" else it.value }
+                }
+                val pin = wrapperPins[path]
+                when {
+                    pin == null -> hits.map { (line, name) ->
+                        "$path line $line names ${name.removePrefix("import ")}: set the root through setKjbContent or kjbViewController"
+                    }
+                    hits.map { it.second } != pin -> listOf("$path names ${hits.map { it.second }}, not its pinned $pin: a wrapper holds one root")
+                    else -> emptyList()
+                }
+            }
     }
 
     // The dock
@@ -312,7 +170,7 @@ class ChromeTest {
     @Test
     fun `each dock destination's header is the KJB logo then its own name, the logo silent, the heading only the title`() {
         assertEquals(DOCK_TABS.map { it.label }, DOCK_TABS.map { headerPage(it) })
-        val chrome = java.io.File("src/main/java/app/lyrify/ui/Chrome.kt").readText()
+        val chrome = java.io.File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText()
         val logo = chrome.substringAfter("private fun HeaderLogo(").substringBefore("\n}\n")
         // The launcher's black tile with the Note arm K, default cover A, decorative.
         assertTrue(logo, "R.drawable.kjb_default_cover" in logo && "contentDescription = null" in logo)
@@ -326,7 +184,7 @@ class ChromeTest {
     @Test
     fun `only the bar's pages carry the logo, every inner page keeps Back and its own title`() {
         val ui = uiSources().associate { it.name to it.readText() }
-        val uses = ui.mapValues { (_, text) -> Regex("MainTopBar\\(").findAll(text).count() }.filterValues { it > 0 } - "Chrome.kt"
+        val uses = ui.mapValues { (_, text) -> Regex("MainTopBar\\(").findAll(text).count() }.filterValues { it > 0 } - "AndroidChrome.kt"
         // KJB 3.1: Queues, Favourites, Downloads and Books are roots too when the user puts them on the bar; Insights in
         // 3.2 (changed on purpose, IN1).
         assertEquals(
@@ -351,7 +209,7 @@ class ChromeTest {
     // pill with its word (user 2026-11-24, item 68), HH2
 
     /** MainTopBar's body, which every bar root's header is (the test above) and no inner page's. */
-    private fun mainHeader(): String = java.io.File("src/main/java/app/lyrify/ui/Chrome.kt").readText().substringAfter("fun MainTopBar(").substringBefore("\n}\n")
+    private fun mainHeader(): String = java.io.File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText().substringAfter("fun MainTopBar(").substringBefore("\n}\n")
 
     @Test
     fun `every bar root's header ends with Huddle, after the page's own buttons, the title in what is left, Huddle's own root none`() {
@@ -375,9 +233,9 @@ class ChromeTest {
         // Only there: an inner page's bar (Back and its own title, Settings among them) and the player have none. Huddle's
         // history pages (Page.HuddleCards and the others) are other pages, opened from Huddle's own.
         val ui = uiSources().associate { it.name to it.readText() }
-        assertEquals(setOf("Chrome.kt"), ui.filterValues { Regex("(?<!fun )HuddleButton[ ({]").containsMatchIn(it) }.keys)
+        assertEquals(setOf("AndroidChrome.kt"), ui.filterValues { Regex("(?<!fun )HuddleButton[ ({]").containsMatchIn(it) }.keys)
         // Besides the headers, only What's new's Try it opens Huddle's page (a Camp starts there, fx9).
-        assertEquals(setOf("Chrome.kt", "WhatsNew.kt"), ui.filterValues { Regex("nav\\.open\\(Page\\.Huddle\\b").containsMatchIn(it) }.keys)
+        assertEquals(setOf("AndroidChrome.kt", "WhatsNew.kt"), ui.filterValues { Regex("nav\\.open\\(Page\\.Huddle\\b").containsMatchIn(it) }.keys)
         assertFalse("MainTopBar(" in ui.getValue("PlayerScreen.kt") || "MainTopBar(" in ui.getValue("SettingsScreen.kt"))
     }
 
@@ -439,7 +297,7 @@ class ChromeTest {
     fun `the header's Huddle is the sort chip's tonal pill with the Huddle glyph and its word, live with the bars and a ring round the pill`() {
         val button = huddleButton()
         val parts = java.io.File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
-        val chrome = java.io.File("src/main/java/app/lyrify/ui/Chrome.kt").readText()
+        val chrome = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
         val chip = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Controls.kt").readText().substringAfter("fun LyrifyChip(").substringBefore("\n}\n")
         val sort = java.io.File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("private fun SortChip(").substringBefore("\n}\n")
         // The user's pick (2026-11-24): a tonal pill like Library's "Title" sort chip, the same LyrifyChip at rest, the glyph
@@ -530,89 +388,69 @@ class ChromeTest {
         assertEquals("Tools, Something needs you", dockItemName("Tools", "Something needs you"))
         assertEquals("Library", dockItemName("Library", null))
     }
+}
+
+/** The Android root wrapper run for real: it provides LocalToasts, and each activity's first frame goes through it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class KjbRootTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun `a new tab slides in from the side of the tab tapped`() {
-        assertEquals(1, tabSlide(DockTab.LIBRARY, DockTab.SEARCH))
-        assertEquals(-1, tabSlide(DockTab.TOOLS, DockTab.LIBRARY))
-        assertEquals(0, tabSlide(DockTab.SEARCH, DockTab.SEARCH))
-        // Playlists sits between Library and Search.
-        assertEquals(1, tabSlide(DockTab.LIBRARY, DockTab.PLAYLISTS))
-        assertEquals(-1, tabSlide(DockTab.SEARCH, DockTab.PLAYLISTS))
-        assertEquals(1, tabSlide(DockTab.PLAYLISTS, DockTab.TOOLS))
-    }
-
-    @Test
-    fun `on the user's own bar a new tab slides in from its side there, and one off the bar from the end`() {
-        val bar = listOf(DockTab.FAVOURITES, DockTab.LIBRARY, DockTab.TOOLS)
-        assertEquals(-1, tabSlide(DockTab.LIBRARY, DockTab.FAVOURITES, bar))
-        assertEquals(1, tabSlide(DockTab.FAVOURITES, DockTab.TOOLS, bar))
-        // Search, off this bar (Library's top bar opens it): from the end, and back from it from the start.
-        assertEquals(1, tabSlide(DockTab.TOOLS, DockTab.SEARCH, bar))
-        assertEquals(-1, tabSlide(DockTab.SEARCH, DockTab.TOOLS, bar))
-    }
-
-    // Dialogs
-
-    @Test
-    fun `a dialog's buttons read Cancel first, then the confirm, stacked or side by side`() {
-        assertEquals(listOf(DialogButton.DISMISS, DialogButton.CONFIRM), DIALOG_BUTTONS)
-    }
-
-    // Foundations
-
-    @Test
-    fun `contrast is the WCAG ratio`() {
-        assertEquals(21f, contrast(Color.Black, Color.White), 0.01f)
-        assertEquals(21f, contrast(Color.White, Color.Black), 0.01f)
-        assertEquals(1f, contrast(Color.White, Color.White), 0.001f)
-    }
-
-    @Test
-    fun `glass keeps text at 4_5 to 1 and the coral at 3 to 1 over the brightest or the darkest content, light and dark`() {
-        listOf(Triple(LightColors, LightBrandColors, false), Triple(DarkColors, DarkBrandColors, true)).forEach { (scheme, brand, dark) ->
-            val chrome = chromeColors(scheme, brand, dark)
-            // The worst content for the glass: white under dark glass, black under light glass.
-            val worst = if (dark) Color.White else Color.Black
-            listOf(chrome.glass, chrome.glassSolid).forEach { glass ->
-                val tint = glass.compositeOver(worst)
-                val name = "dark $dark, glass ${glass.alpha}"
-                assertTrue("$name: muted text ${contrast(scheme.onSurfaceVariant, tint)}", contrast(scheme.onSurfaceVariant, tint) >= 4.5f)
-                assertTrue("$name: text ${contrast(scheme.onSurface, tint)}", contrast(scheme.onSurface, tint) >= 4.5f)
-                assertTrue("$name: coral ${contrast(brand.highlight, tint)}", contrast(brand.highlight, tint) >= 3f)
+    fun `setKjbContent provides a live LocalToasts, so a message shows, and Detached where it is given`() {
+        val failure = runCatching {
+            compose.runOnUiThread {
+                compose.activity.setKjbContent {
+                    val toasts = LocalToasts.current
+                    LaunchedEffect(toasts) { toasts.show("Rock on") }
+                    ToastSlot()
+                }
             }
-            assertTrue(chrome.glass.alpha >= 0.72f)
+            compose.waitForIdle()
+        }.exceptionOrNull()
+        assertNull(failure?.toString(), failure)
+        compose.onNodeWithText("Rock on").assertExists()
+        var detached: ToastState? = null
+        compose.runOnUiThread { compose.activity.setKjbContent(ToastState.Detached) { detached = LocalToasts.current } }
+        compose.waitForIdle()
+        assertTrue(detached === ToastState.Detached)
+    }
+
+    @Test
+    fun `each activity's first frame composes through the wrapper without failing`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        ShadowEnvironment.addExternalDir("music")
+        // Checked a moment ago: the shell's update check does not ask GitHub from a test.
+        app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
+        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        // The lock screen's lyrics open only over a locked phone with a song loaded. PlayerGraph lives as long as the JVM,
+        // so an earlier test class may leave the queues read with nothing loaded (CI's single fork): they would close at once.
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        val core = PlayerGraph.core(app)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        val before = core.book.value
+        val song = SongRef("/storage/emulated/0/Music/song.mp3")
+        compose.runOnUiThread { core.change { QueueBook().play(listOf(song), 0, QueueSource(SourceKind.FOLDER, "music", "Music"), now = 1).book } }
+        val opened = listOf(
+            Intent(app, MainActivity::class.java),
+            Intent(app, LockLyricsActivity::class.java),
+            Intent(app, SaveToKjbActivity::class.java).setAction(Intent.ACTION_SEND)
+                .putExtra(Intent.EXTRA_TEXT, "https://example.invalid/song"),
+            Intent(app, WidgetAddActivity::class.java).putExtra(WidgetAddActivity.EXTRA_PATH, "/storage/emulated/0/Music/song.mp3"),
+        ).map { intent ->
+            intent.component?.className?.substringAfterLast('.') to runCatching {
+                ActivityScenario.launch<ComponentActivity>(intent).use { scenario ->
+                    shadowOf(Looper.getMainLooper()).idle()
+                    var children = 0
+                    scenario.onActivity { children = it.findViewById<ViewGroup>(android.R.id.content).childCount }
+                    children
+                }
+            }.fold({ "root views $it" }, { it.toString() })
         }
-    }
-
-    @Test
-    fun `glass is no more opaque than it needs to be`() {
-        assertEquals(0.72f, glassAlpha(Color.White, text = Color.Black, mark = Color.Black, behind = Color.Black), 0.001f)
-        assertEquals(1f, glassAlpha(Color.Gray, text = Color.Gray, mark = Color.Gray, behind = Color.White), 0.001f)
-    }
-
-    @Test
-    fun `glass blurs on Android 12 and later, not in Battery Saver or with raised contrast`() {
-        assertTrue(glassBlurs(Build.VERSION_CODES.S, powerSave = false, contrast = 0f))
-        assertFalse(glassBlurs(Build.VERSION_CODES.R, powerSave = false, contrast = 0f))
-        assertFalse(glassBlurs(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, powerSave = true, contrast = 0f))
-        assertFalse(glassBlurs(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, powerSave = false, contrast = 0.5f))
-    }
-
-    @Test
-    fun `with reduced motion every motion snaps and nothing squashes`() {
-        assertTrue(motion(Motion.indicator, reduced = true) is SnapSpec)
-        assertTrue(motion(tween<Float>(180), reduced = true) is SnapSpec)
-        assertSame(Motion.indicator, motion(Motion.indicator, reduced = false))
-        assertEquals(1f, pressScale(0.92f, reduced = true))
-        assertEquals(0.92f, pressScale(0.92f, reduced = false))
-    }
-
-    /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */
-    private fun phone(answer: (own: Long, controls: Boolean) -> Long) = object : AccessibilityManager {
-        override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean): Long {
-            assertTrue(containsText)
-            return answer(originalTimeoutMillis, containsControls)
-        }
+        compose.runOnUiThread { core.change { before } }
+        val activities = listOf("MainActivity", "LockLyricsActivity", "SaveToKjbActivity", "WidgetAddActivity")
+        assertEquals(activities.map { it to "root views 1" }, opened)
     }
 }
+

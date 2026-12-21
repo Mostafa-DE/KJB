@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
@@ -136,7 +137,7 @@ private class PredictiveHandler(
 }
 
 /**
- * ComposeUIViewController provides the dispatcher, its back swipe being on by default; without one this fails, as a
+ * The iPhone's root controller provides the dispatcher, its back swipe being on by default; without one this fails, as a
  * missing UiGraph does, never a back that silently does nothing. Leaving mid-swipe cancels the collector with the
  * composition's scope.
  */
@@ -153,3 +154,12 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
         onDispose { handler.remove() }
     }
 }
+
+@Composable
+internal actual fun SheetWindowExit() = Unit
+
+@Composable
+@HiddenFromObjC
+actual fun PlainDialogWindow() = Unit
+
+internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false, scrimColor = Color.Transparent)

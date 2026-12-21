@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.flow.Flow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -53,13 +54,28 @@ internal enum class Glyph {
     CHEVRON_RIGHT, PAUSE_FILL, PLAY_ARROW_FILL, FAVORITE_FILL,
     LYRICS_FILL, LYRICS, AUTO_AWESOME_FILL, HEARING_FILL, HELP_FILL, HOURGLASS_TOP_FILL,
     SYNC_PROBLEM, REPLAY, SAVE, SEARCH_OFF, PIANO, VOICE_OVER_OFF, DO_NOT_DISTURB_ON,
-    DIFFERENCE, PERSON_OFF, DELETE,
+    DIFFERENCE, PERSON_OFF, DELETE, SEARCH, CHECK, BRAND_K,
 }
 
-/** [which] as an Android drawable id; 0 on the iPhone, which shows none of these screens yet. */
+/**
+ * Inside a sheet's content: its window's exit (the SheetWindow style in androidMain res). A sheet its own button closes
+ * leaves the composition at once, so the window slides a little and fades away with its scrim instead of vanishing.
+ */
+@Composable
+internal expect fun SheetWindowExit()
+
+/** A dialog window that draws its own scrim: no platform dim; the system bars' icons follow the theme. */
+@Composable
+@HiddenFromObjC
+expect fun PlainDialogWindow()
+
+/** ConfirmDialog's window: both actuals keep KJB's own scrim edge to edge. */
+internal expect fun confirmDialogProperties(): DialogProperties
+
+/** [which] as an Android drawable id; 0 on the iPhone, where the icons draw blank until U1f reads its drawables. */
 internal expect fun glyph(which: Glyph): Int
 
-/** [icon], an Android drawable id of :app's or :shared-ui's, painted; nothing on the iPhone. */
+/** [icon], an Android drawable id of :app's or :shared-ui's, painted; a blank painter on the iPhone until U1f. */
 @Composable
 internal expect fun painterOf(icon: Int): Painter
 

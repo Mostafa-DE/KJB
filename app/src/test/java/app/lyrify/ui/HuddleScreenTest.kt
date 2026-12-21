@@ -869,7 +869,7 @@ class HuddleScreenTest {
         assertTrue(history.contains("Downloads.answer(context, play.song, song.path, true)"))
         assertTrue(history.contains("Downloads.answer(context, play.song, song.path, false)"))
         // Only the No button says No: back or a tap outside closes the question and asks again next time (Grok review).
-        assertTrue(File("src/main/java/app/lyrify/ui/Components.kt").readText().contains("LyrifyButton(dismiss, { exit.leave(onDismissButton) }"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Components.kt").readText().contains("LyrifyButton(dismiss, { exit.leave(onDismissButton) }"))
         assertTrue(history.contains("onDismiss = { asking = null },\n            onDismissButton = {"))
         assertTrue(sheets.contains("onDismiss = { asking = null },\n                onDismissButton = {"))
         // The cards look again once an answer is kept. Changed on purpose (fx8): with Huddle's saved song files too.

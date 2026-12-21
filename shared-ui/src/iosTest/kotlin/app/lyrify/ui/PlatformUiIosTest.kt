@@ -19,8 +19,10 @@ import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
-/** What the shared screens take from the iPhone through PlatformUi: its back swipe and VoiceOver (u-plan.md, U1d). */
+/** What the shared screens take from the iPhone: its back swipe, VoiceOver (u-plan.md, U1d) and its one root (U1e). */
 @OptIn(ExperimentalTestApi::class)
 class PlatformUiIosTest {
     @Test
@@ -43,7 +45,7 @@ class PlatformUiIosTest {
     }
 
     @Test
-    fun `a swipe under way when PredictiveBack leaves ends in a cancel and the next back is the one under it's`() = runComposeUiTest {
+    fun `a swipe under way when PredictiveBack leaves ends in a cancel and the next back goes to the one under it`() = runComposeUiTest {
         val back = DirectNavigationEventInput()
         var shown by mutableStateOf(true)
         val ends = mutableListOf<String>()
@@ -59,6 +61,17 @@ class PlatformUiIosTest {
         back.backCompleted()
         waitForIdle()
         assertEquals(listOf("cancelled", "outer back"), ends)
+    }
+
+    @Test
+    fun `the iPhone's one root provides a live LocalToasts`() = runComposeUiTest {
+        var seen: ToastState? = null
+        val failure = runCatching {
+            setContent { KjbRoot { seen = LocalToasts.current } }
+            waitForIdle()
+        }.exceptionOrNull()
+        assertNull(failure, failure?.toString())
+        assertTrue(seen != null && seen !== ToastState.Detached)
     }
 
     @Test

@@ -101,7 +101,10 @@ class StringsParityTest {
         val NUMBERS = listOf(0L, 1L, 2L, 3L, 11L, 100L, 1_234L, -5L)
         val PLACE = Regex("""%(?:(\d+)\$)?[+,]?([ds])""")
         val NAMES = listOf("Wren", "Auk", "Kit", "Rook")
-        /** A resource folder of one language, with any qualifiers after it: values-ar, values-sv-rSE, values-ar-v31, values-b+sr+Latn. */
+        /**
+         * A resource folder of one language, with any qualifiers after it: values-ar, values-sv-rSE, values-ar-v31,
+         * values-b+sr+Latn. A folder with a qualifier before the language (values-mcc310-ar) is not read; KJB has none.
+         */
         val LANGUAGE = Regex("""values-(?:b\+)?([a-z]{2,3})(?:[-+].*)?""")
     }
 }
