@@ -4,6 +4,8 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.AccessibilityManager
@@ -13,6 +15,7 @@ import androidx.compose.ui.unit.IntSize
 import app.lyrify.settings.DockTab
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -323,6 +326,66 @@ class ChromeTest {
         assertEquals(listOf(DialogButton.DISMISS, DialogButton.CONFIRM), DIALOG_BUTTONS)
     }
 
+    // Covers
+
+    @Test
+    fun `a song's cover is drawn by the app's covers at its version in this process`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        coverPort = covers
+        try {
+            compose.setContent { SongCover(SongArt("/music/Wren.mp3", 7), at = CoverAt.PLAYER) }
+            compose.waitForIdle()
+            assertEquals("a song's cover is drawn by the app's covers at its version in this process", SongArt("/music/Wren.mp3", 7, 2) to CoverAt.PLAYER, covers.drawn.lastOrNull())
+            covers.versions.value = mapOf("/music/Wren.mp3" to 3, "/music/Auk.mp3" to 4)
+            compose.waitForIdle()
+            assertEquals("a song's cover is drawn by the app's covers at its version in this process", SongArt("/music/Wren.mp3", 7, 3) to CoverAt.PLAYER, covers.drawn.lastOrNull())
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    fun `no cover asks nothing of the app's covers`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        coverPort = covers
+        try {
+            compose.setContent { SongCover(null) }
+            compose.waitForIdle()
+            assertEquals("no cover asks nothing of the app's covers", emptyList<Pair<Any, CoverAt>>(), covers.drawn)
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    fun `covers read before the app sets them fail loudly`() {
+        val old = appCovers
+        appCovers = null
+        try {
+            val failed = assertThrows(IllegalStateException::class.java) { coverPort }
+            assertTrue(failed.message.orEmpty(), failed.message.orEmpty().contains("coverPort"))
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    fun `the backdrop's art carries the cover's version`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        coverPort = covers
+        try {
+            var art: SongArt? = null
+            compose.setContent { art = backdropArt("/music/Auk.mp3", 5) }
+            compose.waitForIdle()
+            assertEquals("the backdrop's art carries the cover's version", SongArt("/music/Auk.mp3", 5, 4), art)
+        } finally {
+            appCovers = old
+        }
+    }
+
     // Foundations
 
     @Test
@@ -370,6 +433,16 @@ class ChromeTest {
         assertSame(Motion.indicator, motion(Motion.indicator, reduced = false))
         assertEquals(1f, pressScale(0.92f, reduced = true))
         assertEquals(0.92f, pressScale(0.92f, reduced = false))
+    }
+
+    private class FakeCovers : CoverPort {
+        val drawn = mutableListOf<Pair<Any, CoverAt>>()
+        override val versions = MutableStateFlow(mapOf("/music/Wren.mp3" to 2, "/music/Auk.mp3" to 4))
+
+        @Composable
+        override fun Cover(model: Any, at: CoverAt, modifier: Modifier) {
+            drawn += model to at
+        }
     }
 
     /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */

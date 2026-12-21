@@ -1,5 +1,10 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
 /** Idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
@@ -10,4 +15,12 @@ internal object IosUiGraph : UiGraph {
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
+}
+
+/** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */
+internal object IosCovers : CoverPort {
+    override val versions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap())
+
+    @Composable
+    override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Unit
 }

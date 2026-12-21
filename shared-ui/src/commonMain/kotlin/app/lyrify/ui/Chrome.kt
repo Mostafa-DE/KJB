@@ -111,9 +111,12 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.lyrify.data.LyricsStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToInt
@@ -753,3 +756,75 @@ private val ToastEasing = Motion.Pop
 private const val TOAST_SCALE = 0.92f
 private val TOAST_RISE = 16.dp
 private const val TOAST_OUT_MS = Motion.QUICK_MS
+
+// Covers
+
+/**
+ * A song file's cover, by its path: MediaStore's thumbnail of the audio file (its embedded art). [mediaStoreId] is the
+ * library's id for it, from the same MediaStore read: with it, a row's cover skips the lookup by path. [version] is the
+ * cover's version in this process (`CoverVersions`): [SongCover] fills it in.
+ */
+data class SongArt(val path: String, val mediaStoreId: Long? = null, val version: Int = 0)
+
+/** Where a [SongCover] is drawn, for where its bitmap is kept in memory (`songCoverRequest` in :app). */
+enum class CoverAt {
+    /** The Now bar's orb: its bitmap under a key of its own (`barCoverKey` in :app), the one the player's cover starts on. */
+    BAR,
+
+    /** The player's: its own size, starting on the bar's bitmap while it loads (as it grows out of the bar). */
+    PLAYER,
+
+    /** Anywhere else: starting on whatever size of the song's cover is already in memory. */
+    ELSEWHERE,
+}
+
+/** Where covers come from: the app sets its own at start (Android: today's Coil loader); none draws the default cover only. */
+@HiddenFromObjC
+interface CoverPort {
+    /** Each cover's version in this process by song path: Covers & tags bumps it, so a changed cover is a new key. */
+    val versions: StateFlow<Map<String, Int>>
+
+    /** [model]'s cover (a [SongArt] at its version, or a bitmap) filling [modifier], cropped, over the default cover; nothing while it loads or when there is none. */
+    @Composable
+    fun Cover(model: Any, at: CoverAt, modifier: Modifier)
+}
+
+/** The app's covers ([CoverPort]); until it sets them, the default cover shows. */
+@HiddenFromObjC
+var coverPort: CoverPort = NoCovers
+
+internal var appCovers: CoverPort? = null
+
+private object NoCovers : CoverPort {
+    override val versions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap())
+
+    @Composable
+    override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Unit
+}
+
+/**
+ * [path]'s cover as the player's backdrop asks for it: its version in this process (`CoverVersions`) is in its key; by
+ * the library's [mediaStoreId] when it has one, read with one MediaStore call (PW3).
+ */
+@Composable
+fun backdropArt(path: String, mediaStoreId: Long? = null): SongArt = SongArt(path, mediaStoreId)
+
+/**
+ * A song's cover ([model]: a [SongArt], the player's bitmap, or null) on KJB's default cover (`kjb_default_cover`,
+ * the one the widget, the notification and Android Auto show too): the default shows until the cover is in, and stays
+ * when there is none. A song's cover already in memory at another size (the Now bar's, as the player's cover grows out
+ * of it) shows while this size loads, never the default (phone test 2026-11-17); [at] says where it is drawn, for its
+ * place in memory (`songCoverRequest` in :app). With [status], its badge sits on the bottom-end corner. Decorative: the song's
+ * name and status are text next to it.
+ */
+@Composable
+fun SongCover(
+    model: Any?,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    shape: Shape = MaterialTheme.shapes.small,
+    status: LyricsStatus? = null,
+    at: CoverAt = CoverAt.ELSEWHERE,
+) {
+    Box(modifier.size(size))
+}
