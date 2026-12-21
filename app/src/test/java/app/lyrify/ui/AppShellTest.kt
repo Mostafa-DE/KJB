@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -23,9 +24,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.data.LedgerState
+import app.lyrify.library.FakeLibrarySource
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.SongsRead
+import app.lyrify.library.song
 import app.lyrify.lyrics.Removal
 import app.lyrify.player.PlaybackService
 import app.lyrify.settings.DockStyle
@@ -33,6 +40,13 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import app.lyrify.settings.SettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
@@ -182,6 +196,55 @@ class AppShellTest {
         compose.setContent { read = LocalUiGraph.current }
         compose.waitForIdle()
         assertSame(graph, read)
+    }
+
+    @Test
+    fun theSharedHelpersWithNoGraphProvidedReadAndChangeTheAppsOwnStores() {
+        // Call sites of uiGraph's members: the settings, the library, the playlists and Favourites the app keeps are
+        // what the shared helpers show, and a change through them is the app's. Each wait ends in an assertion.
+        val app = compose.activity.application
+        val rook = song("Music/Rook/Lantern.mp3")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(rook))), flowOf(Settings()), scope))
+        val playlists = LibraryGraph.playlists(app)
+        val before = runBlocking { Lyrify.settings(app).settings.first() }.library
+        val made = runBlocking { playlists.create("Rook's", listOf(rook.ref)) }
+        try {
+            runBlocking { assertTrue(Lyrify.settings(app).update { it.copy(library = it.library.copy(showFileNames = !before.showFileNames)) }) }
+            runBlocking { assertTrue(playlists.setSongs(listOf(rook.ref), true)) }
+            var ui: LibraryUi? = null
+            var settings: Settings? = null
+            var store: SettingsStore? = null
+            var change: (((Settings) -> Settings) -> Unit)? = null
+            var favourite = false
+            compose.setContent {
+                CompositionLocalProvider(LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides remember { ToastState() }) {
+                    ui = rememberLibraryUi()
+                    settings = rememberSettings()
+                    store = rememberSettingsStore()
+                    change = rememberSettingsChange()
+                    favourite = rememberHeart(rook.ref).first
+                }
+            }
+            runCatching { compose.waitUntil(5_000) { ui?.library != null && favourite && ui?.playlists?.playlists.orEmpty().any { it.id == made?.id } && settings?.library?.showFileNames != before.showFileNames } }
+            assertEquals(listOf(rook.ref), ui?.library?.songs?.map { it.ref })
+            assertTrue(ui?.playlists?.playlists.orEmpty().any { it.id == made?.id })
+            assertTrue(favourite)
+            assertEquals(!before.showFileNames, settings?.library?.showFileNames)
+            assertEquals(!before.showFileNames, ui?.settings?.library?.showFileNames)
+            assertEquals(!before.showFileNames, runBlocking { store?.settings?.first() }?.library?.showFileNames)
+            compose.runOnIdle { change?.invoke { it.copy(library = it.library.copy(showFileNames = before.showFileNames)) } }
+            runCatching { compose.waitUntil(5_000) { runBlocking { Lyrify.settings(app).settings.first() }.library.showFileNames == before.showFileNames } }
+            assertEquals(before.showFileNames, runBlocking { Lyrify.settings(app).settings.first() }.library.showFileNames)
+        } finally {
+            runBlocking {
+                Lyrify.settings(app).update { it.copy(library = before) }
+                playlists.setSongs(listOf(rook.ref), false)
+                made?.let { playlists.delete(it.id) }
+            }
+            LibraryGraph.putRepository(library)
+            scope.cancel()
+        }
     }
 
     @Test

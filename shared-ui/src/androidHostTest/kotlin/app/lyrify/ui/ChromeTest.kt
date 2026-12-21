@@ -435,17 +435,17 @@ class ChromeTest {
     }
 
     @Test
-    fun `a setting that could not be stored says so`() {
-        val graph = FakeGraph(stores = false)
-        val toasts = ToastState()
-        var change: (((Settings) -> Settings) -> Unit)? = null
-        compose.setContent {
-            CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { change = rememberSettingsChange() }
+    fun `a settings change is stored in the graph's settings, and one that could not be says so`() {
+        listOf(true, false).forEach { stores ->
+            val graph = FakeGraph(stores)
+            val toasts = ToastState()
+            var change: (((Settings) -> Settings) -> Unit)? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { change = rememberSettingsChange() } } }
+            compose.runOnIdle { change?.invoke { it.copy(nav = it.nav.copy(setupDone = false)) } }
+            runCatching { compose.waitUntil { if (stores) !graph.now.value.nav.setupDone else toasts.current != null } }
+            assertEquals("$stores", if (stores) null else Toast("Couldn't save that setting. Try again."), toasts.current?.toast)
+            assertEquals("$stores", !stores, graph.now.value.nav.setupDone)
         }
-        compose.runOnIdle { change?.invoke { it.copy(nav = it.nav.copy(setupDone = false)) } }
-        compose.waitUntil { toasts.current != null }
-        assertEquals(Toast("Couldn't save that setting. Try again."), toasts.current?.toast)
-        assertTrue(graph.now.value.nav.setupDone)
     }
 
     @Test
@@ -456,11 +456,12 @@ class ChromeTest {
             var heart: Pair<Boolean, () -> Unit>? = null
             compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(SongRef("/music/Kit.mp3")) } } }
             compose.runOnIdle { heart?.second?.invoke() }
-            compose.waitUntil { toasts.current != null }
+            runCatching { compose.waitUntil { toasts.current != null } }
             val said = if (stores) Toast("Added to Favourites", glyph(Glyph.FAVORITE), action = "Undo") else Toast("Favourites could not be saved.", glyph(Glyph.SYNC_PROBLEM), Tone.ERROR)
             assertEquals("$stores", said, toasts.current?.toast)
             assertEquals("$stores", if (stores) listOf(SongRef("/music/Kit.mp3")) else emptyList(), graph.hearts.value)
-            compose.waitUntil { heart?.first == stores }
+            runCatching { compose.waitUntil { heart?.first == stores } }
+            assertEquals("$stores", stores, heart?.first)
         }
     }
 
