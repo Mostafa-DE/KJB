@@ -25,7 +25,7 @@ internal fun kjbViewController(content: @Composable () -> Unit): UIViewControlle
 /** What [kjbViewController] shows; PlatformUiIosTest composes it alone, as an iPhone test cannot draw a controller. */
 @Composable
 internal fun KjbRoot(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) { content() }
+    content()
 }
 
 /**
