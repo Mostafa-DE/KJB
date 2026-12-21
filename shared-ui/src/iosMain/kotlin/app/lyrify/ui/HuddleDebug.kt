@@ -46,6 +46,7 @@ internal fun HuddleDebug(huddle: Huddle) {
     var code by remember { mutableStateOf("") }
     var invite by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf("") }
+    LaunchedEffect(kept.name) { name = kept.name.orEmpty() }
     LyrifyTheme {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.testTag("huddle-debug").safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
