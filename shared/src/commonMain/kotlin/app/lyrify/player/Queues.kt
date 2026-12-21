@@ -101,8 +101,9 @@ data class Removed(val book: QueueBook, val queueId: String, val item: QueueItem
  * player/PlayerCore.kt keeps the latest. Queue ids and item uids come from counters kept with the book, so they never
  * repeat. [jumps] counts the user's moves inside or between queues (a tap, Resume, Play from start): on each new count
  * the player goes to the current queue's [Queue.index] and [Queue.positionMs]; a song changing by itself does not
- * count. The count is not stored. [pinned] queues (4.1.1) are kept queues the Queues page shows on top, in a part of
- * their own, and Clear all leaves; each is in [saved] too.
+ * count. [leftJumps] counts those of them an edit made by taking the queue's song out (Remove from queue, the trash):
+ * the player keeps a next song it already went on to. Neither count is stored. [pinned] queues (4.1.1) are kept queues
+ * the Queues page shows on top, in a part of their own, and Clear all leaves; each is in [saved] too.
  */
 data class QueueBook(
     val queues: List<Queue> = emptyList(),
@@ -113,6 +114,7 @@ data class QueueBook(
     val nextUid: Long = 1,
     val jumps: Long = 0,
     val pinned: List<String> = emptyList(),
+    val leftJumps: Long = 0,
 ) {
     val current: Queue? get() = currentId?.let(::queue)
 
@@ -297,7 +299,7 @@ data class QueueBook(
         val book = edit(queueId) {
             it.copy(items = items, index = index, positionMs = if (current) 0 else it.positionMs, unshuffled = it.unshuffled?.minus(uid))
         }
-        val moved = if (current && queueId == currentId) book.copy(jumps = jumps + 1) else book
+        val moved = if (current && queueId == currentId) book.copy(jumps = jumps + 1, leftJumps = leftJumps + 1) else book
         return Removed(moved, queueId, item, at, queueGone = false, order = queue.unshuffled ?: queue.items.map { it.uid })
     }
 
@@ -627,7 +629,7 @@ data class QueueBook(
         val gone = left.filterValues { it == null }.keys
         val book = copy(queues = queues.map { left[it.id] ?: it }).dropped(gone, evenCurrent = true)
         val moved = current?.let { queue -> queue.id !in gone && queue.current?.song?.path in paths } == true
-        return if (moved) book.copy(jumps = jumps + 1) else book
+        return if (moved) book.copy(jumps = jumps + 1, leftJumps = leftJumps + 1) else book
     }
 
     // The steps the operations share

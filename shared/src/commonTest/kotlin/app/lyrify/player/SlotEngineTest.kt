@@ -1017,4 +1017,99 @@ class SlotEngineTest {
         assertEquals(2, engine.index)
         assertEquals(emptyList(), heard)
     }
+
+    @Test
+    fun `the queue's song moved to the trash after the player went on by itself leaves the next song sounding where it is`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.finish(0)
+        graph.deliver()
+        val uids = engine.loaded
+        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
+        book = book.at(uids[1], now = 2)
+        graph.pathDelayUs = 150_000
+        graph.render(1, frames(176), atNs = 2_000)
+        engine.tick()
+        graph.render(1, frames(180), atNs = 3_000)
+        graph.render(0, 19_200, atNs = 3_000)
+        graph.calls.clear()
+        heard.clear()
+
+        book = book.forget(setOf(songs[1].path))
+        bridge.sync(book, find)
+        assertEquals(listOf("stop 1"), graph.calls)
+        assertEquals(listOf("schedule 0 03 from 0"), graph.scheduled(0))
+        assertEquals(250L, engine.positionMs)
+    }
+
+    @Test
+    fun `the queue's song taken out after the player went on by itself in a queue loaded after an edit leaves the next song sounding`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
+        // Taken out before the player loads the queue: an edit's jump already in the book.
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), assertNotNull(book.current?.current).uid)).book
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.finish(0)
+        graph.deliver()
+        val uids = engine.loaded
+        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
+        book = book.at(uids[1], now = 2)
+        graph.pathDelayUs = 150_000
+        graph.render(1, frames(176), atNs = 2_000)
+        engine.tick()
+        graph.render(1, frames(180), atNs = 3_000)
+        graph.render(0, 19_200, atNs = 3_000)
+        graph.calls.clear()
+
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
+        bridge.sync(book, find)
+        assertEquals(listOf("stop 1"), graph.calls)
+        assertEquals(listOf("schedule 0 04 from 0"), graph.scheduled(0))
+        assertEquals(250L, engine.positionMs)
+    }
+
+    @Test
+    fun `a memory warning after the next song started keeps that song and the one after it`() {
+        nextStarted()
+        engine.memoryWarning()
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+        assertEquals(setOf(songs[1].path, songs[2].path), graph.kept)
+    }
+
+    @Test
+    fun `a tap on the song playing after an edit's jump restarts it`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+        var book = QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book
+        bridge.sync(book, find)
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.finish(0)
+        graph.deliver()
+        val uids = engine.loaded
+        // The owner follows the player in the book; a change of place only never reaches sync (movedOnly).
+        book = book.at(uids[1], now = 2)
+        graph.pathDelayUs = 150_000
+        graph.render(1, frames(176), atNs = 2_000)
+        engine.tick()
+        graph.render(1, frames(180), atNs = 3_000)
+        graph.render(0, 19_200, atNs = 3_000)
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
+        bridge.sync(book, find)
+        heard.clear()
+
+        book = book.jump(assertNotNull(book.currentId), 1, now = 3).book
+        bridge.sync(book, find)
+        assertEquals(listOf("seeked 250 0"), heard)
+    }
 }
