@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.os.Looper
 import android.provider.Settings as SystemSettings
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.R
+import app.lyrify.player.PlaybackService
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
@@ -25,8 +27,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
+import org.junit.rules.ExternalResource
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -275,16 +277,22 @@ class AccessTest {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MainActivitySetupTest {
-    @get:Rule
-    val compose = createAndroidComposeRule<MainActivity>()
-
-    @Before
-    fun phone() {
-        ShadowEnvironment.addExternalDir("music")
-        // Checked a moment ago: the shell's update check does not ask GitHub from a test.
-        ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("updates", Context.MODE_PRIVATE).edit()
-            .putLong("lastCheck", System.currentTimeMillis()).commit()
+    /**
+     * Before KJB opens: a shared storage to ask about, the update check done a moment ago (no GitHub from a test), and
+     * the playback service binding to nothing (ReorderHandleTest), as a controller left by an earlier test binds at once.
+     */
+    @get:Rule(order = 0)
+    val phone = object : ExternalResource() {
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            ShadowEnvironment.addExternalDir("music")
+            app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
+            shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        }
     }
+
+    @get:Rule(order = 1)
+    val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
     fun `a new install's Welcome names KJB dev and leaves with Back, and Get started reaches Find your music`() {
