@@ -283,12 +283,14 @@ class MainActivitySetupTest {
     /**
      * Before KJB opens: a shared storage to ask about, the update check done a moment ago (no GitHub from a test), the
      * playback service binding to nothing (ReorderHandleTest), as a controller left by an earlier test binds at once, and
-     * a new install's settings. The settings' DataStore lives as long as the JVM, so an earlier class may have finished
-     * setup; with All files access, which Robolectric reports as allowed, KJB would skip Welcome. They are put back after.
+     * a new install's settings and notification access. With All files access, which Robolectric reports as allowed, KJB
+     * skips Welcome when setup was finished or notification access is on, and both outlive a class: the settings' DataStore
+     * and androidx's cached listener set live as long as the JVM. They are put back after.
      */
     @get:Rule(order = 0)
     val phone = object : ExternalResource() {
-        private var kept: Settings? = null
+        private lateinit var kept: Settings
+        private var listeners: String? = null
 
         override fun before() {
             val app = ApplicationProvider.getApplicationContext<Application>()
@@ -297,12 +299,17 @@ class MainActivitySetupTest {
             shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
             val store = Lyrify.settings(app)
             kept = runBlocking { store.settings.first() }
+            listeners = SystemSettings.Secure.getString(app.contentResolver, "enabled_notification_listeners")
             assertTrue(runBlocking { store.update { Settings() } })
+            // "" rather than null: androidx keeps its cached listener set while the string is null.
+            SystemSettings.Secure.putString(app.contentResolver, "enabled_notification_listeners", "")
+            assertTrue("an earlier class left setup finished or notification access on", setupShows(accessOf(app), setupDone = false, was = null))
         }
 
         override fun after() {
-            val before = kept ?: return
-            runBlocking { Lyrify.settings(ApplicationProvider.getApplicationContext()).update { before } }
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            runBlocking { Lyrify.settings(app).update { kept } }
+            SystemSettings.Secure.putString(app.contentResolver, "enabled_notification_listeners", listeners)
         }
     }
 
