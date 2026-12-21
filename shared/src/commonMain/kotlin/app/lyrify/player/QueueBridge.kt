@@ -312,7 +312,6 @@ class QueueBridge(
         if (queue.id != loadedId && adopted) {
             loadedId = queue.id
             jumps = book.jumps
-            leftJumps = book.leftJumps
         }
         if (queue.id != loadedId) {
             port.load(projected, start, position)
