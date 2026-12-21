@@ -1,7 +1,5 @@
-# KJB's Android gate on GitHub (lyrify-bench handoff/gates/README-ci.md): gates a, b, c, d and g of gate-v2.sh in lane
-# mode, the same Gradle tasks and checks, so ios/* lanes stop queueing on legion's build lock. Gate f (the Camp timeline
-# stress run and its memo) stays on legion. No secret, no environment, and no pull_request, pull_request_target or
-# workflow_run trigger, so a fork's code never runs here; WorkflowRulesTest checks that on every gate.
+# gate-v2.sh's gates a, b, c, d and g in lane mode (lyrify-bench handoff/gates/README-ci.md); gate f stays on legion.
+# No secret, no environment, no pull_request trigger: a fork's code never runs here (WorkflowRulesTest).
 name: Android gate
 
 on:
@@ -18,7 +16,7 @@ concurrency:
 
 jobs:
   gate:
-    # x64, 4 CPUs, 16 GB (runner-images ubuntu-24.04). gate-v2.sh's timeout 3h.
+    # x64, 4 CPUs, 16 GB (runner-images ubuntu-24.04).
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -32,12 +30,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-provider: basic
-          # Every ios/* branch writes its own cache, as ios-test.yml: a push run restores only its own branch's caches
-          # or the default branch's, so a read-only lane branch would always start cold.
+          # A push run restores only its own branch's caches or main's, so each ios/* branch writes its own.
           cache-read-only: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # One debug key across runs, so :app's certificate pins, and its compiles, can come from the build cache.
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore
       - name: Debug key
-        # legion builds with a debug keystore in place, so the debug certificate pins (root build.gradle.kts certPins)
-        # are set; AGP's own key parameters.
+        # As on legion, a debug keystore is in place, so the debug certificate pins (root build.gradle.kts) are not empty.
         run: |
           mkdir -p ~/.android
           [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android \
@@ -54,18 +59,21 @@ jobs:
           tasks+=(:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :shared:lint ${ui:+:shared-ui:lint}
             :shared:compileCommonMainKotlinMetadata --rerun :shared:compileKotlinIosSimulatorArm64 --rerun :shared:compileKotlinIosArm64 --rerun
             :shared:compileTestKotlinIosSimulatorArm64 ${ui:+:shared-ui:compileTestKotlinIosSimulatorArm64})
-          echo "${tests[*]}" > "$RUNNER_TEMP/tests.txt"
+          printf '%s\n' "${tests[*]}" "${ui[*]}" > "$RUNNER_TEMP/tests.txt"
           ./gradlew --continue "${tasks[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle.log"
       - name: dexdup
         # handoff/ios/dexdup.sh: no class defined twice across the debug APK's dex files.
         run: |
           dexdump=$ANDROID_HOME/build-tools/36.0.0/dexdump
-          [ -x "$dexdump" ] || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0' > /dev/null
+          [ -x "$dexdump" ] || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          [ -x "$dexdump" ] || { echo "no dexdump at $dexdump after sdkmanager"; exit 1; }
           apk=app/build/outputs/apk/debug/app-debug.apk
           d=$(mktemp -d)
           (cd "$d" && unzip -q "$GITHUB_WORKSPACE/$apk" 'classes*.dex')
           dex=("$d"/classes*.dex)
-          for f in "${dex[@]}"; do "$dexdump" "$f" | sed -n "s/^  Class descriptor  : '\(.*\)'$/\1/p"; done | sort > "$d/all.txt"
+          # Each dexdump on its own, so a failed one fails the step instead of dropping its classes.
+          for f in "${dex[@]}"; do "$dexdump" "$f" > "$f.txt"; done
+          sed -n "s/^  Class descriptor  : '\(.*\)'$/\1/p" "${dex[@]/%/.txt}" | sort > "$d/all.txt"
           dup=$(uniq -d "$d/all.txt" | wc -l)
           echo "dex files ${#dex[@]}, classes $(wc -l < "$d/all.txt"), defined twice or more: $dup"
           uniq -d "$d/all.txt" | head -20
@@ -76,14 +84,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           {
-            read -ra tests < "$RUNNER_TEMP/tests.txt"
+            [ -f "$RUNNER_TEMP/tests.txt" ] || { echo "gradle not run"; exit 0; }
+            { read -ra tests; read -ra ui; } < "$RUNNER_TEMP/tests.txt"
             for t in "${tests[@]}"; do
               line=$(grep -E "^> Task $t( |$)" "$RUNNER_TEMP/gradle.log" | tail -1)
               outcome=${line#"> Task $t"}
               if [ -z "$line" ]; then echo "  $t not run"; else echo "  $t ${outcome:- EXECUTED}"; fi
             done
             cat "$RUNNER_TEMP/dexdup.txt" 2>/dev/null || echo "dexdup not run"
-            ui=(); grep -q '":shared-ui"' settings.gradle.kts && ui=(shared-ui)
             python3 -I - app shared "${ui[@]}" ai-shared ai-addon addon-shared dl-addon <<'PY'
           import sys, glob, xml.etree.ElementTree as ET
           failed = []
@@ -99,9 +107,9 @@ jobs:
               print("\n".join(failed[:100]))
           PY
             lint=app/build/reports/lint-results-debug.xml
-            echo "  lint app: $(grep -c 'severity="Error"' $lint 2>/dev/null) errors, $(grep -c '<issue' $lint 2>/dev/null) issues"
+            echo "  lint app: $(grep -c 'severity="Error"' "$lint" 2>/dev/null) errors, $(grep -c '<issue' "$lint" 2>/dev/null) issues"
             lint=shared-ui/build/reports/lint-results-androidMain.xml
-            [ -n "${ui[*]}" ] && echo "  lint shared-ui: $(grep -c 'severity="Error"' $lint 2>/dev/null) errors, $(grep -c '<issue' $lint 2>/dev/null) issues"
+            [ -n "${ui[*]}" ] && echo "  lint shared-ui: $(grep -c 'severity="Error"' "$lint" 2>/dev/null) errors, $(grep -c '<issue' "$lint" 2>/dev/null) issues"
             grep -E 'BUILD \w+ in' "$RUNNER_TEMP/gradle.log"
           } | tee "$RUNNER_TEMP/counts.txt"
           { echo '```'; cat "$RUNNER_TEMP/counts.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
