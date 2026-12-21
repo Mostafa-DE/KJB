@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Album
 import app.lyrify.library.Artist
@@ -705,14 +704,6 @@ internal fun rememberToday(): LocalDate {
         }
     }
     return today
-}
-
-/** The settings now; the defaults while they are read (here, and Suggestions' screens and sheets). */
-@Composable
-internal fun rememberSettings(): Settings {
-    val context = LocalContext.current
-    val settings by remember(context) { Lyrify.settings(context).settings }.collectAsState(Settings())
-    return settings
 }
 
 private fun topsOf(cards: InsightsCards, kind: TopKind): List<Top<*>> = when (kind) {

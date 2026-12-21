@@ -48,7 +48,6 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -70,8 +69,6 @@ import app.lyrify.R
 import app.lyrify.huddle.CampAction
 import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.BookNow
-import app.lyrify.library.LibraryGraph
-import app.lyrify.library.SongRef
 import app.lyrify.player.CampPart
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerUi
@@ -414,31 +411,6 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
                 }
                 PlayerButton.ROOM -> Spacer(Modifier.size(TOUCH))
             }
-        }
-    }
-}
-
-/**
- * The heart of [song]: whether it is a favourite, and its tap, which turns that over and says so with Undo ("Added to
- * Favourites"). The player's second row's, and the Camp's row's on this phone's own copy (CampScreen.kt, fx5).
- */
-@Composable
-internal fun rememberHeart(song: SongRef): Pair<Boolean, () -> Unit> {
-    val context = LocalContext.current
-    val toasts = LocalToasts.current
-    val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    val favourites = remember(context) { LibraryGraph.favourites(context) }
-    val favouriteSongs by favourites.songs.collectAsStateWithLifecycle(initialValue = emptyList())
-    val favourite = favouriteSongs.any { it.path == song.path }
-    return favourite to {
-        scope.launch {
-            if (!favourites.setSongs(listOf(song), !favourite)) {
-                toasts.show(Toast(resources.getString(R.string.player_favourite_failed), R.drawable.ic_sync_problem, Tone.ERROR))
-                return@launch
-            }
-            val undo = toasts.show(Toast(resources.getString(if (favourite) R.string.player_unfavourited else R.string.player_favourited), R.drawable.ic_favorite, action = resources.getString(R.string.player_undo)))
-            if (undo) favourites.setSongs(listOf(song), favourite)
         }
     }
 }

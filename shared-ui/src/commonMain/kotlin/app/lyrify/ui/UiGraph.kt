@@ -3,7 +3,13 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
+import app.lyrify.library.FavouritesPort
+import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.SettingsStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -18,6 +24,16 @@ interface UiGraph {
 
     /** The features this phone's KJB has of those a platform drops or leaves for later. */
     val features: UiFeatures
+
+    /** The settings ([rememberSettings], [rememberSettingsStore], [rememberSettingsChange]). */
+    val settings: SettingsStore
+
+    /** The library as read, and the playlists and Favourites ([rememberLibraryUi]). */
+    val library: StateFlow<LibraryState>
+    val playlists: Flow<PlaylistsState>
+
+    /** Favourites, for a song's heart ([rememberHeart]). */
+    val favourites: FavouritesPort
 }
 
 /**

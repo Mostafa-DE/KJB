@@ -2,8 +2,16 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import app.lyrify.library.FavouritesPort
+import app.lyrify.library.LibraryState
+import app.lyrify.library.NoFavourites
+import app.lyrify.library.PlaylistsState
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /** Idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
 internal object IosUiGraph : UiGraph {
@@ -15,6 +23,19 @@ internal object IosUiGraph : UiGraph {
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
+
+    /** The defaults, and nothing stored. */
+    override val settings: SettingsStore = object : SettingsStore {
+        override val settings: Flow<Settings> = flowOf(Settings())
+
+        override suspend fun update(change: (Settings) -> Settings): Boolean = false
+    }
+
+    override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
+
+    override val playlists: Flow<PlaylistsState> = flowOf(PlaylistsState())
+
+    override val favourites: FavouritesPort = NoFavourites
 }
 
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */

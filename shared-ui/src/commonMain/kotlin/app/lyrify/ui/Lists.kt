@@ -22,9 +22,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.HuddleState
@@ -54,12 +58,15 @@ import app.lyrify.library.Song
 import app.lyrify.library.displayTitle
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.check_back
 import app.lyrify.sharedui.lib_add_all
 import app.lyrify.sharedui.lib_play
 import app.lyrify.sharedui.lib_shuffle
 import app.lyrify.sharedui.lib_sort_by
+import app.lyrify.sharedui.settings_not_saved
+import kotlinx.coroutines.launch
 import kotlinx.datetime.YearMonth
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -85,6 +92,44 @@ class LibraryUi(val state: LibraryState, val settings: Settings, val playlists: 
     fun title(song: Song): String = displayTitle(song, settings.library)
 
     fun isFavourite(song: Song): Boolean = song.path in favourites
+}
+
+/** The [LibraryUi] of the app's stores; null until the settings are read. */
+@Composable
+fun rememberLibraryUi(): LibraryUi? {
+    val graph = LocalUiGraph.current
+    val state by remember(graph) { graph.library }.collectAsStateWithLifecycle()
+    val settings by remember(graph) { graph.settings.settings }.collectAsStateWithLifecycle(null)
+    val playlists by remember(graph) { graph.playlists }.collectAsStateWithLifecycle(PlaylistsState())
+    val ledger = LocalLedger.current
+    val read = settings ?: return null
+    return remember(state, read, playlists, ledger) { LibraryUi(state, read, playlists, ledger) }
+}
+
+/** The settings now; the defaults while they are read (Insights, Huddle, Suggestions' screens and sheets). */
+@Composable
+fun rememberSettings(): Settings {
+    val graph = LocalUiGraph.current
+    val settings by remember(graph) { graph.settings.settings }.collectAsState(Settings())
+    return settings
+}
+
+/** The app's settings store, for the actions that change settings (Hide, Hide folder, Unhide). */
+@Composable
+fun rememberSettingsStore(): SettingsStore {
+    val graph = LocalUiGraph.current
+    return remember(graph) { graph.settings }
+}
+
+/** Changes the settings in the background; a change that could not be stored says so. */
+@Composable
+fun rememberSettingsChange(): ((Settings) -> Settings) -> Unit {
+    val graph = LocalUiGraph.current
+    val toasts = LocalToasts.current
+    val scope = rememberCoroutineScope()
+    return remember(graph, scope) {
+        { change -> scope.launch { if (!graph.settings.update(change)) toasts.say(Res.string.settings_not_saved) } }
+    }
 }
 
 /**

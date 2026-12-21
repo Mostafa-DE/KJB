@@ -2,9 +2,11 @@ package app.lyrify.ui
 
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -12,7 +14,15 @@ import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import app.lyrify.library.FavouritesPort
+import app.lyrify.library.LibraryState
+import app.lyrify.library.NoFavourites
+import app.lyrify.library.PlaylistsState
+import app.lyrify.library.SongRef
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.NavSettings
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
 import java.io.File
@@ -20,7 +30,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -404,6 +416,55 @@ class ChromeTest {
     }
 
     @Test
+    fun `a graph provided above a screen overrides the app's, and the shared helpers read its settings`() {
+        val graph = FakeGraph()
+        var read: UiGraph? = null
+        var store: SettingsStore? = null
+        var settings: Settings? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                read = LocalUiGraph.current
+                store = rememberSettingsStore()
+                settings = rememberSettings()
+            }
+        }
+        compose.waitForIdle()
+        assertSame(graph, read)
+        assertSame(graph.settings, store)
+        assertEquals(graph.now.value, settings)
+    }
+
+    @Test
+    fun `a setting that could not be stored says so`() {
+        val graph = FakeGraph(stores = false)
+        val toasts = ToastState()
+        var change: (((Settings) -> Settings) -> Unit)? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { change = rememberSettingsChange() }
+        }
+        compose.runOnIdle { change?.invoke { it.copy(nav = it.nav.copy(setupDone = false)) } }
+        compose.waitUntil { toasts.current != null }
+        assertEquals(Toast("Couldn't save that setting. Try again."), toasts.current?.toast)
+        assertTrue(graph.now.value.nav.setupDone)
+    }
+
+    @Test
+    fun `a song's heart makes it a favourite and says so with Undo, and says when that could not be stored`() {
+        listOf(true, false).forEach { stores ->
+            val graph = FakeGraph(stores)
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(SongRef("/music/Kit.mp3")) } } }
+            compose.runOnIdle { heart?.second?.invoke() }
+            compose.waitUntil { toasts.current != null }
+            val said = if (stores) Toast("Added to Favourites", glyph(Glyph.FAVORITE), action = "Undo") else Toast("Favourites could not be saved.", glyph(Glyph.SYNC_PROBLEM), Tone.ERROR)
+            assertEquals("$stores", said, toasts.current?.toast)
+            assertEquals("$stores", if (stores) listOf(SongRef("/music/Kit.mp3")) else emptyList(), graph.hearts.value)
+            compose.waitUntil { heart?.first == stores }
+        }
+    }
+
+    @Test
     fun `the backdrop's art carries the cover's version`() {
         val old = appCovers
         val covers = FakeCovers()
@@ -465,6 +526,34 @@ class ChromeTest {
         assertSame(Motion.indicator, motion(Motion.indicator, reduced = false))
         assertEquals(1f, pressScale(0.92f, reduced = true))
         assertEquals(0.92f, pressScale(0.92f, reduced = false))
+    }
+
+    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither. */
+    private class FakeGraph(val stores: Boolean = true) : UiGraph {
+        val now = MutableStateFlow(Settings(nav = NavSettings(setupDone = true)))
+        val hearts = MutableStateFlow(emptyList<SongRef>())
+        override val features = UiFeatures(
+            ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
+            lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
+            insights = false,
+        )
+
+        override suspend fun addFavourite(target: FavouriteTarget) = Unit
+
+        override val settings = object : SettingsStore {
+            override val settings: Flow<Settings> = now
+
+            override suspend fun update(change: (Settings) -> Settings): Boolean = stores.also { if (it) now.value = change(now.value) }
+        }
+        override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        override val playlists = flowOf(PlaylistsState())
+        override val favourites = object : FavouritesPort by NoFavourites {
+            override val songs: Flow<List<SongRef>> = hearts
+
+            override suspend fun setSongs(songs: List<SongRef>, favourite: Boolean): Boolean = stores.also {
+                if (it) hearts.value = if (favourite) songs + hearts.value else hearts.value - songs.toSet()
+            }
+        }
     }
 
     private class FakeCovers : CoverPort {

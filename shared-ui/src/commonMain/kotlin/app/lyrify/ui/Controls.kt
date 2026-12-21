@@ -51,6 +51,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,16 +87,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
 import app.lyrify.player.PlayerUi
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.player_close
+import app.lyrify.sharedui.player_favourite_failed
+import app.lyrify.sharedui.player_favourited
+import app.lyrify.sharedui.player_undo
+import app.lyrify.sharedui.player_unfavourited
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 // Buttons
@@ -653,6 +662,30 @@ fun PlayerCloseButton(onClose: () -> Unit) {
             }
         },
     )
+}
+
+/**
+ * The heart of [song]: whether it is a favourite, and its tap, which turns that over and says so with Undo ("Added to
+ * Favourites"). The player's second row's, and the Camp's row's on this phone's own copy (CampScreen.kt, fx5).
+ */
+@Composable
+fun rememberHeart(song: SongRef): Pair<Boolean, () -> Unit> {
+    val graph = LocalUiGraph.current
+    val toasts = LocalToasts.current
+    val scope = rememberCoroutineScope()
+    val favourites = remember(graph) { graph.favourites }
+    val favouriteSongs by favourites.songs.collectAsStateWithLifecycle(initialValue = emptyList())
+    val favourite = favouriteSongs.any { it.path == song.path }
+    return favourite to {
+        scope.launch {
+            if (!favourites.setSongs(listOf(song), !favourite)) {
+                toasts.show(Toast(getString(Res.string.player_favourite_failed), glyph(Glyph.SYNC_PROBLEM), Tone.ERROR))
+                return@launch
+            }
+            val undo = toasts.show(Toast(getString(if (favourite) Res.string.player_unfavourited else Res.string.player_favourited), glyph(Glyph.FAVORITE), action = getString(Res.string.player_undo)))
+            if (undo) favourites.setSongs(listOf(song), favourite)
+        }
+    }
 }
 
 /** The player's top bar: the chevron, "From ...", and "⋯". */

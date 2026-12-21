@@ -281,7 +281,7 @@ class LibraryListsTest {
     fun `a queue edit makes no new LibraryUi, so playing a song draws no tab again`() {
         // Council round 2 (Opus P3-B): LibraryUi held the queues, so the tap that starts a song (a new queue) made a new
         // one and drew every kept tab's rows again. The two that list queues read them themselves.
-        val parts = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText()
+        val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()
         assertFalse(parts.substringAfter("class LibraryUi(").substringBefore(")").contains("queues"))
         assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
         val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")

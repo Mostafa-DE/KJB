@@ -57,7 +57,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,47 +79,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Artist
 import app.lyrify.library.Library
-import app.lyrify.library.LibraryGraph
 import app.lyrify.library.Playlist
-import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.QueueSource
-import app.lyrify.settings.Settings
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.io.Serializable
 
 // What every Library page is built from: the state it reads, the list header, rows and tiles, and the song-list frame.
-
-/** The [LibraryUi] of the app's stores; null until the settings are read. */
-@Composable
-fun rememberLibraryUi(): LibraryUi? {
-    val context = LocalContext.current
-    val state by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val settings by remember(context) { Lyrify.settings(context).settings }.collectAsStateWithLifecycle(null)
-    val playlists by remember(context) { LibraryGraph.playlists(context).state }.collectAsStateWithLifecycle(PlaylistsState())
-    val ledger = LocalLedger.current
-    val read = settings ?: return null
-    return remember(state, read, playlists, ledger) { LibraryUi(state, read, playlists, ledger) }
-}
-
-/** Changes the settings in the background; a change that could not be stored says so. */
-@Composable
-fun rememberSettingsChange(): ((Settings) -> Settings) -> Unit {
-    val context = LocalContext.current
-    val resources = LocalResources.current
-    val toasts = LocalToasts.current
-    val scope = rememberCoroutineScope()
-    return remember(context, scope) {
-        { change -> scope.launch { if (!Lyrify.settings(context).update(change)) toasts.say(resources, R.string.settings_not_saved) } }
-    }
-}
 
 /** KJB's own player, for the lists' taps and headers. */
 @Composable

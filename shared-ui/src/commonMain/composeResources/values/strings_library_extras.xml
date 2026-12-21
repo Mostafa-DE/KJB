@@ -39,6 +39,12 @@
     <string name="remove_cancel">Cancel</string>
     <!-- The player -->
     <string name="player_close">Close the player</string>
+    <string name="player_favourited">Added to Favourites</string>
+    <string name="player_unfavourited">Removed from Favourites</string>
+    <string name="player_favourite_failed">Favourites could not be saved.</string>
+    <string name="player_undo">Undo</string>
+    <!-- A setting that could not be stored -->
+    <string name="settings_not_saved">Couldn't save that setting. Try again.</string>
     <!-- A heart's TalkBack name: what a tap does now. -->
     <string name="lib_favourite_album">Favourite this album</string>
     <string name="lib_favourite_artist">Favourite this artist</string>
