@@ -2,7 +2,7 @@
 
 package app.lyrify.ui
 
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import app.lyrify.settings.DockTab
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -48,14 +48,16 @@ data class UiFeatures(
     }
 }
 
+/**
+ * The screens' graph: the app's ([uiGraph]) unless a provider gives another (a test's fake, a shell's own). Computed at
+ * each read, as staticCompositionLocalOf would keep the first graph read for the process.
+ */
 @HiddenFromObjC
-val LocalUiGraph = staticCompositionLocalOf<UiGraph> {
-    error("No UiGraph: provide LocalUiGraph above this composable.")
-}
+val LocalUiGraph = staticCompositionLocalWithComputedDefaultOf<UiGraph> { uiGraph }
 
 /**
  * The app's [UiGraph], set once at start before anything is drawn: Android's Lyrify.onCreate, the iPhone's
- * MainViewController (u-plan.md D4). Read before that, it fails.
+ * MainViewController (u-plan.md D4). Read before that, it fails, so a missing setter never shows an idle screen.
  */
 @HiddenFromObjC
 var uiGraph: UiGraph

@@ -26,8 +26,9 @@ import platform.UIKit.UIViewController
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
 fun MainViewController(): UIViewController {
     coverPort = IosCovers
+    uiGraph = IosUiGraph
     return ComposeUIViewController {
-        CompositionLocalProvider(LocalUiGraph provides IosUiGraph, LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
+        CompositionLocalProvider(LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
             IosApp(DisplaySettings.DEFAULT_DOCK)
         }
     }
