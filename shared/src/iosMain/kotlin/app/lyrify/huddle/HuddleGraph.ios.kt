@@ -13,9 +13,11 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -25,7 +27,8 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.onSuccess
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -42,6 +45,7 @@ import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Network.nw_path_get_status
 import platform.Network.nw_path_is_equal
+import platform.Network.nw_path_monitor_cancel
 import platform.Network.nw_path_monitor_create
 import platform.Network.nw_path_monitor_set_queue
 import platform.Network.nw_path_monitor_set_update_handler
@@ -54,8 +58,11 @@ import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIImage
+import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
+import platform.posix.QOS_CLASS_UTILITY
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -116,9 +123,17 @@ internal class IosHuddleGraph(
 
     /** Held so the phone keeps telling it each network change. */
     private var networks: nw_path_monitor_t = null
+    private var observers = emptyList<NSObjectProtocol>()
 
-    /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
-    suspend fun close() = scope.coroutineContext.job.cancelAndJoin()
+    /** Its work and its front rule stopped: for tests, as the process's graph lives as long as KJB. */
+    suspend fun close() {
+        // Queued after watch's block, so a front rule not yet installed is still taken down.
+        dispatch_async(dispatch_get_main_queue()) {
+            observers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
+            networks?.let(::nw_path_monitor_cancel)
+        }
+        scope.coroutineContext.job.cancelAndJoin()
+    }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 
@@ -130,11 +145,13 @@ internal class IosHuddleGraph(
     private fun watch(started: () -> Boolean) = dispatch_async(dispatch_get_main_queue()) {
         var front: Job? = null
         val center = NSNotificationCenter.defaultCenter
-        center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> front = front ?: huddle.syncWhileInFront() }
-        center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ ->
-            front?.cancel()
-            front = null
-        }
+        observers = listOf(
+            center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> front = front ?: huddle.syncWhileInFront() },
+            center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ ->
+                front?.cancel()
+                front = null
+            },
+        )
         if (started()) front = huddle.syncWhileInFront()
         var last: nw_path_t = null
         networks = nw_path_monitor_create().also { monitor ->
@@ -154,7 +171,10 @@ internal class IosHuddleGraph(
         /** The process's graph, made at KJB's launch ([graph]). */
         internal var made: IosHuddleGraph? = null
 
-        /** The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its front rule. */
+        /**
+         * The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its
+         * front rule; [folder] and [http] are read only when it is made.
+         */
         fun graph(
             folder: () -> Path = ::kjbFolder,
             plist: (String) -> String? = { NSBundle.mainBundle.objectForInfoDictionaryKey(it) as? String },
@@ -173,14 +193,26 @@ internal class IosHuddleGraph(
          * [firstWaitMs], then twice as long each time up to an hour, at once with a newer token; kept or not, as the iPhone
          * has no keepAddress yet (I5).
          */
+        @OptIn(ExperimentalCoroutinesApi::class)
         internal suspend fun writeTokens(tokens: ReceiveChannel<String?>, firstWaitMs: Long, log: (String) -> Unit, write: suspend (String?) -> Boolean) {
             for (heard in tokens) {
                 var token = heard
                 var wait = firstWaitMs
-                while (!write(token)) {
-                    log("huddle push: wake-up address not kept (not_written), tried again later")
-                    withTimeoutOrNull(wait) { tokens.receiveCatching() }?.onSuccess { token = it }
-                    wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+                try {
+                    while (!write(token)) {
+                        log("huddle push: wake-up address not kept (not_written), tried again later")
+                        // One or the other, never both: a token that comes as the wait ends is not lost to it.
+                        select<Unit> {
+                            tokens.onReceiveCatching { it.onSuccess { newer -> token = newer } }
+                            onTimeout(wait) {}
+                        }
+                        wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // That token only, as Android's newToken launch loses it: the one writer stays for the next.
+                    log("huddle push: wake-up address not written (${e::class.simpleName})")
                 }
             }
         }
@@ -203,9 +235,9 @@ internal class IosHuddleGraph(
     }
 }
 
-/** Huddle started as KJB launches (KJBApp.swift), Firebase or not, as Android's MainActivity starts its graph. */
+/** Huddle started as KJB launches (KJBApp.swift), Firebase or not, off the main thread as Android's MainActivity starts its graph. */
 fun startHuddle() {
-    IosHuddleGraph.graph()
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { IosHuddleGraph.graph() }
 }
 
 /**

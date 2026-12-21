@@ -48,8 +48,9 @@ targets:
       base:
         # The neutral bundle ID of design.md 10.2 (draft): it names neither the friend nor their domain.
         PRODUCT_BUNDLE_IDENTIFIER: app.lyrify.kjb
-        # The workflow sets both: the Android build's version name (section 8.1) and a number that always grows.
-        MARKETING_VERSION: ""
+        # The workflow sets both: the Android build's version name (section 8.1) and a number that always grows. Huddle reads
+        # the version at launch, so a build nothing sets it for (Xcode, ios-test.yml) gets this one (I2c-D5).
+        MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         KJB_BUILD_DAY: ""
         TARGETED_DEVICE_FAMILY: "1"
