@@ -111,7 +111,7 @@ object PayloadHash {
     fun fileSha256(path: Path): String = fileHash(path).second
 
     /** The file at [path] as the iPhone reads it, through Okio. */
-    private fun handle(path: Path): PayloadFile = FileSystem.SYSTEM.openReadOnly(path).let { handle ->
+    internal fun handle(path: Path): PayloadFile = FileSystem.SYSTEM.openReadOnly(path).let { handle ->
         object : PayloadFile {
             override fun size(): Long = handle.size()
 

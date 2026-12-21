@@ -1,14 +1,11 @@
 package app.lyrify.lyrics
 
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileInputStream
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.channels.FileChannel
-import java.util.zip.DataFormatException
-import java.util.zip.Inflater
+import app.lyrify.tags.PayloadFile
+import app.lyrify.tags.PayloadHash
+import okio.Buffer
+import okio.IOException
+import okio.Path
+import okio.use
 
 /** Lyrics a song file holds in its own tags ([EmbeddedLyrics]). Read when needed, never stored or logged. */
 sealed interface TagLyrics {
@@ -32,21 +29,25 @@ sealed interface TagLyrics {
  * tag has them. Only the formats KJB knows, by the file's extension, as [app.lyrify.tags.PayloadHash] reads them.
  *
  * The file is opened read-only and never changed; only the tag's headers and the lyrics themselves are read, never a
- * cover. Null for no lyrics, a file that cannot be read, or one not well formed. Blocking.
+ * cover. Null for no lyrics, a file that cannot be read, or one not well formed. Blocking. Android reads by java.io.File
+ * (EmbeddedLyrics.android.kt), the iPhone by [Path].
  */
 object EmbeddedLyrics {
-    fun read(file: File): TagLyrics? = try {
-        readOrThrow(file)
+    fun read(path: Path): TagLyrics? = read(path.name) { PayloadHash.handle(path) }
+
+    /** The lyrics of the file named [name] that [open] opens. */
+    internal fun read(name: String, open: () -> PayloadFile): TagLyrics? = try {
+        readOrThrow(name, open)
     } catch (_: IOException) {
         null
     }
 
     /** [read], but a file that cannot be read now throws its IOException, told apart from one without lyrics. Blocking. */
     @Throws(IOException::class)
-    fun readOrThrow(file: File): TagLyrics? = try {
-        FileInputStream(file).use { input ->
-            val reader = Reader(input.channel)
-            val found = when (file.extension.lowercase()) {
+    internal fun readOrThrow(name: String, open: () -> PayloadFile): TagLyrics? = try {
+        open().use { handle ->
+            val reader = Reader(handle)
+            val found = when (name.substringAfterLast('.', "").lowercase()) {
                 "mp3" -> id3(reader, 0)
                 "flac" -> id3(reader, 0) + flac(reader)
                 "m4a" -> m4a(reader)
@@ -102,7 +103,7 @@ object EmbeddedLyrics {
         val found = ArrayList<TagLyrics>()
         while (at + headerLength <= end) {
             val head = source.read(at, headerLength)
-            val id = String(head, 0, idLength, Charsets.ISO_8859_1)
+            val id = latin1(head.copyOf(idLength))
             if (!id.all { it in 'A'..'Z' || it in '0'..'9' }) break
             val size = when (major) {
                 2 -> int24(head, 3)
@@ -226,15 +227,14 @@ object EmbeddedLyrics {
         }
 
         private fun decode(bytes: ByteArray): String = when (encoding) {
-            LATIN1 -> String(bytes, Charsets.ISO_8859_1)
+            LATIN1 -> latin1(bytes)
             UTF16 -> {
                 val bom = bytes.size >= 2 && ((bytes[0] == FF && bytes[1] == FE) || (bytes[0] == FE && bytes[1] == FF))
                 if (bom) littleEndian = bytes[0] == FF
-                val text = if (bom) bytes.copyOfRange(2, bytes.size) else bytes
-                String(text, if (littleEndian) Charsets.UTF_16LE else Charsets.UTF_16BE)
+                utf16(if (bom) bytes.copyOfRange(2, bytes.size) else bytes, littleEndian)
             }
-            UTF16BE -> String(bytes, Charsets.UTF_16BE)
-            else -> String(bytes, Charsets.UTF_8)
+            UTF16BE -> utf16(bytes, littleEndian = false)
+            else -> bytes.decodeToString()
         }.trimEnd('\u0000')
     }
 
@@ -267,21 +267,19 @@ object EmbeddedLyrics {
 
     /** The lyrics fields ([LYRICS_FIELDS]) of the Vorbis comment at [from] in [data], in order. */
     private fun vorbisComment(data: ByteArray, from: Int): List<TagLyrics> {
-        val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        val buffer = Buffer().write(data, from, data.size - from)
         /** A length, a count of bytes or of fields: each field is at least 4 bytes long. */
         fun number(unit: Int): Int {
-            if (buffer.remaining() < 4) throw Malformed()
-            val number = buffer.int
-            if (number < 0 || number > buffer.remaining() / unit) throw Malformed()
+            if (buffer.size < 4) throw Malformed()
+            val number = buffer.readIntLe()
+            if (number < 0 || number > buffer.size / unit) throw Malformed()
             return number
         }
-        buffer.position(from)
-        val vendor = number(1)
-        buffer.position(buffer.position() + vendor)
+        buffer.skip(number(1).toLong())
         val count = number(4)
         val found = ArrayList<TagLyrics>()
         repeat(count) {
-            val field = ByteArray(number(1)).also(buffer::get).toString(Charsets.UTF_8)
+            val field = buffer.readByteArray(number(1).toLong()).decodeToString()
             val name = field.substringBefore('=', missingDelimiterValue = "").uppercase()
             if (name in LYRICS_FIELDS) fromText(field.substringAfter('='))?.let(found::add)
         }
@@ -295,12 +293,12 @@ object EmbeddedLyrics {
         var at = 0L
         var packet = 0
         var serial: Int? = null
-        val current = ByteArrayOutputStream()
+        val current = Buffer()
         while (file.size - at >= OGG_HEADER) {
-            val head = ByteBuffer.wrap(file.read(at, OGG_HEADER)).order(ByteOrder.LITTLE_ENDIAN)
+            val head = file.read(at, OGG_HEADER)
             if (!file.read(at, 4).contentEquals(OGG_MAGIC)) throw Malformed()
-            val pageSerial = head.getInt(14)
-            val lacing = file.read(at + OGG_HEADER, head.get(26).toInt() and 0xFF)
+            val pageSerial = Buffer().write(head, 14, 4).readIntLe()
+            val lacing = file.read(at + OGG_HEADER, head[26].toInt() and 0xFF)
             var bodyAt = at + OGG_HEADER + lacing.size
             if (serial == null) serial = pageSerial
             for (value in lacing) {
@@ -308,12 +306,12 @@ object EmbeddedLyrics {
                 if (pageSerial == serial) current.write(file.read(bodyAt, length))
                 bodyAt += length
                 if (pageSerial != serial || length == 255) continue
-                if (packet == 1) return comments(current.toByteArray())
+                if (packet == 1) return comments(current.readByteArray())
                 packet++
-                current.reset()
+                current.clear()
             }
             // Pictures kept as text make a comment header this big: not read further.
-            if (current.size() > MAX_COMMENT_BYTES) return emptyList()
+            if (current.size > MAX_COMMENT_BYTES) return emptyList()
             at = bodyAt
         }
         return emptyList()
@@ -342,8 +340,8 @@ object EmbeddedLyrics {
         val type = int32(file.read(data.bodyStart, 4), 0) and 0xFFFFFFL
         val bytes = file.read(data.bodyStart + 8, length.toInt())
         val text = when (type) {
-            MP4_UTF8 -> String(bytes, Charsets.UTF_8)
-            MP4_UTF16 -> String(bytes, Charsets.UTF_16BE)
+            MP4_UTF8 -> bytes.decodeToString()
+            MP4_UTF16 -> utf16(bytes, littleEndian = false)
             else -> return emptyList()
         }
         return listOfNotNull(fromText(text))
@@ -359,11 +357,11 @@ object EmbeddedLyrics {
             val size32 = int32(header, 0) and 0xFFFFFFFFL
             val (bodyStart, size) = when (size32) {
                 0L -> at + 8 to to - at
-                1L -> at + 16 to ByteBuffer.wrap(file.read(at + 8, 8)).long
+                1L -> at + 16 to Buffer().write(file.read(at + 8, 8)).readLong()
                 else -> at + 8 to size32
             }
             if (size < bodyStart - at || at + size > to) throw Malformed()
-            if (String(header, 4, 4, Charsets.ISO_8859_1) == type) return Box(bodyStart, at + size)
+            if (latin1(header.copyOfRange(4, 8)) == type) return Box(bodyStart, at + size)
             at += size
         }
         return null
@@ -376,16 +374,19 @@ object EmbeddedLyrics {
         fun read(at: Long, length: Int): ByteArray
     }
 
-    private class Reader(private val channel: FileChannel) : Source {
-        val size: Long = channel.size()
+    private class Reader(private val handle: PayloadFile) : Source {
+        val size: Long = handle.size()
 
         override fun read(at: Long, length: Int): ByteArray {
             if (length < 0 || at < 0 || at + length > size) throw Malformed()
-            val buffer = ByteBuffer.allocate(length)
-            while (buffer.hasRemaining()) {
-                if (channel.read(buffer, at + buffer.position()) < 0) throw Malformed()
+            val bytes = ByteArray(length)
+            var done = 0
+            while (done < length) {
+                val read = handle.read(at + done, bytes, done, length - done)
+                if (read < 0) throw Malformed()
+                done += read
             }
-            return buffer.array()
+            return bytes
         }
     }
 
@@ -401,36 +402,24 @@ object EmbeddedLyrics {
 
     /** [bytes] with ID3v2 unsynchronisation undone: each 0xFF 0x00 is 0xFF. */
     private fun resync(bytes: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream(bytes.size)
+        val out = Buffer()
         var i = 0
         while (i < bytes.size) {
-            out.write(bytes[i].toInt())
+            out.writeByte(bytes[i].toInt())
             if (bytes[i] == FF && i + 1 < bytes.size && bytes[i + 1].toInt() == 0) i++
             i++
         }
-        return out.toByteArray()
+        return out.readByteArray()
     }
 
     /** [data] inflated (zlib), at most [MAX_FRAME_BYTES]; null when broken or larger. */
-    private fun inflate(data: ByteArray): ByteArray? {
-        val inflater = Inflater()
-        return try {
-            inflater.setInput(data)
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(BUFFER_BYTES)
-            while (!inflater.finished()) {
-                val read = inflater.inflate(buffer)
-                if (read == 0 && (inflater.needsInput() || inflater.needsDictionary())) return null
-                out.write(buffer, 0, read)
-                if (out.size() > MAX_FRAME_BYTES) return null
-            }
-            out.toByteArray()
-        } catch (_: DataFormatException) {
-            null
-        } finally {
-            inflater.end()
-        }
-    }
+    internal fun inflate(data: ByteArray): ByteArray? = null
+
+    /** [bytes] as ISO-8859-1, as java.nio decodes it. */
+    internal fun latin1(bytes: ByteArray): String = ""
+
+    /** [bytes] as UTF-16 of one byte order, as java.nio's UTF_16LE and UTF_16BE decode them: no byte order mark is read. */
+    internal fun utf16(bytes: ByteArray, littleEndian: Boolean): String = ""
 
     private fun ByteArray.startsWith(prefix: ByteArray): Boolean = size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
 
@@ -475,7 +464,6 @@ object EmbeddedLyrics {
 
     /** A tag unsynchronised as a whole is read into memory, up to this size. */
     private const val MAX_UNSYNCED_TAG: Long = 4L * 1024 * 1024
-    private const val BUFFER_BYTES: Int = 8 * 1024
     private const val FF: Byte = 0xFF.toByte()
     private const val FE: Byte = 0xFE.toByte()
     private val ID3_MAGIC = "ID3".encodeToByteArray()

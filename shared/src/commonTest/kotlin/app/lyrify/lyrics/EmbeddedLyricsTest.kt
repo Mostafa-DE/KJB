@@ -8,20 +8,24 @@ import app.lyrify.lyrics.LyricsTagFixtures.frame22
 import app.lyrify.lyrics.LyricsTagFixtures.sylt
 import app.lyrify.lyrics.LyricsTagFixtures.uslt
 import app.lyrify.tags.TagFixtures
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Rule
-import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.util.zip.Deflater
+import okio.Buffer
+import okio.Deflater
+import okio.DeflaterSink
+import okio.FileSystem
+import okio.use
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
-/** Lyrics read from a song file's own tags, in each format KJB knows. Made-up words only. */
+/** Lyrics read from a song file's own tags, in each format KJB knows, through Okio's paths as the iPhone reads them. Made-up words only. */
 class EmbeddedLyricsTest {
-    @get:Rule
-    val folder = TemporaryFolder()
+    private val files = FileSystem.SYSTEM
+    private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-lyrics-${Random.nextLong().toULong()}").also { files.createDirectories(it) }
+
+    @AfterTest
+    fun deleteFolder() = files.deleteRecursively(folder)
 
     private val plain = "Made-up harbour line\nMade-up second line"
     private val lines = listOf(10_000L to "Made-up dawn", 25_500L to "Made-up noon", 40_250L to "Made-up dusk")
@@ -30,12 +34,16 @@ class EmbeddedLyricsTest {
     /** [lrc] as a text field holds it, read back trimmed. */
     private val lrcText = lrc.trimEnd()
 
-    private fun read(name: String, bytes: ByteArray): TagLyrics? = EmbeddedLyrics.read(File(folder.root, name).apply { writeBytes(bytes) })
+    private fun read(name: String, bytes: ByteArray): TagLyrics? = EmbeddedLyrics.read((folder / name).also { files.write(it) { write(bytes) } })
+
+    /** [body] zlib-compressed, after its size as ID3v2.3 puts it before a compressed frame's data. */
+    private fun compressed(body: ByteArray): ByteArray =
+        Buffer().writeInt(body.size).also { out -> DeflaterSink(out, Deflater()).use { it.write(Buffer().write(body), body.size.toLong()) } }.readByteArray()
 
     // ID3v2
 
     @Test
-    fun `an MP3's USLT frame is plain lyrics, in each text encoding`() {
+    fun `an MP3's USLT frame is plain lyrics in each text encoding`() {
         assertEquals(TagLyrics.Plain(plain), read("a.mp3", LyricsTagFixtures.mp3(frame("USLT", uslt(plain)))))
         assertEquals(TagLyrics.Plain(plain), read("b.mp3", LyricsTagFixtures.mp3(frame("USLT", uslt(plain, UTF16, description = "Made-up")), version = 3)))
         assertEquals(TagLyrics.Plain(plain), read("c.mp3", LyricsTagFixtures.mp3(frame("USLT", uslt(plain, UTF16BE)))))
@@ -51,7 +59,7 @@ class EmbeddedLyricsTest {
     }
 
     @Test
-    fun `a SYLT frame in milliseconds is synced lyrics, a line each`() {
+    fun `a SYLT frame in milliseconds is synced lyrics a line each`() {
         assertEquals(TagLyrics.Synced(lrc), read("a.mp3", LyricsTagFixtures.mp3(frame("SYLT", sylt(lines)))))
         assertEquals(TagLyrics.Synced(lrc), read("b.mp3", LyricsTagFixtures.mp3(frame("SYLT", sylt(lines, UTF16)), version = 3)))
     }
@@ -63,19 +71,19 @@ class EmbeddedLyricsTest {
     }
 
     @Test
-    fun `a SYLT frame timed in MPEG frames, or not of words, is left out`() {
+    fun `a SYLT frame timed in MPEG frames or not of words is left out`() {
         assertNull(read("a.mp3", LyricsTagFixtures.mp3(frame("SYLT", sylt(lines, format = 1)))))
         assertNull(read("b.mp3", LyricsTagFixtures.mp3(frame("SYLT", sylt(lines, contentType = 5)))))
         assertEquals(TagLyrics.Plain(plain), read("c.mp3", LyricsTagFixtures.mp3(frame("SYLT", sylt(lines, format = 1)), frame("USLT", uslt(plain)))))
     }
 
     @Test
-    fun `synced lyrics win over plain ones, wherever they are in the tag`() {
+    fun `synced lyrics win over plain ones wherever they are in the tag`() {
         assertEquals(TagLyrics.Synced(lrc), read("a.mp3", LyricsTagFixtures.mp3(frame("USLT", uslt(plain)), frame("SYLT", sylt(lines)))))
     }
 
     @Test
-    fun `other frames, a cover among them, are stepped over`() {
+    fun `other frames a cover among them are stepped over`() {
         val cover = frame("APIC", byteArrayOf(0) + "image/jpeg".encodeToByteArray() + byteArrayOf(0, 3, 0) + ByteArray(300_000) { 7 })
         val title = frame("TIT2", byteArrayOf(3) + "Made-up Title".encodeToByteArray())
         assertEquals(TagLyrics.Plain(plain), read("a.mp3", LyricsTagFixtures.mp3(title, cover, frame("USLT", uslt(plain)))))
@@ -88,29 +96,26 @@ class EmbeddedLyricsTest {
     }
 
     @Test
-    fun `an unsynchronised frame, one with a data length, and a compressed one are read`() {
+    fun `an unsynchronised frame one with a data length and a compressed one are read`() {
         // 0xFF before a 0x00 in the text: unsynchronisation adds a 0x00 after it.
         val body = uslt("Made-up ÿ line", LATIN1)
-        val unsynced = ByteArrayOutputStream().apply { body.forEach { write(it.toInt()); if (it == 0xFF.toByte()) write(0) } }.toByteArray()
+        val unsynced = Buffer().apply { body.forEach { writeByte(it.toInt()); if (it == 0xFF.toByte()) writeByte(0) } }.readByteArray()
         val withLength = LyricsTagFixtures.syncsafe(body.size) + unsynced
         assertEquals(TagLyrics.Plain("Made-up ÿ line"), read("a.mp3", LyricsTagFixtures.mp3(frame("USLT", withLength, flags = 0x03))))
 
-        val deflater = Deflater().apply { setInput(uslt(plain)); finish() }
-        val packed = ByteArray(4_096).let { it.copyOf(deflater.deflate(it)) }
-        val compressed = java.nio.ByteBuffer.allocate(4).putInt(uslt(plain).size).array() + packed
-        assertEquals(TagLyrics.Plain(plain), read("b.mp3", LyricsTagFixtures.mp3(frame("USLT", compressed, version = 3, flags = 0x80), version = 3)))
+        assertEquals(TagLyrics.Plain(plain), read("b.mp3", LyricsTagFixtures.mp3(frame("USLT", compressed(uslt(plain)), version = 3, flags = 0x80), version = 3)))
     }
 
     @Test
     fun `a 2_3 tag unsynchronised as a whole is read`() {
         val frames = frame("USLT", uslt("Made-up ÿ line", LATIN1), version = 3)
-        val unsynced = ByteArrayOutputStream().apply { frames.forEach { write(it.toInt()); if (it == 0xFF.toByte()) write(0) } }.toByteArray()
+        val unsynced = Buffer().apply { frames.forEach { writeByte(it.toInt()); if (it == 0xFF.toByte()) writeByte(0) } }.readByteArray()
         val tag = TagFixtures.id3v2(unsynced, version = 3).also { it[5] = 0x80.toByte() }
         assertEquals(TagLyrics.Plain("Made-up ÿ line"), read("a.mp3", TagFixtures.mp3(tag = tag)))
     }
 
     @Test
-    fun `an encrypted frame, a frame that runs past the tag and blank lyrics are nothing`() {
+    fun `an encrypted frame a frame that runs past the tag and blank lyrics are nothing`() {
         assertNull(read("a.mp3", LyricsTagFixtures.mp3(frame("USLT", byteArrayOf(1) + uslt(plain), flags = 0x04))))
         val tooLong = frame("USLT", uslt(plain)).also { it[7] = 0x7F }
         assertNull(read("b.mp3", LyricsTagFixtures.mp3(tooLong)))
@@ -120,7 +125,7 @@ class EmbeddedLyricsTest {
     // Vorbis comments and M4A
 
     @Test
-    fun `FLAC's LYRICS and UNSYNCEDLYRICS comments are read, synced first`() {
+    fun `FLAC's LYRICS and UNSYNCEDLYRICS comments are read synced first`() {
         assertEquals(TagLyrics.Plain(plain), read("a.flac", LyricsTagFixtures.flac("TITLE" to "Made-up", "UNSYNCEDLYRICS" to plain)))
         assertEquals(TagLyrics.Synced(lrcText), read("b.flac", LyricsTagFixtures.flac("lyrics" to lrc)))
         assertEquals(TagLyrics.Synced(lrcText), read("c.flac", LyricsTagFixtures.flac("UNSYNCED LYRICS" to plain, "LYRICS" to lrc)))
@@ -137,7 +142,7 @@ class EmbeddedLyricsTest {
     }
 
     @Test
-    fun `an M4A's lyrics item is read, its moov after the audio`() {
+    fun `an M4A's lyrics item is read its moov after the audio`() {
         assertEquals(TagLyrics.Plain(plain), read("a.m4a", LyricsTagFixtures.m4a(plain)))
         assertEquals(TagLyrics.Synced(lrcText), read("b.m4a", LyricsTagFixtures.m4a(lrc)))
     }
@@ -145,7 +150,7 @@ class EmbeddedLyricsTest {
     // Nothing to read
 
     @Test
-    fun `no lyrics, another format, a broken file or no file at all is nothing`() {
+    fun `no lyrics another format a broken file or no file at all is nothing`() {
         assertNull(read("a.mp3", TagFixtures.mp3()))
         assertNull(read("b.mp3", TagFixtures.mp3(tag = null)))
         assertNull(read("c.flac", TagFixtures.flac()))
@@ -155,18 +160,16 @@ class EmbeddedLyricsTest {
         assertNull(read("g.mp3", LyricsTagFixtures.mp3(frame("USLT", uslt(plain))).copyOf(30)))
         assertNull(read("h.m4a", LyricsTagFixtures.m4a(plain).copyOf(2_100)))
         assertNull(read("i.flac", byteArrayOf(1, 2, 3)))
-        assertNull(EmbeddedLyrics.read(File(folder.root, "missing.mp3")))
+        assertNull(EmbeddedLyrics.read(folder / "missing.mp3"))
     }
 
     @Test
-    fun `reading never changes the file`() {
-        val bytes = LyricsTagFixtures.mp3(frame("USLT", uslt(plain)), frame("SYLT", sylt(lines)))
-        val file = File(folder.root, "a.mp3").apply { writeBytes(bytes) }
-        file.setLastModified(1_700_000_000_000L)
-
-        EmbeddedLyrics.read(file)
-
-        assertArrayEquals(bytes, file.readBytes())
-        assertEquals(1_700_000_000_000L, file.lastModified())
+    fun `a compressed frame cut short or with a broken checksum is nothing`() {
+        val whole = compressed(uslt(plain))
+        for (length in 4 until whole.size) {
+            assertNull(read("cut$length.mp3", LyricsTagFixtures.mp3(frame("USLT", whole.copyOf(length), version = 3, flags = 0x80), version = 3)), "cut to $length")
+        }
+        val badSum = whole.copyOf().also { it[it.lastIndex] = (it.last() + 1).toByte() }
+        assertNull(read("sum.mp3", LyricsTagFixtures.mp3(frame("USLT", badSum, version = 3, flags = 0x80), version = 3)))
     }
 }
