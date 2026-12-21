@@ -280,6 +280,7 @@ class PlayerCore(
         val kept = after.copy(
             queues = after.queues.map { queue -> before.queue(queue.id)?.takeIf(copy) ?: queue },
             jumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.jumps else after.jumps,
+            leftJumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.leftJumps else after.leftJumps,
         ).let { book -> book.queues.filter { copy(it) && before.queue(it.id) == null && it.id != book.currentId }.fold(book) { made, queue -> made.delete(queue.id) } }
         if (!touches(before, kept)) put(kept)
         false

@@ -136,15 +136,15 @@ class SlotEngine(
     private var entered = false
 
     override val loaded: List<Long>
-        get() = entry {
-            promoteIfStarted()
-            items.map { it.uid }
+        get() {
+            entry(::promoteIfStarted)
+            return items.map { it.uid }
         }
 
     override val index: Int
-        get() = entry {
-            promoteIfStarted()
-            currentIndex
+        get() {
+            entry(::promoteIfStarted)
+            return currentIndex
         }
 
     var playWhenReady: Boolean = false
@@ -152,9 +152,9 @@ class SlotEngine(
 
     /** Whether it sounds: playing, and rendered since the last seek or load. */
     val isPlaying: Boolean
-        get() = entry {
-            promoteIfStarted()
-            playWhenReady && current?.let { rendered(it) } != null
+        get() {
+            entry(::promoteIfStarted)
+            return current?.let { rendered(it) } != null
         }
 
     var volume: Float = 1f
@@ -165,13 +165,13 @@ class SlotEngine(
 
     /** The sample heard now: the last render less the path's delay, which at [rate] is that much more of the song. */
     override val positionMs: Long
-        get() = entry {
-            promoteIfStarted()
-            val segment = current ?: return@entry heldMs
-            val render = rendered(segment) ?: return@entry heldMs
+        get() {
+            entry(::promoteIfStarted)
+            val segment = current ?: return heldMs
+            val render = rendered(segment) ?: return heldMs
             val sampleRate = segment.format.sampleRate
             val heard = render.frame - (graph.pathDelayUs * sampleRate * rate.toDouble() / 1_000_000).toLong()
-            (segment.fromFrame + heard).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / sampleRate
+            return (segment.fromFrame + heard).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / sampleRate
         }
 
     override fun load(items: List<Projected>, index: Int, positionMs: Long) = entry {
@@ -195,7 +195,15 @@ class SlotEngine(
         promoteIfStarted()
         val before = items
         val at = currentIndex
-        items = edits.fold(items, ::edited)
+        items = edits.fold(items) { list, edit ->
+            when (edit) {
+                is Edit.Remove -> list.subList(0, edit.at) + list.subList(edit.at + edit.count, list.size)
+                is Edit.Insert -> list.subList(0, edit.at) + edit.items + list.subList(edit.at, list.size)
+                is Edit.Move -> list.toMutableList().apply { add(edit.to, removeAt(edit.from)) }
+                is Edit.Replace -> list.toMutableList().apply { set(edit.at, edit.item) }
+                is Edit.Refresh -> list.toMutableList().apply { edit.items.forEachIndexed { offset, item -> set(edit.at + offset, item) } }
+            }
+        }
         settle(before, at)
     }
 
@@ -207,7 +215,10 @@ class SlotEngine(
         start(index, positionMs, currentUid())
     }
 
-    /** A jump a queue edit made: the song at [index] goes on when it is the one sounding, as a next song started at its turn. */
+    /**
+     * A jump a queue edit made: the song at [index] goes on when it is the one sounding, as a next song started at its turn.
+     * Paused, nothing sounds: it seeks from the start, as Media3's seek(index, 0) does.
+     */
     override fun jumpAfterEdit(index: Int) = entry {
         promoteIfStarted()
         if (index != currentIndex || current == null) seek(index, 0)
@@ -254,12 +265,14 @@ class SlotEngine(
 
     /** F-14: every decoded buffer goes but the song playing's and the next one's, by the files their slots read. */
     fun memoryWarning() {
+        entry(::promoteIfStarted)
         graph.keepBuffers(setOfNotNull(current?.path ?: items.getOrNull(currentIndex)?.song?.path, next?.path ?: items.getOrNull(nextIndex())?.song?.path))
     }
 
     /**
      * Runs a call from outside (a public member or a done), then tells the listener what it did, in order, once its state
-     * is final; the listener's own calls back in run inside it, and what they tell joins the same queue.
+     * is final; the listener's own calls back in run inside it, and what they tell joins the same queue. A listener that
+     * calls back on every call it is told never ends the queue; KJB's owners do not. On a throw, what is left is dropped.
      */
     private fun <T> entry(body: () -> T): T {
         if (entered) return body()
@@ -269,6 +282,7 @@ class SlotEngine(
             while (told.isNotEmpty()) told.removeFirst().invoke(listener)
             return result
         } finally {
+            told.clear()
             entered = false
         }
     }
@@ -290,14 +304,6 @@ class SlotEngine(
         currentIndex < items.lastIndex -> currentIndex + 1
         repeat == Repeat.ALL -> 0
         else -> -1
-    }
-
-    private fun edited(list: List<Projected>, edit: Edit): List<Projected> = when (edit) {
-        is Edit.Remove -> list.subList(0, edit.at) + list.subList(edit.at + edit.count, list.size)
-        is Edit.Insert -> list.subList(0, edit.at) + edit.items + list.subList(edit.at, list.size)
-        is Edit.Move -> list.toMutableList().apply { add(edit.to, removeAt(edit.from)) }
-        is Edit.Replace -> list.toMutableList().apply { set(edit.at, edit.item) }
-        is Edit.Refresh -> list.toMutableList().apply { edit.items.forEachIndexed { offset, item -> set(edit.at + offset, item) } }
     }
 
     /**
