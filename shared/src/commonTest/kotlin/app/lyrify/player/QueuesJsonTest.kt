@@ -6,6 +6,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -37,6 +38,13 @@ class QueuesJsonTest {
         val book = book()
         assertEquals(book.copy(jumps = 0), QueuesJson.decode(QueuesJson.encode(book)))
         assertEquals(QueueBook(), QueuesJson.decode(QueuesJson.encode(QueueBook())))
+    }
+
+    @Test
+    fun `the jumps an edit made are counted only while KJB runs`() {
+        val book = book().let { assertNotNull(it.remove(assertNotNull(it.currentId), assertNotNull(it.current?.current).uid)).book }
+        assertEquals(1L, book.leftJumps)
+        assertEquals(book.copy(jumps = 0, leftJumps = 0), QueuesJson.decode(QueuesJson.encode(book)))
     }
 
     @Test
