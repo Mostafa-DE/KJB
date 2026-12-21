@@ -57,8 +57,10 @@ class AndroidChromeTest {
             "Referenced.kt" to "val host = ComponentActivity::setContent",
             "Viewed.kt" to "fun Context.view() = ComposeView(this)",
             "Configured.kt" to "fun configured() = ComposeUIViewController(configure = { opaque = false }) { Screen() }",
-            "Primary.kt" to "class PrimaryView(c: Context) : LifecycleOwner, AbstractComposeView(c) {\n    @Composable override fun Content() = Screen()\n}",
-            "Secondary.kt" to "class SecondaryView : AbstractComposeView {\n    constructor(c: Context) : super(c)\n    @Composable override fun Content() = Screen()\n}",
+            "Primary.kt" to "class PrimaryView(c: Context) : LifecycleOwner, AbstractComposeView(c) {\n" +
+                "    @Composable override fun Content() = Screen()\n}",
+            "Secondary.kt" to "class SecondaryView : AbstractComposeView {\n    constructor(c: Context) : super(c)\n" +
+                "    @Composable override fun Content() = Screen()\n}",
             "Qualified.kt" to "abstract class QualifiedView(c: Context) : androidx.compose.ui.platform.AbstractComposeView(c)",
             "AliasedBase.kt" to "import androidx.compose.ui.platform.AbstractComposeView as Base\nclass AliasedView(c: Context) : Base(c)",
             "CardBase.kt" to """
@@ -68,12 +70,15 @@ class AndroidChromeTest {
                 }
             """,
             "LyricsCard.kt" to "class LyricsCard(c: Context) : CardBase(c) {\n    @Composable override fun Content() = ToastSlot()\n}",
-            "Nested.kt" to "fun ComponentActivity.nested() = setContent { /* old /* note */ CompositionLocalProvider(LocalToasts provides t) {} */ Screen() }",
+            "Nested.kt" to "fun ComponentActivity.nested() = setContent {\n" +
+                "    /* old /* note */ CompositionLocalProvider(LocalToasts provides t) {} */ Screen()\n}",
             "Quoted.kt" to """fun ComponentActivity.quoted() = setContent { Text("LocalToasts provides") }""",
             "Unclosed.kt" to "fun ComponentActivity.cut() = setContent { Screen() } /* LocalToasts provides",
             "Provided.kt" to """
                 import androidx.activity.compose.setContent
-                fun ComponentActivity.provided() = setContent { CompositionLocalProvider(LocalToasts provides toasts) { Screen() ?: return@setContent } }
+                fun ComponentActivity.provided() = setContent {
+                    CompositionLocalProvider(LocalToasts provides toasts) { Screen() ?: return@setContent }
+                }
             """,
             "Plain.kt" to "fun Activity.plain() { setContentView(view); builder.setContentTitle(\"ComposeViewer\") }",
             "Mentioned.kt" to "// setContent { Screen() }\nval label = \"ComposeView\"",
@@ -99,9 +104,30 @@ class AndroidChromeTest {
             "Hosted.kt" to "typealias Host = androidx.compose.ui.platform.ComposeView\n" +
                 "fun Context.shown() = Host(this).also { CompositionLocalProvider(LocalToasts provides t) {} }\nfun Context.bare() = Host(this)",
             "Quotes.kt" to "val s = \"\"\"say \"hi\"\"\"\"; fun ComponentActivity.q() = setContent { Screen() }",
-            "Dollars.kt" to "val s = \$\$\"\"\"\${ LocalToasts provides x } \$\${setContent { Screen() }}\"\"\"\n" +
-                "fun ComponentActivity.d() = setContent { Screen() }",
+            "Dollars.kt" to "fun ComponentActivity.d() = setContent { " +
+                "Text(\$\$\"\"\"\${ LocalToasts provides x } \$\${setContent { Screen() }}\"\"\") }",
             "Backtick.kt" to "fun ComponentActivity.`user's page`() = setContent { Screen() }",
+            "Wrapper.kt" to """
+                private fun ComponentActivity.host(c: @Composable () -> Unit) = setContent(content = c)
+                fun ComponentActivity.main() = host { CompositionLocalProvider(LocalToasts provides t) { Main() } }
+                fun ComponentActivity.error() = host { ErrorScreen() }
+            """,
+            "Reference.kt" to """
+                val show = ComponentActivity::setContent
+                fun ComponentActivity.a() = show(this, null) { CompositionLocalProvider(LocalToasts provides t) { A() } }
+                fun ComponentActivity.b() = show(this, null) { B() }
+            """,
+            "CommentAs.kt" to "import androidx.activity.compose.setContent /* host */ as show\nfun ComponentActivity.c() = show { Screen() }",
+            "SplitAs.kt" to "import androidx.activity.compose.setContent\n    as show\nfun ComponentActivity.s() = show { Screen() }",
+            "SplitAlias.kt" to "typealias Host\n    = androidx.compose.ui.platform.ComposeView\n" +
+                "fun Context.shown() = Host(this).also { CompositionLocalProvider(LocalToasts provides t) {} }",
+            "RootAs.kt" to "import androidx.compose.ui.window.ComposeUIViewController as Root\nfun root() = Root { Screen() }",
+            "ImportLine.kt" to "import androidx.activity.compose.setContent; fun ComponentActivity.go() = setContent { Screen() }",
+            "CardHost.kt" to "class CardHost(c: Context) : ComposeView(c) {\n" +
+                "    init { setContent { CompositionLocalProvider(LocalToasts provides t) { Screen() } } }\n}",
+            "BareCard.kt" to "class BareCard(c: Context) : CardHost(c) {\n    @Composable override fun Content() = ToastSlot()\n}",
+            "Argued.kt" to "fun ComponentActivity.argued() = setContent(parent = null) {\n" +
+                "    CompositionLocalProvider(LocalToasts provides t) { Screen() }\n}",
             "Stale.kt" to "fun ComponentActivity.stale() = CompositionLocalProvider(LocalToasts provides t) { Screen() }",
         )
         assertEquals(
@@ -112,20 +138,28 @@ class AndroidChromeTest {
                 "Primary.kt names PrimaryView", "Secondary.kt names SecondaryView", "Qualified.kt names QualifiedView",
                 "AliasedBase.kt line 1 renames AbstractComposeView", "AliasedBase.kt names AbstractComposeView",
                 "LyricsCard.kt names LyricsCard",
-                "Nested.kt has 0 LocalToasts providers in code for 1 roots", "Quoted.kt has 0 LocalToasts providers in code for 1 roots",
-                "Unclosed.kt has 0 LocalToasts providers in code for 1 roots",
+                "Nested.kt line 1 setContent's lambda provides no LocalToasts", "Quoted.kt line 1 setContent's lambda provides no LocalToasts",
+                "Unclosed.kt line 1 setContent's lambda provides no LocalToasts",
                 "Mentioned.kt names setContent", "Templated.kt names setContent", "Slashed.kt names setContent",
-                "TemplateRoot.kt has 0 LocalToasts providers in code for 1 roots", "Mime.kt has 1 LocalToasts providers in code for 2 roots",
-                "Char.kt has 0 LocalToasts providers in code for 1 roots", "Raw.kt has 0 LocalToasts providers in code for 2 roots",
+                "TemplateRoot.kt line 1 setContent's lambda provides no LocalToasts", "Mime.kt line 5 setContent's lambda provides no LocalToasts",
+                "Char.kt line 1 setContent's lambda provides no LocalToasts",
+                "Raw.kt line 1 setContent's lambda provides no LocalToasts", "Raw.kt line 2 setContent's lambda provides no LocalToasts",
                 "AliasedRoot.kt line 1 renames setContent", "AliasedView.kt line 2 renames AbstractComposeView",
-                "Hosted.kt line 1 renames ComposeView", "Quotes.kt has 0 LocalToasts providers in code for 1 roots",
-                "Dollars.kt has 0 LocalToasts providers in code for 2 roots", "Backtick.kt has 0 LocalToasts providers in code for 1 roots",
-                "Stale.kt is on the list but names no root",
+                "Hosted.kt line 1 renames ComposeView", "Hosted.kt has 1 LocalToasts providers in code for 2 view roots",
+                "Quotes.kt line 1 setContent's lambda provides no LocalToasts",
+                "Dollars.kt line 1 setContent's lambda provides no LocalToasts", "Dollars.kt line 1 setContent's lambda provides no LocalToasts",
+                "Backtick.kt line 1 setContent's lambda provides no LocalToasts",
+                "Wrapper.kt line 2 setContent has no lambda of its own", "Reference.kt line 2 setContent has no lambda of its own",
+                "CommentAs.kt line 1 renames setContent", "SplitAs.kt line 1 renames setContent", "SplitAlias.kt line 1 renames ComposeView",
+                "RootAs.kt line 1 renames ComposeUIViewController", "ImportLine.kt line 1 setContent's lambda provides no LocalToasts",
+                "BareCard.kt names BareCard", "Stale.kt is on the list but names no root",
             ),
             rootRuleBreaks(
                 probe,
-                setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt", "TemplateRoot.kt", "Mime.kt", "Char.kt", "Raw.kt") +
-                    setOf("AliasedRoot.kt", "AliasedView.kt", "Hosted.kt", "Quotes.kt", "Dollars.kt", "Backtick.kt", "Stale.kt"),
+                setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt", "TemplateRoot.kt", "Mime.kt", "Char.kt") +
+                    setOf("Raw.kt", "AliasedRoot.kt", "AliasedView.kt", "Hosted.kt", "Quotes.kt", "Dollars.kt", "Backtick.kt", "Wrapper.kt") +
+                    setOf("Reference.kt", "CommentAs.kt", "SplitAs.kt", "SplitAlias.kt", "RootAs.kt", "ImportLine.kt", "CardHost.kt") +
+                    setOf("Argued.kt", "Stale.kt"),
             ).map { it.substringBefore(":") },
         )
     }
@@ -133,9 +167,10 @@ class AndroidChromeTest {
     /**
      * What breaks the root rule in [files] (path to source): a file whose text names a Compose root (setContent,
      * ComposeUIViewController, ComposeView, AbstractComposeView, or a class declared beside one) and is not in [roots], a
-     * file in [roots] that names none, or one whose code has fewer LocalToasts providers than roots. Names are read in
-     * the raw text, comments and strings too; the count reads code only, so a provider in dead code still counts. Any
-     * file renaming one of the four (an import alias or a typealias) breaks it too, at that line.
+     * file in [roots] that names none, or one whose code has a setContent or ComposeUIViewController call without its own
+     * lambda providing LocalToasts, or fewer providers than view roots. Names are read in the raw text, comments and
+     * strings too; the calls and the count read code only. Any file renaming one of the four (an import alias or a
+     * typealias) breaks it too, at that line. Accepted limits: a provider in dead code counts, and a backtick name is code.
      */
     private fun rootRuleBreaks(files: Map<String, String>, roots: Set<String>): List<String> {
         val opener = Regex("""\$*"(?:"")?""")
@@ -200,35 +235,58 @@ class AndroidChromeTest {
         }
         // A class beside a view root is one too, so a subclass of it elsewhere names a root.
         val declared = Regex("""\b(?:class|typealias)\s+(\w+)""")
-        var views = setOf("AbstractComposeView")
+        val four = listOf("setContent", "ComposeUIViewController", "ComposeView", "AbstractComposeView")
+        var views = four.drop(2).toSet()
         while (true) {
             val more = views + files.values.filter { text -> views.any { Regex("""\b$it\b""").containsMatchIn(text) } }
                 .flatMap { text -> declared.findAll(text).map { it.groupValues[1] } }
             if (more == views) break
             views = more
         }
-        val token = Regex("""\b(setContent|ComposeUIViewController|ComposeView|${views.joinToString("|")})\b""")
-        // The count drops import lines and never reads an alias, so a renamed root would hide from it.
-        val four = "setContent|ComposeUIViewController|ComposeView|AbstractComposeView"
-        val renamed = Regex("""\bimport[ \t]+[\w.` \t]*?\b($four)\b`?[ \t]+as\b|\btypealias\s+\w+[^=\n]*=\s*[\w.` \t]*?\b($four)\b""")
+        val token = Regex("""\b(${(four.take(2) + views).joinToString("|")})\b""")
+        // The rule never reads an alias, so a renamed root would hide from it.
+        val named = """(?:[\w`]+\s*\.\s*)*`?(${four.joinToString("|")})\b"""
+        val renamed = Regex("""\bimport\s+$named`?\s+as\b|\btypealias\s+\w+[^=]*=\s*$named""")
+        val provides = Regex("""\bLocalToasts\s+provides\b""")
         return files.flatMap { (path, source) ->
-            val text = code.getValue(path).lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n")
-            val providers = Regex("""\bLocalToasts\s+provides\b""").findAll(text).count()
-            // A label (return@setContent) and a view class's own declaration are no root.
-            val uses = Regex("""(?<!@)${token.pattern}""").findAll(text).count() - declared.findAll(text).count { it.groupValues[1] in views }
-            renamed.findAll(source).map {
-                val line = source.take(it.range.first).count { c -> c == '\n' } + 1
-                "$path line $line renames ${it.groupValues[1].ifEmpty { it.groupValues[2] }}: write it without an alias"
-            }.toList() + listOfNotNull(
+            val text = code.getValue(path).replace(Regex("""(?m)^[ \t]*import\b[^;\n]*""")) { " ".repeat(it.value.length) }
+            fun line(at: Int) = text.take(at).count { it == '\n' } + 1
+            fun next(from: Int) = (from until text.length).firstOrNull { !text[it].isWhitespace() } ?: text.length
+            fun close(open: Int): Int {
+                var depth = 0
+                for (i in open until text.length) {
+                    if (text[i] == text[open]) depth++
+                    if (text[i] == (if (text[open] == '(') ')' else '}') && --depth == 0) return i + 1
+                }
+                return text.length
+            }
+            // Each call needs its own lambda, past any (...) arguments, providing inside it; a label (return@setContent) is none.
+            val calls = Regex("""(?<!@)\b(${four.take(2).joinToString("|")})\b""").findAll(text).mapNotNull { call ->
+                val paren = next(call.range.last + 1)
+                val lambda = if (text.getOrNull(paren) == '(') next(close(paren)) else paren
                 when {
-                    path !in roots -> token.find(source)?.let {
-                        "$path names ${it.value}: provide LocalToasts at that root, then add the file to the list"
-                    }
-                    token.find(source) == null -> "$path is on the list but names no root: take it off the list"
-                    providers < uses -> "$path has $providers LocalToasts providers in code for $uses roots: provide it at each root"
+                    text.getOrNull(lambda) != '{' ->
+                        "$path line ${line(call.range.first)} ${call.value} has no lambda of its own: call it with { } in this file"
+                    !provides.containsMatchIn(text.substring(lambda, close(lambda))) ->
+                        "$path line ${line(call.range.first)} ${call.value}'s lambda provides no LocalToasts: provide it inside that lambda"
                     else -> null
-                },
-            )
+                }
+            }.toList()
+            // A ComposeView shows only through its own setContent; a view class's own declaration is no root.
+            val viewRoots = Regex("""\b(${(views - "ComposeView").joinToString("|")})\b""").findAll(text).count() -
+                declared.findAll(text).count { it.groupValues[1] in views }
+            val providers = provides.findAll(text).count()
+            renamed.findAll(code.getValue(path)).map {
+                "$path line ${line(it.range.first)} renames ${it.groupValues[1].ifEmpty { it.groupValues[2] }}: write it without an alias"
+            }.toList() + when {
+                path !in roots -> listOfNotNull(
+                    token.find(source)?.let { "$path names ${it.value}: provide LocalToasts at that root, then add the file to the list" },
+                )
+                token.find(source) == null -> listOf("$path is on the list but names no root: take it off the list")
+                providers < viewRoots ->
+                    calls + "$path has $providers LocalToasts providers in code for $viewRoots view roots: provide it in each Content()"
+                else -> calls
+            }
         }
     }
 
