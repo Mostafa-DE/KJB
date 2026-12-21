@@ -392,8 +392,8 @@ internal class DriverSql(
  * Never deletes, and never overwrites: when a name is taken, the next millisecond's is used. Its started-over note,
  * `<name>-started-over` in [noteDir] as StartedOver names it, is made first, so backups keep the ones that still hold the
  * plays. The journals move before [file]: SQLite deletes one it finds beside a new, empty file. Null when there is no
- * file, or the note could not be made or a file moved; [file] then stays where it is, and the journals already moved go
- * back beside it, so the next open does not lose its WAL.
+ * file, or the note could not be made or a file moved; [file] then stays where it is, and the journals already moved are
+ * moved back beside it when they can be, so the next open does not lose its WAL.
  */
 internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: Path, log: (String) -> Unit): Path? {
     val dir = file.parent
@@ -412,7 +412,7 @@ internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: P
             moved += end
         }
     } catch (_: IOException) {
-        moved.forEach { end -> runCatching { fileSystem.atomicMove(dir / "$aside$end", dir / "${file.name}$end") } }
+        moved.forEach { end -> runCatching { fileSystem.atomicMove(dir / "$aside$end", dir / "${file.name}$end") }.onFailure { log("plays: a journal could not be moved back") } }
         return null
     }
     return dir / aside
