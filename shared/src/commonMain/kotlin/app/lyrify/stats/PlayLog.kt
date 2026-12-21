@@ -324,7 +324,7 @@ internal class DriverSql(
 
     /** [fileName] kept aside ([keepAside]) and logged as PlaysDb logs it on Android; false when it could not be, or without a [noteDir]. */
     private fun keptAside(): Boolean {
-        val kept = keepAside(fileSystem ?: return false, fileName.toPath(), clock(), noteDir ?: return false) != null
+        val kept = keepAside(fileSystem ?: return false, fileName.toPath(), clock(), noteDir ?: return false, log) != null
         log(if (kept) "plays: plays.db unreadable, kept aside" else "plays: plays.db unreadable, could not be kept aside")
         return kept
     }
@@ -395,7 +395,7 @@ internal class DriverSql(
  * file, or the note could not be made or a file moved; [file] then stays where it is, and the journals already moved go
  * back beside it, so the next open does not lose its WAL.
  */
-internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: Path): Path? {
+internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: Path, log: (String) -> Unit): Path? {
     val dir = file.parent
     if (dir == null || !fileSystem.exists(file)) return null
     try {

@@ -20,6 +20,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okio.FileSystem
@@ -67,6 +68,8 @@ internal class IosHuddleGraph(
     version: String,
     http: HttpPort = KtorHttp(),
     sockets: SocketPort = KtorSockets(),
+    /** Android's HuddlePush.RETRY_MS: the first wait before a push token huddle.json could not keep is tried again. */
+    retryMs: Long = RETRY_MS,
 ) {
     // The line as the format, no varargs: a Kotlin String through NSLog's "%@" crashed the simulator (signal 11).
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
@@ -83,7 +86,7 @@ internal class IosHuddleGraph(
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
     val history = SqlHuddleLog(DriverSql(BundledSQLiteDriver(), (folder / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, noteDir = folder, log = log), log = log)
 
-    private val socket = HuddleSocket("wss://$host/ws", userAgent, scope, sockets, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble)
+    internal val socket = HuddleSocket("wss://$host/ws", userAgent, scope, sockets, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble)
 
     val huddle = Huddle(
         OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, log),
@@ -100,6 +103,13 @@ internal class IosHuddleGraph(
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
     )
 
+    /** Firebase's tokens ([pushToken]). */
+    val tokens = Channel<String?>(Channel.CONFLATED).also { tokens ->
+        scope.launch {
+            for (token in tokens) scope.launch { huddle.setPush(token) }
+        }
+    }
+
     /** Held so the phone keeps telling it each network change. */
     private var networks: nw_path_monitor_t = null
 
@@ -112,7 +122,7 @@ internal class IosHuddleGraph(
      * Android's front rule (I2c-D7): Huddle syncs while KJB is active, from now when it is; and its live link hears each
      * network the phone moves to, as Android's network callback tells it. On the main queue, where UIKit is read.
      */
-    private fun watch() = dispatch_async(dispatch_get_main_queue()) {
+    private fun watch(started: () -> Boolean) = dispatch_async(dispatch_get_main_queue()) {
         var front: Job? = null
         val center = NSNotificationCenter.defaultCenter
         center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) { _ -> front = front ?: huddle.syncWhileInFront() }
@@ -120,7 +130,7 @@ internal class IosHuddleGraph(
             front?.cancel()
             front = null
         }
-        if (UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive) front = huddle.syncWhileInFront()
+        if (started()) front = huddle.syncWhileInFront()
         networks = nw_path_monitor_create().also { monitor ->
             nw_path_monitor_set_update_handler(monitor) { _ -> socket.networkChanged() }
             nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
@@ -135,10 +145,14 @@ internal class IosHuddleGraph(
         internal var made: IosHuddleGraph? = null
 
         /** The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4). */
-        fun graph(): IosHuddleGraph = synchronized(lock) {
-            made ?: IosHuddleGraph(kjbFolder(), info("KJBHuddleHost", HUDDLE_HOST), info("KJBHuddleDomain", HUDDLE_DOMAIN), info("CFBundleShortVersionString", "")).also { graph ->
+        fun graph(
+            folder: Path = kjbFolder(),
+            plist: (String) -> String? = { NSBundle.mainBundle.objectForInfoDictionaryKey(it) as? String },
+            started: () -> Boolean = { UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive },
+        ): IosHuddleGraph = synchronized(lock) {
+            made ?: IosHuddleGraph(folder, info(plist, "KJBHuddleHost", HUDDLE_HOST), info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN), info(plist, "CFBundleShortVersionString", "")).also { graph ->
                 made = graph
-                graph.watch()
+                graph.watch(started)
             }
         }
 
@@ -147,7 +161,7 @@ internal class IosHuddleGraph(
 
         /** Info.plist's [key]; a build without it fails in debug and goes to Android's [fallback] in release. */
         @OptIn(ExperimentalNativeApi::class)
-        private fun info(key: String, fallback: String): String = NSBundle.mainBundle.objectForInfoDictionaryKey(key) as? String ?: fallback.also {
+        private fun info(read: (String) -> String?, key: String, fallback: String): String = read(key) ?: fallback.also {
             check(!kotlin.native.Platform.isDebugBinary) { "Info.plist has no $key" }
         }
 
@@ -155,6 +169,7 @@ internal class IosHuddleGraph(
         private const val HUDDLE_HOST = "kjb-huddle.up.railway.app"
         private const val HUDDLE_DOMAIN = "huddle.kjb.mostafade.com"
         private const val REPOSITORY = "https://github.com/Mostafa-DE/KJB"
+        private const val RETRY_MS: Long = 60_000
     }
 }
 
@@ -163,6 +178,5 @@ internal class IosHuddleGraph(
  * is gone: kept in your profile and told to friends ([Huddle.setPush]).
  */
 fun pushToken(token: String?) {
-    val graph = IosHuddleGraph.graph()
-    graph.scope.launch { graph.huddle.setPush(token) }
+    IosHuddleGraph.graph().tokens.trySend(token)
 }

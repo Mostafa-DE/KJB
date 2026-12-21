@@ -1,6 +1,7 @@
 package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import app.lyrify.SecureRandom
 import app.lyrify.stats.DriverSql
 import io.ktor.http.HttpHeaders
 import io.ktor.server.request.uri
@@ -8,37 +9,81 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path
+import platform.Foundation.NSDate
+import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
+import platform.Foundation.NSRunLoop
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
+import platform.Foundation.dateWithTimeIntervalSinceNow
+import platform.Foundation.runUntilDate
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.posix.chmod
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
- * The iPhone's Huddle graph (I2c-b) over a folder of its own: where its files go, the push entry, the host it asks, and
- * an unreadable plays.db at launch (I2c-a's rule, end to end). On CI only, on the simulator.
+ * The iPhone's Huddle graph (I2c-b) over a folder of its own: KJB's launch ([IosHuddleGraph.graph] with Info.plist and
+ * the app's state as seams), where its files go, the push entry, the front rule, the host it asks, and an unreadable
+ * plays.db at launch (I2c-a's rule, end to end). On CI only, on the simulator.
  */
 class HuddleGraphIosTest {
     private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-graph-${Random.nextLong().toULong()}"
     private val graphs = mutableListOf<IosHuddleGraph>()
     private val asked = mutableListOf<String>()
+    private val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
+    private var startedAsked = 0
 
     /** No network: each request is noted and goes nowhere. */
     private val offline = object : HttpPort {
         override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Unsent.also { asked += request.url }
     }
 
-    private fun graph(host: String = "kjb-huddle.test", http: HttpPort = offline) = IosHuddleGraph(folder, host, "kjb.test", "4.6.0", http).also { graphs += it }
+    private fun graph(host: String = "kjb-huddle.test", http: HttpPort = offline, retryMs: Long = 60_000) = IosHuddleGraph(folder, host, "kjb.test", "4.6.0", http, retryMs = retryMs).also { graphs += it }
+
+    /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
+    private fun launch(info: Map<String, String> = plist, started: Boolean = true) = IosHuddleGraph.graph(folder, info::get) {
+        startedAsked++
+        started
+    }
+
+    /** The main queue, where the front rule lives, run until [done]; false when [within] passed first. */
+    private fun mainUntil(within: Duration = 5.seconds, done: () -> Boolean): Boolean {
+        val end = TimeSource.Monotonic.markNow() + within
+        while (!done()) {
+            if (end.hasPassedNow()) return false
+            NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(0.02))
+        }
+        return true
+    }
+
+    private fun post(name: String?) = NSNotificationCenter.defaultCenter.postNotificationName(checkNotNull(name), null)
+
+    private fun link(host: String): String {
+        val random = SecureRandom()
+        return Invites.link(host, Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES).also(random::nextBytes), "Rook", null), random)
+    }
 
     @OptIn(ExperimentalForeignApi::class)
     private fun excluded(path: Path): Boolean? =
@@ -46,6 +91,7 @@ class HuddleGraphIosTest {
 
     @AfterTest
     fun close() = runBlocking {
+        IosHuddleGraph.made?.close()
         IosHuddleGraph.made = null
         graphs.forEach { it.close() }
         FileSystem.SYSTEM.deleteRecursively(folder)
@@ -63,13 +109,77 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `KJB's launch builds the graph from Info plist over its folder and installs the front rule once`() = runBlocking {
+        val made = launch()
+
+        assertTrue(FileSystem.SYSTEM.exists(folder / "huddle"), "the folder is made")
+        assertNotNull(made.huddle.parse(link("kjb-huddle.test")), "the host")
+        assertNotNull(made.huddle.parse(link("kjb.test")), "the domain")
+        assertNull(made.huddle.parse(link("huddle.kjb.mostafade.com")), "Info.plist's, not Android's default")
+        assertTrue(mainUntil { made.socket.wanted }, "KJB started: Huddle syncs")
+        assertSame(made, IosHuddleGraph.graph(), "the push entry's graph")
+        assertEquals(1, startedAsked, "the front rule is installed once")
+    }
+
+    @Test
+    fun `a blank version in Info plist fails a debug build as a missing one does`() {
+        val thrown = assertFailsWith<IllegalStateException> { launch(plist + ("CFBundleShortVersionString" to " ")) }
+        assertEquals("Info.plist has no CFBundleShortVersionString", thrown.message)
+    }
+
+    @Test
+    fun `Huddle syncs from the foreground to the background as Android's start and stop`() = runBlocking {
+        val made = launch(started = false)
+        assertTrue(mainUntil { startedAsked == 1 }, "the front rule is installed")
+        assertFalse(made.socket.wanted)
+
+        post(UIApplicationWillEnterForegroundNotification)
+        assertTrue(mainUntil { made.socket.wanted }, "in the foreground")
+        post(UIApplicationWillResignActiveNotification)
+        assertFalse(mainUntil(500.milliseconds) { !made.socket.wanted }, "Control Center or a call banner keeps the sync")
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertTrue(mainUntil { !made.socket.wanted }, "in the background")
+    }
+
+    @Test
     fun `a push token is kept and a null token clears it`() = runBlocking<Unit> {
-        val made = graph().also { IosHuddleGraph.made = it }
+        val made = launch()
 
         pushToken("token-wren")
         assertEquals("token-wren", withTimeoutOrNull(5_000) { made.huddle.state.first { it.push != null } }?.push)
         pushToken(null)
         assertNotNull(withTimeoutOrNull(5_000) { made.huddle.state.first { it.push == null } }, "cleared")
+    }
+
+    @Test
+    fun `the last push token wins however fast they come`() = runBlocking {
+        val made = launch()
+
+        repeat(200) { round ->
+            listOf("a", "b", "c").forEach { pushToken("token-$it-$round") }
+            val last = "token-c-$round"
+            assertEquals(last, withTimeoutOrNull(5_000) { made.huddle.state.first { it.push == last } }?.push, "round $round")
+            delay(20)
+            assertEquals(last, made.huddle.state.first().push, "round $round, settled")
+        }
+    }
+
+    @Test
+    fun `a push token huddle json could not keep is written again later`() = runBlocking {
+        val made = graph(retryMs = 200)
+        val keys = (folder / "huddle").toString()
+        // Read and list only, so huddle.json cannot be written.
+        chmod(keys, 320u)
+        try {
+            made.tokens.trySend("token-kit")
+            // Past huddle.json's own three tries, 100, 200 and 400 ms apart.
+            delay(3_000)
+            assertNull(made.huddle.state.first().push)
+        } finally {
+            chmod(keys, 493u)
+        }
+
+        assertEquals("token-kit", withTimeoutOrNull(10_000) { made.huddle.state.first { it.push != null } }?.push)
     }
 
     @Test
@@ -110,7 +220,7 @@ class HuddleGraphIosTest {
         val junk = ByteArray(8_192) { (it * 31 + 7).toByte() }
         FileSystem.SYSTEM.createDirectories(folder)
         FileSystem.SYSTEM.write(folder / "plays.db") { write(junk) }
-        val made = graph()
+        val made = launch()
 
         assertEquals(emptyList(), made.history.cards(0, 10))
         assertTrue(made.huddle.setName("Auk"))
