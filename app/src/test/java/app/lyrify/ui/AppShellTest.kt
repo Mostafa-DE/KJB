@@ -56,6 +56,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
@@ -412,5 +413,33 @@ class AppShellTest {
         assertFalse(discard, "AddonDownloads.start" in discard)
         val beforeForeground = worker.substringAfter("private suspend fun night(session: AddonSession)").substringBefore("if (!foreground(null))")
         assertTrue("AddonDownloads.startIfIdle" in beforeForeground)
+    }
+}
+
+/** Robolectric starts the app again for each test, in one JVM: each start's screens read its own graph. A default kept
+ * for the process (staticCompositionLocalOf) would give every start the first one's graph (u-plan.md D4). */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@Config(sdk = [35])
+class AppGraphStartsTest(@Suppress("unused") private val start: Int) {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun eachAppStartGivesTheScreensWithNoGraphProvidedItsOwnGraph() {
+        val graph = uiGraph
+        assertTrue("each start makes its own graph", started.none { it === graph })
+        started += graph
+        var read: UiGraph? = null
+        compose.setContent { read = LocalUiGraph.current }
+        compose.waitForIdle()
+        assertSame(graph, read)
+    }
+
+    companion object {
+        private val started = mutableListOf<UiGraph>()
+
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "start {0}")
+        fun starts() = listOf(1, 2)
     }
 }

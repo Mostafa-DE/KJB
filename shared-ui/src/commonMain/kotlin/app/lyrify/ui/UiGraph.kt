@@ -66,7 +66,8 @@ data class UiFeatures(
 
 /**
  * The screens' graph: the app's ([uiGraph]) unless a provider gives another (a test's fake, a shell's own). Computed at
- * each read, as staticCompositionLocalOf would keep the first graph read for the process.
+ * each read: staticCompositionLocalOf keeps its first default for the process, which would pin the first app start's
+ * graph (each Robolectric test starts the app again) and hide a setter gone missing.
  */
 @HiddenFromObjC
 val LocalUiGraph = staticCompositionLocalWithComputedDefaultOf<UiGraph> { uiGraph }
