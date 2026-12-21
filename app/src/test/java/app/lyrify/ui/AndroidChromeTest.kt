@@ -56,7 +56,7 @@ class AndroidChromeTest {
             .associate { it.invariantSeparatorsPath to it.readText() }
         assertEquals(emptyList<String>(), rootRuleBreaks(sources, rootWrappers))
         // No iPhone unit test can open kjbViewController (a11b-progress.log, U1e r8 fixes), so its one line is read here.
-        assertTrue(sources.getValue(rootWrappers.keys.last()).contains(" = ComposeUIViewController { KjbRoot(content) }\n"))
+        assertTrue("kjbViewController shows KjbRoot", sources.getValue(rootWrappers.keys.last()).contains(" = ComposeUIViewController { KjbRoot(content) }\n"))
     }
 
     @Test
