@@ -117,12 +117,10 @@ internal class IosHuddleGraph(
      */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens ->
         scope.launch {
-            for (heard in tokens) {
-                var token = heard
+            for (heard in tokens) scope.launch {
                 var wait = retryMs
-                while (!huddle.setPush(token)) {
-                    log("huddle push: wake-up address not kept (not_written), tried again later")
-                    withTimeoutOrNull(wait) { tokens.receiveCatching() }?.onSuccess { token = it }
+                while (!huddle.setPush(heard)) {
+                    kotlinx.coroutines.delay(wait)
                     wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
                 }
             }
@@ -177,7 +175,6 @@ internal class IosHuddleGraph(
         ): IosHuddleGraph = synchronized(lock) {
             made ?: IosHuddleGraph(folder, info(plist, "KJBHuddleHost", HUDDLE_HOST), info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN), info(plist, "CFBundleShortVersionString", "")).also { graph ->
                 made = graph
-                graph.watch(started)
             }
         }
 
