@@ -57,8 +57,10 @@ class AndroidChromeTest {
             "Referenced.kt" to "val host = ComponentActivity::setContent",
             "Viewed.kt" to "fun Context.view() = ComposeView(this)",
             "Configured.kt" to "fun configured() = ComposeUIViewController(configure = { opaque = false }) { Screen() }",
-            "Primary.kt" to "class PrimaryView(c: Context) : LifecycleOwner, AbstractComposeView(c) {\n    @Composable override fun Content() = Screen()\n}",
-            "Secondary.kt" to "class SecondaryView : AbstractComposeView {\n    constructor(c: Context) : super(c)\n    @Composable override fun Content() = Screen()\n}",
+            "Primary.kt" to "class PrimaryView(c: Context) : LifecycleOwner, AbstractComposeView(c) {\n" +
+                "    @Composable override fun Content() = Screen()\n}",
+            "Secondary.kt" to "class SecondaryView : AbstractComposeView {\n    constructor(c: Context) : super(c)\n" +
+                "    @Composable override fun Content() = Screen()\n}",
             "Qualified.kt" to "abstract class QualifiedView(c: Context) : androidx.compose.ui.platform.AbstractComposeView(c)",
             "AliasedBase.kt" to "import androidx.compose.ui.platform.AbstractComposeView as Base\nclass AliasedView(c: Context) : Base(c)",
             "CardBase.kt" to """
@@ -68,12 +70,15 @@ class AndroidChromeTest {
                 }
             """,
             "LyricsCard.kt" to "class LyricsCard(c: Context) : CardBase(c) {\n    @Composable override fun Content() = ToastSlot()\n}",
-            "Nested.kt" to "fun ComponentActivity.nested() = setContent { /* old /* note */ CompositionLocalProvider(LocalToasts provides t) {} */ Screen() }",
+            "Nested.kt" to "fun ComponentActivity.nested() = setContent {\n" +
+                "    /* old /* note */ CompositionLocalProvider(LocalToasts provides t) {} */ Screen()\n}",
             "Quoted.kt" to """fun ComponentActivity.quoted() = setContent { Text("LocalToasts provides") }""",
             "Unclosed.kt" to "fun ComponentActivity.cut() = setContent { Screen() } /* LocalToasts provides",
             "Provided.kt" to """
                 import androidx.activity.compose.setContent
-                fun ComponentActivity.provided() = setContent { CompositionLocalProvider(LocalToasts provides toasts) { Screen() ?: return@setContent } }
+                fun ComponentActivity.provided() = setContent {
+                    CompositionLocalProvider(LocalToasts provides toasts) { Screen() ?: return@setContent }
+                }
             """,
             "Plain.kt" to "fun Activity.plain() { setContentView(view); builder.setContentTitle(\"ComposeViewer\") }",
             "Mentioned.kt" to "// setContent { Screen() }\nval label = \"ComposeView\"",
@@ -99,9 +104,28 @@ class AndroidChromeTest {
             "Hosted.kt" to "typealias Host = androidx.compose.ui.platform.ComposeView\n" +
                 "fun Context.shown() = Host(this).also { CompositionLocalProvider(LocalToasts provides t) {} }\nfun Context.bare() = Host(this)",
             "Quotes.kt" to "val s = \"\"\"say \"hi\"\"\"\"; fun ComponentActivity.q() = setContent { Screen() }",
-            "Dollars.kt" to "val s = \$\$\"\"\"\${ LocalToasts provides x } \$\${setContent { Screen() }}\"\"\"\n" +
-                "fun ComponentActivity.d() = setContent { Screen() }",
+            "Dollars.kt" to "fun ComponentActivity.d() = setContent { " +
+                "Text(\$\$\"\"\"\${ LocalToasts provides x } \$\${setContent { Screen() }}\"\"\") }",
             "Backtick.kt" to "fun ComponentActivity.`user's page`() = setContent { Screen() }",
+            "Wrapper.kt" to """
+                private fun ComponentActivity.host(c: @Composable () -> Unit) = setContent(content = c)
+                fun ComponentActivity.main() = host { CompositionLocalProvider(LocalToasts provides t) { Main() } }
+                fun ComponentActivity.error() = host { ErrorScreen() }
+            """,
+            "Reference.kt" to """
+                val show = ComponentActivity::setContent
+                fun ComponentActivity.a() = show(this, null) { CompositionLocalProvider(LocalToasts provides t) { A() } }
+                fun ComponentActivity.b() = show(this, null) { B() }
+            """,
+            "CommentAs.kt" to "import androidx.activity.compose.setContent /* host */ as show\nfun ComponentActivity.c() = show { Screen() }",
+            "SplitAs.kt" to "import androidx.activity.compose.setContent\n    as show\nfun ComponentActivity.s() = show { Screen() }",
+            "SplitAlias.kt" to "typealias Host\n    = androidx.compose.ui.platform.ComposeView\n" +
+                "fun Context.shown() = Host(this).also { CompositionLocalProvider(LocalToasts provides t) {} }",
+            "RootAs.kt" to "import androidx.compose.ui.window.ComposeUIViewController as Root\nfun root() = Root { Screen() }",
+            "ImportLine.kt" to "import androidx.activity.compose.setContent; fun ComponentActivity.go() = setContent { Screen() }",
+            "CardHost.kt" to "class CardHost(c: Context) : ComposeView(c) {\n" +
+                "    init { setContent { CompositionLocalProvider(LocalToasts provides t) { Screen() } } }\n}",
+            "BareCard.kt" to "class BareCard(c: Context) : CardHost(c) {\n    @Composable override fun Content() = ToastSlot()\n}",
             "Stale.kt" to "fun ComponentActivity.stale() = CompositionLocalProvider(LocalToasts provides t) { Screen() }",
         )
         assertEquals(
@@ -112,20 +136,27 @@ class AndroidChromeTest {
                 "Primary.kt names PrimaryView", "Secondary.kt names SecondaryView", "Qualified.kt names QualifiedView",
                 "AliasedBase.kt line 1 renames AbstractComposeView", "AliasedBase.kt names AbstractComposeView",
                 "LyricsCard.kt names LyricsCard",
-                "Nested.kt has 0 LocalToasts providers in code for 1 roots", "Quoted.kt has 0 LocalToasts providers in code for 1 roots",
-                "Unclosed.kt has 0 LocalToasts providers in code for 1 roots",
+                "Nested.kt line 1 setContent's lambda provides no LocalToasts", "Quoted.kt line 1 setContent's lambda provides no LocalToasts",
+                "Unclosed.kt line 1 setContent's lambda provides no LocalToasts",
                 "Mentioned.kt names setContent", "Templated.kt names setContent", "Slashed.kt names setContent",
-                "TemplateRoot.kt has 0 LocalToasts providers in code for 1 roots", "Mime.kt has 1 LocalToasts providers in code for 2 roots",
-                "Char.kt has 0 LocalToasts providers in code for 1 roots", "Raw.kt has 0 LocalToasts providers in code for 2 roots",
+                "TemplateRoot.kt line 1 setContent's lambda provides no LocalToasts", "Mime.kt line 5 setContent's lambda provides no LocalToasts",
+                "Char.kt line 1 setContent's lambda provides no LocalToasts",
+                "Raw.kt line 1 setContent's lambda provides no LocalToasts", "Raw.kt line 2 setContent's lambda provides no LocalToasts",
                 "AliasedRoot.kt line 1 renames setContent", "AliasedView.kt line 2 renames AbstractComposeView",
-                "Hosted.kt line 1 renames ComposeView", "Quotes.kt has 0 LocalToasts providers in code for 1 roots",
-                "Dollars.kt has 0 LocalToasts providers in code for 2 roots", "Backtick.kt has 0 LocalToasts providers in code for 1 roots",
-                "Stale.kt is on the list but names no root",
+                "Hosted.kt line 1 renames ComposeView", "Hosted.kt has 1 LocalToasts providers in code for 2 view roots",
+                "Quotes.kt line 1 setContent's lambda provides no LocalToasts",
+                "Dollars.kt line 1 setContent's lambda provides no LocalToasts", "Dollars.kt line 1 setContent's lambda provides no LocalToasts",
+                "Backtick.kt line 1 setContent's lambda provides no LocalToasts",
+                "Wrapper.kt line 2 setContent has no lambda of its own", "Reference.kt line 2 setContent has no lambda of its own",
+                "CommentAs.kt line 1 renames setContent", "SplitAs.kt line 1 renames setContent", "SplitAlias.kt line 1 renames ComposeView",
+                "RootAs.kt line 1 renames ComposeUIViewController", "ImportLine.kt line 1 setContent's lambda provides no LocalToasts",
+                "BareCard.kt names BareCard", "Stale.kt is on the list but names no root",
             ),
             rootRuleBreaks(
                 probe,
-                setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt", "TemplateRoot.kt", "Mime.kt", "Char.kt", "Raw.kt") +
-                    setOf("AliasedRoot.kt", "AliasedView.kt", "Hosted.kt", "Quotes.kt", "Dollars.kt", "Backtick.kt", "Stale.kt"),
+                setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt", "TemplateRoot.kt", "Mime.kt", "Char.kt") +
+                    setOf("Raw.kt", "AliasedRoot.kt", "AliasedView.kt", "Hosted.kt", "Quotes.kt", "Dollars.kt", "Backtick.kt", "Wrapper.kt") +
+                    setOf("Reference.kt", "CommentAs.kt", "SplitAs.kt", "SplitAlias.kt", "RootAs.kt", "ImportLine.kt", "CardHost.kt", "Stale.kt"),
             ).map { it.substringBefore(":") },
         )
     }
