@@ -16,7 +16,12 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.R
 import app.lyrify.huddle.HuddleState
+import app.lyrify.library.SongRef
 import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
@@ -419,8 +424,14 @@ class KjbRootTest {
         // Checked a moment ago: the shell's update check does not ask GitHub from a test.
         app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
         shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
-        // The lock screen's lyrics open only over a locked phone.
+        // The lock screen's lyrics open only over a locked phone with a song loaded. PlayerGraph lives as long as the JVM,
+        // so an earlier test class may leave the queues read with nothing loaded (CI's single fork): they would close at once.
         shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        val core = PlayerGraph.core(app)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        val before = core.book.value
+        val song = SongRef("/storage/emulated/0/Music/song.mp3")
+        compose.runOnUiThread { core.change { QueueBook().play(listOf(song), 0, QueueSource(SourceKind.FOLDER, "music", "Music"), now = 1).book } }
         val opened = listOf(
             Intent(app, MainActivity::class.java),
             Intent(app, LockLyricsActivity::class.java),
@@ -437,6 +448,7 @@ class KjbRootTest {
                 }
             }.fold({ "root views $it" }, { it.toString() })
         }
+        compose.runOnUiThread { core.change { before } }
         val activities = listOf("MainActivity", "LockLyricsActivity", "SaveToKjbActivity", "WidgetAddActivity")
         assertEquals(activities.map { it to "root views 1" }, opened)
     }
