@@ -303,7 +303,7 @@ class MainActivitySetupTest {
             assertTrue(runBlocking { store.update { Settings() } })
             // "" rather than null: androidx keeps its cached listener set while the string is null.
             SystemSettings.Secure.putString(app.contentResolver, "enabled_notification_listeners", "")
-            assertTrue("an earlier class left setup finished or notification access on", setupShows(accessOf(app), setupDone = false, was = null))
+            assertTrue("an earlier class left setup finished or notification access on", setupShows(accessOf(app), runBlocking { store.settings.first() }.nav.setupDone, was = null))
         }
 
         override fun after() {
