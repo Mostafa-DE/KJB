@@ -155,6 +155,9 @@ class AndroidChromeTest {
                 "    @Composable override fun Content() = ToastSlot()\n}",
             "Commented.kt" to "// class Ghost is gone\nclass Helper\n" +
                 "fun Context.v() = ComposeView(this).apply { setContent { CompositionLocalProvider(LocalToasts provides t) { Screen() } } }",
+            "TwoViews.kt" to "class A(c: Context) : AbstractComposeView(c) {\n    @Composable override fun Content() = Screen()\n}\n" +
+                "class B(c: Context) : AbstractComposeView(c) {\n" +
+                "    @Composable override fun Content() = CompositionLocalProvider(LocalToasts provides t) { Screen() }\n}",
             "Ghostly.kt" to "val g = Ghost()\nval h = Helper()",
             "Stale.kt" to "fun ComponentActivity.stale() = CompositionLocalProvider(LocalToasts provides t) { Screen() }",
         )
@@ -181,9 +184,10 @@ class AndroidChromeTest {
                 "Wrapper.kt line 2 setContent has no lambda of its own", "Reference.kt line 2 setContent has no lambda of its own",
                 "CommentAs.kt line 1 renames setContent", "SplitAs.kt line 1 renames setContent", "SplitAlias.kt line 1 renames ComposeView",
                 "RootAs.kt line 1 renames ComposeUIViewController", "ImportLine.kt line 1 setContent's lambda provides no LocalToasts",
-                "BareCard.kt names BareCard", "Mixed.kt line 8 Content()'s body provides no LocalToasts",
-                "Overlay.kt line 6 Content()'s body provides no LocalToasts", "BareFirst.kt line 1 setContent's lambda provides no LocalToasts",
+                "BareCard.kt names BareCard", "Mixed.kt line 9 Content()'s body provides no LocalToasts",
+                "Overlay.kt line 7 Content()'s body provides no LocalToasts", "BareFirst.kt line 1 setContent's lambda provides no LocalToasts",
                 "OwnAlias.kt line 1 renames CardBase", "OwnAlias.kt line 3 Content()'s body provides no LocalToasts",
+                "TwoViews.kt line 2 Content()'s body provides no LocalToasts",
                 "Stale.kt is on the list but names no root",
             ),
             rootRuleBreaks(
@@ -191,18 +195,20 @@ class AndroidChromeTest {
                 setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt", "TemplateRoot.kt", "Mime.kt", "Char.kt") +
                     setOf("Raw.kt", "AliasedRoot.kt", "AliasedView.kt", "Hosted.kt", "Quotes.kt", "Dollars.kt", "Backtick.kt", "Wrapper.kt") +
                     setOf("Reference.kt", "CommentAs.kt", "SplitAs.kt", "SplitAlias.kt", "RootAs.kt", "ImportLine.kt", "CardHost.kt") +
-                    setOf("Argued.kt", "Mixed.kt", "Overlay.kt", "BareFirst.kt", "Named.kt", "OwnAlias.kt", "Commented.kt", "Stale.kt"),
+                    setOf("Argued.kt", "Mixed.kt", "Overlay.kt", "BareFirst.kt", "Named.kt", "OwnAlias.kt", "Commented.kt") +
+                    setOf("TwoViews.kt", "Stale.kt"),
             ).map { it.substringBefore(":") },
         )
     }
 
     /**
      * What breaks the root rule in [files] (path to source): a file whose text names a Compose root (setContent,
-     * ComposeUIViewController, ComposeView, AbstractComposeView, or a class declared beside one) and is not in [roots], a
-     * file in [roots] that names none, or one whose code has a setContent or ComposeUIViewController call without its own
-     * lambda providing LocalToasts, or fewer providers than view roots. Names are read in the raw text, comments and
-     * strings too; the calls and the count read code only. Any file renaming one of the four (an import alias or a
-     * typealias) breaks it too, at that line. Accepted limits: a provider in dead code counts, and a backtick name is code.
+     * ComposeUIViewController, ComposeView, AbstractComposeView, or a class whose supertypes name a view root) and is not
+     * in [roots], a file in [roots] that names none, or one whose code has a setContent or ComposeUIViewController call,
+     * or a view's Content() override, whose own lambda or body provides no LocalToasts. Names are read in the raw text,
+     * comments and strings too; the calls and bodies read code only. Any file renaming a root (an import alias or a
+     * typealias) breaks it too, at that line. Accepted limits: a provider in dead code counts, a provider anywhere in the
+     * lambda or body counts (even in a branch or beside the content it should wrap), and a backtick name is code.
      */
     private fun rootRuleBreaks(files: Map<String, String>, roots: Set<String>): List<String> {
         val opener = Regex("""\$*"(?:"")?""")
@@ -265,19 +271,23 @@ class AndroidChromeTest {
             }
             String(text)
         }
-        // A class beside a view root is one too, so a subclass of it elsewhere names a root.
-        val declared = Regex("""\b(?:class|typealias)\s+(\w+)""")
-        val four = listOf("setContent", "ComposeUIViewController", "ComposeView", "AbstractComposeView")
-        var views = four.drop(2).toSet()
+        // A class whose own supertypes name a view root is one too, so a subclass of it elsewhere names a root.
+        val supertypes =
+            Regex("""\bclass\s+(\w+)\s*(?:<[^>]*>)?\s*(?:\((?:[^()]++|\([^()]*+\))*+\))?\s*:([^{\n]*)|\btypealias\s+(\w+)[^=]*=([^\n]*)""")
+        val calls = listOf("setContent", "ComposeUIViewController")
+        var views = setOf("ComposeView", "AbstractComposeView")
         while (true) {
-            val more = views + files.values.filter { text -> views.any { Regex("""\b$it\b""").containsMatchIn(text) } }
-                .flatMap { text -> declared.findAll(text).map { it.groupValues[1] } }
+            val view = Regex("""\b(${views.joinToString("|")})\b""")
+            val more = views + code.values.flatMap { text ->
+                supertypes.findAll(text).filter { view.containsMatchIn(it.groupValues[2] + it.groupValues[4]) }
+                    .map { it.groupValues[1].ifEmpty { it.groupValues[3] } }
+            }
             if (more == views) break
             views = more
         }
-        val token = Regex("""\b(${(four.take(2) + views).joinToString("|")})\b""")
+        val token = Regex("""\b(${(calls + views).joinToString("|")})\b""")
         // The rule never reads an alias, so a renamed root would hide from it.
-        val named = """(?:[\w`]+\s*\.\s*)*`?(${four.joinToString("|")})\b"""
+        val named = """(?:[\w`]+\s*\.\s*)*`?(${(calls + views).joinToString("|")})\b"""
         val renamed = Regex("""\bimport\s+$named`?\s+as\b|\btypealias\s+\w+[^=]*=\s*$named""")
         val provides = Regex("""\bLocalToasts\s+provides\b""")
         return files.flatMap { (path, source) ->
@@ -292,22 +302,38 @@ class AndroidChromeTest {
                 }
                 return text.length
             }
-            // Each call needs its own lambda, past any (...) arguments, providing inside it; a label (return@setContent) is none.
-            val calls = Regex("""(?<!@)\b(${four.take(2).joinToString("|")})\b""").findAll(text).mapNotNull { call ->
+            // Each call needs its own lambda (content = { } or one past any (...) arguments) providing inside it; a label
+            // (return@setContent) is none.
+            val lambdas = Regex("""(?<!@)\b(${calls.joinToString("|")})\b""").findAll(text).mapNotNull { call ->
+                val at = "$path line ${line(call.range.first)} ${call.value}"
                 val paren = next(call.range.last + 1)
-                val lambda = if (text.getOrNull(paren) == '(') next(close(paren)) else paren
+                val lambda = if (text.getOrNull(paren) != '(') paren else {
+                    Regex("""\bcontent\s*=\s*(?=\{)""").find(text, paren)?.takeIf { it.range.first < close(paren) }?.let { it.range.last + 1 }
+                        ?: next(close(paren))
+                }
                 when {
-                    text.getOrNull(lambda) != '{' ->
-                        "$path line ${line(call.range.first)} ${call.value} has no lambda of its own: call it with { } in this file"
+                    text.getOrNull(lambda) != '{' -> "$at has no lambda of its own: call it with { } in this file"
                     !provides.containsMatchIn(text.substring(lambda, close(lambda))) ->
-                        "$path line ${line(call.range.first)} ${call.value}'s lambda provides no LocalToasts: provide it inside that lambda"
+                        "$at's lambda provides no LocalToasts: provide it inside that lambda"
                     else -> null
                 }
             }.toList()
-            // A ComposeView shows only through its own setContent; a view class's own declaration is no root.
-            val viewRoots = Regex("""\b(${(views - "ComposeView").joinToString("|")})\b""").findAll(text).count() -
-                declared.findAll(text).count { it.groupValues[1] in views }
-            val providers = provides.findAll(text).count()
+            // Each view's Content() provides in its own body: a block, or an expression up to the end of its line outside brackets.
+            val bodies = Regex("""\boverride\s+fun\s+Content\s*\(\s*\)(?:\s*:\s*Unit)?""").findAll(text).mapNotNull { content ->
+                val start = next(content.range.last + 1)
+                val end = if (text.getOrNull(start) == '{') close(start) else {
+                    var i = if (text.getOrNull(start) == '=') next(start + 1) else start
+                    var depth = 0
+                    while (i < text.length && depth >= 0 && !(depth == 0 && text[i] in "\n;")) {
+                        if (text[i] in "([{") depth++
+                        if (text[i] in ")]}") depth--
+                        i++
+                    }
+                    i
+                }
+                if (provides.containsMatchIn(text.substring(start, end))) null
+                else "$path line ${line(content.range.first)} Content()'s body provides no LocalToasts: provide it inside Content()"
+            }.toList()
             renamed.findAll(code.getValue(path)).map {
                 "$path line ${line(it.range.first)} renames ${it.groupValues[1].ifEmpty { it.groupValues[2] }}: write it without an alias"
             }.toList() + when {
@@ -315,9 +341,7 @@ class AndroidChromeTest {
                     token.find(source)?.let { "$path names ${it.value}: provide LocalToasts at that root, then add the file to the list" },
                 )
                 token.find(source) == null -> listOf("$path is on the list but names no root: take it off the list")
-                providers < viewRoots ->
-                    calls + "$path has $providers LocalToasts providers in code for $viewRoots view roots: provide it in each Content()"
-                else -> calls
+                else -> lambdas + bodies
             }
         }
     }
