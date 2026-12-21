@@ -37,6 +37,7 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -164,6 +165,12 @@ class AppShellTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun theAppSetsItsCoversAtStartBeforeAnyScreenIsDrawn() {
+        // u-plan.md D4: the Application's onCreate sets coverPort; SongCover and backdropArt read it, and fail unset.
+        assertSame(AndroidCovers, runCatching { coverPort }.getOrNull())
     }
 
     @Test
