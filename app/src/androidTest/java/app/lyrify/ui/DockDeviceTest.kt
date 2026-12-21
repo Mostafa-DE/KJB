@@ -37,8 +37,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import app.lyrify.R
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.runBlocking
@@ -63,7 +61,6 @@ class DockDeviceTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private var bar by mutableStateOf(Bar(360.dp, items = 4, selected = 0))
     private var highlight = Color.Unspecified
     private var pxPerDp = 1f
@@ -100,7 +97,7 @@ class DockDeviceTest {
     @Test
     fun holdingASlimItemShowsItsNameAboveIt() {
         start(Bar(360.dp, items = 6, selected = 0))
-        val name = context.getString(R.string.nav_playlists)
+        val name = runBlocking { getString(DockTab.PLAYLISTS.label) }
         val item = compose.onNodeWithContentDescription(name)
         compose.mainClock.autoAdvance = false
         item.performSemanticsAction(SemanticsActions.OnLongClick)
