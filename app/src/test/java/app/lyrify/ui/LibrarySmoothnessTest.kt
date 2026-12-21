@@ -59,6 +59,8 @@ import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.Messages
+import app.lyrify.library.CollectionKind
+import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
@@ -202,6 +204,23 @@ class LibrarySmoothnessTest {
 
         compose.waitUntil(5_000) { compose.onAllNodesWithText("No songs to show").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(1, compose.onAllNodesWithText("Its 3 songs are hidden or not on this phone.").fetchSemanticsNodes().size)
+    }
+
+    /** U2d0a (heartLabel moved to shared-ui and gives a compose resource): a playlist page's heart says what a tap does. */
+    @Test(timeout = 60_000)
+    fun aPlaylistPagesHeartSaysWhatATapDoesAndRemoveFromFavouritesWhileItIsOne() {
+        val library = Library.of(songs, Settings())
+        val trip = PlaylistsState(playlists = listOf(Playlist("p-trip", "Made-up road trip", songs.take(2).map { it.ref }, createdAt = 1)))
+        var playlists by mutableStateOf(trip)
+        compose.setContent {
+            val ui = LibraryUi(LibraryState.Ready(library), Settings(), playlists, ledgerState = remember { mutableStateOf(LedgerState()) })
+            Shell(remember { mutableStateOf(LedgerState()) }) { PlaylistPage(ui, library, "p-trip") }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Made-up road trip").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Favourite this playlist").assertExists()
+        playlists = trip.favourite(FavouriteCollection(CollectionKind.PLAYLIST, "p-trip"), favourite = true)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Remove from Favourites").assertExists()
     }
 
     @Test
