@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.onSuccess
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -110,24 +111,8 @@ internal class IosHuddleGraph(
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
     )
 
-    /**
-     * Firebase's tokens ([pushToken]), one writer, so the last wins: the newest waits while one is written. One huddle.json
-     * could not keep is tried again as Android's HuddlePush.newToken tries, after [retryMs], then twice as long each time
-     * up to an hour, at once with a newer token; kept or not, as the iPhone has no keepAddress yet (I5).
-     */
-    val tokens = Channel<String?>(Channel.CONFLATED).also { tokens ->
-        scope.launch {
-            for (heard in tokens) {
-                var token = heard
-                var wait = retryMs
-                while (!huddle.setPush(token)) {
-                    log("huddle push: wake-up address not kept (not_written), tried again later")
-                    withTimeoutOrNull(wait) { tokens.receiveCatching() }?.onSuccess { token = it }
-                    wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
-                }
-            }
-        }
-    }
+    /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
+    val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
 
     /** Held so the phone keeps telling it each network change. */
     private var networks: nw_path_monitor_t = null
@@ -171,13 +156,32 @@ internal class IosHuddleGraph(
 
         /** The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its front rule. */
         fun graph(
-            folder: Path = kjbFolder(),
+            folder: () -> Path = ::kjbFolder,
             plist: (String) -> String? = { NSBundle.mainBundle.objectForInfoDictionaryKey(it) as? String },
+            http: () -> HttpPort = ::KtorHttp,
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
-            made ?: IosHuddleGraph(folder, info(plist, "KJBHuddleHost", HUDDLE_HOST), info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN), info(plist, "CFBundleShortVersionString", "")).also { graph ->
+            made ?: IosHuddleGraph(folder(), info(plist, "KJBHuddleHost", HUDDLE_HOST), info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN), info(plist, "CFBundleShortVersionString", ""), http()).also { graph ->
                 made = graph
                 graph.watch(started)
+            }
+        }
+
+        /**
+         * Firebase's [tokens] written ([write], [Huddle.setPush]) one at a time, so the last wins: the newest waits while one
+         * is written. One huddle.json could not keep is tried again as Android's HuddlePush.newToken tries, after
+         * [firstWaitMs], then twice as long each time up to an hour, at once with a newer token; kept or not, as the iPhone
+         * has no keepAddress yet (I5).
+         */
+        internal suspend fun writeTokens(tokens: ReceiveChannel<String?>, firstWaitMs: Long, log: (String) -> Unit, write: suspend (String?) -> Boolean) {
+            for (heard in tokens) {
+                var token = heard
+                var wait = firstWaitMs
+                while (!write(token)) {
+                    log("huddle push: wake-up address not kept (not_written), tried again later")
+                    withTimeoutOrNull(wait) { tokens.receiveCatching() }?.onSuccess { token = it }
+                    wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+                }
             }
         }
 

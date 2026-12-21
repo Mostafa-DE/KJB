@@ -9,9 +9,15 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path
@@ -45,9 +51,10 @@ import kotlin.time.TimeSource
 
 /**
  * The iPhone's Huddle graph (I2c-b) over a folder of its own: KJB's launch ([IosHuddleGraph.graph] with Info.plist and
- * the app's state as seams), where its files go, the push entry, the front rule, the host it asks, and an unreadable
- * plays.db at launch (I2c-a's rule, end to end). On CI only, on the simulator.
+ * the app's state as seams), where its files go, the push entry and its one writer, the front rule, the host it asks, and
+ * an unreadable plays.db at launch (I2c-a's rule, end to end). On CI only, on the simulator.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class HuddleGraphIosTest {
     private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-graph-${Random.nextLong().toULong()}"
     private val graphs = mutableListOf<IosHuddleGraph>()
@@ -63,7 +70,7 @@ class HuddleGraphIosTest {
     private fun graph(host: String = "kjb-huddle.test", http: HttpPort = offline, retryMs: Long = 60_000) = IosHuddleGraph(folder, host, "kjb.test", "4.6.0", http, retryMs = retryMs).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
-    private fun launch(info: Map<String, String> = plist, started: Boolean = false) = IosHuddleGraph.graph(folder, info::get) {
+    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline) = IosHuddleGraph.graph({ folder }, info::get, { http }) {
         startedAsked++
         started
     }
@@ -117,8 +124,12 @@ class HuddleGraphIosTest {
         assertNotNull(made.huddle.parse(link("kjb.test")), "the domain")
         assertNull(made.huddle.parse(link("huddle.kjb.mostafade.com")), "Info.plist's, not Android's default")
         assertTrue(mainUntil { made.socket.wanted }, "KJB started: Huddle syncs")
-        assertSame(made, IosHuddleGraph.graph(), "the push entry's graph")
-        assertEquals(1, startedAsked, "the front rule is installed once")
+        assertSame(made, IosHuddleGraph.graph({ folder }, plist::get, { offline }) {
+            startedAsked++
+            true
+        }, "the push entry's graph")
+        post(UIApplicationWillEnterForegroundNotification)
+        assertFalse(mainUntil(500.milliseconds) { startedAsked > 1 }, "the front rule is installed once")
     }
 
     @Test
@@ -152,16 +163,71 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `the last push token wins however fast they come`() = runBlocking {
+    fun `a launch writes no push token so the one kept from the last run stays until Firebase gives one`() = runBlocking {
+        val before = graph()
+        assertTrue(before.huddle.setPush("token-old"))
+        before.close()
         val made = launch()
 
-        repeat(200) { round ->
-            listOf("a", "b", "c").forEach { pushToken("token-$it-$round") }
-            val last = "token-c-$round"
-            assertEquals(last, withTimeoutOrNull(5_000) { made.huddle.state.first { it.push == last } }?.push, "round $round")
-            delay(20)
-            assertEquals(last, made.huddle.state.first().push, "round $round, settled")
+        delay(1_000)
+        assertEquals("token-old", made.huddle.state.first().push)
+    }
+
+    @Test
+    fun `a null token as Firebase's first clears the one kept from the last run`() = runBlocking<Unit> {
+        val before = graph()
+        assertTrue(before.huddle.setPush("token-old"))
+        before.close()
+        val made = launch()
+
+        pushToken(null)
+        assertNotNull(withTimeoutOrNull(5_000) { made.huddle.state.first { it.push == null } }, "cleared")
+    }
+
+    @Test
+    fun `a newer token that comes as a failed write's wait ends is the one written`() = runTest {
+        val tokens = Channel<String?>(Channel.CONFLATED)
+        val writes = mutableListOf<String?>()
+        // Its wait is set before the writer's, so at 100 ms the newer token comes first and the wait's end right after.
+        launch {
+            delay(100)
+            tokens.trySend("token-c")
         }
+        backgroundScope.launch {
+            IosHuddleGraph.writeTokens(tokens, 100, {}) { token ->
+                writes += token
+                writes.size > 1
+            }
+        }
+        tokens.trySend("token-a")
+        advanceTimeBy(101)
+        runCurrent()
+
+        assertEquals<List<String?>>(listOf("token-a", "token-c"), writes)
+    }
+
+    @Test
+    fun `a token whose write throws is logged and the writer takes the next`() = runTest {
+        val tokens = Channel<String?>(Channel.CONFLATED)
+        val writes = mutableListOf<String?>()
+        val lines = mutableListOf<String>()
+        backgroundScope.launch {
+            // The writer ending is what the test is for, so its throw is kept out of the test's own failure.
+            runCatching {
+                IosHuddleGraph.writeTokens(tokens, 100, lines::add) { token ->
+                    writes += token
+                    check(token != "token-a") { "not a file error" }
+                    true
+                }
+            }
+        }
+        tokens.trySend("token-a")
+        runCurrent()
+        tokens.trySend("token-c")
+        runCurrent()
+
+        assertEquals<List<String?>>(listOf("token-a", "token-c"), writes)
+        assertEquals(listOf("huddle push: wake-up address not written (IllegalStateException)"), lines)
     }
 
     @Test
@@ -212,7 +278,7 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `the graph asks the configured host`() = serve({
+    fun `KJB's launch asks Info plist's host with Info plist's version`() = serve({
         routing {
             route("/api/v1/clock") {
                 handle {
@@ -231,7 +297,7 @@ class HuddleGraphIosTest {
             }
         }
 
-        assertEquals(1.8e12, graph(http = local).huddle.serverClock()?.serverMs)
+        assertEquals(1.8e12, launch(http = local).huddle.serverClock()?.serverMs)
         assertEquals(listOf("/api/v1/clock KJB/4.6.0 ( https://github.com/Mostafa-DE/KJB )"), asked)
     }
 
