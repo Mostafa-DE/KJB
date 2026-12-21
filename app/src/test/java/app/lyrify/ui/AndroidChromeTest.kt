@@ -128,6 +128,34 @@ class AndroidChromeTest {
             "BareCard.kt" to "class BareCard(c: Context) : CardHost(c) {\n    @Composable override fun Content() = ToastSlot()\n}",
             "Argued.kt" to "fun ComponentActivity.argued() = setContent(parent = null) {\n" +
                 "    CompositionLocalProvider(LocalToasts provides t) { Screen() }\n}",
+            "Mixed.kt" to """
+                class MainActivity : ComponentActivity() {
+                    override fun onCreate(b: Bundle?) {
+                        super.onCreate(b)
+                        setContent { CompositionLocalProvider(LocalToasts provides toasts) { App() } }
+                    }
+                }
+                class MiniPlayerView(c: Context) : AbstractComposeView(c) {
+                    @Composable override fun Content() = MiniPlayer()
+                }
+            """,
+            "Overlay.kt" to """
+                @Composable
+                fun OverlayRoot(content: @Composable () -> Unit) {
+                    CompositionLocalProvider(LocalToasts provides rememberToastState(null)) { content() }
+                }
+                class Overlay(c: Context) : AbstractComposeView(c) {
+                    @Composable override fun Content() { ToastSlot() }
+                }
+            """,
+            "BareFirst.kt" to "fun ComponentActivity.a() = setContent { Bare() }\n" +
+                "fun ComponentActivity.b() = setContent { CompositionLocalProvider(LocalToasts provides t) { A() } }",
+            "Named.kt" to "fun ComponentActivity.n() = setContent(content = { CompositionLocalProvider(LocalToasts provides t) { Screen() } })",
+            "OwnAlias.kt" to "import app.lyrify.ui.CardBase as Base\nclass Mini(c: Context) : Base(c) {\n" +
+                "    @Composable override fun Content() = ToastSlot()\n}",
+            "Commented.kt" to "// class Ghost is gone\nclass Helper\n" +
+                "fun Context.v() = ComposeView(this).apply { setContent { CompositionLocalProvider(LocalToasts provides t) { Screen() } } }",
+            "Ghostly.kt" to "val g = Ghost()\nval h = Helper()",
             "Stale.kt" to "fun ComponentActivity.stale() = CompositionLocalProvider(LocalToasts provides t) { Screen() }",
         )
         assertEquals(
@@ -145,21 +173,25 @@ class AndroidChromeTest {
                 "Char.kt line 1 setContent's lambda provides no LocalToasts",
                 "Raw.kt line 1 setContent's lambda provides no LocalToasts", "Raw.kt line 2 setContent's lambda provides no LocalToasts",
                 "AliasedRoot.kt line 1 renames setContent", "AliasedView.kt line 2 renames AbstractComposeView",
-                "Hosted.kt line 1 renames ComposeView", "Hosted.kt has 1 LocalToasts providers in code for 2 view roots",
+                "AliasedView.kt line 4 Content()'s body provides no LocalToasts",
+                "Hosted.kt line 1 renames ComposeView",
                 "Quotes.kt line 1 setContent's lambda provides no LocalToasts",
                 "Dollars.kt line 1 setContent's lambda provides no LocalToasts", "Dollars.kt line 1 setContent's lambda provides no LocalToasts",
                 "Backtick.kt line 1 setContent's lambda provides no LocalToasts",
                 "Wrapper.kt line 2 setContent has no lambda of its own", "Reference.kt line 2 setContent has no lambda of its own",
                 "CommentAs.kt line 1 renames setContent", "SplitAs.kt line 1 renames setContent", "SplitAlias.kt line 1 renames ComposeView",
                 "RootAs.kt line 1 renames ComposeUIViewController", "ImportLine.kt line 1 setContent's lambda provides no LocalToasts",
-                "BareCard.kt names BareCard", "Stale.kt is on the list but names no root",
+                "BareCard.kt names BareCard", "Mixed.kt line 8 Content()'s body provides no LocalToasts",
+                "Overlay.kt line 6 Content()'s body provides no LocalToasts", "BareFirst.kt line 1 setContent's lambda provides no LocalToasts",
+                "OwnAlias.kt line 1 renames CardBase", "OwnAlias.kt line 3 Content()'s body provides no LocalToasts",
+                "Stale.kt is on the list but names no root",
             ),
             rootRuleBreaks(
                 probe,
                 setOf("CardBase.kt", "Nested.kt", "Quoted.kt", "Unclosed.kt", "Provided.kt", "TemplateRoot.kt", "Mime.kt", "Char.kt") +
                     setOf("Raw.kt", "AliasedRoot.kt", "AliasedView.kt", "Hosted.kt", "Quotes.kt", "Dollars.kt", "Backtick.kt", "Wrapper.kt") +
                     setOf("Reference.kt", "CommentAs.kt", "SplitAs.kt", "SplitAlias.kt", "RootAs.kt", "ImportLine.kt", "CardHost.kt") +
-                    setOf("Argued.kt", "Stale.kt"),
+                    setOf("Argued.kt", "Mixed.kt", "Overlay.kt", "BareFirst.kt", "Named.kt", "OwnAlias.kt", "Commented.kt", "Stale.kt"),
             ).map { it.substringBefore(":") },
         )
     }
