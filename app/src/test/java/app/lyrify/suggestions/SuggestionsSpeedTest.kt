@@ -13,6 +13,7 @@ import app.lyrify.stats.StartedBy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.management.ManagementFactory
 import java.time.ZoneId
 import kotlin.math.pow
 import kotlin.random.Random
@@ -52,9 +53,12 @@ class SuggestionsSpeedTest {
         }
     }
 
+    /** [work]'s CPU time on this thread, in ms: the engine runs here, and the wall clock counts the wait for a core on CI. */
     private inline fun <T> timed(times: MutableMap<String, Long>, name: String, work: () -> T): T {
-        val start = System.nanoTime()
-        return work().also { times[name] = (System.nanoTime() - start) / 1_000_000 }
+        val threads = ManagementFactory.getThreadMXBean()
+        val start = threads.currentThreadCpuTime
+        assertTrue("no thread CPU time on this JVM", start >= 0)
+        return work().also { times[name] = (threads.currentThreadCpuTime - start) / 1_000_000 }
     }
 
     @Test
@@ -71,7 +75,7 @@ class SuggestionsSpeedTest {
         val inserts = timed(times, "smartShuffle") { smartInserts(taste, library, mix, songs[199], upcoming, avoid + upcoming.map { it.song.path }, Random(3), amman) }
         val more = timed(times, "moreLike") { moreLike(taste, library, Seed.OfSong(songs[5]), Basis.entries.toSet(), emptySet(), amman) }
         val health = timed(times, "health") { health(plays, taste, library) }
-        System.out.println("sg1 speed (ms, laptop JVM): $times; steps=${health.steps}")
+        System.out.println("sg1 speed (CPU ms, laptop JVM): $times; steps=${health.steps}")
 
         assertEquals(FOR_YOU_SONGS, forYou.size)
         assertEquals(AUTOPLAY_SONGS, autoplay.size)
