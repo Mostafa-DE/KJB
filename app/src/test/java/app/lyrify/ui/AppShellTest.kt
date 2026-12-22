@@ -100,6 +100,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
@@ -536,6 +537,9 @@ class AppShellTest {
 
     @Test
     @Config(sdk = [30])
+    // As PlayerViewTest's Android 11 test, so CI's one test JVM reuses that sandbox: each new SDK and graphics pair keeps
+    // another ~100 MB there (UpdatesTest ran out of memory).
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun beforeAndroid13TheAppsGraphCopiesAndLeavesTheWordToTheScreen() {
         val app = compose.activity
         assertFalse(AndroidUiGraph(app, app.resources, ToastState()).copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
