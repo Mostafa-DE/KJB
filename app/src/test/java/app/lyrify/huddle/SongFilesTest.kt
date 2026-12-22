@@ -4986,7 +4986,7 @@ class SongFilesTest {
             io = io,
             askMs = askMs,
             lookMs = lookMs,
-            onDisk = onDisk,
+            isFile = onDisk,
         )
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */

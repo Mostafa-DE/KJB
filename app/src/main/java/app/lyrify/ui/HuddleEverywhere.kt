@@ -49,7 +49,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -152,7 +151,6 @@ private fun HuddleFriends(head: LibraryHead, modifier: Modifier, bleed: Dp = 0.d
 @Composable
 internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFriend: (String) -> Unit, onInvite: () -> Unit, onPrivately: () -> Unit) {
     val context = LocalContext.current
-    val resources = LocalResources.current
     val chrome = LocalChromeColors.current
     val waiting = rememberHuddleInbox().orEmpty().filter { !it.opened }.mapTo(HashSet()) { it.friend }
     val until = state.privateUntil?.takeIf { now < it }
@@ -213,7 +211,6 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
  */
 @Composable
 internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: CardMatcher?, modifier: Modifier, onOpen: (Boolean) -> Unit, onSendBack: () -> Unit, onHide: () -> Unit) {
-    val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val card = received.card
     val first = card.songs.first()

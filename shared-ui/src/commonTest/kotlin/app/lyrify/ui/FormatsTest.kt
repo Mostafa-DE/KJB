@@ -7,9 +7,14 @@ import app.lyrify.sharedui.tones_seconds
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import org.jetbrains.compose.resources.getPluralString
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 
 /** Pins the locale, zone and 12 or 24-hour clock setting the English strings were taken from Android in. */
@@ -221,13 +226,19 @@ internal suspend fun songLengthsReadAsTheRowsDo() {
     )
 }
 
-/** Huddle's card times: a card that came today says its time, an older one its day, and "ago" goes by the minute. */
+/**
+ * Huddle's card times, on New York's clock: a card that came today says its time, from just past midnight on; one from
+ * yesterday, up to a minute before midnight, says Yesterday; "ago" goes by the minute. Today is the real date there.
+ */
 internal fun aCardsTimeIsItsClockTodayAndItsDayBefore() {
     pin()
-    val today = Clock.System.now().toEpochMilliseconds()
-    assertEquals(clockTime(today), whenSent(today, today), "today")
-    val older = today - 3 * DAY_MS
-    assertEquals(relativeTime(older, today, DAY_MS), whenSent(older, today), "3 days ago")
-    val minutes = today - 5 * MINUTE_MS
-    assertEquals(relativeTime(minutes, today, MINUTE_MS), ago(minutes, today), "5 minutes ago")
+    val today = Clock.System.now().toLocalDateTime(newYork).date
+    fun on(date: LocalDate, hour: Int, minute: Int, second: Int = 0) = LocalDateTime(date, LocalTime(hour, minute, second)).toInstant(newYork).toEpochMilliseconds()
+    val yesterday = today.minus(1, DateTimeUnit.DAY)
+    val tenPast = on(today, 0, 10)
+    assertEquals("12:00 AM", whenSent(on(today, 0, 0, 30), tenPast), "just past midnight")
+    assertEquals("12:00 PM", whenSent(on(today, 12, 0), tenPast), "noon today")
+    assertEquals("Yesterday", whenSent(on(yesterday, 23, 59, 30), tenPast), "just before midnight")
+    assertEquals("Yesterday", whenSent(on(yesterday, 12, 0), tenPast), "noon yesterday")
+    assertEquals("5 minutes ago", ago(now - 5 * MINUTE_MS, now), "5 minutes")
 }

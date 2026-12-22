@@ -153,6 +153,18 @@ class HuddleStateTest {
         assertEquals(Have.NONE, haveOf(Match.Missing, 0 to 12))
         assertEquals(Have.SOME, haveOf(Match.Missing, 1 to 12))
         assertEquals(Have.COMING, haveOf(Match.Missing, null, FileStage.HELD))
+        for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED, FileStage.HELD, FileStage.OTHER_COPY)) assertEquals(Have.COMING, haveOf(Match.Missing, null, stage), stage.name)
+        for (stage in listOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)) assertEquals(Have.LOST, haveOf(Match.Missing, null, stage), stage.name)
+        assertEquals(Have.COMING, haveOf(null, null, FileStage.RECEIVING), "before the library is matched")
+        assertEquals(Have.ALL, haveOf(Match.Found(mine), null, FileStage.SAVED))
+        assertEquals(Have.MAYBE, haveOf(Match.Maybe(mine), null, FileStage.RECEIVING))
+    }
+
+    @Test
+    fun aSongSentWithItsFileSaysWhichFriendsGetItWithoutTheFile() {
+        assertTrue(withoutFile(friend("f1", "Auk"), sendsFile = true))
+        assertFalse(withoutFile(friend("f2", "Ouzel").copy(level = 2), sendsFile = true))
+        assertFalse(withoutFile(friend("f1", "Auk"), sendsFile = false), "the switch off, or an album, a playlist or a song too big")
     }
 
     @Test
@@ -168,6 +180,7 @@ class HuddleStateTest {
         val ending = state.copy(live = mapOf("f1" to told(lantern, NowState.PLAYING, now - 20_000, positionMs = 150_000)))
         assertTrue(friendsNow(ending, now + 60_000).single().playing)
         assertFalse(friendsNow(ending, now + 60_001).single().playing, "its song ended 30 s ago")
+        assertFalse(friendsNow(HuddleState(friends = listOf(wren), plays = listOf(FriendPlay("f1", now - 10_000, lantern))), now).single().playing, "their latest play alone never is")
     }
 
     @Test
@@ -181,6 +194,7 @@ class HuddleStateTest {
         val paused = playing.copy(live = mapOf("f1" to told(lantern, NowState.PAUSED, now - 60_000).copy(cover = cover)))
         assertSame(cover, friendsNow(paused, now).single().cover)
         assertNull(friendsNow(paused, now - 60_000 + 600_001).single().cover, "paused 10 minutes ago")
+        assertNull(friendsNow(playing.copy(live = mapOf("f1" to told(lantern, NowState.STOPPED, now - 1_000).copy(cover = cover))), now).single().cover, "stopped")
     }
 
     @Test

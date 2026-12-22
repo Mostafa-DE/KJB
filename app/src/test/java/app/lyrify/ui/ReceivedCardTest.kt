@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -31,6 +32,7 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -181,6 +183,18 @@ class ReceivedCardTest {
         }
         compose.onNode(hasContentDescription("Wren, Playing now, Paper Lantern by Kit Calloway", substring = true)).assertExists()
         compose.onNodeWithText("· " + clockTime(now), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun anInviteFromAPlaylistWithNoSongsLeftOpensAndNamesThePlaylist() {
+        // The invite reads a song only for a song's card (Send to a friend closes on an empty playlist first, HuddleSheets.kt).
+        // Any failure to open is caught, so it fails by assertion.
+        val failure = runCatching {
+            compose.setContent { Shell { InviteTicketSheet(Card(CardKind.PLAYLIST, emptyList(), name = "Night Ferry"), onDismiss = {}) } }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Playlist · Night Ferry", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        }.exceptionOrNull()
+        assertNull(failure?.toString(), failure)
+        compose.onNodeWithText("Invite a friend").assertExists()
     }
 
     @Composable

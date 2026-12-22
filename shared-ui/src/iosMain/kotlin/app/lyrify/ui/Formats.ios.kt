@@ -2,6 +2,7 @@
 
 package app.lyrify.ui
 
+import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -113,6 +114,8 @@ private fun localMillis(zone: NSTimeZone, time: Long): Long = time + zone.second
 /** Android's julian-day distance: the offset at each instant, so a daylight-saving fold counts as it does there. */
 private fun dayDistance(zone: NSTimeZone, start: Long, end: Long): Int =
     ((localMillis(zone, end) / DAY_MS) - (localMillis(zone, start) / DAY_MS)).toInt()
+
+internal actual fun isToday(timeMillis: Long): Boolean = dayDistance(zone(), timeMillis, Clock.System.now().toEpochMilliseconds()) == 0
 
 private fun differentYear(timeMillis: Long, nowMillis: Long, zone: NSTimeZone): Boolean {
     fun year(time: Long) = Instant.fromEpochMilliseconds(localMillis(zone, time)).toLocalDateTime(TimeZone.UTC).year

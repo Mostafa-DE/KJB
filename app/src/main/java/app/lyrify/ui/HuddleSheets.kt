@@ -95,7 +95,6 @@ import app.lyrify.library.Song
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
-import java.io.File
 import java.util.Date
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -533,7 +532,6 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
  */
 @Composable
 private fun SentBy(kind: CardKind, from: String, color: Color, at: Long, to: String? = null, id: String? = null) {
-    val context = LocalContext.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
             FriendFace(from, color, 40.dp, gap = LocalChromeColors.current.sheet, id = id)

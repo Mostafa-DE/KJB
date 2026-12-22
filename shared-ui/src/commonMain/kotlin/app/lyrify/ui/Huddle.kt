@@ -92,12 +92,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import kotlin.time.Clock
-import kotlin.time.Instant
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -318,11 +315,7 @@ fun cardLine(card: Card): String = when (card.kind) {
 fun ago(at: Long, now: Long): String = relativeTime(at, now, MINUTE_MS)
 
 /** When a card came: its time today ("9:12"), else its day ("Yesterday", "Monday"). */
-fun whenSent(at: Long, now: Long): String {
-    val zone = TimeZone.currentSystemDefault()
-    val today = Instant.fromEpochMilliseconds(at).toLocalDateTime(zone).date == Clock.System.now().toLocalDateTime(zone).date
-    return if (today) clockTime(at) else relativeTime(at, now, DAY_MS)
-}
+fun whenSent(at: Long, now: Long): String = if (isToday(at)) clockTime(at) else relativeTime(at, now, DAY_MS)
 
 /**
  * The wall clock, worked out again every [everyMs]; read only where it shows, so only that redraws. It stops while its

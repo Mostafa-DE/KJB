@@ -390,8 +390,10 @@ class AppShellTest {
             assertEquals(listOf("f1" to lantern), asked)
             assertEquals("Couldn't reach Huddle. Check your connection and try again.", toasts.current?.toast?.text)
             copy = CopyState.File(waiting)
+            compose.waitForIdle()
             compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()
             unmetered.value = true
+            compose.waitForIdle()
             compose.onNodeWithText("Getting the song…").assertExists()
         } finally {
             scope.cancel()

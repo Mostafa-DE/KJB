@@ -74,7 +74,6 @@ import androidx.compose.ui.graphics.vector.toPath
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -509,7 +508,6 @@ internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<I
 internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: String, onPlay: (Song) -> Unit, onOpen: () -> Unit, onSend: () -> Unit, onMore: () -> Unit) {
     val play = friend.play ?: return
     val song = (offer as? PeekOffer.Play)?.song
-    val resources = LocalResources.current
     val color = friendColor(friend.friend.id)
     Box(Modifier.width(FRIEND_CARD_WIDTH).clip(RoundedCornerShape(28.dp)).background(HuddleCardGround)) {
         FriendGlow(song, color, 22.dp)

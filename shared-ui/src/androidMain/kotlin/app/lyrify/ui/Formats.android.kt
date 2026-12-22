@@ -7,6 +7,10 @@ import android.text.format.Formatter
 import java.text.NumberFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** The running app. The Android calls take a Context, and the shared functions do not. */
 private fun application(): Context {
@@ -22,6 +26,12 @@ actual fun relativeTime(timeMillis: Long, nowMillis: Long, minResolutionMillis: 
 
 actual fun relativeTimeShort(timeMillis: Long, nowMillis: Long): String =
     DateUtils.getRelativeTimeSpanString(timeMillis, nowMillis, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+
+internal actual fun isToday(timeMillis: Long): Boolean {
+    // DateUtils.isToday's check, on the Kotlin clock: Robolectric hands the framework a clock of its own.
+    val zone = TimeZone.currentSystemDefault()
+    return Instant.fromEpochMilliseconds(timeMillis).toLocalDateTime(zone).date == Clock.System.now().toLocalDateTime(zone).date
+}
 
 actual fun clockTime(timeMillis: Long): String = DateFormat.getTimeFormat(application()).format(Date(timeMillis))
 

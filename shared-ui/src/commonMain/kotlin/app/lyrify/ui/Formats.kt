@@ -38,6 +38,9 @@ expect fun relativeTime(timeMillis: Long, nowMillis: Long, minResolutionMillis: 
 @HiddenFromObjC
 expect fun relativeTimeShort(timeMillis: Long, nowMillis: Long): String
 
+/** Whether [timeMillis] falls on today's date on the phone's clock, as Android's DateUtils.isToday reads it. */
+internal expect fun isToday(timeMillis: Long): Boolean
+
 /** [timeMillis] as a clock time, on the phone's 12 or 24-hour clock. */
 @HiddenFromObjC
 expect fun clockTime(timeMillis: Long): String

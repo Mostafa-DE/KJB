@@ -23,6 +23,7 @@ import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.song
 import app.lyrify.settings.LibraryTab
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -280,7 +281,7 @@ class HuddleScreenTest {
         val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
         // fx13: Camp replaces Play along, and a song you don't have is requested, not searched. One main button for a
         // friend's song (FriendSongButton): their sheet, the card they sent and their card on the Huddle page.
-        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Huddle.kt").readText().substringAfter("fun FriendSongButton(").contains("files.getCopy("))
+        assertTrue(uiSources().single { it.name == "Huddle.kt" }.readText().substringAfter("fun FriendSongButton(").contains("files.getCopy("))
         for (place in listOf("internal fun PeekSheet(", "private fun ReceivedSheet(")) assertTrue(place, sheets.substringAfter(place).substringBefore("\n}\n").contains("FriendSongButton("))
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText().substringAfter("internal fun FriendCard(").contains("FriendSongButton("))
         assertTrue(sheets.substringAfter("CardSongRow(").substringBefore("asking?.let").contains("files.getCopy("))
@@ -341,7 +342,7 @@ class HuddleScreenTest {
         val endless = files.flatMap { (name, text) -> text.lines().filter { "rememberInfiniteTransition(" in it }.map { name to it } }
         assertTrue(endless.size >= 7)
         endless.forEach { (name, line) -> assertTrue("$name: $line", "if (huddleMoves()) rememberInfiniteTransition(" in line) }
-        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Huddle.kt").readText().substringAfter("fun rememberNow(").contains("        while (shown) {"))
+        assertTrue(uiSources().single { it.name == "Huddle.kt" }.readText().substringAfter("fun rememberNow(").contains("        while (shown) {"))
     }
 
     @Test
@@ -517,7 +518,7 @@ class HuddleScreenTest {
     @Test
     fun `an invite names the card's song by its artist and an opened card says when it came`() {
         val invite = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText()
-        assertTrue(invite.contains("val songWords = card?.songs?.first()?.let { songBy(it) }.orEmpty()"))
+        assertTrue(invite.contains("val songWords = card?.takeIf { it.kind == CardKind.SONG }?.let { songBy(it.songs.first()) }.orEmpty()"))
         assertTrue(invite.contains("CardKind.SONG -> resources.getString(R.string.huddle_invite_message_song, songWords, link)"))
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().contains("Text(whenSent(at, System.currentTimeMillis()),"))
     }

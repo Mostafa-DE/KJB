@@ -535,7 +535,7 @@ class SongFiles(
     /** How old a look at a saved song's file may be before [playable] looks again (c5). */
     private val lookMs: Long = LOOK_MS,
     /** Whether a song's copy is on the disk: [File.isFile]; a test holds a look there (c5). */
-    private val onDisk: (File) -> Boolean = File::isFile,
+    private val isFile: (File) -> Boolean = File::isFile,
 ) : HuddleFeatures, CampFiles, SongFilesPort {
     private val lock = Mutex()
 
@@ -1456,7 +1456,7 @@ class SongFiles(
         return true
     }
 
-    override suspend fun onDisk(path: String): Boolean = withContext(io) { onDisk.invoke(File(path)) }
+    override suspend fun onDisk(path: String): Boolean = withContext(io) { isFile(File(path)) }
 
     /**
      * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
@@ -1588,7 +1588,7 @@ class SongFiles(
     }
 
     /** Whether [entry]'s saved copy (in the kjb folder, or as had) and its copy kept for a Camp are on the disk now: the one look (c5). */
-    private fun stat(entry: IncomingFile) = Look(System.nanoTime() / 1_000_000, entry.saved, entry.saved?.let { onDisk(File(it)) } == true, onDisk(File(temporaryDir, "${entry.fileId}.${entry.file.ext}")))
+    private fun stat(entry: IncomingFile) = Look(System.nanoTime() / 1_000_000, entry.saved, entry.saved?.let { isFile(File(it)) } == true, isFile(File(temporaryDir, "${entry.fileId}.${entry.file.ext}")))
 
     /**
      * [entry] looked at and kept, one look at a time: the last to look at the disk is the one kept, never an older look (c5).
