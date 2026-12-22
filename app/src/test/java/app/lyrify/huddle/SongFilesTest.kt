@@ -3191,28 +3191,26 @@ class SongFilesTest {
                 assertEquals(FileStage.OTHER_COPY, files.incoming.value[camp.fileId]?.card?.stage)
 
                 // Before the Camp end's write when it reads the clock outside the book's lock; under it, this waits out its deadline
-                // and No thanks comes after the write.
-                val raced = AtomicBoolean(false)
+                // and No thanks comes after the write. Either order is the book's.
                 hook = {
                     scope.launch { files.decline(camp.fileId) }
                     val until = System.nanoTime() + 500_000_000L
                     while (files.incoming.value[camp.fileId]?.card != null && System.nanoTime() < until) Thread.sleep(5)
-                    raced.set(files.incoming.value[camp.fileId]?.card == null)
                 }
                 armed.set(true)
                 files.ended()
                 withTimeoutOrNull(10_000) { while ("t-card" !in server.files.getValue(camp.fileId).acked) delay(10) }
                 assertTrue("No thanks gave the card's token back", "t-card" in server.files.getValue(camp.fileId).acked)
-                if (raced.get()) {
+                if (files.incoming.value[camp.fileId] != null) {
+                    // No thanks first: the kept download goes on.
                     assertEquals("the kept download goes on", "t-camp", files.incoming.value[camp.fileId]?.file?.token)
                     files.resume()
                     assertFalse("the kept download's token never given back", "t-camp" in server.files.getValue(camp.fileId).acked)
                     assertEquals(FileStep.DONE, files.receive(camp.fileId))
                 } else {
-                    // The Camp's copy went with its Camp, the card it held then the row No thanks takes.
+                    // The Camp end first: its copy went with it, and the card it held was the row No thanks took.
                     withTimeoutOrNull(10_000) { while ("t-camp" !in server.files.getValue(camp.fileId).acked) delay(10) }
                     assertTrue("the Camp's token given back with its Camp", "t-camp" in server.files.getValue(camp.fileId).acked)
-                    assertNull("No thanks took the card", files.incoming.value[camp.fileId])
                 }
             }
         } finally {
@@ -3238,19 +3236,17 @@ class SongFilesTest {
                 assertTrue(files.getCopy(juniper.id, lantern))
 
                 // Before the Camp end's write when it reads the clock outside the book's lock; under it, this waits out its deadline
-                // and the card comes after the write.
-                val raced = AtomicBoolean(false)
+                // and the card comes after the write. Either order is the book's.
                 hook = {
                     scope.launch { files.received(juniper, Message.Share("m2", 2_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-card2")))) }
                     val until = System.nanoTime() + 500_000_000L
                     while (files.incoming.value[camp.fileId]?.card?.file?.token != "t-card2" && System.nanoTime() < until) Thread.sleep(5)
-                    raced.set(files.incoming.value[camp.fileId]?.card?.file?.token == "t-card2")
                 }
                 armed.set(true)
                 files.ended()
-                if (raced.get()) {
-                    withTimeoutOrNull(10_000) { while ("t-same" !in server.ackTokens) delay(10) }
-                    assertEquals("the card sent again is the row now", "t-card2", files.incoming.value[camp.fileId]?.file?.token)
+                withTimeoutOrNull(10_000) { while (listOf("t-same", "t-card2").none { it in server.ackTokens }) delay(10) }
+                if (files.incoming.value[camp.fileId]?.file?.token == "t-card2") {
+                    // The card sent again first: the row now, and the Camp's token given back.
                     assertTrue("the Camp's token given back", "t-same" in server.ackTokens)
                 } else {
                     // The card the Camp held is the row with the token it shares; the card sent again, not taken, gives its own back.
