@@ -80,11 +80,11 @@ class WidgetTest {
 
     // The state from the player's
 
-    /** U2d0a (heartLabel moved to shared-ui and gives a compose resource): the heart's TalkBack name names the R ids itself. */
+    /** U2d0a: heartLabel moved to shared-ui (a compose resource); the widget reads :app's R id twin, heartLabelId. */
     @Test
     fun `the heart tells TalkBack what a tap does, Remove from Favourites while it is on (the wiring, read from the source)`() {
         val widgets = File("src/main/java/app/lyrify/widget/Widgets.kt").readText()
-        assertTrue(widgets.contains("contentDescription = LocalContext.current.getString(if (state.favourite) R.string.lib_unfavourite else R.string.lib_favourite_song),"))
+        assertTrue(widgets.contains("contentDescription = LocalContext.current.getString(heartLabelId(state.favourite)),"))
     }
 
     @Test

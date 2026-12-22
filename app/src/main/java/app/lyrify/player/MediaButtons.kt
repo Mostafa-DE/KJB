@@ -23,6 +23,7 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
 import app.lyrify.settings.NotificationButtons
 import app.lyrify.settings.Settings
+import app.lyrify.ui.heartLabelId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -140,9 +141,9 @@ fun notificationButtons(choice: NotificationButtons, favourite: Boolean, shuffle
     choice == NotificationButtons.SHUFFLE_REPEAT && (book || camp) -> emptyList()
     choice == NotificationButtons.FAVOURITE -> listOf(
         if (favourite) {
-            NotificationButton(COMMAND_FAVOURITE, CommandButton.ICON_HEART_FILLED, R.string.lib_unfavourite)
+            NotificationButton(COMMAND_FAVOURITE, CommandButton.ICON_HEART_FILLED, heartLabelId(on = true))
         } else {
-            NotificationButton(COMMAND_FAVOURITE, CommandButton.ICON_HEART_UNFILLED, R.string.lib_favourite_song)
+            NotificationButton(COMMAND_FAVOURITE, CommandButton.ICON_HEART_UNFILLED, heartLabelId(on = false))
         },
     )
     else -> listOf(

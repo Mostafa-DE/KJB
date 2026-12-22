@@ -237,7 +237,7 @@ fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     }
 }
 
-/** A song's heart for TalkBack (the sheet's, the player's, the widget's, the notification's): what a tap does now. */
+/** A song's heart for TalkBack (the song sheet's, the player's, the Camp's): what a tap does now. */
 fun heartLabel(on: Boolean): StringResource = if (on) Res.string.lib_unfavourite else Res.string.lib_favourite_song
 
 /** A collection page's heart for TalkBack: "Favourite this album", or "Remove from Favourites" while it is on. */
