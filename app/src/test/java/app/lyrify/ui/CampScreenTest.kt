@@ -521,6 +521,17 @@ class CampScreenTest {
     }
 
     @Test
+    fun `the header's pill and the Members sheet ask campMissing about the Camp's song playing now`() {
+        // campMissing's cases are CampStateTest's (U2d0b-2): its two readers pass the song playing and the app's Camp files.
+        val screen = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText()
+        assertTrue(screen.contains("val playing = place?.hash\n    val missing = campMissing(view, playing, camp.files)"))
+        assertTrue(screen.contains("sync = campSync(view, huddle, missing,"))
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
+        assertTrue(sheets.contains("val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }"))
+        assertTrue(sheets.contains("getting = campMissing(view, playing, camp.files),"))
+    }
+
+    @Test
     fun `for a song tapped in a Camp the host adds it, plays it now in the Camp or just for itself, a member adds it when let and else plays it just for themselves`() {
         assertEquals(listOf(CampPick.ADD, CampPick.NOW), campPicks(host(), null))
         assertEquals(listOf(CampPick.ADD, CampPick.NOW, CampPick.JUST_ME), campPicks(host(ownQueue = false), null))

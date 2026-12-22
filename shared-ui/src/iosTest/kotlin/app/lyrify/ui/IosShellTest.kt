@@ -111,7 +111,10 @@ class IosShellTest {
         // u-plan.md D4: no Huddle or Camp on the iPhone's screens until U2h, so reading one fails and names the fix; its
         // song files go nowhere and its matcher is not made. The wait ends in an assertion.
         assertTrue(runCatching { IosUiGraph.huddle }.exceptionOrNull()?.message.orEmpty().contains("U2h"))
-        assertTrue(runCatching { IosUiGraph.camp }.exceptionOrNull()?.message.orEmpty().contains("U2h"))
+        assertEquals(
+            "No Camp on the iPhone's screens yet: IosUiGraph gets I2c's Camp at U2h (u-plan.md D4).",
+            runCatching { IosUiGraph.camp }.exceptionOrNull()?.message,
+        )
         val toasts = ToastState()
         val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = 2)
         var matcher: CardMatcher? = null

@@ -145,7 +145,7 @@ fun campDedicatees(view: CampView, huddle: HuddleState): Map<String, CampFace> {
         .toMap()
 }
 
-/** Who sent a reaction ([CampReaction.self]): their face among [campFaces], the host first; null for someone not in the Camp. */
+/** Who sent a reaction ([app.lyrify.huddle.CampReaction.self]): their face among [campFaces], the host first; null for someone not in the Camp. */
 fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
     if (self == null) return null
     val faces = campFaces(view, huddle)
@@ -228,7 +228,7 @@ fun campPicks(view: CampView, self: String?): List<CampPick> = when {
 
 /**
  * Whether this member suggests songs to [view]'s Camp in place of adding them (4.5, design 2.4): its host lets it add
- * nothing ([campPicks]) and has the Camp's [social] side ([campSocial]).
+ * nothing ([campPicks]) and has the Camp's [social] side ([app.lyrify.huddle.campSocial]).
  */
 fun campSuggests(view: CampView, self: String?, social: Boolean): Boolean =
     social && (view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && CampPick.ADD !in campPicks(view, self)
@@ -237,7 +237,7 @@ fun campSuggests(view: CampView, self: String?, social: Boolean): Boolean =
 enum class CampWait { FAILED, EXPIRED, NO_ROOM, TEMP_HOST, SAVE_ASK, DOWNLOAD }
 
 /**
- * Why [playing] has no own copy yet ([campOwnSong] null), for the Camp's heart and More and the cover's double tap: its
+ * Why [playing] has no own copy yet (:app's campOwnSong null), for the Camp's heart and More and the cover's double tap: its
  * download still to come, or why this phone will not keep it: it could not be received, it expired, or no room (a full
  * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12). A
  * temporary copy ([IncomingFile.temporary], fx14), coming or here, offers "Save this song to keep it?" while [view]'s host

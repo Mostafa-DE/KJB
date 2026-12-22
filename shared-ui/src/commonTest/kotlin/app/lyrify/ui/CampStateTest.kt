@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampDedication
+import app.lyrify.huddle.CampFetch
+import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
@@ -130,6 +132,7 @@ class CampStateTest {
     fun thePlayerShowsTheCampWhileThisPhoneHostsJoinsListensOrPausedAndRejoinOnItsOwnMusic() {
         assertTrue(campPlayer(host()))
         assertTrue(campPlayer(host(away = StepOut.PAUSED)))
+        assertTrue(campPlayer(member()))
         assertTrue(campPlayer(member(CampPhase.JOINING)))
         assertTrue(campPlayer(member(CampPhase.STEPPED_OUT, StepOut.PAUSED)))
         assertFalse(campPlayer(member(CampPhase.STEPPED_OUT, StepOut.OWN)))
@@ -139,6 +142,34 @@ class CampStateTest {
         assertTrue(campRejoin(host(away = StepOut.OWN, ownQueue = false)))
         assertFalse(campRejoin(member(CampPhase.STEPPED_OUT, StepOut.PAUSED)))
         assertFalse(campRejoin(CampView(CampPhase.LEFT)))
+    }
+
+    @Test
+    fun aMembersCampSongIsMissingTillItHasACopyOrTheSongArrived() {
+        val arrived = mutableSetOf<String>()
+        val files = object : CampFiles {
+            override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+            override fun uploading(hash: String): Boolean = false
+
+            override fun room(size: Long): Boolean = true
+
+            override fun fetch(file: SongFile, how: CampFetch) {}
+
+            override fun playable(hash: String): SongRef? = SongRef("$SONG_FILE_SCHEME://$hash").takeIf { hash in arrived }
+
+            override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = true
+
+            override fun played(hash: String) {}
+
+            override fun ended() {}
+        }
+        assertTrue(campMissing(member(), "h-lantern", files))
+        assertFalse(campMissing(member().copy(copies = mapOf("h-lantern" to SongRef("Music/Paper Lantern.mp3"))), "h-lantern", files))
+        assertFalse(campMissing(host(), "h-lantern", files))
+        assertFalse(campMissing(member(), null, files))
+        arrived += "h-lantern"
+        assertFalse(campMissing(member(), "h-lantern", files))
     }
 
     @Test

@@ -566,7 +566,7 @@ class CampPlayerLayoutTest {
         // fx12 (the lead): the heart's reason was cut ("...It isn't sa..."). Measured with the toast's own text style; the
         // room is a 360 dp screen less the narrowest toast slot's sides (ScreenPadding) and the pill's 8 dp, 24 dp icon,
         // 8 dp gap and 16 dp end (Chrome.kt ToastPill).
-        val reasons = listOf(sharedWords("camp_wait_download")) + listOf("camp_not_saved_room", "huddle_file_failed", "huddle_file_expired", "camp_temp_host").map { sharedWords(it) }
+        val reasons = listOf("camp_wait_download", "camp_not_saved_room", "huddle_file_failed", "huddle_file_expired", "camp_temp_host").map { sharedWords(it) }
         var widths = emptyMap<String, Float>()
         compose.setContent {
             Shell(1.5f) {
