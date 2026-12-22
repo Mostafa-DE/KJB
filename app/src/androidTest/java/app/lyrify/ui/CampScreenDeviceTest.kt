@@ -82,7 +82,7 @@ class CampScreenDeviceTest {
             Shell(now.fontScale) {
                 key(now) {
                     Box(Modifier.requiredWidth(now.width).testTag(BAND)) {
-                        CampBand(title, CampSync.Waiting, context.getString(R.string.camp_control_host), "Korrimandel", faces(now.people), onClose = {}, onSettings = {}, onMembers = {})
+                        CampBand(title, CampSync.Waiting, "Only the host can change songs", "Korrimandel", faces(now.people), onClose = {}, onSettings = {}, onMembers = {})
                     }
                 }
             }
@@ -180,7 +180,7 @@ class CampScreenDeviceTest {
             Shell(2f) {
                 CampSettingsSheet(
                     hosting = true,
-                    who = context.getString(R.string.camp_control_you),
+                    who = "Only you can change songs",
                     rules = CampSettings(),
                     lateMs = 120,
                     keep = true,
@@ -211,7 +211,7 @@ class CampScreenDeviceTest {
         var left = 0
         compose.setContent {
             Shell(1f) {
-                CampSettingsSheet(false, who = context.getString(R.string.camp_control_host), rules = CampSettings(), lateMs = 0, keep = true, hostName = "Kit", cleanWords = false, onRules = {}, onKeep = {}, onLate = {}, onCleanWords = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
+                CampSettingsSheet(false, who = "Only the host can change songs", rules = CampSettings(), lateMs = 0, keep = true, hostName = "Kit", cleanWords = false, onRules = {}, onKeep = {}, onLate = {}, onCleanWords = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
             }
         }
         compose.onNodeWithText(context.getString(R.string.camp_settings_member)).assertExists()

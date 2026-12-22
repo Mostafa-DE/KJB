@@ -117,6 +117,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 import java.text.BreakIterator
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 // The Camp's sheets (lane A4, the approved mockup's flows 1, 3, 4, 6, 7, 8, 9 and 10): Start a Camp with its invites and
@@ -472,7 +473,7 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Bool
             val wait = when {
                 local != null -> null
                 file != null -> campWaitWords(file, incoming, streaming, view)
-                view.phase != CampPhase.HOSTING && view.state?.autoSend == true -> R.string.camp_wait_download
+                view.phase != CampPhase.HOSTING && view.state?.autoSend == true -> CampWait.DOWNLOAD
                 else -> null
             }
             campQueueRow(next, view, huddle, now = at == 0, local, wait = wait)
@@ -762,7 +763,7 @@ internal fun CampSettingsSheet(
  * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone). Who it is dedicated [to]
  * (4.5, design 3.2; none when not known).
  */
-data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false, @StringRes val wait: Int? = null, val to: CampFace? = null)
+data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false, val wait: CampWait? = null, val to: CampFace? = null)
 
 /**
  * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
@@ -770,7 +771,7 @@ data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, v
  * 4.2 host's state, or one who left and is not your friend), and then no heart either. Who it is dedicated to as the
  * Camp's faces name them ([campReactor]; 4.5).
  */
-fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null, @StringRes wait: Int? = null): CampQueueRow {
+fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null, wait: CampWait? = null): CampQueueRow {
     val you = song.by != null && song.by == huddle.self
     val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.firstOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
     return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null), wait = wait, to = song.dedication?.let { campReactor(view, huddle, it.to) })
@@ -917,10 +918,11 @@ internal fun CampQueueSheet(
                         val (favourite, heart) = rememberHeart(row.local.ref)
                         ChromeIconButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(heartLabel(favourite)), heart, glass = false, tint = if (favourite) LocalBrandColors.current.highlight else colors.onSurfaceVariant)
                     } else {
-                        val wait = row.wait ?: R.string.player_not_on_phone
+                        val wait = row.wait
+                        val words = wait?.let { campWaitText(it) } ?: stringResource(R.string.player_not_on_phone)
                         val toasts = LocalToasts.current
-                        ChromeIconButton(R.drawable.ic_favorite, stringResource(wait), {
-                            if (wait == R.string.camp_save_ask) onSaveAsk() else scope.launch { toasts.show(Toast(resources.getString(wait), if (wait == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)) }
+                        ChromeIconButton(R.drawable.ic_favorite, words, {
+                            if (wait == CampWait.SAVE_ASK) onSaveAsk() else scope.launch { toasts.show(Toast(words, if (wait == CampWait.SAVE_ASK) R.drawable.ic_download else R.drawable.ic_info)) }
                         }, glass = false, tint = colors.onSurface.copy(alpha = 0.38f))
                     }
                     if (item != null) onOut?.let { out -> ChromeIconButton(R.drawable.ic_close, resources.getString(R.string.camp_take_out, row.song.title), { out(item) }, glass = false) }
@@ -1000,7 +1002,7 @@ internal fun LeaveCampSheet(onLeave: (String?) -> Unit, onDismiss: () -> Unit) {
 
 /** One of a Camp's lines to pick: each of [codes] in its [words], or none ([none]: Just end, Just leave); [picked] is chosen. */
 @Composable
-private fun CampLineChips(codes: List<String>, words: List<Int>, @StringRes none: Int, picked: String?, onPick: (String?) -> Unit) {
+private fun CampLineChips(codes: List<String>, words: List<StringResource>, @StringRes none: Int, picked: String?, onPick: (String?) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
         codes.zip(words).forEach { (code, line) -> LyrifyChip(code == picked, onClick = { onPick(code) }, role = Role.RadioButton) { Text(stringResource(line)) } }
         LyrifyChip(picked == null, onClick = { onPick(null) }, role = Role.RadioButton) { Text(stringResource(none)) }
@@ -1359,7 +1361,7 @@ internal fun CampAnswerSheets(view: CampView) {
                         // One toast, as a second would replace the first.
                         toasts.show(
                             Toast(
-                                listOfNotNull(if (added && !dedicated) resources.getString(R.string.camp_dedicate_one, title) else campAddedWords(added, refs.size, title, resources), gone?.note?.takeIf { added }).joinToString(". "),
+                                listOfNotNull(if (added && !dedicated) resources.getString(R.string.camp_dedicate_one, title) else campAddedWords(added, refs.size, title), gone?.note?.takeIf { added }).joinToString(". "),
                                 R.drawable.ic_playlist_add,
                             ),
                         )
@@ -1396,7 +1398,7 @@ internal fun CampAnswerSheets(view: CampView) {
                             gone?.ahead?.invoke(taken)
                             gone?.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
                         } else {
-                            toasts.show(Toast(campAddedWords(false, refs.size, title, resources), R.drawable.ic_local_fire_department))
+                            toasts.show(Toast(campAddedWords(false, refs.size, title), R.drawable.ic_local_fire_department))
                         }
                     }
                 }

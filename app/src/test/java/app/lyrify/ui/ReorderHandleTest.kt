@@ -785,7 +785,7 @@ class ReorderHandleTest {
         campQueue(host = true) { CampAnswerSheets(rememberCampView()) }
         HuddleGraph.camp(activity).attach(CampPlayerFake)
         try {
-            for ((pick, said) in listOf(R.string.camp_add to activity.resources.getQuantityString(R.plurals.camp_added_songs, 2, 2) + ". " + note, R.string.camp_play_now to note)) {
+            for ((pick, said) in listOf(R.string.camp_add to "Added 2 songs to the Camp" + ". " + note, R.string.camp_play_now to note)) {
                 val written = huddle.cardsWritten.value
                 compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(pick))).fetchSemanticsNodes().isNotEmpty() }

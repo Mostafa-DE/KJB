@@ -1677,7 +1677,7 @@ internal fun CoverFace(
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
     val reason = campWaitWords(ui.item.song, incoming, streaming, rememberCampView())
-    val wait = stringResource(reason)
+    val wait = campWaitText(reason)
     // A double tap on a temporary copy the host lets this phone keep asks to save it, then loves the saved song (fx14); asked
     // of this song only.
     var saving by remember(ui.item.song) { mutableStateOf(false) }
@@ -1766,7 +1766,7 @@ internal fun CoverFace(
                     }
                 }
                 // This phone's own copy (a Camp song still arriving has none yet: no heart, the reason said; fx5).
-                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info, ask = { saving = true }.takeIf { reason == R.string.camp_save_ask })).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
+                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == CampWait.DOWNLOAD) R.drawable.ic_download else R.drawable.ic_info, ask = { saving = true }.takeIf { reason == CampWait.SAVE_ASK })).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
                 .then(if (onFlip != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onFlip) else Modifier)
                 .semantics { contentDescription = label },
         ) {

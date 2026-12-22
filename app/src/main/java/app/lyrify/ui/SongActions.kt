@@ -596,7 +596,7 @@ suspend fun ToastState.say(resources: Resources, outcome: Outcome?) {
 }
 
 /** The words of [said]. */
-fun saidText(resources: Resources, said: Said): String = when (said) {
+suspend fun saidText(resources: Resources, said: Said): String = when (said) {
     Said.PlaysNext -> resources.getString(R.string.lib_plays_next)
     Said.AddedToQueue -> resources.getString(R.string.lib_added_to_queue)
     is Said.AddedTo -> when {
@@ -619,7 +619,7 @@ fun saidText(resources: Resources, said: Said): String = when (said) {
         if (said.count == 1) resources.getString(R.string.lib_shown_again) else resources.getQuantityString(R.plurals.lib_shown_again_songs, said.count, said.count)
     Said.FolderHidden -> resources.getString(R.string.lib_folder_hidden)
     Said.NotSaved -> resources.getString(R.string.lib_not_saved)
-    is Said.CampAdded -> campAddedWords(said.added, said.count, said.title, resources)
+    is Said.CampAdded -> campAddedWords(said.added, said.count, said.title)
 }
 
 @DrawableRes
@@ -839,7 +839,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                             lasting.launch {
                                 val added = camp.add(step.songs)
                                 if (added) onActed()
-                                toasts.show(Toast(campAddedWords(added, step.songs.size, title, resources), R.drawable.ic_local_fire_department))
+                                toasts.show(Toast(campAddedWords(added, step.songs.size, title), R.drawable.ic_local_fire_department))
                             }
                         }
                         AddTarget.PlayNext -> playNext(step.songs, title)
