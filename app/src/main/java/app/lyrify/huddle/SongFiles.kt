@@ -474,6 +474,12 @@ data class WaitingCard(val friendId: String, val note: String? = null, val campI
 @Serializable
 private data class OwedAck(val fileId: String, val token: String, val expiresAt: Long)
 
+/** [acks] owed on top of these, one per file and token. */
+private fun List<OwedAck>.owing(acks: List<OwedAck>): List<OwedAck> = (this + acks).distinctBy { it.fileId to it.token }
+
+/** These without [token] of [fileId]: a row or card that takes it again needs it, so it is no longer owed (c5). */
+private fun List<OwedAck>.takenBack(fileId: String, token: String?): List<OwedAck> = filterNot { it.fileId == fileId && it.token == token }
+
 /** What `huddle-files.json` holds: song files sent, song files received, friends' asks to send one again, and acks owed. */
 @Serializable
 private data class FileBook(
@@ -654,7 +660,7 @@ class SongFiles(
                 wants = book.wants.filter { now - it.at < KEEP_MS },
                 asks = book.asks.filter { now - it.at < KEEP_MS },
                 // The Camp's own token given back by [resume] below, never the one its card still needs (c5), as [ended] does.
-                owed = (book.owed + campTokens(book.incoming)).distinct().filter { it.expiresAt > now },
+                owed = book.owed.owing(campTokens(book.incoming)),
             )
         } ?: return
         // What is on disk, said now its parts are read (council): the book, read before them, said 0.
@@ -693,7 +699,7 @@ class SongFiles(
             book.incoming.filter { it.stage == FileStage.SAVED && !it.temporary && it.file.token != null && it.file.expiresAt > clock() }.forEach { phone.receiveLater(it.fileId, false) }
             book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
         }
-        giveBack(book().owed.filter { it.expiresAt > clock() })
+        giveBack(book().owed)
     }
 
     /**
@@ -1016,11 +1022,11 @@ class SongFiles(
                     // A token no longer used goes, so the server can let the file go: a card sent again with another one and not
                     // taken (council), or the one a row taken again held (Grok review); owed till its ack answers (c5).
                     unused = (if (added) before?.file?.token else token.takeIf { before != null })?.takeIf { before?.file?.token != token && it != busy }?.let { OwedAck(file.fileId, it, file.expiresAt) }
-                    val owed = (book.owed + listOfNotNull(unused)).distinct()
-                    if (!taken) return@change book.copy(owed = owed)
+                    val nextOwed = book.owed.owing(listOfNotNull(unused))
+                    if (!taken) return@change book.copy(owed = nextOwed)
                     val wanted = book.wants.any { it.friendId == friend.id && it.song == song }
                     val wants = book.wants.filterNot { it.friendId == friend.id && it.song == song }
-                    if (!added) return@change book.copy(wants = wants, owed = owed)
+                    if (!added) return@change book.copy(wants = wants, owed = nextOwed)
                     next = when {
                         stage != FileStage.WAITING -> stage
                         // Nothing to fetch or save: its job only acknowledges it, so the server lets it go (u6).
@@ -1032,7 +1038,7 @@ class SongFiles(
                         else -> FileStage.WAITING
                     }
                     val made = IncomingFile(file.fileId, friend.id, song, file, next, saved = copy?.path, at = clock(), lyrics = message.lyrics.takeIf { copy?.path == null }, had = copy?.path != null, yes = wanted)
-                    book.copy(incoming = if (parked) book.incoming.map { if (it.fileId == file.fileId) it.copy(card = made) else it } else book.incoming.filterNot { it.fileId == file.fileId } + made, wants = wants, owed = owed)
+                    book.copy(incoming = if (parked) book.incoming.map { if (it.fileId == file.fileId) it.copy(card = made) else it } else book.incoming.filterNot { it.fileId == file.fileId } + made, wants = wants, owed = nextOwed.takenBack(file.fileId, token))
                 } ?: return // Not kept: nothing to fetch (Grok review).
                 giveBack(listOfNotNull(unused))
                 // A card on request (u6): have it or need it, told at once; another version waits for Get it or No thanks.
@@ -1316,27 +1322,34 @@ class SongFiles(
             // friend's card it holds while that card needs it (c5): not saved, or its saved file gone (Grok r11).
             // Kept, the friend's card's token, the row's own too when they are one (a friend's grant reuses its token), goes in the
             // token slot as the card goes and is acked after that write; while the row's own is still owed nothing is written.
-            val acked = now.file.token?.takeUnless { it == now.card?.takeIf { card -> !temporary || card.stage != FileStage.SAVED || !stat(card).there }?.file?.token }?.let { server.ackFile(entry.fileId, it) } ?: true
+            val shared = now.card?.takeIf { card -> !temporary || card.stage != FileStage.SAVED || !stat(card).there }?.file?.token?.takeIf { it == now.file.token }
+            val tried = now.file.token?.takeUnless { it == shared }
+            val acked = tried?.let { server.ackFile(entry.fileId, it) } ?: true
             if (!temporary && now.card?.file?.token != null && !acked) return FileStep.RETRY.also { if (had != null) withContext(Dispatchers.IO) { File(temporaryDir, part.name).renameTo(part) } }
             // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
             // a temporary copy goes back to it (Grok review), as theirs kept for the Camp does.
             // The lyrics go to the pipeline with the song saved; a temporary copy keeps them for Save. Kept, it is the friend's card's
             // own now (c5); temporary, a card that wanted it asks about the other version here, as its own download would.
-            // The card as the book has it now (received() takes no landing lock): one sent again since [now] was read gives its token.
+            // The card as the book has it now (received() takes no landing lock): one sent again since [now] was read gives its
+            // token, and the row's own, unless acked above, is owed (c5).
             var given: String? = null
+            var own: OwedAck? = null
             change { book ->
                 book.copy(
                     incoming = book.incoming.map {
                         if (it.fileId != entry.fileId) return@map it
                         given = if (temporary) null else it.card?.file?.token
+                        own = it.file.token?.takeIf { token -> given != null && token != given && !(acked && token == tried) }?.let { token -> OwedAck(entry.fileId, token, it.file.expiresAt) }
                         it.copy(
                             stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = given ?: it.file.token.takeUnless { acked }), lyrics = it.lyrics.takeIf { temporary }, had = had != null, temporary = temporary,
                             friendId = if (temporary) it.friendId else it.card?.friendId ?: it.friendId,
                             card = if (temporary) it.card?.let { held -> if (other && held.stage in UNDER_WAY) held.copy(stage = FileStage.OTHER_COPY) else held } else null,
                         )
                     },
+                    owed = book.owed.owing(listOfNotNull(own)),
                 )
             } ?: return FileStep.RETRY.also { if (temporary || had != null) withContext(Dispatchers.IO) { File(temporaryDir, part.name).renameTo(part) } }
+            giveBack(listOfNotNull(own))
             // With no answer it stays in the slot: the job waiting on this landing, or the next [resume], acks it ([receive]'s SAVED).
             val givenAcked = given?.let { token -> server.ackFile(entry.fileId, token).also { went -> if (went) slotCleared(entry.fileId, token) } } ?: true
             (acked && givenAcked) to saved.takeUnless { temporary || now.lyrics != null || had != null }
@@ -1580,31 +1593,37 @@ class SongFiles(
             var dropped: OwedAck? = null
             change { book ->
                 dropped = book.incoming.firstOrNull { it.fileId == fileId }?.let { now -> now.card?.file?.takeIf { it.token != now.file.token && it.expiresAt > clock() } }?.let { held -> held.token?.let { OwedAck(fileId, it, held.expiresAt) } }
-                book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(card = null) else it }, owed = (book.owed + listOfNotNull(dropped)).distinct())
+                book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(card = null) else it }, owed = book.owed.owing(listOfNotNull(dropped)))
             } ?: return@withLock false
             giveBack(listOfNotNull(dropped))
             if (card.file.onRequest) card.friendId?.let { tell(it, card.song, fileId, have = true) }
             return@withLock true
         }
         // Get it first: theirs comes, and the server is told nothing. Get it tapped meanwhile waits for this ([download], c5).
-        val entry = row?.takeIf { it.stage == FileStage.OTHER_COPY } ?: return@withLock true
-        // Written down before its ack (c5): No thanks stands once tapped, and Get it never meets a file the server let go.
-        val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() }?.let { OwedAck(fileId, it, entry.file.expiresAt) }
+        if (row?.stage != FileStage.OTHER_COPY) return@withLock true
         // A queue plays its part now (a Camp, c5): it stays for it as a temporary copy, which goes as the Camp ends.
         val playing = "$SCHEME://$fileId" in _arriving.value
+        // The row as the book has it then, as the card's branch reads it: one taken again by a newer card meanwhile is left as it
+        // is. Written down before its ack (c5): No thanks stands once tapped, and Get it never meets a file the server let go.
+        var entry: IncomingFile? = null
+        var token: OwedAck? = null
         change { book ->
+            val now = book.incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY } ?: return@change book
+            entry = now
+            token = now.file.token?.takeIf { now.file.expiresAt > clock() }?.let { OwedAck(fileId, it, now.file.expiresAt) }
             book.copy(
-                incoming = if (playing) book.incoming.map { if (it.fileId == fileId) it.copy(friendId = null, temporary = true, file = it.file.copy(token = null)) else it } else book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY },
-                owed = (book.owed + listOfNotNull(token)).distinct(),
+                incoming = if (playing) book.incoming.map { if (it === now) it.copy(friendId = null, temporary = true, file = it.file.copy(token = null)) else it } else book.incoming - now,
+                owed = book.owed.owing(listOfNotNull(token)),
             )
         } ?: return@withLock false
+        val declined = entry ?: return@withLock true
         giveBack(listOfNotNull(token))
         // No thanks to a card on request (u6): its sender hears this phone has the song, so it never goes up for it; once
         // written down, never while still asked (Grok review).
-        if (entry.file.onRequest) entry.friendId?.let { tell(it, entry.song, fileId, have = true) }
+        if (declined.file.onRequest) declined.friendId?.let { tell(it, declined.song, fileId, have = true) }
         // Its part goes now, never left till the next start (council).
         if (!playing) {
-            arrival(entry).delete()
+            arrival(declined).delete()
             arrivals.remove(fileId)
         }
         true
@@ -1691,7 +1710,7 @@ class SongFiles(
                 change { book ->
                     val before = book.incoming.firstOrNull { it.fileId == file.fileId }
                     when {
-                        before == null -> book.copy(incoming = book.incoming + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock(), temporary = how == CampFetch.TEMPORARY, lyrics = campLyrics[file.fileId]))
+                        before == null -> book.copy(incoming = book.incoming + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock(), temporary = how == CampFetch.TEMPORARY, lyrics = campLyrics[file.fileId]), owed = book.owed.takenBack(file.fileId, file.token))
                         // One that cannot come by itself (a friend's card left on the server, asked first, failed or without room), or
                         // a saved one whose file was deleted since: the Camp's now, as the Camp keeps its songs, and a friend's card
                         // held aside as it was till the Camp is over ([IncomingFile.card], c5), its own answer to another version kept (Opus).
@@ -1699,7 +1718,7 @@ class SongFiles(
                             taken = before
                             // A Camp's own earlier token given back, never the one its card still needs.
                             dropped = before.file.token?.takeIf { it != file.token && it != (before.card ?: before.takeIf { row -> row.friendId != null })?.file?.token }?.let { OwedAck(file.fileId, it, before.file.expiresAt) }
-                            book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = FileStage.WAITING, got = 0, saved = null, at = clock(), temporary = how == CampFetch.TEMPORARY && it.card?.stage !in UNDER_WAY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it }, owed = (book.owed + listOfNotNull(dropped)).distinct())
+                            book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = FileStage.WAITING, got = 0, saved = null, at = clock(), temporary = how == CampFetch.TEMPORARY && it.card?.stage !in UNDER_WAY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it }, owed = book.owed.owing(listOfNotNull(dropped)).takenBack(file.fileId, file.token))
                         }
                         else -> book
                     }
@@ -1773,12 +1792,12 @@ class SongFiles(
                 stream.second.close()
                 // Never a token a row still holds: a friend's card's, which it may still need (c5).
                 if (!stream.second.complete) return@launch
-                var owed: OwedAck? = null
+                var dropped: OwedAck? = null
                 change { book ->
-                    owed = stream.first.token?.takeIf { token -> book.incoming.none { it.file.token == token || it.card?.file?.token == token } }?.let { OwedAck(fileId, it, stream.first.expiresAt) }
-                    book.copy(owed = (book.owed + listOfNotNull(owed)).distinct())
-                }
-                giveBack(listOfNotNull(owed))
+                    dropped = stream.first.token?.takeIf { token -> book.incoming.none { it.file.token == token || it.card?.file?.token == token } }?.let { OwedAck(fileId, it, stream.first.expiresAt) }
+                    book.copy(owed = book.owed.owing(listOfNotNull(dropped)))
+                } ?: return@launch
+                giveBack(listOfNotNull(dropped))
             }
         }
     }
@@ -1798,9 +1817,12 @@ class SongFiles(
         if (copy != null && copy.path == null && !other) return KeepAnswer.OTHER_COPY
         val here = entry.stage == FileStage.SAVED
         // The card's token goes in the slot, acked after the write; the row's own first, so the slot never drops an owed one (c5).
-        // The slot takes the card as the book has it then: one sent again during the save gives its own token.
-        if (entry.card?.file?.token?.takeIf { here && it != entry.file.token } != null) entry.file.token?.let { if (!server.ackFile(fileId, it)) return KeepAnswer.NOT_SAVED }
+        // The slot takes the card as the book has it then: one sent again during the save gives its own token, and the row's
+        // own, unless acked here first, is owed.
+        val preAcked = entry.file.token?.takeIf { token -> entry.card?.file?.token?.let { here && it != token } == true }
+        if (preAcked != null && !server.ackFile(fileId, preAcked)) return KeepAnswer.NOT_SAVED
         var given: String? = null
+        var own: OwedAck? = null
         // One still coming with the same audio here lands as kept, and [finish] finds that copy then.
         val saved = when {
             !here -> entry.saved
@@ -1815,8 +1837,10 @@ class SongFiles(
                                 incoming = book.incoming.map {
                                     if (it.fileId != fileId) return@map it
                                     given = it.card?.file?.token?.takeIf { token -> token != it.file.token }
+                                    own = it.file.token?.takeIf { token -> given != null && token != preAcked }?.let { token -> OwedAck(fileId, token, it.file.expiresAt) }
                                     it.copy(temporary = false, saved = path, lyrics = null, had = false, friendId = it.card?.friendId ?: it.friendId, card = null, file = it.file.copy(token = given ?: it.file.token))
                                 },
+                                owed = book.owed.owing(listOfNotNull(own)),
                             )
                         } != null
                     })
@@ -1831,14 +1855,17 @@ class SongFiles(
                     incoming = book.incoming.map {
                         if (it.fileId != fileId) return@map it
                         given = it.card?.file?.token?.takeIf { token -> here && token != it.file.token }
+                        own = it.file.token?.takeIf { token -> given != null && token != preAcked }?.let { token -> OwedAck(fileId, token, it.file.expiresAt) }
                         it.copy(
                             temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { here }, had = here, yes = it.yes || other, file = it.file.copy(token = given ?: it.file.token),
                             friendId = if (here) it.card?.friendId ?: it.friendId else it.friendId, card = if (here) null else it.card?.let { held -> held.copy(stage = FileStage.WAITING, yes = held.yes || other) },
                         )
                     },
+                    owed = book.owed.owing(listOfNotNull(own)),
                 )
             } ?: return KeepAnswer.NOT_SAVED
         }
+        giveBack(listOfNotNull(own))
         // With no answer it stays in the slot: its job acks it ([receive]'s SAVED), queued now or at the next start ([resume]).
         given?.let { token -> if (server.ackFile(fileId, token)) slotCleared(fileId, token) else phone.receiveLater(fileId, false) }
         // The same audio here: the temporary copy stays till the Camp ends, as it may still read it ([source], council P1).
@@ -1868,6 +1895,7 @@ class SongFiles(
             last?.join()
             try {
                 val auto = phone.autoDownload()
+                var dropped = emptyList<OwedAck>()
                 landing.withLock {
                     val before = book().incoming
                     // A friend's card that wants its file now (c5), or comes now ([afterCamp]): the download goes on as that card's
@@ -1880,13 +1908,18 @@ class SongFiles(
                         }
                     }
                     // A card whose file ended while the Camp held it says so (c5). The Camp's own token given back, never the one
-                    // its card still needs (c5).
-                    val owed = campTokens(before)
-                    val after = change { book -> book.copy(incoming = afterCamp(book.incoming, auto).map { if ((it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= clock() && before.any { held -> held.card?.fileId == it.fileId }) it.copy(stage = FileStage.EXPIRED) else it }, owed = (book.owed + owed).distinct()) } ?: return@withLock
-                    giveBack(owed)
-                    after.incoming.filter { it.stage in UNDER_WAY && before.any { held -> held.card?.fileId == it.fileId } }.forEach { phone.receiveLater(it.fileId, phone.wifiOnly()) }
+                    // its card still needs (c5), both from the book as it is then, as [start] reads them.
+                    var cards = emptySet<String>()
+                    val after = change { book ->
+                        cards = book.incoming.mapNotNullTo(HashSet()) { it.card?.fileId }
+                        dropped = campTokens(book.incoming)
+                        book.copy(incoming = afterCamp(book.incoming, auto).map { if ((it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= clock() && it.fileId in cards) it.copy(stage = FileStage.EXPIRED) else it }, owed = book.owed.owing(dropped))
+                    } ?: return@withLock
+                    after.incoming.filter { it.stage in UNDER_WAY && it.fileId in cards }.forEach { phone.receiveLater(it.fileId, phone.wifiOnly()) }
                     withContext(Dispatchers.IO) { temporaryDir.listFiles().orEmpty().forEach { it.delete() } }
                 }
+                // Outside the landing: an ack with no answer holds up no landing or Save meanwhile.
+                giveBack(dropped)
             } finally {
                 going -= gone.toSet()
             }
@@ -1911,9 +1944,20 @@ class SongFiles(
     /** The Camp's own token of each row holding a friend's card, never the one that card still needs (c5). */
     private fun campTokens(rows: List<IncomingFile>): List<OwedAck> = rows.filter { row -> row.card?.let { it.file.token != row.file.token } == true }.mapNotNull { row -> row.file.token?.let { OwedAck(row.fileId, it, row.file.expiresAt) } }
 
-    /** [acks] sent, each off the book once answered: one for a file ended or a token acked before answers so too (files.ts ackFile, ack.ts). */
+    /**
+     * [acks] sent, each off the book once answered: one for a file ended or a token acked before answers so too (files.ts ackFile,
+     * ack.ts). One past its file's end, or that a row, a card or a stream holds again, goes off the book unsent (c5).
+     */
     private suspend fun giveBack(acks: List<OwedAck>) {
-        acks.forEach { ack -> if (server.ackFile(ack.fileId, ack.token)) change { book -> book.copy(owed = book.owed - ack) } }
+        acks.forEach { ack ->
+            var send = false
+            change { book ->
+                val held = book.incoming.any { it.fileId == ack.fileId && (it.file.token == ack.token || it.card?.file?.token == ack.token) } || streams[ack.fileId]?.first?.token == ack.token
+                send = !held && ack.expiresAt > clock()
+                if (send) book else book.copy(owed = book.owed.takenBack(ack.fileId, ack.token))
+            }
+            if (send && server.ackFile(ack.fileId, ack.token)) change { book -> book.copy(owed = book.owed.takenBack(ack.fileId, ack.token)) }
+        }
     }
 
     /** The song file [fileId] as the player reads it: arriving, or saved; null for none. */
