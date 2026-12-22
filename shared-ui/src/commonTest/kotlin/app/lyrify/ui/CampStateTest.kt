@@ -210,6 +210,7 @@ class CampStateTest {
     fun aMemberIsAskedOncePerJoinToKeepTheSongsAndSuggestsWhenItMayNotAdd() {
         assertTrue(campKeepAsk(member()))
         assertTrue(campKeepAsk(member(CampPhase.JOINING)))
+        assertTrue(campKeepAsk(member(CampPhase.STEPPED_OUT, StepOut.PAUSED)))
         assertFalse(campKeepAsk(member().copy(keep = false)), "answered")
         assertFalse(campKeepAsk(member(CampPhase.JOINING).copy(state = null)), "no state yet")
         assertFalse(campKeepAsk(member(state = state().copy(membersKeep = false))))
