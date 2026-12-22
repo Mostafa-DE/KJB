@@ -35,6 +35,9 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FakeServer
@@ -49,6 +52,7 @@ import app.lyrify.huddle.MemoryHuddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
+import app.lyrify.huddle.campLink
 import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
@@ -315,22 +319,25 @@ class AppShellTest {
     }
 
     @Test
-    fun theHuddleHelpersWithNoGraphProvidedReadTheAppsHuddleAndTheMatcherItHasNow() {
+    fun theHuddleHelpersWithNoGraphProvidedReadTheAppsHuddleCampAndTheMatcherItHasNow() {
         // The app graph reads HuddleGraph at each use: a matcher put in place after the app started is the one shown.
         val app = compose.activity.application
         val matcher = CardMatcher(listOf(song("Music/Rook/Lantern.mp3")))
         val before = HuddleGraph.putMatcher(MutableStateFlow(matcher))
         try {
             var huddle: Huddle? = null
+            var camp: Camp? = null
             var read: CardMatcher? = null
             var graph: UiGraph? = null
             compose.setContent {
                 huddle = rememberHuddle()
+                camp = rememberCamp()
                 read = rememberCardMatcher()
                 graph = LocalUiGraph.current
             }
             compose.waitForIdle()
             assertSame(HuddleGraph.huddle(app), huddle)
+            assertSame(HuddleGraph.camp(app), camp)
             assertSame(matcher, read)
             assertSame(HuddleGraph.files(app), graph?.songFiles)
             assertSame(HuddleGraph.unmetered, graph?.unmetered)
@@ -340,9 +347,9 @@ class AppShellTest {
     }
 
     @Test
-    fun theHuddleHelpersReadTheProvidedGraphsHuddleSongFilesAndNetwork() {
-        // A provider's Huddle, matcher, song files and network are what Huddle's state and a friend's song button use,
-        // never the app's. Each wait ends in an assertion.
+    fun theHuddleHelpersReadTheProvidedGraphsHuddleCampSongFilesAndNetwork() {
+        // A provider's Huddle, Camp, matcher, song files and network are what Huddle's state, the Camp's view and a friend's
+        // song button use, never the app's. Each wait ends in an assertion.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
         val asked = mutableListOf<Pair<String, CardSong>>()
@@ -352,6 +359,8 @@ class AppShellTest {
         val unmetered = MutableStateFlow(false)
         val matcher = CardMatcher(listOf(song("Music/Kit/Harbour.mp3")))
         var read: CardMatcher? = null
+        val camp = Camp(campLink(huddle), HuddleGraph.files(compose.activity.application), scope, ticks = { 0L }, bootMs = { 0L })
+        var campView: CampView? = null
         val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = 2)
         val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
         val waiting = IncomingFile("Zm9vYmFyYmF6cXV4MTIzNA", "f1", lantern, SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000), FileStage.WAITING, at = 6)
@@ -369,6 +378,7 @@ class AppShellTest {
                             override suspend fun update(change: (Settings) -> Settings): Boolean = true
                         }
                         override val huddle = huddle
+                        override val camp = camp
                         override val cardMatcher = MutableStateFlow(matcher)
                         override val songFiles = files
                         override val unmetered = unmetered
@@ -378,6 +388,7 @@ class AppShellTest {
                     LyrifyTheme {
                         name = rememberHuddleState()?.name
                         read = rememberCardMatcher()
+                        campView = rememberCampView()
                         FriendSongButton(wren, lantern, PeekOffer.Missing, copy, onPlay = {})
                     }
                 }
@@ -385,6 +396,9 @@ class AppShellTest {
             runCatching { compose.waitUntil(5_000) { name != null } }
             assertEquals("Kit", name)
             assertSame(matcher, read)
+            camp.putView(CampView(CampPhase.INVITED))
+            runCatching { compose.waitUntil(5_000) { campView?.phase == CampPhase.INVITED } }
+            assertEquals(CampPhase.INVITED, campView?.phase)
             compose.onNodeWithText("Get Wren's copy").performClick()
             runCatching { compose.waitUntil(5_000) { toasts.current != null } }
             assertEquals(listOf("f1" to lantern), asked)

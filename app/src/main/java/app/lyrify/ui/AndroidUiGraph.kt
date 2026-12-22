@@ -3,6 +3,7 @@ package app.lyrify.ui
 import android.content.Context
 import android.content.res.Resources
 import app.lyrify.Lyrify
+import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
@@ -44,6 +45,8 @@ class AndroidUiGraph(
     override val favourites: FavouritesPort get() = LibraryGraph.favourites(context)
 
     override val huddle: Huddle get() = HuddleGraph.huddle(context)
+
+    override val camp: Camp get() = HuddleGraph.camp(context)
 
     override val cardMatcher: StateFlow<CardMatcher?> get() = HuddleGraph.matcher(context)
 

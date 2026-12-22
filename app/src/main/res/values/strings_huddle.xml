@@ -302,8 +302,6 @@
     <!-- A friend's song file whose song this phone has in another version (u6): Get it downloads theirs, No thanks lets it go. -->
     <string name="huddle_file_other_copy">You have a copy of this song. Get theirs too?</string>
     <string name="huddle_file_no_thanks">No thanks</string>
-    <string name="huddle_file_expired">This song expired</string>
-    <string name="huddle_file_failed">Couldn\'t receive this song</string>
     <!-- On the Huddle page: "Auk asks for Paper Lantern again". -->
     <string name="huddle_file_asks">%1$s asks for %2$s again</string>
     <string name="huddle_file_wants">%1$s wants your copy of %2$s</string>
@@ -483,17 +481,6 @@
     <string name="camp_save_ask">Save this song to keep it?</string>
     <string name="camp_save_ask_text">It downloads to your phone and stays in your library.</string>
     <string name="camp_save">Save</string>
-    <string name="camp_temp_host">Host keeps it temporary</string>
-    <string name="camp_wait_download">Available once downloaded</string>
-    <!-- Why a Camp song is not saved on this phone, full or only streaming (fx12): whole in the one-line toast at 360 dp
-         and font 1.5, as Huddle's "Couldn't receive this song" and "This song expired" are for the other two cases. -->
-    <string name="camp_not_saved_room">No room on your phone</string>
-    <string name="camp_control_you">Only you can change songs</string>
-    <string name="camp_control_host">Only the host can change songs</string>
-    <string name="camp_control_all">Everyone can change songs</string>
-    <!-- The host lets some members control (cf2): you among them (the host, or a member let control), or not. -->
-    <string name="camp_control_you_others">You and others can change songs</string>
-    <string name="camp_control_host_others">The host and others can change songs</string>
     <string name="camp_sync_with">Live · with %1$s</string>
     <string name="camp_on_count" tools:ignore="PluralsCandidate">Your Camp is on · %1$d in Camp</string>
     <!-- Camp settings. -->
@@ -548,22 +535,10 @@
     <string name="camp_just_me">Play just for me</string>
     <string name="camp_just_me_text">You step out. The Camp goes on and you can rejoin.</string>
     <string name="camp_no_adding">%1$s hasn\'t let friends add songs.</string>
-    <string name="camp_added">%1$s is in the Camp queue</string>
-    <string name="camp_not_added">Couldn\'t add it to the Camp</string>
-    <string name="camp_not_added_songs">Couldn\'t add them to the Camp</string>
     <string name="camp_not_added_said">Couldn\'t add %1$s to the Camp</string>
-    <plurals name="camp_added_songs">
-        <item quantity="one">Added %1$d song to the Camp</item>
-        <item quantity="other">Added %1$d songs to the Camp</item>
-    </plurals>
     <!-- Under a selection's count past what a Camp takes at once ("12 selected"). -->
     <string name="camp_selected_cap">Camp takes %1$d</string>
     <string name="camp_add_to_text">Plays for everyone in the Camp</string>
-    <plurals name="camp_add_max">
-        <item quantity="one">Up to %1$d song at a time</item>
-        <item quantity="other">Up to %1$d songs at a time</item>
-    </plurals>
-    <string name="camp_add_one">%1$s\'s KJB takes one song at a time</string>
     <!-- Two copies of a Camp song. -->
     <string name="camp_copies_title">You have another version</string>
     <string name="camp_copies_text">Delete yours or keep both? The Camp plays %1$s\'s copy so everyone hears the same version. It is saved in your kjb folder, which KJB plays first.</string>
@@ -647,9 +622,6 @@
     <string name="camp_clean_words_text">Swaps the swear lines for Whoa 🤯, Hell yeah 🤘 and No way 😱</string>
     <!-- The host's End sheet (4.5, social): a closing line everyone sees, or pass the mic and leave with a goodbye. -->
     <string name="camp_end_line">Close the show with one line. Everyone sees it.</string>
-    <string name="camp_closing_goodnight">Thank you, goodnight! 🤘</string>
-    <string name="camp_closing_show">That\'s the show 🎸</string>
-    <string name="camp_closing_encore">Encore next time 🔥</string>
     <string name="camp_closing_none">Just end</string>
     <string name="camp_end_recap">You get a recap. Everything else from this Camp is deleted.</string>
     <string name="camp_pass_or">Or pass the mic and leave</string>
@@ -658,10 +630,6 @@
     <string name="camp_pass_pick">Pick who gets the mic</string>
     <!-- Goodbyes, on the End sheet and a member's Leave sheet. -->
     <string name="camp_say_goodbye">Say goodbye</string>
-    <string name="camp_bye_rock">Rock on 🤘</string>
-    <string name="camp_bye_cheers">Cheers 🍻</string>
-    <string name="camp_bye_peace">Peace out ✌️</string>
-    <string name="camp_bye_night">Goodnight, rockers 🌙</string>
     <string name="camp_bye_none">Just leave</string>
     <!-- The host's banners (4.5, social): "2 of 4 want to skip", "Wren and Auk asked"; "Auk suggests: Orbit Song". -->
     <string name="camp_skip_wants" tools:ignore="PluralsCandidate">%1$d of %2$d want to skip</string>

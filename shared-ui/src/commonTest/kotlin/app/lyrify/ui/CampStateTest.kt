@@ -1,22 +1,41 @@
 package app.lyrify.ui
 
 import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampDedication
+import app.lyrify.huddle.CampFetch
+import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.SONG_FILE_SCHEME
+import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.StepOut
+import app.lyrify.library.SongRef
+import app.lyrify.player.CampPicked
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
+import app.lyrify.player.pickedSource
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.camp_control_all
+import app.lyrify.sharedui.camp_control_host
+import app.lyrify.sharedui.camp_control_host_others
+import app.lyrify.sharedui.camp_control_you
+import app.lyrify.sharedui.camp_control_you_others
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The Camp's state helpers, the part that runs on the iPhone: :app's CampScreenTest cases for them, made-up names only. */
@@ -29,13 +48,14 @@ class CampStateTest {
 
     private val me = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend("kit"), friend("auk", rename = "Auk B"), friend("rook", level = 1)))
 
-    private fun state(members: List<CampMember> = emptyList(), playing: Boolean = true, control: CampControl = CampControl.HOST) =
-        Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, playing, lantern, "h-lantern", next = listOf(CampSong(bell, "h-bell")), control = control, members = members)
+    private fun state(members: List<CampMember> = emptyList(), playing: Boolean = true, control: CampControl = CampControl.HOST, membersAdd: Boolean = false) =
+        Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, playing, lantern, "h-lantern", next = listOf(CampSong(bell, "h-bell")), control = control, membersAdd = membersAdd, members = members)
 
     private fun member(phase: CampPhase = CampPhase.LISTENING, away: StepOut? = null, state: Message.CampState = state()) =
         CampView(phase, "camp-1", "f-kit", "kit", state, away = away)
 
-    private fun host(state: Message.CampState = state(), away: StepOut? = null) = CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state, away = away)
+    private fun host(state: Message.CampState = state(), away: StepOut? = null, ownQueue: Boolean = true) =
+        CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state, away = away, ownQueue = ownQueue)
 
     @Test
     fun theFacesAreTheHostFirstThenTheMembersYouAsYouFriendsByTheirNameAwayGreyed() {
@@ -106,5 +126,144 @@ class CampStateTest {
         assertFalse(of(member().copy(hostAway = true)).getValue("f-kit").playing)
         assertFalse(of(member().copy(phase = CampPhase.LEFT)).getValue("f-kit").playing)
         assertEquals(friendsNow(huddle, now), friendsNow(huddle, now, CampView()))
+    }
+
+    @Test
+    fun thePlayerShowsTheCampWhileThisPhoneHostsJoinsListensOrPausedAndRejoinOnItsOwnMusic() {
+        assertTrue(campPlayer(host()))
+        assertTrue(campPlayer(host(away = StepOut.PAUSED)))
+        assertTrue(campPlayer(member()))
+        assertTrue(campPlayer(member(CampPhase.JOINING)))
+        assertTrue(campPlayer(member(CampPhase.STEPPED_OUT, StepOut.PAUSED)))
+        assertFalse(campPlayer(member(CampPhase.STEPPED_OUT, StepOut.OWN)))
+        assertFalse(campPlayer(host(away = StepOut.OWN, ownQueue = false)))
+        for (phase in listOf(CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)) assertFalse(campPlayer(CampView(phase)))
+        assertTrue(campRejoin(member(CampPhase.STEPPED_OUT, StepOut.OWN)))
+        assertTrue(campRejoin(host(away = StepOut.OWN, ownQueue = false)))
+        assertFalse(campRejoin(member(CampPhase.STEPPED_OUT, StepOut.PAUSED)))
+        assertFalse(campRejoin(CampView(CampPhase.LEFT)))
+    }
+
+    @Test
+    fun aMembersCampSongIsMissingTillItHasACopyOrTheSongArrived() {
+        val arrived = mutableSetOf<String>()
+        val files = object : CampFiles {
+            override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+            override fun uploading(hash: String): Boolean = false
+
+            override fun room(size: Long): Boolean = true
+
+            override fun fetch(file: SongFile, how: CampFetch) {}
+
+            override fun playable(hash: String): SongRef? = SongRef("$SONG_FILE_SCHEME://$hash").takeIf { hash in arrived }
+
+            override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = true
+
+            override fun played(hash: String) {}
+
+            override fun ended() {}
+        }
+        assertTrue(campMissing(member(), "h-lantern", files))
+        assertFalse(campMissing(member().copy(copies = mapOf("h-lantern" to SongRef("Music/Paper Lantern.mp3"))), "h-lantern", files))
+        assertFalse(campMissing(host(), "h-lantern", files))
+        assertFalse(campMissing(member(), null, files))
+        arrived += "h-lantern"
+        assertFalse(campMissing(member(), "h-lantern", files))
+    }
+
+    @Test
+    fun aTappedSongsPicksAndWhyAddCannotTakeThemAtOnce() {
+        assertEquals(listOf(CampPick.ADD, CampPick.NOW), campPicks(host(), null))
+        assertEquals(listOf(CampPick.ADD, CampPick.NOW, CampPick.JUST_ME), campPicks(host(ownQueue = false), null))
+        assertEquals(listOf(CampPick.JUST_ME), campPicks(member(), null))
+        assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(membersAdd = true)), null))
+        assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(control = CampControl.EVERYONE)), null))
+        val older = me.copy(friends = listOf(friend("kit", level = Messages.FILE_LEVEL)))
+        assertNull(campAddLimit(1, member(), older))
+        assertNull(campAddLimit(10, member(), me))
+        assertEquals(CampAddLimit.TOO_MANY, campAddLimit(11, member(), me))
+        assertEquals(CampAddLimit.TOO_MANY, campAddLimit(11, member(), older))
+        assertEquals(CampAddLimit.ONE_AT_A_TIME, campAddLimit(2, member(), older))
+        assertNull(campAddLimit(2, member(), me.copy(friends = emptyList())), "Kit left Wren's friends")
+        assertNull(campAddLimit(2, member(), null), "the Huddle not read yet")
+        assertNull(campAddLimit(2, host(), older), "Wren hosts")
+        val picked = List(3) { SongRef("/music/Picked $it.mp3") }
+        assertEquals(picked, campPickSongs(CampPicked(picked, 0, pickedSource("3 songs"))))
+        assertEquals(listOf(picked[1]), campPickSongs(CampPicked(picked, 1, QueueSource(SourceKind.SONGS, "songs", ""))))
+    }
+
+    @Test
+    fun theHeaderSaysWhoCanChangeSongsAMemberTheHostLetsControlAmongThem() {
+        val kit = CampMember("kit", CampMemberState.LISTENING, "s-kit", controls = true)
+        val moss = CampMember("moss", CampMemberState.LISTENING, "s-moss")
+        assertEquals(Res.string.camp_control_you, campControlWords(host(state(members = listOf(moss))), "s-wren"))
+        assertEquals(Res.string.camp_control_you_others, campControlWords(host(state(members = listOf(kit, moss))), "s-wren"))
+        val led = CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state(members = listOf(kit, moss)))
+        assertEquals(Res.string.camp_control_you_others, campControlWords(led, "s-kit"))
+        assertEquals(Res.string.camp_control_host_others, campControlWords(led, "s-moss"))
+        assertEquals(Res.string.camp_control_host, campControlWords(led.copy(state = state(members = listOf(moss))), "s-moss"))
+        assertEquals(Res.string.camp_control_all, campControlWords(led.copy(state = state(members = listOf(kit, moss), control = CampControl.EVERYONE)), "s-moss"))
+    }
+
+    @Test
+    fun aMemberIsAskedOncePerJoinToKeepTheSongsAndSuggestsWhenItMayNotAdd() {
+        assertTrue(campKeepAsk(member()))
+        assertTrue(campKeepAsk(member(CampPhase.JOINING)))
+        assertTrue(campKeepAsk(member(CampPhase.STEPPED_OUT, StepOut.PAUSED)))
+        assertFalse(campKeepAsk(member().copy(keep = false)), "answered")
+        assertFalse(campKeepAsk(member(CampPhase.JOINING).copy(state = null)), "no state yet")
+        assertFalse(campKeepAsk(member(state = state().copy(membersKeep = false))))
+        assertFalse(campKeepAsk(member(state = state().copy(autoSend = false))))
+        assertFalse(campKeepAsk(host()))
+        assertTrue(campSuggests(member(), "s-wren", social = true))
+        assertFalse(campSuggests(member(), "s-wren", social = false), "a host before 4.5")
+        assertFalse(campSuggests(member(state = state(membersAdd = true)), "s-wren", social = true))
+        assertFalse(campSuggests(host(), "s-wren", social = true))
+    }
+
+    @Test
+    fun startInviteAndLeaveListTheFriendsWhoCanJoinAndTheHeirsWhoAreFriends() {
+        assertEquals(listOf(friend("kit"), friend("auk", rename = "Auk B")) to listOf(friend("rook", level = 1)), campFriends(me))
+        val many = HuddleState(friends = (1..12).map { friend("f$it") })
+        assertEquals((1..9).map { "f-f$it" }.toSet(), campInvited(campFriends(many).first, null))
+        assertEquals(setOf("f-auk"), campInvited(campFriends(me).first, "f-auk"))
+        assertEquals(setOf("f-kit", "f-auk"), campInvited(campFriends(me).first, "f-rook"))
+        val juniper = friend("juniper")
+        val huddle = me.copy(friends = me.friends + juniper)
+        val members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"))
+        assertEquals(listOf(juniper) to listOf(friend("auk", rename = "Auk B")), campInvitable(host(state(members = members)).copy(invitedFriends = setOf("f-kit", "f-auk")), huddle))
+        val asked = member(state = state(members = listOf(CampMember("moss", CampMemberState.LISTENING, "s-moss")))).copy(brought = setOf("s-auk"))
+        assertEquals(listOf(juniper) to listOf(friend("auk", rename = "Auk B")), campInvitable(asked, huddle.copy(friends = huddle.friends + friend("moss"))))
+        val heirs = listOf(CampMember("moss", CampMemberState.LISTENING, "s-moss"), CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit"))
+        assertEquals(listOf(friend("auk", rename = "Auk B"), friend("kit")), campHeirs(host(state(members = heirs)), me))
+    }
+
+    @Test
+    fun aOneSongAddIsDedicatedToAnyoneButYouTheHostFirstEachByTheFaceThisPhoneKnows() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"), CampMember("Pip", CampMemberState.LISTENING))
+        val onMember = campDedicatees(member(state = state(members = members)), me)
+        assertEquals(listOf("s-kit", "s-auk", "s-moss"), onMember.keys.toList())
+        assertEquals(listOf("kit", "Auk B", "moss"), onMember.values.map { it.name })
+        assertEquals(listOf("s-auk", "s-moss"), campDedicatees(host(state(members = members)), me).keys.toList(), "the host is you")
+        val mine = state(members = members).let { it.copy(next = it.next + CampSong(lantern, "h-lantern-2", "s-wren", dedication = CampDedication("s-auk"))) }
+        assertEquals(emptyMap(), campDedicatees(member(state = mine), me))
+        assertEquals("Auk B", campReactor(member(state = state(members = members)), me, "s-auk")?.name)
+        assertNull(campReactor(member(state = state(members = members)), me, "s-gone"))
+    }
+
+    @Test
+    fun aCampSongWithNoOwnCopySaysWhyEachCaseItsOwn() {
+        val arriving = SongRef("$SONG_FILE_SCHEME://file-1")
+        val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
+        fun entry(stage: FileStage, temporary: Boolean = false) = mapOf("file-1" to IncomingFile("file-1", null, lantern, file, stage, temporary = temporary))
+        assertEquals(CampWait.FAILED, campWaitWords(arriving, entry(FileStage.FAILED), emptyMap(), member()))
+        assertEquals(CampWait.EXPIRED, campWaitWords(arriving, entry(FileStage.EXPIRED), emptyMap(), member()))
+        assertEquals(CampWait.NO_ROOM, campWaitWords(arriving, entry(FileStage.NO_ROOM), emptyMap(), member()))
+        assertEquals(CampWait.DOWNLOAD, campWaitWords(arriving, entry(FileStage.RECEIVING), emptyMap(), member()))
+        assertEquals(CampWait.SAVE_ASK, campWaitWords(arriving, entry(FileStage.SAVED, temporary = true), emptyMap(), member()))
+        assertEquals(CampWait.TEMP_HOST, campWaitWords(arriving, entry(FileStage.SAVED, temporary = true), emptyMap(), member(state = state().copy(membersKeep = false))))
+        assertEquals(CampWait.NO_ROOM, campWaitWords(arriving, emptyMap(), mapOf("file-1" to "h-lantern"), member()), "it only streams")
+        assertEquals(CampWait.DOWNLOAD, campWaitWords(arriving, emptyMap(), mapOf("file-2" to "h-bell"), member()))
     }
 }

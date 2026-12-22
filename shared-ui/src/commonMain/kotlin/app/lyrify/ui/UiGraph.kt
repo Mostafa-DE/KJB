@@ -3,6 +3,7 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
+import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
@@ -40,6 +41,9 @@ interface UiGraph {
 
     /** Huddle ([rememberHuddle]). */
     val huddle: Huddle
+
+    /** The Camp ([rememberCamp]). */
+    val camp: Camp
 
     /** This library's matcher for friends' songs ([rememberCardMatcher]); null until the first is made. */
     val cardMatcher: StateFlow<CardMatcher?>

@@ -176,7 +176,7 @@ class QueueUndoTest {
             compose.waitForIdle()
             assertEquals("the queue playing as it was", playing, book())
             // With no player here the Camp cannot read the songs, and says so: the Camp's answer, not the queue's.
-            compose.onNodeWithText(compose.activity.getString(R.string.camp_not_added_songs)).assertExists()
+            compose.onNodeWithText(sharedWords("camp_not_added_songs")).assertExists()
         } finally {
             camp(CampView())
         }
@@ -204,7 +204,7 @@ class QueueUndoTest {
             compose.waitForIdle()
             assertEquals("the Camp copy as it was", playing, book())
             // With no player here the Camp cannot read the songs, and says so: the Camp's answer, not the copy's.
-            compose.onNodeWithText(compose.activity.getString(R.string.camp_not_added_songs)).assertExists()
+            compose.onNodeWithText(sharedWords("camp_not_added_songs")).assertExists()
             compose.onNodeWithText(compose.activity.getString(R.string.queue_play_next_done)).assertDoesNotExist()
         } finally {
             camp(CampView())

@@ -41,6 +41,9 @@ import app.lyrify.huddle.Friend
 import app.lyrify.library.SongRef
 import app.lyrify.player.QueueItem
 import app.lyrify.settings.CampSettings
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -61,6 +64,16 @@ class CampScreenDeviceTest {
     val compose = createComposeRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    /** :shared-ui's words for [name], as OnboardingScreenDeviceTest reads them: its Res is internal. */
+    private fun sharedWords(name: String): String {
+        val res = Class.forName("app.lyrify.sharedui.Res")
+        val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
+        check(all is Map<*, *>)
+        val words = all[name]
+        check(words is StringResource) { name }
+        return runBlocking { getString(words) }
+    }
     private var shown by mutableStateOf(Shown(360.dp, 4, 1f))
 
     private data class Shown(val width: Dp, val people: Int, val fontScale: Float)
@@ -82,7 +95,7 @@ class CampScreenDeviceTest {
             Shell(now.fontScale) {
                 key(now) {
                     Box(Modifier.requiredWidth(now.width).testTag(BAND)) {
-                        CampBand(title, CampSync.Waiting, context.getString(R.string.camp_control_host), "Korrimandel", faces(now.people), onClose = {}, onSettings = {}, onMembers = {})
+                        CampBand(title, CampSync.Waiting, sharedWords("camp_control_host"), "Korrimandel", faces(now.people), onClose = {}, onSettings = {}, onMembers = {})
                     }
                 }
             }
@@ -180,7 +193,7 @@ class CampScreenDeviceTest {
             Shell(2f) {
                 CampSettingsSheet(
                     hosting = true,
-                    who = context.getString(R.string.camp_control_you),
+                    who = sharedWords("camp_control_you"),
                     rules = CampSettings(),
                     lateMs = 120,
                     keep = true,
@@ -211,7 +224,7 @@ class CampScreenDeviceTest {
         var left = 0
         compose.setContent {
             Shell(1f) {
-                CampSettingsSheet(false, who = context.getString(R.string.camp_control_host), rules = CampSettings(), lateMs = 0, keep = true, hostName = "Kit", cleanWords = false, onRules = {}, onKeep = {}, onLate = {}, onCleanWords = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
+                CampSettingsSheet(false, who = sharedWords("camp_control_host"), rules = CampSettings(), lateMs = 0, keep = true, hostName = "Kit", cleanWords = false, onRules = {}, onKeep = {}, onLate = {}, onCleanWords = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
             }
         }
         compose.onNodeWithText(context.getString(R.string.camp_settings_member)).assertExists()

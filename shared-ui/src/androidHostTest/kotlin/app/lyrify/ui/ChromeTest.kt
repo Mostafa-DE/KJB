@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
@@ -578,6 +579,7 @@ class ChromeTest {
             }
         }
         override val huddle: Huddle get() = error("ChromeTest reads no Huddle")
+        override val camp: Camp get() = error("ChromeTest reads no Camp")
         override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
