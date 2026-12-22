@@ -54,6 +54,7 @@ import app.lyrify.huddle.JdbcHuddleLog
 import app.lyrify.huddle.MemoryHuddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.Received
+import app.lyrify.huddle.Sent
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.campLink
@@ -147,8 +148,10 @@ class AppShellTest {
     @Test
     fun androidsFeaturesAreAllOnSoItsAppHidesNothing() {
         // The graph MainActivity builds; read by its text, so a flag added later is checked too (IosShellTest's mirror).
-        val features = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).features
-        assertFalse(features.toString(), "=false" in features.toString())
+        val graph = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState())
+        assertFalse(graph.features.toString(), "=false" in graph.features.toString())
+        // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
+        assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
     }
 
     @Test
@@ -453,6 +456,25 @@ class AppShellTest {
         unmetered.value = true
         compose.waitForIdle()
         compose.onNodeWithText("Waiting for the song file").assertExists()
+    }
+
+    @Test
+    fun aSentPostcardSaysFromYouAndNotDeliveredUntilItIs() {
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        var kept by mutableStateOf(Sent("m2", "f1", 5, Card(CardKind.SONG, listOf(lantern)), delivered = false))
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            CompositionLocalProvider(LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalToasts provides toasts) {
+                LyrifyTheme { KeptPostcard(kept, "Wren", Color(0xFF884422), matcher = null, tilt = 0f, onOpen = {}, onPlay = {}) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("From you").assertExists()
+        compose.onNodeWithText("From Wren").assertDoesNotExist()
+        compose.onNodeWithText("Not delivered").assertExists()
+        kept = kept.copy(delivered = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Not delivered").assertDoesNotExist()
     }
 
     @Test

@@ -82,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.FileStage
@@ -692,7 +693,7 @@ fun Postcard(
 @Composable
 fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit, onHold: (() -> Unit)? = null, onPick: (() -> Unit)? = null, pick: Int? = null) {
     val graph = LocalUiGraph.current
-    val incoming by remember(graph) { graph.songFiles.cards }.collectAsState()
+    val incoming by remember(graph) { graph.songFiles.cards }.collectAsStateWithLifecycle()
     val wifiOnly = rememberSettings().huddle.wifiOnly && !remember(graph) { graph.unmetered }.collectAsState().value
     val card = kept.card
     val matches = remember(matcher, card) { matcher?.let { found -> card.songs.map(found::match) } }
@@ -859,6 +860,5 @@ private val RowName = body(13f, 17, 600)
 
 /** How long a card of the empty state takes to rise and settle back. */
 private const val BOB_MS = 3_200
-
 
 private val EmptyTitle = display(26, 30, -0.01, weight = 700)

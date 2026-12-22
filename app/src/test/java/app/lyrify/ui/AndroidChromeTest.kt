@@ -228,7 +228,7 @@ class AndroidChromeTest {
         // One measured line, as the list header's: the title (logo and words), the page's own buttons, then Huddle.
         assertTrue(header, "SubcomposeLayout(Modifier.heightIn(min = BAR_HEIGHT).padding(start = 20.dp, end = 12.dp))" in header)
         assertTrue(header, "subcompose(\"actions\") { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }" in header)
-        assertTrue(header, "val huddle = if (tab == DockTab.HUDDLE) emptyList() else {" in header)
+        assertTrue(header, "val huddle = if (tab == DockTab.HUDDLE || !hasHuddle) emptyList() else {" in header)
         // The page's buttons, then Huddle at the very end; the title from the start in what they leave, shortened if it must.
         assertTrue(header, "val end = buttons + huddle.sumOf { it.width }" in header)
         assertTrue(header, "Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)" in header)
