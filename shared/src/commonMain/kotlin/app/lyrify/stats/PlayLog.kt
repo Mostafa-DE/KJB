@@ -324,7 +324,7 @@ internal class DriverSql(
 
     /** [fileName] kept aside ([keepAside]) and logged as PlaysDb logs it on Android; false when it could not be, or without a [noteDir]. */
     private fun keptAside(): Boolean {
-        val kept = keepAside(fileSystem ?: return false, fileName.toPath(), clock(), noteDir ?: return false) != null
+        val kept = keepAside(fileSystem ?: return false, fileName.toPath(), clock(), noteDir ?: return false, log) != null
         log(if (kept) "plays: plays.db unreadable, kept aside" else "plays: plays.db unreadable, could not be kept aside")
         return kept
     }
@@ -392,9 +392,10 @@ internal class DriverSql(
  * Never deletes, and never overwrites: when a name is taken, the next millisecond's is used. Its started-over note,
  * `<name>-started-over` in [noteDir] as StartedOver names it, is made first, so backups keep the ones that still hold the
  * plays. The journals move before [file]: SQLite deletes one it finds beside a new, empty file. Null when there is no
- * file, or the note could not be made or a file moved; [file] then stays where it is.
+ * file, or the note could not be made or a file moved; [file] then stays where it is, and the journals already moved are
+ * moved back beside it when they can be, so the next open does not lose its WAL.
  */
-internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: Path): Path? {
+internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: Path, log: (String) -> Unit): Path? {
     val dir = file.parent
     if (dir == null || !fileSystem.exists(file)) return null
     try {
@@ -404,9 +405,14 @@ internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: P
     }
     val ends = listOf("-wal", "-shm", "-journal", "")
     val aside = generateSequence(now) { it + 1 }.map { "plays-unreadable-$it.db" }.first { taken -> ends.none { fileSystem.exists(dir / "$taken$it") } }
+    val moved = ArrayList<String>()
     try {
-        ends.filter { fileSystem.exists(dir / "${file.name}$it") }.forEach { end -> fileSystem.atomicMove(dir / "${file.name}$end", dir / "$aside$end") }
+        ends.filter { fileSystem.exists(dir / "${file.name}$it") }.forEach { end ->
+            fileSystem.atomicMove(dir / "${file.name}$end", dir / "$aside$end")
+            moved += end
+        }
     } catch (_: IOException) {
+        moved.forEach { end -> runCatching { fileSystem.atomicMove(dir / "$aside$end", dir / "${file.name}$end") }.onFailure { log("plays: a journal could not be moved back") } }
         return null
     }
     return dir / aside
