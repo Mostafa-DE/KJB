@@ -3,6 +3,10 @@ package app.lyrify.ui
 import android.content.Context
 import android.content.res.Resources
 import app.lyrify.Lyrify
+import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
@@ -38,4 +42,12 @@ class AndroidUiGraph(
     override val playlists: Flow<PlaylistsState> get() = LibraryGraph.playlists(context).state
 
     override val favourites: FavouritesPort get() = LibraryGraph.favourites(context)
+
+    override val huddle: Huddle get() = HuddleGraph.huddle(context)
+
+    override val cardMatcher: StateFlow<CardMatcher?> get() = HuddleGraph.matcher(context)
+
+    override val songFiles: SongFilesPort get() = HuddleGraph.files(context)
+
+    override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
 }

@@ -14,6 +14,9 @@ import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
@@ -574,6 +577,10 @@ class ChromeTest {
                 if (it) hearts.value = if (favourite) songs + hearts.value else hearts.value - songs.toSet()
             }
         }
+        override val huddle: Huddle get() = error("ChromeTest reads no Huddle")
+        override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
+        override val songFiles = NoSongFiles
+        override val unmetered = MutableStateFlow(false)
     }
 
     private class FakeCovers : CoverPort {

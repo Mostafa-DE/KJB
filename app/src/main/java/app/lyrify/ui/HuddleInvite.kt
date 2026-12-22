@@ -112,10 +112,11 @@ internal fun InviteTicketSheet(card: Card?, onDismiss: () -> Unit) {
     // (Huddle.ticketLink), which is never saved, as it opens a friendship.
     val ticket = rememberSaveable { UUID.randomUUID().toString() }
     var busy by remember { mutableStateOf(false) }
+    val songWords = card?.songs?.first()?.let { songBy(it) }.orEmpty()
     // The chat message with the link: the card's song, album or playlist named when there is one.
     fun message(link: String): String = when (card?.kind) {
         null -> resources.getString(R.string.huddle_invite_message, link)
-        CardKind.SONG -> resources.getString(R.string.huddle_invite_message_song, songBy(resources, card.songs.first()), link)
+        CardKind.SONG -> resources.getString(R.string.huddle_invite_message_song, songWords, link)
         CardKind.ALBUM -> resources.getString(R.string.huddle_invite_message_album, card.name.orEmpty(), link)
         CardKind.PLAYLIST -> resources.getString(R.string.huddle_invite_message_playlist, card.name.orEmpty(), link)
     }

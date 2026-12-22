@@ -478,9 +478,6 @@ private fun PastPage(onBack: () -> Unit) {
     }
 }
 
-/** The rows read so far (null until the first page is read), and whether a read failed: [rows] stay as they were. */
-internal class Pages<T>(val rows: List<T>?, val failed: Boolean = false)
-
 /**
  * [read]'s rows in pages of [PAGE] as [list] scrolls (the next once it comes within half a page of the rows read), read
  * again from the top as [written] or [retry] changes, as many as were read before, so a card or a play coming in never

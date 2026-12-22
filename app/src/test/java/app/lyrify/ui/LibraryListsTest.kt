@@ -453,7 +453,7 @@ class LibraryListsTest {
         // cleared for TalkBack, so the card's words above say it; elsewhere SongLength says it itself.
         val friend = body("HuddleParts.kt", "internal fun FriendCard(")
         assertTrue(friend.contains("SongLength(play.song.durationMs, color = BrandLilac.copy(alpha = 0.85f))"))
-        assertTrue(friend.contains("listOfNotNull(name, playing, songBy(resources, play.song), length.ifEmpty { null })"))
+        assertTrue(friend.contains("listOfNotNull(name, playing, songWords, length.ifEmpty { null })"))
         assertTrue(body("HuddleEverywhere.kt", "internal fun FromCard(").contains("if (card.kind == CardKind.SONG) SongLength(first.durationMs)"))
         // The card opened: a song's after its artist; an album's or a playlist's songs each under their line, and in
         // the row's words.

@@ -52,4 +52,8 @@
     <string name="lib_favourite_playlist">Favourite this playlist</string>
     <string name="lib_favourite_song">Favourite this song</string>
     <string name="lib_unfavourite">Remove from Favourites</string>
+    <!-- Where a queue comes from, its name to start with: "Album · Harbour Glass". -->
+    <string name="lib_source_album">Album · %1$s</string>
+    <string name="lib_source_playlist">Playlist · %1$s</string>
+    <string name="lib_select">Select</string>
 </resources>

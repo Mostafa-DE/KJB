@@ -536,7 +536,7 @@ class SongFiles(
     private val lookMs: Long = LOOK_MS,
     /** Whether a song's copy is on the disk: [File.isFile]; a test holds a look there (c5). */
     private val onDisk: (File) -> Boolean = File::isFile,
-) : HuddleFeatures, CampFiles {
+) : HuddleFeatures, CampFiles, SongFilesPort {
     private val lock = Mutex()
 
     @Volatile
@@ -1436,7 +1436,7 @@ class SongFiles(
      * "Ask <name> to send it again" for the expired file [fileId]: a RESEND to the friend who sent it, which wakes their
      * phone. False when it did not go.
      */
-    suspend fun askAgain(fileId: String): Boolean {
+    override suspend fun askAgain(fileId: String): Boolean {
         // A friend's card a Camp holds is that card's ([IncomingFile.card], c5).
         val entry = book().incoming.firstOrNull { it.fileId == fileId }?.let { it.card ?: it } ?: return false
         val friend = entry.friendId ?: return false
@@ -1448,13 +1448,15 @@ class SongFiles(
      * "Get <name>'s copy" (item 140): asks the friend [friendId]'s phone for its copy of [song], which wakes it ([wants] until
      * the file comes). False when it did not go, or for a friend on a KJB before 4.2, which cannot answer.
      */
-    suspend fun getCopy(friendId: String, song: CardSong): Boolean {
+    override suspend fun getCopy(friendId: String, song: CardSong): Boolean {
         friends.friends().firstOrNull { it.id == friendId && it.level >= Messages.FILE_LEVEL } ?: return false
         val answer = friends.post(friendId, wake = true) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.WANT, song = song) }
         if (answer != PostAnswer.POSTED && answer != PostAnswer.WAKE_GONE) return false
         change { book -> book.copy(wants = book.wants.filterNot { it.friendId == friendId && it.song == song } + Want(friendId, song, clock())) }
         return true
     }
+
+    override suspend fun onDisk(path: String): Boolean = withContext(io) { onDisk.invoke(File(path)) }
 
     /**
      * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
@@ -1489,7 +1491,7 @@ class SongFiles(
      * Download, for a song's file left on the server ([FileStage.HELD], fx13), and Get it, for one asked about as this phone
      * has another version of the song ([FileStage.OTHER_COPY], u6): fetched now, on Wi-Fi only as set.
      */
-    suspend fun download(fileId: String) {
+    override suspend fun download(fileId: String) {
         // One at a time with No thanks ([decline], c5): the one tapped first is the answer.
         pulling.getOrPut(fileId) { Mutex() }.withLock {
             // On a friend's card a Camp holds (c5): the Camp's copy is that card's download.

@@ -140,6 +140,35 @@ interface FileServer {
     suspend fun deleteFile(owner: String, file: String): Boolean
 }
 
+/**
+ * A friend's song file as the screens ask for it: Android's SongFiles in :app, [NoSongFiles] on the iPhone until U2h
+ * and I2d bring its transfers. It grows with the screens that read it (U2c part 2).
+ */
+interface SongFilesPort {
+    /** "Get <name>'s copy": asks [friendId]'s phone for its copy of [song]; false when that did not go. */
+    suspend fun getCopy(friendId: String, song: CardSong): Boolean
+
+    /** Download or Get it, for the file [fileId] left on the server or another version of a song here. */
+    suspend fun download(fileId: String)
+
+    /** "Ask <name> to send it again" for the expired file [fileId]; false when that did not go. */
+    suspend fun askAgain(fileId: String): Boolean
+
+    /** Whether a saved song's copy at [path] is still on the disk. */
+    suspend fun onDisk(path: String): Boolean
+}
+
+/** No friend's song files: nothing goes, nothing comes. */
+object NoSongFiles : SongFilesPort {
+    override suspend fun getCopy(friendId: String, song: CardSong): Boolean = true
+
+    override suspend fun download(fileId: String) = Unit
+
+    override suspend fun askAgain(fileId: String): Boolean = false
+
+    override suspend fun onDisk(path: String): Boolean = false
+}
+
 /** What a bucket's link answered: its status and its bytes. */
 class Got(val status: Int, val bytes: ByteArray)
 

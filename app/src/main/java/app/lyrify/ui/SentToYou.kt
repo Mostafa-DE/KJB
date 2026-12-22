@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.res.Resources
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,7 +54,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.LifecycleCoroutineScope
@@ -525,27 +522,5 @@ internal fun SentToYouSelectionBar(state: SentToYouState, under: Boolean, backdr
     val cap = campSelectedCap(songs, campAdds(rememberCampView(), rememberHuddleState()?.self))
     SelectionTopBar(picked.size, all, under, backdrop, cap, onLeave = { state.picked = null }) {
         if (ready != null) state.picked = if (all) emptyList() else picked + ready.map { it.id }.filterNot { it in pickedIds }
-    }
-}
-
-@Composable
-internal fun Modifier.cardPicking(onHold: (() -> Unit)?, onPick: (() -> Unit)?, picked: Boolean, onOpen: () -> Unit): Modifier {
-    val hold = stringResource(R.string.lib_select)
-    val tap = combinedClickable(role = if (onPick == null) Role.Button else null, onLongClickLabel = if (onHold != null) hold else null, onLongClick = onHold, onClick = onPick ?: onOpen)
-    return if (onPick == null) tap else tap.semantics { selected = picked }
-}
-
-/** Unseen by TalkBack: the card says whether it is picked. */
-@Composable
-internal fun PickMark(pick: Int?) {
-    val brand = LocalBrandColors.current
-    Box(Modifier.size(48.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        if (pick == null) {
-            Box(Modifier.size(28.dp).border(2.dp, MaterialTheme.colorScheme.outline, CircleShape))
-        } else {
-            Box(Modifier.heightIn(min = 28.dp).widthIn(min = 28.dp).background(brand.highlight, CircleShape).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                Text(formatCount(pick), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold).tabular(), color = brand.onHighlight, maxLines = 1)
-            }
-        }
     }
 }

@@ -6,4 +6,41 @@
     <string name="huddle_title">Huddle</string>
     <!-- The bar's Huddle item, for TalkBack while a friend plays now. -->
     <string name="huddle_live_dot">a friend is playing</string>
+    <!-- "Paper Lantern by Kit Calloway". -->
+    <string name="huddle_song_by">%1$s by %2$s</string>
+    <string name="huddle_copy_missing">You don't have this song. Get %1$s's copy from their phone.</string>
+    <string name="huddle_copy_asked">Asked %1$s's phone for the song</string>
+    <string name="huddle_copy_not_here">Not on %1$s's phone either</string>
+    <string name="huddle_get_not_now">%1$s said not now</string>
+    <string name="huddle_file_wifi">Waiting for Wi-Fi to get the song file</string>
+    <string name="huddle_file_waiting">Waiting for the song file</string>
+    <!-- "Getting the song file: 42%". -->
+    <string name="huddle_file_getting">Getting the song file: %1$s%</string>
+    <string name="huddle_found">In your library</string>
+    <string name="huddle_file_saved">Saved, adding to your library</string>
+    <!-- A friend's song file whose song this phone has in another version (u6): Get it downloads theirs, No thanks lets it go. -->
+    <string name="huddle_file_other_copy">You have a copy of this song. Get theirs too?</string>
+    <string name="huddle_file_expired">This song expired</string>
+    <string name="huddle_file_failed">Couldn't receive this song</string>
+    <string name="huddle_file_no_room">No room on your phone for this song</string>
+    <string name="huddle_no_answer">Couldn't reach Huddle. Check your connection and try again.</string>
+    <string name="huddle_play">Play</string>
+    <string name="huddle_get_old">%1$s needs KJB 4.2 to send songs</string>
+    <!-- Get <name>'s copy (item 140): their phone sends the song file it has. -->
+    <string name="huddle_get_copy">Get %1$s's copy</string>
+    <!-- A friend's song's one button (fx13), each step of getting their copy: "Asked Auk", "Getting the song… 40%". -->
+    <string name="huddle_get_asked">Asked %1$s</string>
+    <string name="huddle_get_getting">Getting the song…</string>
+    <string name="huddle_get_percent">Getting the song… %1$s%</string>
+    <string name="huddle_download">Download</string>
+    <string name="huddle_get_it">Get it</string>
+    <string name="huddle_get_failed">Couldn't get it. Try again</string>
+    <string name="huddle_get_no_room">No room for this song. Try again</string>
+    <string name="huddle_file_ask_again">Ask %1$s to send it again</string>
+    <string name="huddle_file_asked">Asked %1$s to send it again</string>
+    <!-- Download songs friends send me off (fx13): the file waits on the server till it expires, 3 days from its send. -->
+    <plurals name="huddle_file_held">
+        <item quantity="one">Available to download for %1$s day</item>
+        <item quantity="other">Available to download for %1$s days</item>
+    </plurals>
 </resources>

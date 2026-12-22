@@ -1056,10 +1056,11 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                 if (onControl != null && face.canControl) {
                     LyrifyButton(stringResource(if (face.controls) R.string.camp_take_control else R.string.camp_let_control), onClick = { onControl(face, !face.controls) }, kind = ButtonKind.SECONDARY, compact = true)
                 }
-                if (onAddFriend != null && face.meet != null) {
+                val meet = face.meet
+                if (onAddFriend != null && meet != null) {
                     LyrifyButton(
                         stringResource(
-                            when (face.meet) {
+                            when (meet) {
                                 MeetState.ADD -> R.string.camp_add_friend
                                 MeetState.REQUESTED -> R.string.camp_requested
                                 MeetState.ACCEPT -> R.string.camp_request_accept

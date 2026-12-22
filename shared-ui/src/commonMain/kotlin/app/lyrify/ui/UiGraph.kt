@@ -3,6 +3,9 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
+import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
@@ -34,6 +37,18 @@ interface UiGraph {
 
     /** Favourites, for a song's heart ([rememberHeart]). */
     val favourites: FavouritesPort
+
+    /** Huddle ([rememberHuddle]). */
+    val huddle: Huddle
+
+    /** This library's matcher for friends' songs ([rememberCardMatcher]); null until the first is made. */
+    val cardMatcher: StateFlow<CardMatcher?>
+
+    /** Friends' song files ([FriendSongButton]). */
+    val songFiles: SongFilesPort
+
+    /** Whether the phone's network is Wi-Fi or another unmetered one. */
+    val unmetered: StateFlow<Boolean>
 }
 
 /**

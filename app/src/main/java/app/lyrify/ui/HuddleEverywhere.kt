@@ -183,7 +183,7 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
             val sent = friend.friend.id in waiting
             val said = when {
                 play == null -> name
-                friend.playing -> stringResource(R.string.huddle_row_playing, name, songBy(resources, play.song))
+                friend.playing -> stringResource(R.string.huddle_row_playing, name, songBy(play.song))
                 friend.paused -> stringResource(R.string.huddle_row_paused, name)
                 else -> stringResource(R.string.huddle_row_played, name, ago(play.at, now))
             }
@@ -240,7 +240,7 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FriendFace(name, color, 28.dp, gap = Color.Transparent, id = friend.id)
             Text(who, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = lerp(color, colors.onSurface, 0.38f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            Text("· " + whenSent(context, received.at, now), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1)
+            Text("· " + whenSent(received.at, now), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1)
             if (!received.opened) NewMark()
             Spacer(Modifier.weight(1f))
             LyrifyButton(stringResource(R.string.huddle_hide), onClick = onHide, kind = ButtonKind.GHOST, compact = true)

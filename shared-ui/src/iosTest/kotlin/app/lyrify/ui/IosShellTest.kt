@@ -12,14 +12,19 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Friend
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b). */
 @OptIn(ExperimentalTestApi::class)
@@ -99,5 +104,30 @@ class IosShellTest {
         runOnUiThread { checkNotNull(change).invoke { it.copy(nav = it.nav.copy(setupDone = true)) } }
         waitUntil(timeoutMillis = 5_000) { taken == true || toasts.current != null }
         assertNull(toasts.current?.toast)
+    }
+
+    @Test
+    fun theIphoneHasNoHuddleYetSoAFriendsSongAsksNoOneAndSaysSo() = runComposeUiTest {
+        // u-plan.md D4: no Huddle on the iPhone's screens until U2h, so reading one fails and names the fix; its song files
+        // go nowhere and its matcher is not made. The wait ends in an assertion.
+        assertTrue(runCatching { IosUiGraph.huddle }.exceptionOrNull()?.message.orEmpty().contains("U2h"))
+        val toasts = ToastState()
+        val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = 2)
+        var matcher: CardMatcher? = null
+        var read = false
+        setContent {
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme {
+                    matcher = rememberCardMatcher()
+                    read = true
+                    FriendSongButton(wren, CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000), PeekOffer.Missing, CopyState.Offer, onPlay = {})
+                }
+            }
+        }
+        onNodeWithText("Get Wren's copy").performClick()
+        runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
+        assertEquals("Couldn't reach Huddle. Check your connection and try again.", toasts.current?.toast?.text)
+        assertTrue(read)
+        assertNull(matcher)
     }
 }

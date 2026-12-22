@@ -280,7 +280,7 @@ class HuddleScreenTest {
         val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
         // fx13: Camp replaces Play along, and a song you don't have is requested, not searched. One main button for a
         // friend's song (FriendSongButton): their sheet, the card they sent and their card on the Huddle page.
-        assertTrue(sheets.substringAfter("fun FriendSongButton(").contains("files.getCopy("))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Huddle.kt").readText().substringAfter("fun FriendSongButton(").contains("files.getCopy("))
         for (place in listOf("internal fun PeekSheet(", "private fun ReceivedSheet(")) assertTrue(place, sheets.substringAfter(place).substringBefore("\n}\n").contains("FriendSongButton("))
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText().substringAfter("internal fun FriendCard(").contains("FriendSongButton("))
         assertTrue(sheets.substringAfter("CardSongRow(").substringBefore("asking?.let").contains("files.getCopy("))
@@ -341,7 +341,7 @@ class HuddleScreenTest {
         val endless = files.flatMap { (name, text) -> text.lines().filter { "rememberInfiniteTransition(" in it }.map { name to it } }
         assertTrue(endless.size >= 7)
         endless.forEach { (name, line) -> assertTrue("$name: $line", "if (huddleMoves()) rememberInfiniteTransition(" in line) }
-        assertTrue(files.getValue("HuddleScreen.kt").contains("        while (shown) {"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Huddle.kt").readText().substringAfter("fun rememberNow(").contains("        while (shown) {"))
     }
 
     @Test
@@ -522,7 +522,7 @@ class HuddleScreenTest {
         assertTrue("""<string name="huddle_row_played">%1${'$'}s, played %2${'$'}s</string>""" in strings)
         val row = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
         listOf(
-            "friend.playing -> stringResource(R.string.huddle_row_playing, name, songBy(resources, play.song))",
+            "friend.playing -> stringResource(R.string.huddle_row_playing, name, songBy(play.song))",
             "friend.paused -> stringResource(R.string.huddle_row_paused, name)",
             "else -> stringResource(R.string.huddle_row_played, name, ago(play.at, now))",
         ).forEach { assertTrue(it, row.contains(it)) }

@@ -2,6 +2,10 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.NoSongFiles
+import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
@@ -36,6 +40,15 @@ internal object IosUiGraph : UiGraph {
     override val playlists: Flow<PlaylistsState> = flowOf(PlaylistsState())
 
     override val favourites: FavouritesPort = NoFavourites
+
+    override val huddle: Huddle
+        get() = error("No Huddle on the iPhone's screens yet: IosUiGraph gets I2c's Huddle at U2h (u-plan.md D4).")
+
+    override val cardMatcher: StateFlow<CardMatcher?> = MutableStateFlow(null)
+
+    override val songFiles: SongFilesPort = NoSongFiles
+
+    override val unmetered: StateFlow<Boolean> = MutableStateFlow(false)
 }
 
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */

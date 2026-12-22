@@ -29,4 +29,6 @@ class FormatsTest {
     @Test fun `a signed number matches Android`() = aSignedNumberMatchesAndroid()
 
     @Test fun `a month and year matches Android`() = aMonthAndYearMatchesAndroid()
+
+    @Test fun `a card's time is its clock today and its day before`() = aCardsTimeIsItsClockTodayAndItsDayBefore()
 }

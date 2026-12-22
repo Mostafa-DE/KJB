@@ -75,7 +75,6 @@ import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
-import app.lyrify.huddle.FileSeal
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
@@ -98,7 +97,6 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import java.io.File
 import java.util.Date
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -551,7 +549,7 @@ private fun SentBy(kind: CardKind, from: String, color: Color, at: Long, to: Str
                     ),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                 )
-                Text(whenSent(context, at, System.currentTimeMillis()), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(whenSent(at, System.currentTimeMillis()), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -560,32 +558,6 @@ private fun SentBy(kind: CardKind, from: String, color: Color, at: Long, to: Str
 /** A song of this library in one line, for "Is this the song?": its title, artist, album and length (none unknown). */
 @Composable
 internal fun localSong(song: Song): String = listOfNotNull(song.title, song.artist, song.album, rowLength(song.durationMs)).joinToString(" · ")
-
-/**
- * What a friend's song you do not have says of their copy ([copy], item 140; their [name]): how to get it, asked, not on
- * their phone, or where their file is (waiting for Wi-Fi with [wifiOnly] on).
- */
-@Composable
-internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (copy) {
-    CopyState.Offer -> stringResource(R.string.huddle_copy_missing, name)
-    CopyState.Asked -> stringResource(R.string.huddle_copy_asked, name)
-    CopyState.NotHere -> stringResource(R.string.huddle_copy_not_here, name)
-    CopyState.Declined -> stringResource(R.string.huddle_get_not_now, name)
-    is CopyState.File -> when (copy.file.stage) {
-        FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_file_waiting)
-        FileStage.RECEIVING -> stringResource(R.string.huddle_file_getting, copy.file.got * 100 / FileSeal.records(copy.file.file.size).coerceAtLeast(1))
-        // The same audio here already (u6): nothing was saved, and it is in your library as any song you have.
-        FileStage.SAVED -> stringResource(if (copy.file.had) R.string.huddle_found else R.string.huddle_file_saved)
-        FileStage.OTHER_COPY -> stringResource(R.string.huddle_file_other_copy)
-        FileStage.EXPIRED -> stringResource(R.string.huddle_file_expired)
-        FileStage.FAILED -> stringResource(R.string.huddle_file_failed)
-        FileStage.NO_ROOM -> stringResource(R.string.huddle_file_no_room)
-        // Left on the server till its end (fx13): the days left, or expired once past it, before KJB starts again says so.
-        FileStage.HELD -> ((copy.file.file.expiresAt - System.currentTimeMillis() + DAY_MS - 1) / DAY_MS).toInt().let { days ->
-            if (days < 1) stringResource(R.string.huddle_file_expired) else pluralStringResource(R.plurals.huddle_file_held, days, days)
-        }
-    }
-}
 
 /**
  * A song of an album or playlist a friend sent: how it was found here (an icon, read by TalkBack with the song), its title
@@ -765,82 +737,6 @@ internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, o
 internal fun playIt(context: Context, song: Song, play: FriendPlay, name: String, onPlayer: () -> Unit) {
     PlayerGraph.connection(context).playAlong(song.ref, 0, QueueSource(SourceKind.HUDDLE, "friend:${play.friend}", name))
     onPlayer()
-}
-
-/**
- * A friend's song's one main button (fx13), on their sheet, the card they sent and their card on the Huddle page: Play
- * for a song you have ([offer]); for one you lack, where their copy stands ([copy], [copyState]): Get <name>'s copy, each
- * step of getting it (Asked, Getting the song, saved), their Not now, why it cannot come with Try again, or Download for a
- * file left on the server; a friend on a KJB before 4.2 ([copy] null) needs it to send songs. Not matched yet: a blank of
- * its size, so nothing moves once it is (fx5, item 16). A loose match asks "Is this the song?" in its own place.
- * [compact]: the Huddle page's card.
- */
-@Composable
-internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: CopyState?, modifier: Modifier = Modifier, compact: Boolean = false, onPlay: (Song) -> Unit) {
-    val context = LocalContext.current
-    val resources = LocalResources.current
-    val toasts = LocalToasts.current
-    val scope = rememberCoroutineScope()
-    val files = remember(context) { HuddleGraph.files(context) }
-    // Its file waits for Wi-Fi only off Wi-Fi (council).
-    val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
-    val name = friend.shownName
-    when (offer) {
-        PeekOffer.Waiting -> {
-            Box(modifier.fillMaxWidth().height(if (compact) 40.dp else 52.dp))
-            return
-        }
-        is PeekOffer.Ask -> return
-        is PeekOffer.Play, PeekOffer.Missing -> Unit
-    }
-    // Their phone sends its copy (item 140): at first, and again after one that failed or found no room.
-    // Asked for, it is done even if the sheet closes meanwhile, as Remove is; a second tap while it asks is not a second ask (u6).
-    var getting by remember { mutableStateOf(false) }
-    val get: () -> Unit = {
-        if (!getting) {
-            getting = true
-            scope.launch {
-                withContext(NonCancellable) { if (!files.getCopy(friend.id, song)) toasts.say(resources, R.string.huddle_no_answer) }
-                getting = false
-            }
-        }
-    }
-    // What it says, and what a tap does: nothing while it waits on them, or on the file.
-    val (words, act) = when {
-        offer is PeekOffer.Play -> stringResource(R.string.huddle_play) to { onPlay(offer.song) }
-        copy == null -> stringResource(R.string.huddle_get_old, name) to null
-        copy == CopyState.Offer -> stringResource(R.string.huddle_get_copy, name) to get
-        copy == CopyState.Asked -> stringResource(R.string.huddle_get_asked, name) to null
-        copy == CopyState.Declined -> stringResource(R.string.huddle_get_not_now, name) to null
-        copy == CopyState.NotHere -> stringResource(R.string.huddle_copy_not_here, name) to null
-        else -> {
-            val file = (copy as CopyState.File).file
-            when (file.stage) {
-                FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_get_getting) to null
-                FileStage.RECEIVING -> stringResource(R.string.huddle_get_percent, file.got * 100 / FileSeal.records(file.file.size).coerceAtLeast(1)) to null
-                // Its audio here once (u6), or saved and its file deleted since: their copy, asked for anew (council). A file still
-                // on the disk the library has not listed yet is being added.
-                FileStage.SAVED -> if (file.had || produceState(false, file.saved) { value = withContext(Dispatchers.IO) { file.saved?.let { !File(it).isFile } == true } }.value) stringResource(R.string.huddle_get_copy, name) to get else stringResource(R.string.huddle_file_saved) to null
-                FileStage.HELD -> stringResource(R.string.huddle_download) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
-                // Another version here (u6): theirs too, as Download fetches one left on the server.
-                FileStage.OTHER_COPY -> stringResource(R.string.huddle_get_it) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
-                FileStage.FAILED -> stringResource(R.string.huddle_get_failed) to get
-                FileStage.NO_ROOM -> stringResource(R.string.huddle_get_no_room) to get
-                // Expired before it came (item 110): Ask <name> to send it again, which wakes their phone.
-                FileStage.EXPIRED -> stringResource(R.string.huddle_file_ask_again, name) to {
-                    scope.launch { withContext(NonCancellable) { if (files.askAgain(file.fileId)) toasts.show(resources.getString(R.string.huddle_file_asked, name)) else toasts.say(resources, R.string.huddle_no_answer) } }
-                }
-            }
-        }
-    }
-    LyrifyButton(
-        words,
-        onClick = { act?.invoke() },
-        modifier = modifier.fillMaxWidth(),
-        icon = if (offer is PeekOffer.Play) R.drawable.ic_play_arrow_fill else R.drawable.ic_download.takeIf { act != null },
-        enabled = act != null,
-        compact = compact,
-    )
 }
 
 /**
@@ -1131,9 +1027,6 @@ private fun PrivatelySheet(state: HuddleState, onDismiss: () -> Unit) {
         }
     }
 }
-
-/** A day: how long a song's file left on the server still waits there is told in days (fx13). */
-private const val DAY_MS: Long = 24 * 60 * 60_000L
 
 /** How often a friend's song's place moves on while it is open: each second, as a player's does. */
 private const val PEEK_TICK_MS: Long = 1_000

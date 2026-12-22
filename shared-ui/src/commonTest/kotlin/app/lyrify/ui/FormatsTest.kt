@@ -10,6 +10,7 @@ import org.jetbrains.compose.resources.getPluralString
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import kotlin.time.Clock
 
 /** Pins the locale, zone and 12 or 24-hour clock setting the English strings were taken from Android in. */
 internal expect fun pinFormats(language: String, country: String, zoneId: String, hour24: Boolean)
@@ -218,4 +219,15 @@ internal suspend fun songLengthsReadAsTheRowsDo() {
         listOf("1 hour", "2 hours", "1 minute", "2 minutes", "1 second", "2 seconds"),
         listOf(hours, minutes, seconds).flatMap { words -> listOf(1, 2).map { getPluralString(words, it, plainNumber(it.toLong())) } },
     )
+}
+
+/** Huddle's card times: a card that came today says its time, an older one its day, and "ago" goes by the minute. */
+internal fun aCardsTimeIsItsClockTodayAndItsDayBefore() {
+    pin()
+    val today = Clock.System.now().toEpochMilliseconds()
+    assertEquals(clockTime(today), whenSent(today, today), "today")
+    val older = today - 3 * DAY_MS
+    assertEquals(relativeTime(older, today, DAY_MS), whenSent(older, today), "3 days ago")
+    val minutes = today - 5 * MINUTE_MS
+    assertEquals(relativeTime(minutes, today, MINUTE_MS), ago(minutes, today), "5 minutes ago")
 }

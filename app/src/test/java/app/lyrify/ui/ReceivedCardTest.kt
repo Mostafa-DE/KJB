@@ -148,7 +148,7 @@ class ReceivedCardTest {
             compose.waitForIdle()
             HuddleGraph.unmetered.value = true
             compose.waitForIdle()
-            compose.onNodeWithText(compose.activity.getString(R.string.huddle_get_getting)).assertExists()
+            compose.onNodeWithText("Getting the song…").assertExists()
             HuddleGraph.unmetered.value = false
             compose.waitForIdle()
             compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()

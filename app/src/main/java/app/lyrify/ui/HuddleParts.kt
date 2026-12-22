@@ -518,9 +518,10 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
             Column(Modifier.padding(start = 14.dp, top = 12.dp, end = 8.dp, bottom = 14.dp)) {
                 val playing = stringResource(if (friend.paused) R.string.huddle_paused else R.string.huddle_playing_now)
                 val length = lengthWords(play.song.durationMs)
+                val songWords = songBy(play.song)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FriendFace(name, color, 44.dp, ring = if (friend.paused) FaceRing.IDLE else FaceRing.LIVE, gap = HuddleCardGround, id = friend.friend.id)
-                    Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = listOfNotNull(name, playing, songBy(resources, play.song), length.ifEmpty { null }).joinToString(", ") }) {
+                    Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = listOfNotNull(name, playing, songWords, length.ifEmpty { null }).joinToString(", ") }) {
                         Text(name, style = CardName, color = BrandLilac, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (!friend.paused) Equaliser(BrandLilac.copy(alpha = 0.85f), Modifier.size(15.dp, 12.dp))

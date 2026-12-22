@@ -27,12 +27,29 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FakeServer
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.Friend
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.JdbcHuddleLog
+import app.lyrify.huddle.MemoryHuddle
+import app.lyrify.huddle.NoSongFiles
+import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFilesPort
+import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
@@ -42,14 +59,17 @@ import app.lyrify.lyrics.Removal
 import app.lyrify.player.PlaybackService
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
+import java.security.SecureRandom
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -290,6 +310,85 @@ class AppShellTest {
                 made?.let { playlists.delete(it.id) }
             }
             LibraryGraph.putRepository(library)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun theHuddleHelpersWithNoGraphProvidedReadTheAppsHuddleAndTheMatcherItHasNow() {
+        // The app graph reads HuddleGraph at each use: a matcher put in place after the app started is the one shown.
+        val app = compose.activity.application
+        val matcher = CardMatcher(listOf(song("Music/Rook/Lantern.mp3")))
+        val before = HuddleGraph.putMatcher(MutableStateFlow(matcher))
+        try {
+            var huddle: Huddle? = null
+            var read: CardMatcher? = null
+            var graph: UiGraph? = null
+            compose.setContent {
+                huddle = rememberHuddle()
+                read = rememberCardMatcher()
+                graph = LocalUiGraph.current
+            }
+            compose.waitForIdle()
+            assertSame(HuddleGraph.huddle(app), huddle)
+            assertSame(matcher, read)
+            assertSame(HuddleGraph.files(app), graph?.songFiles)
+            assertSame(HuddleGraph.unmetered, graph?.unmetered)
+        } finally {
+            HuddleGraph.putMatcher(before)
+        }
+    }
+
+    @Test
+    fun theHuddleHelpersReadTheProvidedGraphsHuddleSongFilesAndNetwork() {
+        // A provider's Huddle, song files and network are what Huddle's state and a friend's song button use, never the
+        // app's. Each wait ends in an assertion.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
+        val asked = mutableListOf<Pair<String, CardSong>>()
+        val files = object : SongFilesPort by NoSongFiles {
+            override suspend fun getCopy(friendId: String, song: CardSong): Boolean = false.also { asked += friendId to song }
+        }
+        val unmetered = MutableStateFlow(false)
+        val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = 2)
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        val waiting = IncomingFile("Zm9vYmFyYmF6cXV4MTIzNA", "f1", lantern, SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000), FileStage.WAITING, at = 6)
+        val toasts = ToastState()
+        var copy by mutableStateOf<CopyState>(CopyState.Offer)
+        var name: String? = null
+        try {
+            compose.setContent {
+                val app = rememberAndroidUiGraph(toasts)
+                val graph = remember(app) {
+                    object : UiGraph by app {
+                        override val settings = object : SettingsStore {
+                            override val settings = flowOf(Settings(huddle = HuddleSettings(wifiOnly = true)))
+
+                            override suspend fun update(change: (Settings) -> Settings): Boolean = true
+                        }
+                        override val huddle = huddle
+                        override val songFiles = files
+                        override val unmetered = unmetered
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) {
+                    LyrifyTheme {
+                        name = rememberHuddleState()?.name
+                        FriendSongButton(wren, lantern, PeekOffer.Missing, copy, onPlay = {})
+                    }
+                }
+            }
+            runCatching { compose.waitUntil(5_000) { name != null } }
+            assertEquals("Kit", name)
+            compose.onNodeWithText("Get Wren's copy").performClick()
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            assertEquals(listOf("f1" to lantern), asked)
+            assertEquals("Couldn't reach Huddle. Check your connection and try again.", toasts.current?.toast?.text)
+            copy = CopyState.File(waiting)
+            compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()
+            unmetered.value = true
+            compose.onNodeWithText("Getting the song…").assertExists()
+        } finally {
             scope.cancel()
         }
     }
