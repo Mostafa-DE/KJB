@@ -2,7 +2,6 @@ package app.lyrify.ui
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,7 +16,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
@@ -53,13 +50,8 @@ class WidgetAddActivity : ComponentActivity() {
             return
         }
         val song = SongRef(path, intent.getLongExtra(EXTRA_ID, -1).takeIf { it >= 0 })
-        setContent {
-            LyrifyTheme {
-                val a11y = LocalAccessibilityManager.current
-                CompositionLocalProvider(LocalToasts provides rememberToastState(a11y)) {
-                    WidgetAddSheet(song, onDismiss = ::finish)
-                }
-            }
+        setKjbContent {
+            LyrifyTheme { WidgetAddSheet(song, onDismiss = ::finish) }
         }
     }
 

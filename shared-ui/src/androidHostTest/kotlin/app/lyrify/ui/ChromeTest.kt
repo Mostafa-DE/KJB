@@ -246,7 +246,10 @@ class ChromeTest {
     /** The lock screen and an editor not yet on screen (EditTagsScreen) hold Detached: no slot ends a message there. */
     @Test
     fun `Detached drops a message at once instead of waiting for ever`() = runTest {
-        assertEquals(false, withTimeoutOrNull(1_000) { ToastState.Detached.show(Toast("Tone deleted", action = "Undo")) })
+        val shown = async { ToastState.Detached.show(Toast("Tone deleted", action = "Undo")) }
+        runCurrent()
+        assertEquals(false, shown.await())
+        assertEquals(0L, testScheduler.currentTime)
         assertNull(ToastState.Detached.current)
     }
 

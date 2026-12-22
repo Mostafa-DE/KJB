@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
@@ -19,7 +20,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** Onboarding on the iPhone: Welcome, then You're ready, with no Back, and a glyph in its tint (u-plan.md, U1f). */
+/** Onboarding on the iPhone: Welcome, then You're ready, with no Back, a glyph in its tint and the brand mark's gradient (u-plan.md, U1f). */
 @OptIn(ExperimentalTestApi::class)
 class OnboardingIosTest {
     @Test
@@ -59,5 +60,14 @@ class OnboardingIosTest {
         val pixels = onNodeWithContentDescription("lock").captureToImage().toPixelMap()
         val drawn = (0 until pixels.width).flatMap { x -> (0 until pixels.height).map { y -> pixels[x, y].toArgb() } }.toSet()
         assertTrue(tint.toArgb() in drawn, "LOCK's tint")
+    }
+
+    @Test
+    fun theBrandMarkDrawsItsGradientCoralArm() = runComposeUiTest {
+        setContent { BrandMark(Modifier.testTag("mark"), size = 64.dp) }
+        waitForIdle()
+        val pixels = onNodeWithTag("mark").captureToImage().toPixelMap()
+        val drawn = (0 until pixels.width).flatMap { x -> (0 until pixels.height).map { y -> pixels[x, y] } }
+        assertTrue(drawn.any { it.red > 0.9f && it.green < 0.6f && it.blue < 0.4f }, "BrandMark's coral")
     }
 }

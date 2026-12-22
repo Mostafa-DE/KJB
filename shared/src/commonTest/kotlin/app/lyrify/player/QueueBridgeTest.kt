@@ -18,6 +18,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -313,6 +314,22 @@ class QueueBridgeTest {
         bridge.sync(book, find)
         assertEquals(uidsOf(book), port.loaded)
         assertEquals(book.current!!.current!!.uid, port.current)
+        assertEquals(0L, port.positionMs)
+    }
+
+    /** A pin, green on the old bridge too: a Media3 port keeps jumpAfterEdit's seek, so an edit's jump reaches it as before. */
+    @Test
+    fun `the queue's song taken out as the player already went on to the next one seeks that one from its start`() {
+        var book = QueueBook().play(refs.take(4), 1, playlistSource, now = 1).book
+        bridge.sync(book, find)
+        // The player went on by itself; the book hears of it later.
+        port.index = 2
+        port.positionMs = 400
+        val queue = assertNotNull(book.current)
+        book = assertNotNull(book.remove(queue.id, assertNotNull(queue.current).uid)).book
+        bridge.sync(book, find)
+        assertEquals(listOf("load", "edit", "seek"), port.calls)
+        assertEquals(assertNotNull(book.current?.current).uid, port.current)
         assertEquals(0L, port.positionMs)
     }
 

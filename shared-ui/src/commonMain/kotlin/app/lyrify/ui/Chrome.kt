@@ -546,7 +546,7 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     }
 
     /** Whether [slot] shows the message: the newest slot on screen does, so one raised in an open sheet takes it. */
-    fun showsIn(slot: Any): Boolean = slots.lastOrNull() === slot
+    internal fun showsIn(slot: Any): Boolean = slots.lastOrNull() === slot
 
     @HiddenFromObjC
     companion object {
@@ -578,8 +578,8 @@ var newestToasts by mutableStateOf<ToastState?>(null)
     private set
 
 /**
- * The app's one [ToastState]; each root provides it (the activities, MainViewController), so the shell, its sheets and
- * full screens find it. A screen with none above it is a mistake and fails loud, in any build.
+ * The app's one [ToastState]; each root provides it through its wrapper (setKjbContent, kjbViewController), so the
+ * shell, its sheets and full screens find it. A screen with none above it is a mistake and fails loud, in any build.
  */
 val LocalToasts = staticCompositionLocalOf<ToastState> { error("No ToastState: provide LocalToasts above this composable (each root does).") }
 

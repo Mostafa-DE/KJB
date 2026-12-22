@@ -675,7 +675,7 @@ internal class OkioHuddleFiles(
         }
     }
 
-    private companion object {
+    internal companion object {
         /** HuddleSerializer's on Android: the note's name and StartedOver's suffix, so the two read alike. */
         const val NOTE: String = "huddle"
         const val NOTE_SUFFIX: String = "-started-over"
@@ -788,7 +788,7 @@ internal class OkioHuddlePhotos(
  * [bytes] written to [path] and synced to storage ([syncFile]) before this returns, as Android's SYNC writes (a file there
  * already is replaced, unless [mustCreate]).
  */
-private fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
+internal fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
     fileSystem.openReadWrite(path, mustCreate = mustCreate).use { handle ->
         handle.resize(0)
         handle.write(0, bytes, 0, bytes.size)

@@ -69,6 +69,12 @@ expect fun newCollator(): Collator
  */
 internal expect fun syncFile(path: Path)
 
+/**
+ * Nanoseconds on the clock that counts the phone's sleep too, as SystemClock.elapsedRealtimeNanos: Huddle's clock samples
+ * (design.md state table F-23). Compared only by deltas, never with the awake clock.
+ */
+expect fun sinceBootNanos(): Long
+
 /** Whether [codePoint] is a letter (general category L), as Character.isLetter(int). */
 expect fun isLetterCodePoint(codePoint: Int): Boolean
 

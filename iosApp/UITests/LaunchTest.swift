@@ -10,6 +10,7 @@ final class LaunchTest: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         let welcome = app.descendants(matching: .any)["setup welcome"]
         XCTAssertTrue(welcome.waitForExistence(timeout: 60))
+        XCTAssertEqual(welcome.label, "KJB")
         let atWelcome = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         atWelcome.name = "U1f welcome"
         atWelcome.lifetime = .keepAlways
