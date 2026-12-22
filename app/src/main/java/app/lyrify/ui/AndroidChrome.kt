@@ -79,9 +79,9 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-// The main pages' header, say and messageToast, covers, rememberDockOffers and OffBarButtons: the parts of
-// Chrome.kt, Components.kt and BottomBar.kt that still need :app. The header moves at U2c with HuddleParts; say
-// moves with the screens that call it; covers at I4.
+// The main pages' header, say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers
+// and OffBarButtons: the parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app. The header moves at
+// U2c with HuddleParts; say moves with the screens that call it; SongCover is shared, its Android loader stays here.
 
 @Composable
 fun rememberDockOffers(): DockOffers {

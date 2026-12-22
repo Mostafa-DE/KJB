@@ -352,8 +352,8 @@ class NowCover(val jpeg: ByteArray)
 
 /**
  * The photo your profile carries (4.3, av1) from the square the owner cut, [jpegOf] encoding it at a side of px (scaled
- * down only when larger) and a JPEG quality: at [Messages.PHOTO_PX], else [Messages.COVER_PX], at the best of 85, 70, 55
- * and 40 within [Messages.PHOTO_MAX_BYTES]; null when none fits.
+ * down only when larger) and a JPEG quality: at [Messages.PHOTO_PX], else [Messages.COVER_PX], at the best of
+ * [Messages.COVER_QUALITIES] within [Messages.PHOTO_MAX_BYTES]; null when none fits.
  */
 fun photoOf(jpegOf: (px: Int, quality: Int) -> ByteArray): NowCover? = listOf(Messages.PHOTO_PX, Messages.COVER_PX).asSequence().flatMap { px ->
     Messages.COVER_QUALITIES.asSequence().map { quality -> jpegOf(px, quality) }

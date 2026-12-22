@@ -200,6 +200,10 @@ internal suspend fun songLengthsReadAsTheRowsDo() {
     assertNull(rowLength(0))
     assertNull(rowLength(-1))
     assertNull(rowLength(999))
+    // The player's labels show the start, and a position read before the song begins, as no time.
+    assertEquals("0:00", clock(0))
+    assertEquals("0:00", clock(-5_000))
+    assertEquals("1:00:00", clock(3_600_000))
     val (hours, minutes, seconds) = listOf(Res.plurals.lib_length_hours, Res.plurals.lib_length_minutes, Res.plurals.tones_seconds)
     assertEquals(listOf(minutes to 5, seconds to 7), spokenLength(307_000))
     assertEquals(listOf(hours to 1, minutes to 2, seconds to 13), spokenLength(3_733_000))

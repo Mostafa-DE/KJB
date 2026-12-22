@@ -97,4 +97,6 @@ tasks.withType<Test>().configureEach {
     // As :shared: a test outside Robolectric, which brings its own en_US, would take the build machine's language.
     systemProperty("user.language", "en")
     systemProperty("user.country", "US")
+    // ChromeTest reads the iPhone's MainViewController.kt, which no host test compiles: a change to it reruns the tests.
+    inputs.file("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosEntry")
 }

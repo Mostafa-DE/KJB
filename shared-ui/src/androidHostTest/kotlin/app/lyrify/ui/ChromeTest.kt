@@ -16,8 +16,8 @@ import app.lyrify.settings.DockTab
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
 import java.io.File
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -252,7 +252,6 @@ class ChromeTest {
         assertNull(toasts.current)
     }
 
-    /** The lock screen and an editor not yet on screen (EditTagsScreen) hold Detached: no slot ends a message there. */
     @Test
     fun `say shows a shared string's words as a plain message`() = runTest {
         val toasts = ToastState()
@@ -264,6 +263,7 @@ class ChromeTest {
         assertFalse(said.await())
     }
 
+    /** The lock screen and an editor not yet on screen (EditTagsScreen) hold Detached: no slot ends a message there. */
     @Test
     fun `Detached drops a message at once instead of waiting for ever`() = runTest {
         val shown = async { ToastState.Detached.show(Toast("Tone deleted", action = "Undo")) }
@@ -336,7 +336,7 @@ class ChromeTest {
     fun `a song's cover is drawn by the app's covers at its version in this process`() {
         val old = appCovers
         val covers = FakeCovers()
-        coverPort = covers
+        appCovers = covers
         try {
             compose.setContent { SongCover(SongArt("/music/Wren.mp3", 7), at = CoverAt.PLAYER) }
             compose.waitForIdle()
@@ -353,7 +353,7 @@ class ChromeTest {
     fun `no cover asks nothing of the app's covers`() {
         val old = appCovers
         val covers = FakeCovers()
-        coverPort = covers
+        appCovers = covers
         try {
             compose.setContent { SongCover(null) }
             compose.waitForIdle()
@@ -376,6 +376,22 @@ class ChromeTest {
     }
 
     @Test
+    fun `covers are set once, again to the same port, never to another`() {
+        val old = appCovers
+        appCovers = null
+        try {
+            val covers = FakeCovers()
+            coverPort = covers
+            coverPort = covers
+            assertSame(covers, coverPort)
+            assertThrows(IllegalStateException::class.java) { coverPort = FakeCovers() }
+            assertSame(covers, coverPort)
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
     fun `the iPhone sets its covers in MainViewController before its first composition`() {
         // Read from the source: an iPhone test cannot make a controller (its Info.plist check aborts the test run).
         val start = File("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText().substringAfter("fun MainViewController(): UIViewController {")
@@ -386,7 +402,7 @@ class ChromeTest {
     fun `the backdrop's art carries the cover's version`() {
         val old = appCovers
         val covers = FakeCovers()
-        coverPort = covers
+        appCovers = covers
         try {
             var art: SongArt? = null
             compose.setContent { art = backdropArt("/music/Auk.mp3", 5) }

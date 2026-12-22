@@ -186,6 +186,13 @@ class AndroidChromeTest {
     }
 
     @Test
+    fun `the default cover is one drawing in the app and in its shared screens`() {
+        // Two copies: :app's for the widget, the notification and Android Auto, shared-ui's for the screens (U2c).
+        val app = java.io.File("src/main/res/drawable/kjb_default_cover.xml").readText()
+        assertEquals(app, java.io.File("../shared-ui/src/commonMain/composeResources/drawable/kjb_default_cover.xml").readText())
+    }
+
+    @Test
     fun `only the bar's pages carry the logo, every inner page keeps Back and its own title`() {
         val ui = uiSources().associate { it.name to it.readText() }
         val uses = ui.mapValues { (_, text) -> Regex("MainTopBar\\(").findAll(text).count() }.filterValues { it > 0 } - "AndroidChrome.kt"

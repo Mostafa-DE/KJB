@@ -426,7 +426,7 @@ class LibraryListsTest {
         // A length unknown (0, or under a second) shows nothing, and is not said either.
         assertTrue(shown.contains("val length = rowLength(ms) ?: return"))
         assertTrue(shown.contains("Text(length, style = MaterialTheme.typography.bodySmall.tabular(), color = color, maxLines = 1, softWrap = false, modifier = modifier.semantics { contentDescription = words })"))
-        assertTrue(shared.substringAfter("fun lengthWords(").contains("spokenLength(ms).map { (words, count) -> pluralStringResource(words, count, plainNumber(count.toLong())) }.joinToString(\" \")"))
+        assertEquals("spokenLength(ms).map { (words, count) -> pluralStringResource(words, count, plainNumber(count.toLong())) }.joinToString(\" \")", shared.substringAfter("fun lengthWords(ms: Long): String = ", "").substringBefore("\n"))
         // A row that opens something shows it at the end of its line when given one (What <name> played), and says it.
         val nav = parts.substringAfter("fun NavRow(").substringBefore("\n}\n")
         assertTrue(nav.contains("lengthMs: Long = 0,"))
