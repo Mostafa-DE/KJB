@@ -60,4 +60,5 @@
         <item quantity="one">Couldn't share that song</item>
         <item quantity="other">Couldn't share those songs</item>
     </plurals>
+    <string name="edit_photo_failed">Couldn't use that photo</string>
 </resources>

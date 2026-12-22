@@ -19,7 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
@@ -41,7 +40,6 @@ import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.NowCover
 import app.lyrify.settings.DockTab
-import app.lyrify.widget.CropRect
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -121,30 +119,13 @@ class HuddleProfileTest {
     }
 
     @Test
-    fun theCirclesSquareIsThePicturesShorterSideAtFirstZoomedAndMovedWithinThePicture() {
-        // Wide: the middle square, the full height.
-        assertEquals(CropRect(100, 0, 200, 200), photoCrop(400, 200, 300f, 1f, Offset.Zero))
-        // Tall, zoomed twice: half the width, from the middle.
-        assertEquals(CropRect(50, 150, 100, 100), photoCrop(200, 400, 300f, 2f, Offset.Zero))
-        // Moved right as far as it goes, the picture's left edge comes under the circle; past it, held there.
-        val far = photoPan(400, 200, 300f, 1f, Offset(10_000f, 50f))
-        assertEquals(Offset(150f, 0f), far)
-        assertEquals(CropRect(0, 0, 200, 200), photoCrop(400, 200, 300f, 1f, far))
-        assertEquals(CropRect(200, 0, 200, 200), photoCrop(400, 200, 300f, 1f, photoPan(400, 200, 300f, 1f, Offset(-10_000f, 0f))))
-        // Zoomed in, it moves both ways, never past an edge.
-        val zoomed = photoPan(400, 400, 300f, 2f, Offset(-10_000f, 10_000f))
-        assertEquals(Offset(-150f, 150f), zoomed)
-        assertEquals(CropRect(200, 0, 200, 200), photoCrop(400, 400, 300f, 2f, zoomed))
-    }
-
-    @Test
     fun theSheetSavesANewNameAndARemovedPhotoAndNothingBeforeSomethingChanged() {
         val mine = photo(0xFF2244CC.toInt())
         var saved: Pair<String, NowCover?>? = null
         compose.setContent { Shell { ProfileSheet("Kestrel", mine, onDismiss = {}) { name, photo -> saved = name to photo } } }
         val activity = compose.activity
         compose.onNodeWithText(activity.getString(R.string.huddle_profile_title)).assertExists()
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_change)).assertExists()
+        compose.onNodeWithText("Change photo").assertExists()
         val save = compose.onNodeWithText(activity.getString(R.string.huddle_save))
         save.assertIsNotEnabled()
         compose.onNodeWithText("Kestrel").performTextReplacement("Kestrel Vale")
@@ -155,7 +136,7 @@ class HuddleProfileTest {
         saved = null
         compose.onNodeWithText("Kestrel Vale").performTextReplacement("Kestrel")
         save.assertIsNotEnabled()
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_remove)).performClick()
+        compose.onNodeWithText("Remove photo").performClick()
         save.assertIsEnabled().performClick()
         assertEquals("Kestrel", saved?.first)
         assertNull(saved?.second)
@@ -175,7 +156,7 @@ class HuddleProfileTest {
         val mine = photo(0xFF2244CC.toInt())
         photo = mine
         compose.waitForIdle()
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_remove)).assertExists()
+        compose.onNodeWithText("Remove photo").assertExists()
         save.assertIsNotEnabled()
         compose.onNodeWithText("Kestrel").performTextReplacement("Kestrel Vale")
         save.performClick()
@@ -208,8 +189,8 @@ class HuddleProfileTest {
     fun withoutAPhotoTheSheetOffersToAddOneAndNothingToRemove() {
         compose.setContent { Shell { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } } }
         val activity = compose.activity
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_add)).assertExists()
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_remove)).assertDoesNotExist()
+        compose.onNodeWithText("Add a photo").assertExists()
+        compose.onNodeWithText("Remove photo").assertDoesNotExist()
     }
 
     @Test
@@ -238,7 +219,7 @@ class HuddleProfileTest {
         }
         val activity = compose.activity
         compose.onNodeWithText("Kestrel").assertExists()
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_add)).assertDoesNotExist()
+        compose.onNodeWithText("Add a photo").assertDoesNotExist()
     }
 
     @Test
@@ -268,8 +249,8 @@ class HuddleProfileTest {
             }
         }
         val activity = compose.activity
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_add)).performClick()
-        val use = activity.getString(R.string.huddle_photo_use)
+        compose.onNodeWithText("Add a photo").performClick()
+        val use = "Use this photo"
         runCatching { compose.waitUntil(10_000) { compose.onAllNodes(hasText(use)).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText(use).performClick()
         val save = compose.onNodeWithText(activity.getString(R.string.huddle_save))

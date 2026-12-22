@@ -1,7 +1,6 @@
 package app.lyrify.huddle
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import app.lyrify.ui.picture
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -269,20 +268,5 @@ class HuddlePhotosTest {
         // A file that is not a photo of its own (a half-written one) is not read as one.
         File(dir, "f-rook.jpg.part").writeBytes(photo(4).jpeg)
         assertEquals(setOf(HuddlePhotos.OWN), tempPhotos(dir).load().keys)
-    }
-
-    @Test
-    fun `the photo made from the circle's square is 128 px within the cap, at the best quality that fits`() {
-        for (px in listOf(300, 1_000)) {
-            val bytes = picture(px, quality = 95)
-            val square = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            val made = HuddleGraph.photoOf(square)!!
-            assertTrue("${made.jpeg.size} bytes", made.jpeg.size in 1..Messages.PHOTO_MAX_BYTES)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(made.jpeg, 0, made.jpeg.size, bounds)
-            assertEquals(Messages.PHOTO_PX, bounds.outWidth)
-            assertEquals(Messages.PHOTO_PX, bounds.outHeight)
-            assertTrue(made.picture != null)
-        }
     }
 }

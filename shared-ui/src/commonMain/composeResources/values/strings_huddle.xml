@@ -153,4 +153,13 @@
     <string name="huddle_ticket_text">Send this ticket in any chat.</string>
     <!-- Your own empty seat on the join screen. -->
     <string name="huddle_you">You</string>
+    <string name="huddle_photo_add">Add a photo</string>
+    <string name="huddle_photo_change">Change photo</string>
+    <string name="huddle_photo_crop">Drag and pinch to fit the circle</string>
+    <string name="huddle_photo_note">Friends see your photo on KJB 4.3 or newer</string>
+    <string name="huddle_photo_remove">Remove photo</string>
+    <string name="huddle_photo_use">Use this photo</string>
+    <!-- Your photo and name (4.3): the Huddle page's header opens them in a sheet. -->
+    <string name="huddle_profile_title">Your photo and name</string>
+    <string name="huddle_save">Save</string>
 </resources>

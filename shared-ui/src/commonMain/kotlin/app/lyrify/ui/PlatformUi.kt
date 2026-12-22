@@ -67,6 +67,7 @@ internal enum class Glyph {
     QUEUE_MUSIC, QUEUES, FAVORITE, DOWNLOAD, AUTO_STORIES, BAR_CHART, GROUP, HANDYMAN,
     LIBRARY_MUSIC_FILL, HANDYMAN_FILL, SHUFFLE, PLAYLIST_ADD, SORT, KEYBOARD_ARROW_DOWN,
     HUDDLE, ADD, CLOSE, CONTENT_PASTE, ERROR, MORE_HORIZ, MUSIC_NOTE, SEND, CONTENT_COPY, NOTES, SHARE, TUNE, VISIBILITY,
+    PHOTO_LIBRARY, HIDE_IMAGE,
 }
 
 /**
@@ -109,8 +110,6 @@ internal expect fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?
 
 /** This square picture as a JPEG at [quality], scaled down to [px] across when wider ([app.lyrify.huddle.photoOf]'s encoder). */
 internal expect fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray
-
-internal fun ImageBitmap.cropped(square: app.lyrify.widget.CropRect): ImageBitmap = this
 
 /** The scripts the index strip has a stop for, and every other. */
 internal enum class NameScript { GREEK, CYRILLIC, ARABIC, HANGUL, HIRAGANA, KATAKANA, HAN, OTHER }

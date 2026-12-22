@@ -9,8 +9,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -21,6 +25,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEvent
@@ -38,6 +43,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.decodeToImageVector
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import platform.Foundation.NSNotificationCenter
@@ -121,10 +128,15 @@ internal actual fun vectorOf(icon: Int): ImageVector {
 @HiddenFromObjC
 actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
 
+/** None until U2h brings PHPickerViewController (u-plan.md D4): UiFeatures.photos keeps Add photo off the iPhone. */
 @Composable
 internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit = {}
 
-internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray = ByteArray(0)
+/** Skia's JPEG, scaled bilinear as Android's createScaledBitmap when wider; none when Skia cannot encode it. */
+internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
+    val scaled = if (width > px) ImageBitmap(px, px).also { Canvas(it).drawImageRect(this, dstSize = IntSize(px, px), paint = Paint().apply { filterQuality = FilterQuality.Low }) } else this
+    return Image.makeFromBitmap(scaled.asSkiaBitmap()).encodeToData(EncodedImageFormat.JPEG, quality)?.bytes ?: ByteArray(0)
+}
 
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
 

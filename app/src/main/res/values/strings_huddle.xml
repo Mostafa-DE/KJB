@@ -48,12 +48,6 @@
 
     <!-- Your photo and name (4.3): the Huddle page's header opens them in a sheet. -->
     <string name="huddle_profile_title">Your photo and name</string>
-    <string name="huddle_photo_add">Add a photo</string>
-    <string name="huddle_photo_change">Change photo</string>
-    <string name="huddle_photo_remove">Remove photo</string>
-    <string name="huddle_photo_crop">Drag and pinch to fit the circle</string>
-    <string name="huddle_photo_use">Use this photo</string>
-    <string name="huddle_photo_note">Friends see your photo on KJB 4.3 or newer</string>
 
     <!-- The backup passphrase: backups always hold your friends; it locks them. -->
     <string name="huddle_backup_off">Off. Anyone with your backup file can read your friends and keys</string>

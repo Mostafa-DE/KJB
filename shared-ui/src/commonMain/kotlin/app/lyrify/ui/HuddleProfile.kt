@@ -1,14 +1,8 @@
 package app.lyrify.ui
 
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,32 +23,42 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.NowCover
-import app.lyrify.player.coverSample
+import app.lyrify.huddle.photoOf
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.edit_photo_failed
+import app.lyrify.sharedui.huddle_name_title
+import app.lyrify.sharedui.huddle_photo_add
+import app.lyrify.sharedui.huddle_photo_change
+import app.lyrify.sharedui.huddle_photo_crop
+import app.lyrify.sharedui.huddle_photo_note
+import app.lyrify.sharedui.huddle_photo_remove
+import app.lyrify.sharedui.huddle_photo_use
+import app.lyrify.sharedui.huddle_profile_title
+import app.lyrify.sharedui.huddle_save
+import app.lyrify.sharedui.remove_cancel
 import app.lyrify.widget.CropRect
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import kotlin.math.roundToInt
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Your photo and name (4.3, av1), from the Huddle page's header or its "⋯": a large face, Change photo (the phone's photo
@@ -62,9 +66,8 @@ import kotlin.math.roundToInt
  * ([Invites.cleanName]), and Save, which hands both to [onSave] once something changed.
  */
 @Composable
-internal fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit, onSave: (name: String, photo: NowCover?) -> Unit) {
-    val context = LocalContext.current
-    val resources = LocalResources.current
+fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit, onSave: (name: String, photo: NowCover?) -> Unit) {
+    val graph = LocalUiGraph.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     var typed by rememberSaveable { mutableStateOf(name) }
@@ -75,71 +78,52 @@ internal fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit,
     val made = remember(picked) { picked?.let(::NowCover) }
     val chosen = if (edited) made else photo
     // The picked photo, read until its circle is cut from it.
-    var cropping by remember { mutableStateOf<Bitmap?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                // Turned as the camera held it (ImageDecoder reads its orientation), at the largest halving still CROP_PX across.
-                val picture = withContext(Dispatchers.IO) {
-                    try {
-                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                            coverSample(info.size.width, info.size.height, CROP_PX)?.let(decoder::setTargetSampleSize)
-                        }
-                    } catch (_: IOException) {
-                        null
-                    } catch (_: SecurityException) {
-                        null
-                    }
-                }
-                if (picture != null) cropping = picture else toasts.say(resources, R.string.edit_photo_failed)
-            }
-        }
-    }
+    var cropping by remember { mutableStateOf<ImageBitmap?>(null) }
+    val pick = rememberPhotoPicker(CROP_PX) { picture -> if (picture != null) cropping = picture else toasts.say(Res.string.edit_photo_failed) }
     val clean = Invites.cleanName(typed)
     LyrifySheet(
         onDismiss = onDismiss,
         footer = {
             LyrifyButton(
-                stringResource(R.string.huddle_save),
+                stringResource(Res.string.huddle_save),
                 onClick = { onSave(typed, chosen) },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = cropping == null && clean != null && (clean != name || chosen !== photo),
             )
         },
     ) {
-        Text(stringResource(R.string.huddle_profile_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(stringResource(Res.string.huddle_profile_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         val picture = cropping
         if (picture != null) {
             PhotoCrop(picture, onCancel = { cropping = null }) { square ->
                 scope.launch {
-                    val cut = withContext(Dispatchers.Default) { HuddleGraph.photoOf(square) }
+                    val cut = withContext(Dispatchers.Default) { photoOf { px, quality -> square.jpeg(px, quality) } }
                     if (cut != null) {
                         picked = cut.jpeg
                         edited = true
                         cropping = null
                     } else {
-                        toasts.say(resources, R.string.edit_photo_failed)
+                        toasts.say(Res.string.edit_photo_failed)
                     }
                 }
             }
         } else {
             FriendFace(typed.ifBlank { name }, OwnFaceColor, 112.dp, Modifier.align(Alignment.CenterHorizontally), cover = chosen?.picture)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
-                LyrifyButton(
-                    stringResource(if (chosen == null) R.string.huddle_photo_add else R.string.huddle_photo_change),
-                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                if (graph.features.photos) LyrifyButton(
+                    stringResource(if (chosen == null) Res.string.huddle_photo_add else Res.string.huddle_photo_change),
+                    onClick = pick,
                     kind = ButtonKind.GHOST,
-                    icon = R.drawable.ic_photo_library,
+                    icon = glyph(Glyph.PHOTO_LIBRARY),
                     compact = true,
                 )
-                if (chosen != null) LyrifyButton(stringResource(R.string.huddle_photo_remove), onClick = {
+                if (chosen != null) LyrifyButton(stringResource(Res.string.huddle_photo_remove), onClick = {
                         picked = null
                         edited = true
-                    }, kind = ButtonKind.GHOST, icon = R.drawable.ic_hide_image, compact = true)
+                    }, kind = ButtonKind.GHOST, icon = glyph(Glyph.HIDE_IMAGE), compact = true)
             }
-            Text(stringResource(R.string.huddle_photo_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            LyrifyField(typed, { typed = it.take(Invites.NAME_MAX) }, Modifier.fillMaxWidth(), label = stringResource(R.string.huddle_name_title))
+            Text(stringResource(Res.string.huddle_photo_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LyrifyField(typed, { typed = it.take(Invites.NAME_MAX) }, Modifier.fillMaxWidth(), label = stringResource(Res.string.huddle_name_title))
         }
     }
 }
@@ -150,12 +134,11 @@ internal fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit,
  * middle is taken, so no gesture is needed (TalkBack).
  */
 @Composable
-private fun PhotoCrop(picture: Bitmap, onCancel: () -> Unit, onUse: (Bitmap) -> Unit) {
-    val image = remember(picture) { picture.asImageBitmap() }
+private fun PhotoCrop(picture: ImageBitmap, onCancel: () -> Unit, onUse: (ImageBitmap) -> Unit) {
     var zoom by remember(picture) { mutableFloatStateOf(1f) }
     var pan by remember(picture) { mutableStateOf(Offset.Zero) }
     var circle by remember { mutableFloatStateOf(0f) }
-    val hint = stringResource(R.string.huddle_photo_crop)
+    val hint = stringResource(Res.string.huddle_photo_crop)
     val scrim = LocalChromeColors.current.scrim
     Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Canvas(
@@ -176,7 +159,7 @@ private fun PhotoCrop(picture: Bitmap, onCancel: () -> Unit, onUse: (Bitmap) -> 
         val width = picture.width * scale
         val height = picture.height * scale
         drawImage(
-            image,
+            picture,
             dstOffset = IntOffset(((size.width - width) / 2 + pan.x).roundToInt(), ((size.height - height) / 2 + pan.y).roundToInt()),
             dstSize = IntSize(width.roundToInt(), height.roundToInt()),
         )
@@ -188,12 +171,12 @@ private fun PhotoCrop(picture: Bitmap, onCancel: () -> Unit, onUse: (Bitmap) -> 
         drawCircle(BrandLilac, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        LyrifyButton(stringResource(R.string.remove_cancel), onClick = onCancel, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY)
+        LyrifyButton(stringResource(Res.string.remove_cancel), onClick = onCancel, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY)
         LyrifyButton(
-            stringResource(R.string.huddle_photo_use),
+            stringResource(Res.string.huddle_photo_use),
             onClick = {
                 val square = photoCrop(picture.width, picture.height, circle, zoom, pan)
-                onUse(Bitmap.createBitmap(picture, square.x, square.y, square.width, square.height))
+                onUse(picture.cropped(square))
             },
             modifier = Modifier.weight(1f),
         )
@@ -221,6 +204,11 @@ internal fun photoCrop(width: Int, height: Int, circle: Float, zoom: Float, pan:
     val x = (width / 2f - moved.x - side / 2f).roundToInt().coerceIn(0, width - side)
     val y = (height / 2f - moved.y - side / 2f).roundToInt().coerceIn(0, height - side)
     return CropRect(x, y, side, side)
+}
+
+/** [square] of this picture, pixel for pixel as Android's Bitmap.createBitmap cut it: no filtering, its colours kept. */
+internal fun ImageBitmap.cropped(square: CropRect): ImageBitmap = ImageBitmap(square.width, square.height, config, hasAlpha, colorSpace).also {
+    Canvas(it).drawImageRect(this, IntOffset(square.x, square.y), IntSize(square.width, square.height), paint = Paint().apply { filterQuality = FilterQuality.None })
 }
 
 /** A picked photo is read at the largest halving still this many pixels across: room to zoom into a 128 px face. */

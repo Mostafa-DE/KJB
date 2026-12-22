@@ -3,12 +3,17 @@ package app.lyrify.ui
 import android.animation.ValueAnimator
 import android.app.UiModeManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.systemGestureExclusion as excludeSystemGesture
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -16,9 +21,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,9 +43,14 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.player.coverSample
 import app.lyrify.sharedui.R
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.WeakHashMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal actual fun font(file: FontFile, weight: FontWeight, settings: FontVariation.Settings): Font = Font(
     when (file) {
@@ -137,6 +149,8 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SHARE -> R.drawable.ic_share
     Glyph.TUNE -> R.drawable.ic_tune
     Glyph.VISIBILITY -> R.drawable.ic_visibility
+    Glyph.PHOTO_LIBRARY -> R.drawable.ic_photo_library
+    Glyph.HIDE_IMAGE -> R.drawable.ic_hide_image
 }
 
 @Composable
@@ -170,9 +184,37 @@ actual val NowCover.picture: ImageBitmap?
     }
 
 @Composable
-internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit = {}
+internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                // Turned as the camera held it (ImageDecoder reads its orientation), at the largest halving still px across.
+                val picture = withContext(Dispatchers.IO) {
+                    try {
+                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                            coverSample(info.size.width, info.size.height, px)?.let(decoder::setTargetSampleSize)
+                        }
+                    } catch (_: IOException) {
+                        null
+                    } catch (_: SecurityException) {
+                        null
+                    }
+                }
+                onPicked(picture?.asImageBitmap())
+            }
+        }
+    }
+    return { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+}
 
-internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray = ByteArray(0)
+internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
+    val square = asAndroidBitmap()
+    val scaled = if (square.width > px) Bitmap.createScaledBitmap(square, px, px, true) else square
+    return ByteArrayOutputStream().also { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray()
+}
 
 internal actual fun nameScript(letter: String): NameScript = when (Character.UnicodeScript.of(letter.codePointAt(0))) {
     Character.UnicodeScript.GREEK -> NameScript.GREEK

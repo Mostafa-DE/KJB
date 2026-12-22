@@ -288,15 +288,6 @@ object HuddleGraph {
     }
 
     /**
-     * The photo your profile carries (4.3, av1) from [square], the circle's square the owner cut: at [Messages.PHOTO_PX], else
-     * [Messages.COVER_PX], at the best of [Messages.COVER_QUALITIES] within [Messages.PHOTO_MAX_BYTES]; null when none fits.
-     */
-    fun photoOf(square: Bitmap): NowCover? = app.lyrify.huddle.photoOf { px, quality ->
-        val scaled = if (square.width > px) square.scale(px, px) else square
-        ByteArrayOutputStream().also { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray()
-    }
-
-    /**
      * The song at [path] as friends get it, and whether it is a favourite: music only (no audiobook, podcast or book), its
      * tags as the library reads them, once it is read (the player can start first). For a [now], a Camp's song
      * this phone plays from a copy the host sent, not in the library ([Camp.playingSong], cj1), as the Camp tells it. Null

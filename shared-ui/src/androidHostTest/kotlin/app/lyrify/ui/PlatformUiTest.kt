@@ -93,7 +93,7 @@ class PlatformUiTest {
         val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
         assertEquals(icons.map { it.nameWithoutExtension }.sorted(), Glyph.entries.map { compose.activity.resources.getResourceEntryName(glyph(it)) }.sorted())
         val kept = icons.filter { File("../app/src/main/res/drawable", it.name).isFile }
-        assertEquals(51, kept.size)
+        assertEquals(53, kept.size)
         kept.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
         Glyph.entries.forEach { which ->
             assertEquals(which.name, "ic_${which.name.lowercase()}", compose.activity.resources.getResourceEntryName(glyph(which)))
@@ -258,7 +258,17 @@ class PlatformUiTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `the photo made from the circle's square is 128 px within the cap, at the best quality that fits`() {
         for (px in listOf(300, 1_000)) {
-            val square = noise(px, px).asImageBitmap()
+            // A photo, not noise: gradients and blocks with a little grain, read back from a JPEG at 95.
+            val grain = Random(1)
+            val pixels = IntArray(px * px) { at ->
+                val (x, y) = at % px to at / px
+                val r = (x * 255 / px + grain.nextInt(16)).coerceAtMost(255)
+                val g = (y * 255 / px + grain.nextInt(16)).coerceAtMost(255)
+                val b = (if ((x / (px / 4 + 1) + y / (px / 4 + 1)) % 2 == 0) 200 else 60) + grain.nextInt(16)
+                (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+            val bytes = ByteArrayOutputStream().also { Bitmap.createBitmap(pixels, px, px, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+            val square = BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap()
             val made = photoOf { side, quality -> square.jpeg(side, quality) }
             assertNotNull(made)
             assertTrue("${made!!.jpeg.size} bytes", made.jpeg.size in 1..Messages.PHOTO_MAX_BYTES)
