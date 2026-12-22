@@ -25,10 +25,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import platform.UIKit.UIPasteboard
 
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b). */
 @OptIn(ExperimentalTestApi::class)
 class IosShellTest {
+    @Test
+    fun theIPhonesGraphCopiesToThePasteboardLeavingTheWordToTheScreenAndHasNoShareSheetUntilU2h() {
+        assertFalse(IosUiGraph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        assertEquals("https://kjb-huddle.up.railway.app/i/abc", UIPasteboard.generalPasteboard.string)
+        assertFalse(IosUiGraph.shareSheet.shareText("Join me"))
+    }
+
     @Test
     fun theIphoneHasNoneOfTheDroppedOrLaterFeatures() {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen

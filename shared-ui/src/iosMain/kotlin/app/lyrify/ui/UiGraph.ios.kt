@@ -53,6 +53,12 @@ internal object IosUiGraph : UiGraph {
     override val songFiles: SongFilesPort = NoSongFiles
 
     override val unmetered: StateFlow<Boolean> = MutableStateFlow(false)
+
+    override val shareSheet: ShareSheet = object : ShareSheet {
+        override fun shareText(text: String): Boolean = false
+    }
+
+    override fun copyText(label: String, text: String): Boolean = false
 }
 
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */

@@ -53,4 +53,10 @@ class AndroidUiGraph(
     override val songFiles: SongFilesPort get() = HuddleGraph.files(context)
 
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
+
+    override val shareSheet: ShareSheet = object : ShareSheet {
+        override fun shareText(text: String): Boolean = false
+    }
+
+    override fun copyText(label: String, text: String): Boolean = false
 }

@@ -53,6 +53,22 @@ interface UiGraph {
 
     /** Whether the phone's network is Wi-Fi or another unmetered one. */
     val unmetered: StateFlow<Boolean>
+
+    /** The phone's share sheet ([InviteTicketSheet]'s Share link). */
+    val shareSheet: ShareSheet
+
+    /**
+     * [text] on the clipboard under [label] ([InviteTicketSheet]'s Copy link); true when the phone itself says it copied,
+     * so the screen says nothing more.
+     */
+    fun copyText(label: String, text: String): Boolean
+}
+
+/** The phone's share sheet (u-plan.md section 3): it grows a member per screen that shares. */
+@HiddenFromObjC
+interface ShareSheet {
+    /** Opens the sheet with [text] for any chat app; false when it could not open. */
+    fun shareText(text: String): Boolean
 }
 
 /**

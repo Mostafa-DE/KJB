@@ -1,8 +1,10 @@
 package app.lyrify.ui
 
 import android.app.Application
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.WindowManager
@@ -20,6 +22,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -453,6 +457,83 @@ class AppShellTest {
         unmetered.value = true
         compose.waitForIdle()
         compose.onNodeWithText("Waiting for the song file").assertExists()
+    }
+
+    @Test
+    fun anInviteSharesAndCopiesItsLinkThroughTheProvidedGraphAndSaysCopiedOnlyWhenThePhoneDoesNot() {
+        // Share link and Copy link go to the graph's share sheet and clipboard: a phone that says it copied (Android 13 and
+        // later) gets no second word, one that does not gets Link copied, and a share sheet that could not open is said.
+        // Each wait ends in an assertion.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
+        val copied = mutableListOf<Pair<String, String>>()
+        val shared = mutableListOf<String>()
+        var saysItself = true
+        val toasts = ToastState()
+        val saved = SaveableStateRegistry(null) { true }
+        try {
+            compose.setContent {
+                val app = rememberAndroidUiGraph(toasts)
+                val graph = remember(app) {
+                    object : UiGraph by app {
+                        override val huddle = huddle
+                        override val shareSheet = object : ShareSheet {
+                            override fun shareText(text: String): Boolean = false.also { shared += text }
+                        }
+
+                        override fun copyText(label: String, text: String): Boolean = saysItself.also { copied += label to text }
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts, LocalSaveableStateRegistry provides saved) {
+                    LyrifyTheme { InviteTicketSheet(null, onDismiss = {}) }
+                }
+            }
+            compose.onNodeWithText("Copy link").performClick()
+            runCatching { compose.waitUntil(5_000) { copied.isNotEmpty() } }
+            compose.waitForIdle()
+            assertEquals(listOf("Huddle"), copied.map { it.first })
+            assertEquals(null, toasts.current)
+            saysItself = false
+            compose.onNodeWithText("Copy link").performClick()
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            assertEquals("Link copied", toasts.current?.toast?.text)
+            // One ticket, one link: the second Copy hands over the link the first made.
+            val link = copied.first().second
+            assertEquals(listOf(link, link), copied.map { it.second })
+            compose.onNodeWithText("Share link").performClick()
+            runCatching { compose.waitUntil(5_000) { toasts.current?.toast?.text != "Link copied" } }
+            assertEquals(listOf("Join me on KJB, so we can send each other songs. This link is for one person: $link"), shared)
+            assertEquals("Couldn't share that song", toasts.current?.toast?.text)
+            // The ticket kept across a turn of the phone is a random UUID: 36 characters, version 4.
+            val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+            assertEquals(1, saved.performSave().values.flatten().filterIsInstance<String>().count(uuid::matches))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun theAppsGraphCopiesToTheClipboardSayingItselfOnAndroid13AndLaterAndSharesTextInTheShareSheet() {
+        val app = compose.activity
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
+        assertTrue(graph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
+        assertEquals("Huddle", clip?.description?.label)
+        assertEquals("https://kjb-huddle.up.railway.app/i/abc", clip?.getItemAt(0)?.text)
+        assertTrue(graph.shareSheet.shareText("Join me"))
+        val chooser = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        val send = chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+        assertEquals(Intent.ACTION_SEND, send?.action)
+        assertEquals("Join me", send?.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun beforeAndroid13TheAppsGraphCopiesAndLeavesTheWordToTheScreen() {
+        val app = compose.activity
+        assertFalse(AndroidUiGraph(app, app.resources, ToastState()).copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        assertEquals("https://kjb-huddle.up.railway.app/i/abc", app.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.text)
     }
 
     @Test
