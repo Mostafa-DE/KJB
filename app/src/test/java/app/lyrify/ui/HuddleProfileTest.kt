@@ -1,7 +1,15 @@
 package app.lyrify.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.HuddleFiles
@@ -46,6 +55,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 /**
  * Photos on faces (4.3, av1): a face draws the photo of whose it is, its letter without one; the crop's circle cuts the
@@ -215,6 +225,62 @@ class HuddleProfileTest {
         } finally {
             runBlocking { HuddleFiles.of(activity).change { HuddleState() } }
         }
+    }
+
+    @Test
+    fun onAPhoneWithoutThePhotoPickerTheSheetOffersNoPhotoToAddAndStillTheName() {
+        compose.setContent {
+            Shell {
+                val app = LocalUiGraph.current
+                val graph = remember(app) { object : UiGraph by app { override val features = app.features.copy(photos = false) } }
+                CompositionLocalProvider(LocalUiGraph provides graph) { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } }
+            }
+        }
+        val activity = compose.activity
+        compose.onNodeWithText("Kestrel").assertExists()
+        compose.onNodeWithText(activity.getString(R.string.huddle_photo_add)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aPickedPhotoIsReadCutToTheCirclesMiddleAndSavedAt128Px() {
+        // 400 by 200, red on the left half and blue on the right: the circle's square is the middle, half of each.
+        val red = 0xFFDD2222.toInt()
+        val blue = 0xFF2244CC.toInt()
+        val wide = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(red)
+            android.graphics.Canvas(this).drawRect(200f, 0f, 400f, 200f, android.graphics.Paint().apply { color = blue })
+        }
+        val file = File(compose.activity.cacheDir, "picked.jpg").apply { outputStream().use { wide.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+        val asked = mutableListOf<Any?>()
+        // The phone's photo picker, answering with the file: the sheet's own launcher asks it.
+        val picker = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                    asked += (input as? PickVisualMediaRequest)?.mediaType
+                    dispatchResult(requestCode, Uri.fromFile(file))
+                }
+            }
+        }
+        var saved: Pair<String, NowCover?>? = null
+        compose.setContent {
+            Shell {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { ProfileSheet("Kestrel", null, onDismiss = {}) { name, photo -> saved = name to photo } }
+            }
+        }
+        val activity = compose.activity
+        compose.onNodeWithText(activity.getString(R.string.huddle_photo_add)).performClick()
+        val use = activity.getString(R.string.huddle_photo_use)
+        runCatching { compose.waitUntil(10_000) { compose.onAllNodes(hasText(use)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(use).performClick()
+        val save = compose.onNodeWithText(activity.getString(R.string.huddle_save))
+        runCatching { compose.waitUntil(10_000) { runCatching { save.assertIsEnabled() }.isSuccess } }
+        save.performClick()
+        assertEquals(listOf(ActivityResultContracts.PickVisualMedia.ImageOnly), asked)
+        val jpeg = saved?.second?.jpeg ?: ByteArray(0)
+        val made = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+        assertEquals(128 to 128, made?.let { it.width to it.height })
+        assertTrue(Integer.toHexString(made.getPixel(16, 64)), near(red, made.getPixel(16, 64)))
+        assertTrue(Integer.toHexString(made.getPixel(112, 64)), near(blue, made.getPixel(112, 64)))
     }
 
     @Composable

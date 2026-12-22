@@ -27,7 +27,7 @@ class AndroidUiGraph(
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true,
+        huddle = true, photos = true,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) {

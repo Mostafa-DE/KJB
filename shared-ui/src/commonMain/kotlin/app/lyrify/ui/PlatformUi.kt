@@ -99,6 +99,19 @@ internal expect fun vectorOf(icon: Int): ImageVector
 @HiddenFromObjC
 expect val NowCover.picture: ImageBitmap?
 
+/**
+ * The phone's photo picker, which needs no permission to the photos (ProfileSheet's Add photo): the function opens it,
+ * and [onPicked] gets the photo picked, turned as the camera held it, at the largest halving still [px] across, or null
+ * when it could not be read; nothing when none was picked. The iPhone's opens nothing until U2h ([UiFeatures.photos]).
+ */
+@Composable
+internal expect fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit
+
+/** This square picture as a JPEG at [quality], scaled down to [px] across when wider ([app.lyrify.huddle.photoOf]'s encoder). */
+internal expect fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray
+
+internal fun ImageBitmap.cropped(square: app.lyrify.widget.CropRect): ImageBitmap = this
+
 /** The scripts the index strip has a stop for, and every other. */
 internal enum class NameScript { GREEK, CYRILLIC, ARABIC, HANGUL, HIRAGANA, KATAKANA, HAN, OTHER }
 

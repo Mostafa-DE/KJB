@@ -1,6 +1,8 @@
 package app.lyrify.ui
 
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.PowerManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -9,6 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.platform.testTag
@@ -22,11 +26,17 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import app.lyrify.huddle.Messages
+import app.lyrify.huddle.photoOf
 import app.lyrify.sharedui.R
+import app.lyrify.widget.CropRect
 import kotlinx.coroutines.CancellationException
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,8 +46,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import kotlin.random.Random
 
 /** What KJB's theme takes from Android through PlatformUi: the fonts and the phone's own settings, as before it was shared. */
 @RunWith(RobolectricTestRunner::class)
@@ -201,5 +213,57 @@ class PlatformUiTest {
 
     private fun animations(scale: Float) {
         ReflectionHelpers.callStaticMethod<Unit>(ValueAnimator::class.java, "setDurationScale", ClassParameter.from(Float::class.javaPrimitiveType, scale))
+    }
+
+    /** A [width] by [height] picture of noise, every pixel opaque. */
+    private fun noise(width: Int, height: Int, seed: Int = 1): Bitmap {
+        val random = Random(seed)
+        return Bitmap.createBitmap(IntArray(width * height) { 0xFF000000.toInt() or random.nextInt(0x1000000) }, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun Bitmap.pixels(): IntArray = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the circle's square is cut pixel for pixel as Bitmap createBitmap cut it, also from a photo read from a JPEG`() {
+        val jpeg = ByteArrayOutputStream().also { noise(64, 48, seed = 2).compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        for (picture in listOf(noise(37, 23), BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size))) {
+            for (square in listOf(CropRect(5, 3, 17, 17), CropRect(0, 0, 23, 23), CropRect(picture.width - 9, picture.height - 9, 9, 9))) {
+                val cut = picture.asImageBitmap().cropped(square).asAndroidBitmap()
+                val before = Bitmap.createBitmap(picture, square.x, square.y, square.width, square.height)
+                assertEquals("$square", before.width to before.height, cut.width to cut.height)
+                assertArrayEquals("$square", before.pixels(), cut.pixels())
+            }
+        }
+    }
+
+    /** The size a JPEG's header gives, or none when [bytes] are not one. */
+    private fun jpegSize(bytes: ByteArray): Pair<Int, Int>? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        return (bounds.outWidth to bounds.outHeight).takeIf { bounds.outMimeType == "image/jpeg" }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a square picture is a JPEG scaled down to px across only when wider`() {
+        assertEquals(128 to 128, jpegSize(noise(300, 300).asImageBitmap().jpeg(128, 90)))
+        assertEquals(100 to 100, jpegSize(noise(100, 100).asImageBitmap().jpeg(128, 90)))
+        // A lower quality is a smaller file.
+        val square = noise(128, 128).asImageBitmap()
+        assertTrue(square.jpeg(128, 50).size < square.jpeg(128, 95).size)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the photo made from the circle's square is 128 px within the cap, at the best quality that fits`() {
+        for (px in listOf(300, 1_000)) {
+            val square = noise(px, px).asImageBitmap()
+            val made = photoOf { side, quality -> square.jpeg(side, quality) }
+            assertNotNull(made)
+            assertTrue("${made!!.jpeg.size} bytes", made.jpeg.size in 1..Messages.PHOTO_MAX_BYTES)
+            assertEquals(Messages.PHOTO_PX to Messages.PHOTO_PX, jpegSize(made.jpeg))
+            assertNotNull(made.picture)
+        }
     }
 }

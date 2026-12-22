@@ -169,6 +169,11 @@ actual val NowCover.picture: ImageBitmap?
         }.value
     }
 
+@Composable
+internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit = {}
+
+internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray = ByteArray(0)
+
 internal actual fun nameScript(letter: String): NameScript = when (Character.UnicodeScript.of(letter.codePointAt(0))) {
     Character.UnicodeScript.GREEK -> NameScript.GREEK
     Character.UnicodeScript.CYRILLIC -> NameScript.CYRILLIC

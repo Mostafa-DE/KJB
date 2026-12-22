@@ -5,6 +5,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -46,6 +51,16 @@ class PlatformUiIosTest {
         val png = intArrayOf(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 2, 0, 0, 0, 18, 22, 241, 77, 0, 0, 0, 16, 73, 68, 65, 84, 120, 218, 99, 56, 161, 17, 5, 65, 12, 112, 22, 0, 80, 0, 7, 189, 80, 172, 182, 209, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130).map { it.toByte() }.toByteArray()
         assertEquals(3 to 2, NowCover(png).picture?.let { it.width to it.height })
         assertNull(NowCover(byteArrayOf(1, 2, 3)).picture)
+    }
+
+    @Test
+    fun `a picture is a JPEG of its own width and height and px across when a square is wider`() {
+        val red = ImageBitmap(3, 2).also { Canvas(it).drawRect(0f, 0f, 3f, 2f, Paint().apply { color = Color.Red }) }
+        val made = NowCover(red.jpeg(128, 90)).picture
+        assertEquals(3 to 2, made?.let { it.width to it.height })
+        val middle = made!!.toPixelMap()[1, 1]
+        assertTrue(middle.red > 0.8f && middle.green < 0.2f && middle.blue < 0.2f, "$middle")
+        assertEquals(128 to 128, NowCover(ImageBitmap(300, 300).jpeg(128, 90)).picture?.let { it.width to it.height })
     }
 
     @Test

@@ -121,6 +121,11 @@ internal actual fun vectorOf(icon: Int): ImageVector {
 @HiddenFromObjC
 actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
 
+@Composable
+internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit = {}
+
+internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray = ByteArray(0)
+
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = this
