@@ -49,7 +49,7 @@ jobs:
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
       - name: Gradle (gates a, b, c, d, g)
         # gate-v2.sh's task list. Every test task gets --rerun: the read check (test-reads-check.py) lives on legion, and
-        # without it gate-v2 reruns them too.
+        # without it gate-v2 reruns them too. -PtestHeap: :app's suite runs in one test JVM here (app/build.gradle.kts).
         run: |
           set -o pipefail
           ui=(); grep -q '":shared-ui"' settings.gradle.kts && ui=(shared-ui)
@@ -60,7 +60,7 @@ jobs:
             :shared:compileCommonMainKotlinMetadata --rerun :shared:compileKotlinIosSimulatorArm64 --rerun :shared:compileKotlinIosArm64 --rerun
             :shared:compileTestKotlinIosSimulatorArm64 ${ui:+:shared-ui:compileTestKotlinIosSimulatorArm64})
           printf '%s\n' "${tests[*]}" "${ui[*]}" > "$RUNNER_TEMP/tests.txt"
-          ./gradlew --continue "${tasks[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle.log"
+          ./gradlew --continue -PtestHeap=1g "${tasks[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle.log"
       - name: dexdup
         # handoff/ios/dexdup.sh: no class defined twice across the debug APK's dex files.
         run: |
