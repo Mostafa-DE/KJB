@@ -434,6 +434,10 @@ class PlayerCloseTest {
         assertEquals(ImageSize(BACKDROP_PX, BACKDROP_PX), runBlocking { backdrop.sizeResolver.size() })
         // While its size loads it starts on whatever size of the song is in memory: the blur hides that it is another size.
         assertEquals(MemoryCache.Key(PATH), backdrop.placeholderMemoryCacheKey)
+        // A friend's card's glow asks the app's covers for CoverAt.BACKDROP (FriendGlow): this same request.
+        val glow = songCoverRequest(context, art, CoverAt.BACKDROP)
+        assertEquals(stored, MemoryCache.Key(checkNotNull(glow.memoryCacheKey), glow.memoryCacheKeyExtras))
+        assertEquals(ImageSize(BACKDROP_PX, BACKDROP_PX), runBlocking { glow.sizeResolver.size() })
         // A changed cover is a new key, the old glow never standing in for it.
         val changed = art.copy(version = 3)
         assertEquals("$PATH#3", backdropCoverKey(changed).key)

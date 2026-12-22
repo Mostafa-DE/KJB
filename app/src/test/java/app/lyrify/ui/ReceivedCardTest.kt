@@ -105,6 +105,12 @@ class ReceivedCardTest {
     }
 
     @Test
+    fun aListsChipSaysHowManyOfItsSongsAreHereOfHowMany() {
+        compose.setContent { Shell { HaveChip(null, some = 3 to 12) } }
+        compose.onNodeWithText("3 of 12 in your library").assertExists()
+    }
+
+    @Test
     fun aSongWhoseAudioIsAlreadyHereReadsAsAnySongInYourLibraryAndItsButtonIsPlay() {
         // u6 round 3, the owner's pick A: In your library with its check, as any received song you have, never "Already in
         // your library" (Camp Save's toast keeps those words).

@@ -8,39 +8,22 @@ import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
@@ -70,18 +53,16 @@ import coil3.size.Precision
 import coil3.size.Scale
 import coil3.size.pxOrElse
 import java.io.IOException
-import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-// The main pages' header, say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers
-// and OffBarButtons: the parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app. The header moves at
-// U2c with HuddleParts; say moves with the screens that call it; SongCover is shared, its Android loader stays here.
+// say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers and OffBarButtons: the
+// parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app. say moves with the screens that call it;
+// SongCover is shared, its Android loader stays here.
 
 @Composable
 fun rememberDockOffers(): DockOffers {
@@ -116,77 +97,6 @@ fun OffBarButtons(bar: DockBar, onSelect: (DockTab) -> Unit) {
 }
 
 // Top bars
-
-/**
- * The header of the main pages, the bar's roots (Library, Playlists, Search, Tools and what else the bar holds): the KJB
- * logo at the start, then the page's title in the title style, the page's own actions (user decision 2026-11-11), and at
- * the very end Huddle ([HuddleButton]: in reach from every one but Huddle's own, user 2026-11-23; a pill at the end, user
- * 2026-11-24). One line measured as the list header's: Huddle shows its word only while the title still fits whole
- * beside it ([huddleWord]), else its glyph alone, and the title takes what is left. The logo is decorative, so TalkBack
- * reads one heading, the title alone, then the page's buttons, then Huddle. [below]: more of the band under the line, as
- * Search's field. Inner pages keep [LyrifyTopBar] with Back and their own title.
- */
-@Composable
-fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: @Composable RowScope.() -> Unit = {}, below: (@Composable () -> Unit)? = null) {
-    val title = stringResource(headerPage(tab))
-    TopBand(under, backdrop) {
-        Column(Modifier.statusBarsPadding()) {
-            SubcomposeLayout(Modifier.heightIn(min = BAR_HEIGHT).padding(start = 20.dp, end = 12.dp)) { constraints ->
-                val loose = constraints.copy(minWidth = 0, minHeight = 0)
-                val titlePart = subcompose("title") {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
-                        HeaderLogo()
-                        Spacer(Modifier.width(12.dp))
-                        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                val own = subcompose("actions") { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }.map { it.measure(loose) }
-                val buttons = own.sumOf { it.width }
-                val huddle = if (tab == DockTab.HUDDLE) emptyList() else {
-                    // Huddle with its word, measured only for its width: a copy never shown, so it runs no clocks of its own.
-                    val withWord = subcompose("huddle width") { CompositionLocalProvider(LocalLayerHeaded provides false) { HuddleButton(word = true) {} } }.sumOf { it.measure(loose).width }
-                    val word = huddleWord(constraints.maxWidth, titlePart.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }, buttons, withWord)
-                    subcompose("huddle") {
-                        // Opened as Tools' Huddle row opens it (so on its name step until one is picked); Back comes back here.
-                        val nav = LocalNavigator.current
-                        HuddleButton(word) { nav.open(Page.Huddle(), keepOrigin = true) }
-                    }.map { it.measure(loose) }
-                }
-                val end = buttons + huddle.sumOf { it.width }
-                // The title shortens (ending in "...") only once Huddle is down to its glyph and the line is still too short.
-                val shownTitle = titlePart.map { it.measure(loose.copy(maxWidth = (constraints.maxWidth - end).coerceAtLeast(0))) }
-                val height = maxOf((shownTitle + own + huddle).maxOf { it.height }, constraints.minHeight)
-                layout(constraints.maxWidth, height) {
-                    shownTitle.forEach { it.placeRelative(0, (height - it.height) / 2) }
-                    own.forEach { it.placeRelative(constraints.maxWidth - end, (height - it.height) / 2) }
-                    huddle.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
-                }
-            }
-            below?.invoke()
-        }
-    }
-}
-
-/**
- * Whether the main pages' header shows Huddle with its word, from what is measured, never from the font scale alone:
- * only while the [title] whole (the logo, its gap and the words), the page's own [buttons] and Huddle with its word
- * ([huddle]) all fit [maxWidth], so the title keeps priority over the word (user 2026-11-24). Else the glyph alone.
- */
-fun huddleWord(maxWidth: Int, title: Int, buttons: Int, huddle: Int): Boolean = title + buttons + huddle <= maxWidth
-
-/** The name a dock destination's header shows after the logo: the dock's own word for it. */
-fun headerPage(tab: DockTab): StringResource = tab.label
-
-/** The header's logo: the launcher's black tile with the Note arm K, as default cover A. */
-val HEADER_LOGO = 30.dp
-
-/** The KJB logo at [HEADER_LOGO], its corners rounded as the launcher's; in dark theme a hairline keeps it off the page. Decorative. */
-@Composable
-private fun HeaderLogo() {
-    val shape = RoundedCornerShape(HEADER_LOGO * 10 / 36)
-    val edge = if (LocalDarkTheme.current) Modifier.border(1.dp, BrandBlackBorder, shape) else Modifier
-    Image(painterResource(R.drawable.kjb_default_cover), contentDescription = null, modifier = Modifier.size(HEADER_LOGO).clip(shape).then(edge))
-}
 
 // Toasts
 
@@ -272,12 +182,13 @@ fun coverKey(art: SongArt): String = if (art.version == 0) art.path else "${art.
 fun barCoverKey(art: SongArt): MemoryCache.Key = MemoryCache.Key(coverKey(art), mapOf(BAR_EXTRA to "1"))
 
 /**
- * A [SongCover]'s request for [model], drawn [at] the bar, in the player or elsewhere. Coil keeps a cover under its own
- * key for the song at the size it was loaded at, and a smaller one in memory never stands in for a larger request; the
- * bar's is kept apart ([barCoverKey]). A size not loaded yet starts on one already there, never on the default: the
- * player's on the bar's (as it grows out of the bar), any other on the song's own key. A song's cover is asked to fit:
- * [SongArtFetcher] sizes it by its longer side, as MediaStore cuts it down, so Coil's memory check measures that side
- * too and a wide or tall cover is found by every size up to the one read; the screen still crops it (PW3).
+ * A [SongCover]'s request for [model], drawn [at] the bar, in the player, elsewhere or blurred behind
+ * ([backdropRequest]). Coil keeps a cover under its own key for the song at the size it was loaded at, and a smaller one
+ * in memory never stands in for a larger request; the bar's is kept apart ([barCoverKey]). A size not loaded yet starts
+ * on one already there, never on the default: the player's on the bar's (as it grows out of the bar), any other on the
+ * song's own key. A song's cover is asked to fit: [SongArtFetcher] sizes it by its longer side, as MediaStore cuts it
+ * down, so Coil's memory check measures that side too and a wide or tall cover is found by every size up to the one
+ * read; the screen still crops it (PW3).
  */
 fun songCoverRequest(context: Context, model: Any, at: CoverAt = CoverAt.ELSEWHERE): ImageRequest {
     val request = ImageRequest.Builder(context).data(model)
@@ -287,6 +198,7 @@ fun songCoverRequest(context: Context, model: Any, at: CoverAt = CoverAt.ELSEWHE
         CoverAt.BAR -> request.memoryCacheKey(barCoverKey(art)).placeholderMemoryCacheKey(own)
         CoverAt.PLAYER -> request.placeholderMemoryCacheKey(barCoverKey(art))
         CoverAt.ELSEWHERE -> request.placeholderMemoryCacheKey(own)
+        CoverAt.BACKDROP -> return backdropRequest(context, art)
     }.scale(Scale.FIT).build()
 }
 

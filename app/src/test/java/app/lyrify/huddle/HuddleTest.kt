@@ -3,6 +3,7 @@ package app.lyrify.huddle
 import app.lyrify.data.LyricsStatus
 import app.lyrify.player.CoverFound
 import app.lyrify.suggestions.FriendPlay as SuggestionsPlay
+import app.lyrify.ui.picture
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async

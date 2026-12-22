@@ -1,6 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -68,16 +69,10 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.toPath
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -88,31 +83,57 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.lyrify.R
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.FileStage
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
-import app.lyrify.huddle.picture
 import app.lyrify.library.Song
-import coil3.compose.AsyncImage
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.huddle_empty_text
+import app.lyrify.sharedui.huddle_empty_title
+import app.lyrify.sharedui.huddle_found
+import app.lyrify.sharedui.huddle_found_some
+import app.lyrify.sharedui.huddle_friend_more
+import app.lyrify.sharedui.huddle_from
+import app.lyrify.sharedui.huddle_from_you
+import app.lyrify.sharedui.huddle_header_not_joined
+import app.lyrify.sharedui.huddle_header_playing
+import app.lyrify.sharedui.huddle_header_playing_count
+import app.lyrify.sharedui.huddle_invite
+import app.lyrify.sharedui.huddle_maybe
+import app.lyrify.sharedui.huddle_maybe_title
+import app.lyrify.sharedui.huddle_new
+import app.lyrify.sharedui.huddle_not_delivered
+import app.lyrify.sharedui.huddle_not_found
+import app.lyrify.sharedui.huddle_note_quoted
+import app.lyrify.sharedui.huddle_paste
+import app.lyrify.sharedui.huddle_paused
+import app.lyrify.sharedui.huddle_play_card
+import app.lyrify.sharedui.huddle_playing_now
+import app.lyrify.sharedui.huddle_send_song_to
+import app.lyrify.sharedui.huddle_title
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 // Huddle's faces, rings and cards, shared by its page, Library's friends row, the player and the Now bar (the approved
 // mockup, handoff/huddle/preview-huddle-v4.html, Mix 2). Every motion here stops when the phone's animations are off.
 
 /** A friend's colour, the same on every screen and every start: from their id, KJB's own random one. */
-fun friendColor(id: String): Color = FriendColors[Math.floorMod(id.hashCode(), FriendColors.size)]
+fun friendColor(id: String): Color = FriendColors[id.hashCode().mod(FriendColors.size)]
 
 /**
  * How a face is ringed: playing now (a turning, glowing ring), not right now (a quiet one), away (the quiet one, the face
  * greyed through: the friends row's "disconnected" face, user 2026-11-23), or not at all.
  */
+@HiddenFromObjC
 enum class FaceRing { LIVE, IDLE, AWAY, NONE }
 
 /**
@@ -126,7 +147,7 @@ enum class FaceRing { LIVE, IDLE, AWAY, NONE }
  * and what they play are words beside it.
  */
 @Composable
-internal fun FriendFace(
+fun FriendFace(
     name: String,
     color: Color,
     size: Dp,
@@ -169,7 +190,7 @@ internal fun FriendFace(
                 Image(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().clip(CircleShape))
             } else {
                 Text(
-                    name.trim().takeIf(String::isNotEmpty)?.let { String(Character.toChars(it.codePointAt(0))).uppercase() }.orEmpty(),
+                    name.trim().takeIf(String::isNotEmpty)?.let { it.take(if (it.length > 1 && it[0].isHighSurrogate() && it[1].isLowSurrogate()) 2 else 1).uppercase() }.orEmpty(),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = letter, lineHeight = letter),
                     color = BrandLilac,
                     maxLines = 1,
@@ -186,7 +207,7 @@ internal fun FriendFace(
                     .drawBehind { drawCircle(gap, radius = this.size.minDimension / 2 + 2.dp.toPx()) }
                     .background(lerp(ground, BrandBlack, 0.18f), CircleShape),
             ) {
-                if (playing) Equaliser(BrandLilac, Modifier.size(12.dp, 10.dp)) else Icon(painterResource(R.drawable.ic_pause_fill), contentDescription = null, tint = BrandLilac, modifier = Modifier.size(13.dp))
+                if (playing) Equaliser(BrandLilac, Modifier.size(12.dp, 10.dp)) else Icon(painterOf(glyph(Glyph.PAUSE_FILL)), contentDescription = null, tint = BrandLilac, modifier = Modifier.size(13.dp))
             }
         }
         if (mail) MailBadge(gap, Modifier.align(Alignment.TopEnd).offset(6.dp, (-4).dp))
@@ -197,11 +218,12 @@ internal fun FriendFace(
  * Huddle's photos by whose they are ([HuddlePhotos.shown]: yours under [HuddlePhotos.OWN], friends' by id), as the app's
  * shell provides them; none elsewhere, so every face shows its letter.
  */
+@HiddenFromObjC
 val LocalPhotos = compositionLocalOf<Map<String, NowCover>> { emptyMap() }
 
 /** An empty seat: a dashed circle with a plus (Invite), or with [word] in it ("You", on the join screen). Decorative. */
 @Composable
-internal fun SeatFace(size: Dp, modifier: Modifier = Modifier, word: String? = null) {
+fun SeatFace(size: Dp, modifier: Modifier = Modifier, word: String? = null) {
     val colors = MaterialTheme.colorScheme
     Box(
         contentAlignment = Alignment.Center,
@@ -213,7 +235,7 @@ internal fun SeatFace(size: Dp, modifier: Modifier = Modifier, word: String? = n
         if (word != null) {
             Text(word, style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant, maxLines = 1)
         } else {
-            Icon(painterResource(R.drawable.ic_add), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(size * 0.46f))
+            Icon(painterOf(glyph(Glyph.ADD)), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(size * 0.46f))
         }
     }
 }
@@ -260,7 +282,7 @@ private fun MailBadge(gap: Color, modifier: Modifier) {
             .background(brand.highlight, CircleShape)
             .size(24.dp),
     ) {
-        Icon(painterResource(R.drawable.ic_send), contentDescription = null, tint = brand.onHighlight, modifier = Modifier.size(13.dp))
+        Icon(painterOf(glyph(Glyph.SEND)), contentDescription = null, tint = brand.onHighlight, modifier = Modifier.size(13.dp))
     }
 }
 
@@ -270,7 +292,7 @@ private fun MailBadge(gap: Color, modifier: Modifier) {
  * ring round each, so they read cut out of what is under them. Decorative.
  */
 @Composable
-internal fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int = EQ_MS.size, gap: Color? = null) {
+fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int = EQ_MS.size, gap: Color? = null) {
     val motion = if (huddleMoves()) rememberInfiniteTransition(label = "equaliser") else null
     val bars = (0 until count).map { at ->
         motion?.animateFloat(0.2f, 1f, infiniteRepeatable(tween(EQ_MS[at], easing = FastOutSlowInEasing), RepeatMode.Reverse, StartOffset(EQ_OFFSET_MS[at], StartOffsetType.FastForward)), label = "bar")
@@ -289,7 +311,7 @@ internal fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int =
 
 /**
  * Huddle at the end of the headers (user 2026-11-24): the sort chip's tonal pill ([LyrifyChip], as Library's "Title"),
- * with the glyph the user picked (2026-11-23), two friends huddled round a note ([R.drawable.ic_huddle]), the note cut
+ * with the glyph the user picked (2026-11-23), two friends huddled round a note (`ic_huddle`), the note cut
  * out of them, and the word Huddle; with [word] false, on a line too narrow for it ([huddleWord]), the glyph alone.
  * While a friend plays now the note gives way to three coral bars ([Equaliser]) and a coral ring pulses out round the
  * pill; several playing, their count ([CountBadge]); before a name is picked, a small ink plus. With Remove animations,
@@ -313,15 +335,15 @@ internal fun HuddleButton(word: Boolean, onClick: () -> Unit) {
     // The count a leaving badge keeps showing.
     val count = remember { Kept(2) }
     if (live.playing.size > 1) count.value = live.playing.size
-    val glyph = ImageVector.vectorResource(R.drawable.ic_huddle)
+    val glyph = vectorOf(glyph(Glyph.HUDDLE))
     val (friends, note) = remember(glyph) { listOf("friends", "note").map { name -> glyph.root.filterIsInstance<VectorPath>().first { it.name == name }.pathData.toPath() } }
     val name = dockItemName(
-        stringResource(R.string.huddle_title),
-        if (!live.joined) stringResource(R.string.huddle_header_not_joined) else null,
+        stringResource(Res.string.huddle_title),
+        if (!live.joined) stringResource(Res.string.huddle_header_not_joined) else null,
         when (live.playing.size) {
             0 -> null
-            1 -> stringResource(R.string.huddle_header_playing, live.playing.single())
-            else -> pluralStringResource(R.plurals.huddle_header_playing_count, live.playing.size, live.playing.size)
+            1 -> stringResource(Res.string.huddle_header_playing, live.playing.single())
+            else -> pluralStringResource(Res.plurals.huddle_header_playing_count, live.playing.size, plainNumber(live.playing.size.toLong()))
         },
     )
     Box {
@@ -378,11 +400,11 @@ internal fun HuddleButton(word: Boolean, onClick: () -> Unit) {
                 )
             } else Modifier,
         ) {
-            if (word) Text(stringResource(R.string.huddle_title), maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+            if (word) Text(stringResource(Res.string.huddle_title), maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
         }
         AnimatedVisibility(!live.joined, Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-1).dp), enter = badgeIn(reduced), exit = badgeOut(reduced)) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.clearAndSetSemantics {}.background(ground, CircleShape).padding(2.dp).background(chrome.action, CircleShape).size(18.dp)) {
-                Icon(painterResource(R.drawable.ic_add), contentDescription = null, tint = chrome.onAction, modifier = Modifier.size(12.dp))
+                Icon(painterOf(glyph(Glyph.ADD)), contentDescription = null, tint = chrome.onAction, modifier = Modifier.size(12.dp))
             }
         }
         AnimatedVisibility(live.joined && live.playing.size > 1, Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-2).dp), enter = badgeIn(reduced), exit = badgeOut(reduced)) {
@@ -393,31 +415,27 @@ internal fun HuddleButton(word: Boolean, onClick: () -> Unit) {
 
 /** A song's art for Huddle: its cover when [song] is in your library, else a pattern in the friend's [color] with a note (covers never travel). */
 @Composable
-internal fun FriendArt(song: Song?, color: Color, size: Dp, shape: Shape, modifier: Modifier = Modifier) {
+fun FriendArt(song: Song?, color: Color, size: Dp, shape: Shape, modifier: Modifier = Modifier) {
     if (song != null) {
         SongCover(SongArt(song.path, song.ref.mediaStoreId), modifier, size = size, shape = shape)
         return
     }
     Box(contentAlignment = Alignment.Center, modifier = modifier.size(size).clip(shape).background(Brush.radialGradient(listOf(lerp(color, BrandLilac, 0.4f), color)))) {
-        Icon(painterResource(R.drawable.ic_music_note), contentDescription = null, tint = BrandLilac.copy(alpha = 0.85f), modifier = Modifier.size(size * 0.38f))
+        Icon(painterOf(glyph(Glyph.MUSIC_NOTE)), contentDescription = null, tint = BrandLilac.copy(alpha = 0.85f), modifier = Modifier.size(size * 0.38f))
     }
 }
 
 /** The friend's song glowing behind a card: your cover blurred, or their colour's pattern when you do not have it. */
 @Composable
-internal fun BoxScope.FriendGlow(song: Song?, color: Color, blur: Dp, modifier: Modifier = Modifier) {
+fun BoxScope.FriendGlow(song: Song?, color: Color, blur: Dp, modifier: Modifier = Modifier) {
     if (song == null) {
         Box(modifier.matchParentSize().background(Brush.radialGradient(listOf(lerp(color, BrandLilac, 0.25f), color, lerp(color, BrandBlack, 0.5f)))))
         return
     }
-    val context = LocalContext.current
-    val art = backdropArt(song.path)
-    val request = remember(art, context) { backdropRequest(context, art) }
-    AsyncImage(
-        model = request,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = modifier.matchParentSize().graphicsLayer {
+    coverPort.Cover(
+        backdropArt(song.path),
+        CoverAt.BACKDROP,
+        modifier.matchParentSize().graphicsLayer {
             scaleX = 1.2f
             scaleY = 1.2f
         }.blur(blur, BlurredEdgeTreatment.Unbounded),
@@ -426,11 +444,11 @@ internal fun BoxScope.FriendGlow(song: Song?, color: Color, blur: Dp, modifier: 
 
 /** Whether Huddle's endless motion runs here: the phone's animations are on, and this layer shows (a kept dock root that is not showing stops it). */
 @Composable
-internal fun huddleMoves(): Boolean = !LocalReducedMotion.current && LocalLayerHeaded.current
+fun huddleMoves(): Boolean = !LocalReducedMotion.current && LocalLayerHeaded.current
 
 /** [content] on a ground that is dark in either theme (a friend's card, the empty card): KJB's dark theme for it, light words. */
 @Composable
-internal fun DarkGround(content: @Composable () -> Unit) {
+fun DarkGround(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = DarkColors, shapes = MaterialTheme.shapes, typography = MaterialTheme.typography) {
         CompositionLocalProvider(
             LocalChromeColors provides chromeColors(DarkColors, DarkBrandColors, dark = true),
@@ -443,7 +461,7 @@ internal fun DarkGround(content: @Composable () -> Unit) {
 
 /** "New" ([text]), on a card not opened yet: a small coral capsule. Read by TalkBack with the card. */
 @Composable
-internal fun NewMark(text: String = stringResource(R.string.huddle_new)) {
+fun NewMark(text: String = stringResource(Res.string.huddle_new)) {
     val brand = LocalBrandColors.current
     Text(
         text.uppercase(),
@@ -461,32 +479,32 @@ internal fun NewMark(text: String = stringResource(R.string.huddle_new)) {
  * have (the owner's pick A) while the library lists that copy.
  */
 @Composable
-internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null, had: Boolean = false) {
+fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null, had: Boolean = false) {
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
     // Its copy here: In your library while the library lists it ([match], or till it is read), else as any card, deleted
     // since (council, Grok review).
     val have = if (had && match == null) Have.ALL else haveOf(match, some, file?.first.takeUnless { had })
     val (ground, ink, icon) = when (have) {
-        Have.ALL -> Triple(brand.suggestionContainer, brand.suggestion, R.drawable.ic_check)
-        Have.SOME, Have.MAYBE -> Triple(colors.surfaceContainerHighest, colors.onSurface, R.drawable.ic_help)
-        Have.COMING -> Triple(colors.surfaceContainerHighest, colors.onSurface, R.drawable.ic_download)
-        Have.NONE, Have.LOST -> Triple(brand.highlightContainer, brand.onHighlightContainer, R.drawable.ic_close)
+        Have.ALL -> Triple(brand.suggestionContainer, brand.suggestion, glyph(Glyph.CHECK))
+        Have.SOME, Have.MAYBE -> Triple(colors.surfaceContainerHighest, colors.onSurface, glyph(Glyph.HELP))
+        Have.COMING -> Triple(colors.surfaceContainerHighest, colors.onSurface, glyph(Glyph.DOWNLOAD))
+        Have.NONE, Have.LOST -> Triple(brand.highlightContainer, brand.onHighlightContainer, glyph(Glyph.CLOSE))
     }
-    @StringRes val words = when (have) {
-        Have.ALL -> R.string.huddle_found
+    val words: StringResource? = when (have) {
+        Have.ALL -> Res.string.huddle_found
         Have.SOME, Have.COMING, Have.LOST -> null
-        Have.MAYBE -> R.string.huddle_maybe
-        Have.NONE -> R.string.huddle_not_found
+        Have.MAYBE -> Res.string.huddle_maybe
+        Have.NONE -> Res.string.huddle_not_found
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier.background(ground, RoundedCornerShape(10.dp)).padding(start = 4.dp, end = 8.dp),
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = ink, modifier = Modifier.size(14.dp))
+        Icon(painterOf(icon), contentDescription = null, tint = ink, modifier = Modifier.size(14.dp))
         Text(
-            words?.let { stringResource(it) } ?: file?.second ?: stringResource(R.string.huddle_found_some, some?.first ?: 0, some?.second ?: 0),
+            words?.let { stringResource(it) } ?: file?.second ?: stringResource(Res.string.huddle_found_some, plainNumber((some?.first ?: 0).toLong()), plainNumber((some?.second ?: 0).toLong())),
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = ink,
             // A file's words are longer: whole on as many lines as they take at a large font (360 dp, font 1.5; a postcard's
@@ -505,7 +523,7 @@ internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<I
  * ring and "Paused" without the bars. The card's ground is dark in either theme.
  */
 @Composable
-internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: String, onPlay: (Song) -> Unit, onOpen: () -> Unit, onSend: () -> Unit, onMore: () -> Unit) {
+fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: String, onPlay: (Song) -> Unit, onOpen: () -> Unit, onSend: () -> Unit, onMore: () -> Unit) {
     val play = friend.play ?: return
     val song = (offer as? PeekOffer.Play)?.song
     val color = friendColor(friend.friend.id)
@@ -514,7 +532,7 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to HuddleCardShade.copy(alpha = 0.3f), 0.7f to HuddleCardShade.copy(alpha = 0.66f))))
         DarkGround {
             Column(Modifier.padding(start = 14.dp, top = 12.dp, end = 8.dp, bottom = 14.dp)) {
-                val playing = stringResource(if (friend.paused) R.string.huddle_paused else R.string.huddle_playing_now)
+                val playing = stringResource(if (friend.paused) Res.string.huddle_paused else Res.string.huddle_playing_now)
                 val length = lengthWords(play.song.durationMs)
                 val songWords = songBy(play.song)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -526,7 +544,7 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
                             Text(playing, style = MaterialTheme.typography.bodyMedium, color = BrandLilac.copy(alpha = 0.85f), maxLines = 1)
                         }
                     }
-                    ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.huddle_friend_more, name), onMore, glass = false)
+                    ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.huddle_friend_more, name), onMore, glass = false)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 8.dp, end = 6.dp).clearAndSetSemantics {}) {
                     FriendArt(song, color, 76.dp, RoundedCornerShape(18.dp))
@@ -540,11 +558,11 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, end = 6.dp)) {
                     if (offer is PeekOffer.Ask) {
-                        LyrifyButton(stringResource(R.string.huddle_maybe_title), onClick = onOpen, modifier = Modifier.weight(1f), icon = R.drawable.ic_help, compact = true)
+                        LyrifyButton(stringResource(Res.string.huddle_maybe_title), onClick = onOpen, modifier = Modifier.weight(1f), icon = glyph(Glyph.HELP), compact = true)
                     } else {
                         FriendSongButton(friend.friend, play.song, offer, copy, Modifier.weight(1f), compact = true, onPlay = onPlay)
                     }
-                    ChromeIconButton(R.drawable.ic_send, stringResource(R.string.huddle_send_song_to, name), onSend, tint = BrandLilac)
+                    ChromeIconButton(glyph(Glyph.SEND), stringResource(Res.string.huddle_send_song_to, name), onSend, tint = BrandLilac)
                 }
             }
         }
@@ -562,7 +580,7 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
  * and the play button's place shows whether it is picked, [pick] its place in the pick order ([PickMark]).
  */
 @Composable
-internal fun Postcard(
+fun Postcard(
     note: String?,
     from: String,
     color: Color,
@@ -600,7 +618,7 @@ internal fun Postcard(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                note?.let { stringResource(R.string.huddle_note_quoted, it) } ?: title,
+                note?.let { stringResource(Res.string.huddle_note_quoted, it) } ?: title,
                 style = PostcardNote,
                 color = colors.onSurface,
                 maxLines = 4,
@@ -643,14 +661,14 @@ internal fun Postcard(
                 SongLength(lengthMs)
                 if (undelivered) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 2.dp)) {
-                        Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = colors.error, modifier = Modifier.size(14.dp))
-                        Text(stringResource(R.string.huddle_not_delivered), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.error, maxLines = 1)
+                        Icon(painterOf(glyph(Glyph.ERROR)), contentDescription = null, tint = colors.error, modifier = Modifier.size(14.dp))
+                        Text(stringResource(Res.string.huddle_not_delivered), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.error, maxLines = 1)
                     }
                 } else {
                     HaveChip(have, Modifier.padding(top = 2.dp), some, file, had)
                 }
             }
-            val playLabel = stringResource(R.string.huddle_play_card, title)
+            val playLabel = stringResource(Res.string.huddle_play_card, title)
             if (onPick != null) PickMark(pick) else Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -660,7 +678,7 @@ internal fun Postcard(
                     .clickable(role = Role.Button, onClick = onPlay)
                     .semantics { contentDescription = playLabel },
             ) {
-                Icon(painterResource(R.drawable.ic_play_arrow_fill), contentDescription = null, tint = chrome.onAction, modifier = Modifier.size(26.dp))
+                Icon(painterOf(glyph(Glyph.PLAY_ARROW_FILL)), contentDescription = null, tint = chrome.onAction, modifier = Modifier.size(26.dp))
             }
         }
     }
@@ -673,10 +691,10 @@ internal fun Postcard(
  * page's Sent to you, its View all and "You and <name>" show them.
  */
 @Composable
-internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit, onHold: (() -> Unit)? = null, onPick: (() -> Unit)? = null, pick: Int? = null) {
-    val context = LocalContext.current
-    val incoming by remember(context) { HuddleGraph.files(context).cards }.collectAsStateWithLifecycle()
-    val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
+fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit, onHold: (() -> Unit)? = null, onPick: (() -> Unit)? = null, pick: Int? = null) {
+    val graph = LocalUiGraph.current
+    val incoming by remember(graph) { graph.songFiles.cards }.collectAsStateWithLifecycle()
+    val wifiOnly = rememberSettings().huddle.wifiOnly && !remember(graph) { graph.unmetered }.collectAsState().value
     val card = kept.card
     val matches = remember(matcher, card) { matcher?.let { found -> card.songs.map(found::match) } }
     Postcard(
@@ -689,7 +707,7 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         some = matches?.takeIf { card.kind != CardKind.SONG }?.let { found -> found.count { it is Match.Found } to found.size },
         fresh = (kept as? Received)?.opened == false,
         tilt = tilt,
-        line = if (kept is Sent) stringResource(R.string.huddle_from_you) else stringResource(R.string.huddle_from, name),
+        line = if (kept is Sent) stringResource(Res.string.huddle_from_you) else stringResource(Res.string.huddle_from, name),
         onOpen = onOpen,
         onPlay = onPlay,
         undelivered = (kept as? Sent)?.delivered == false,
@@ -709,7 +727,7 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
  * page's ink, [strong]); a tap does [onClick]. 74 dp wide, a TalkBack stop of its own named [description].
  */
 @Composable
-internal fun RowFace(name: String, line: String?, strong: Boolean, description: String, onClick: () -> Unit, face: @Composable () -> Unit) {
+fun RowFace(name: String, line: String?, strong: Boolean, description: String, onClick: () -> Unit, face: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -729,7 +747,7 @@ internal fun RowFace(name: String, line: String?, strong: Boolean, description: 
 
 /** A section's head on the Huddle page: its name in display type, a small count or note after it, maybe a button at the end. */
 @Composable
-internal fun HuddleHeading(title: String, count: String? = null, action: (@Composable () -> Unit)? = null) {
+fun HuddleHeading(title: String, count: String? = null, action: (@Composable () -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = ScreenPadding + 4.dp, end = 12.dp, top = 4.dp)) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
             Text(title, style = HeadingStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -744,7 +762,7 @@ internal fun HuddleHeading(title: String, count: String? = null, action: (@Compo
  * friends", one line, then Invite a friend and Paste invite. The cards stay still when motion is off.
  */
 @Composable
-internal fun EmptyCard(onInvite: () -> Unit, onPaste: () -> Unit) {
+fun EmptyCard(onInvite: () -> Unit, onPaste: () -> Unit) {
     val bob = if (huddleMoves()) rememberInfiniteTransition(label = "empty cards").animateFloat(0f, 1f, infiniteRepeatable(tween(BOB_MS, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bob") else null
     Column(
         Modifier
@@ -786,18 +804,19 @@ internal fun EmptyCard(onInvite: () -> Unit, onPaste: () -> Unit) {
                 }
             }
         }
-        Text(stringResource(R.string.huddle_empty_title), style = EmptyTitle, color = BrandLilac, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp).semantics { heading() })
-        Text(stringResource(R.string.huddle_empty_text), style = MaterialTheme.typography.bodyLarge, color = BrandLilac.copy(alpha = 0.9f), modifier = Modifier.padding(bottom = 16.dp))
+        Text(stringResource(Res.string.huddle_empty_title), style = EmptyTitle, color = BrandLilac, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp).semantics { heading() })
+        Text(stringResource(Res.string.huddle_empty_text), style = MaterialTheme.typography.bodyLarge, color = BrandLilac.copy(alpha = 0.9f), modifier = Modifier.padding(bottom = 16.dp))
         DarkGround {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LyrifyButton(stringResource(R.string.huddle_invite), onClick = onInvite, icon = R.drawable.ic_add, compact = true)
-                LyrifyButton(stringResource(R.string.huddle_paste), onClick = onPaste, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_content_paste, compact = true)
+                LyrifyButton(stringResource(Res.string.huddle_invite), onClick = onInvite, icon = glyph(Glyph.ADD), compact = true)
+                LyrifyButton(stringResource(Res.string.huddle_paste), onClick = onPaste, kind = ButtonKind.SECONDARY, icon = glyph(Glyph.CONTENT_PASTE), compact = true)
             }
         }
     }
 }
 
-internal val FRIEND_CARD_WIDTH = 268.dp
+@HiddenFromObjC
+val FRIEND_CARD_WIDTH = 268.dp
 private val POSTCARD_WIDTH = 236.dp
 
 /** A ring takes this share of a face's size, plus a dp, between its edge and the face. */
@@ -841,6 +860,5 @@ private val RowName = body(13f, 17, 600)
 
 /** How long a card of the empty state takes to rise and settle back. */
 private const val BOB_MS = 3_200
-
 
 private val EmptyTitle = display(26, 30, -0.01, weight = 700)

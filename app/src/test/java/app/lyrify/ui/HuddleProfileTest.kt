@@ -31,7 +31,6 @@ import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.NowCover
-import app.lyrify.huddle.picture
 import app.lyrify.settings.DockTab
 import app.lyrify.widget.CropRect
 import kotlinx.coroutines.runBlocking
@@ -95,6 +94,20 @@ class HuddleProfileTest {
         assertTrue(near(0xFFDD2222.toInt(), middle("cover")))
         // No photo (a friend on KJB 4.2, or none set): the letter on their colour, as before.
         for (tag in listOf("rook", "nobody")) assertTrue(tag, !near(green, middle(tag)) && !near(blue, middle(tag)))
+    }
+
+    @Test
+    fun aFacesLetterIsTheNamesWholeFirstCharacterNeverHalfOfOne() {
+        compose.setContent {
+            LyrifyTheme {
+                Row {
+                    FriendFace("\uD83C\uDFB8 Kit", Color(0xFF884422), 56.dp, Modifier.testTag("whole"))
+                    FriendFace("\uD83C", Color(0xFF884422), 56.dp, Modifier.testTag("half"))
+                }
+            }
+        }
+        val (whole, half) = listOf("whole", "half").map { tag -> compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap().let { bitmap -> IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) } } }
+        assertTrue(!whole.contentEquals(half))
     }
 
     @Test

@@ -1,15 +1,11 @@
 package app.lyrify.huddle
 
-import android.graphics.BitmapFactory
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsUi
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
-import app.lyrify.player.coverSample
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -20,31 +16,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withContext
-import java.util.WeakHashMap
-
-/** Each cover's [picture], decoded once; an entry goes with its cover ([NowCover] keeps no equals of its own). */
-private val pictures = WeakHashMap<NowCover, Lazy<ImageBitmap?>>()
-
-/**
- * The cover to draw, decoded at its first read and then kept; null when it does not decode. At the largest halving
- * still at least [Messages.COVER_PX] on its longer side ([coverSample]), whatever size its header claims. Read on IO and
- * on main, so the cache takes a lock.
- */
-val NowCover.picture: ImageBitmap?
-    get() {
-        // The decode holds the bytes, never the cover, so the weak key can go.
-        val jpeg = jpeg
-        return synchronized(pictures) {
-            pictures.getOrPut(this) {
-                lazy {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
-                    val sample = coverSample(bounds.outWidth, bounds.outHeight, Messages.COVER_PX) ?: return@lazy null
-                    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-                }
-            }
-        }.value
-    }
 
 /**
  * A [CardMatcher] over [songs] with what KJB keeps beside it: each friend's song saved from its Search on YouTube

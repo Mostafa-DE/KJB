@@ -2,6 +2,9 @@
 
 package app.lyrify.huddle
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import okio.Buffer
 import okio.HashingSink
@@ -156,6 +159,9 @@ interface SongFilesPort {
 
     /** Whether a saved song's copy at [path] is still on the disk. */
     suspend fun onDisk(path: String): Boolean
+
+    /** Friends' files by id, as their cards say them (a kept postcard's file words). */
+    val cards: StateFlow<Map<String, IncomingFile>>
 }
 
 /** No friend's song files: nothing goes, nothing comes. */
@@ -167,6 +173,8 @@ object NoSongFiles : SongFilesPort {
     override suspend fun askAgain(fileId: String): Boolean = false
 
     override suspend fun onDisk(path: String): Boolean = false
+
+    override val cards: StateFlow<Map<String, IncomingFile>> = MutableStateFlow(emptyMap<String, IncomingFile>()).asStateFlow()
 }
 
 /** What a bucket's link answered: its status and its bytes. */

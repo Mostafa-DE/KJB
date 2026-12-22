@@ -13,12 +13,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import app.lyrify.huddle.NowCover
 import kotlinx.coroutines.flow.Flow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -63,6 +66,7 @@ internal enum class Glyph {
     FOLDER_OPEN, LIBRARY_MUSIC, HELP, ARROW_BACK, SMARTPHONE, LOCK, INFO,
     QUEUE_MUSIC, QUEUES, FAVORITE, DOWNLOAD, AUTO_STORIES, BAR_CHART, GROUP, HANDYMAN,
     LIBRARY_MUSIC_FILL, HANDYMAN_FILL, SHUFFLE, PLAYLIST_ADD, SORT, KEYBOARD_ARROW_DOWN,
+    HUDDLE, ADD, CLOSE, CONTENT_PASTE, ERROR, MORE_HORIZ, MUSIC_NOTE, SEND,
 }
 
 /**
@@ -86,6 +90,14 @@ internal expect fun glyph(which: Glyph): Int
 /** [icon], an Android drawable id of :app's or :shared-ui's, painted; on the iPhone, the glyph [glyph] gave. */
 @Composable
 internal expect fun painterOf(icon: Int): Painter
+
+/** [icon], as [painterOf] takes it, as its vector: for a glyph drawn path by path (HuddleButton's friends and note). */
+@Composable
+internal expect fun vectorOf(icon: Int): ImageVector
+
+/** A friend's cover or photo to draw, decoded; null when it does not decode. */
+@HiddenFromObjC
+expect val NowCover.picture: ImageBitmap?
 
 /** The scripts the index strip has a stop for, and every other. */
 internal enum class NameScript { GREEK, CYRILLIC, ARABIC, HANGUL, HIRAGANA, KATAKANA, HAN, OTHER }

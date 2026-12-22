@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -38,6 +39,8 @@ import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FakeServer
@@ -50,6 +53,8 @@ import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.JdbcHuddleLog
 import app.lyrify.huddle.MemoryHuddle
 import app.lyrify.huddle.NoSongFiles
+import app.lyrify.huddle.Received
+import app.lyrify.huddle.Sent
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.campLink
@@ -143,8 +148,10 @@ class AppShellTest {
     @Test
     fun androidsFeaturesAreAllOnSoItsAppHidesNothing() {
         // The graph MainActivity builds; read by its text, so a flag added later is checked too (IosShellTest's mirror).
-        val features = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).features
-        assertFalse(features.toString(), "=false" in features.toString())
+        val graph = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState())
+        assertFalse(graph.features.toString(), "=false" in graph.features.toString())
+        // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
+        assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
     }
 
     @Test
@@ -412,6 +419,62 @@ class AppShellTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun aKeptPostcardSaysWhereItsFileIsFromTheProvidedGraphsSongFilesAndNetwork() {
+        // A postcard's file words come from the provider's song files and network, never the app's.
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        val file = SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000)
+        val waiting = IncomingFile("Zm9vYmFyYmF6cXV4MTIzNA", "f1", lantern, file, FileStage.WAITING, at = 6)
+        val files = object : SongFilesPort by NoSongFiles {
+            override val cards = MutableStateFlow(mapOf(waiting.fileId to waiting))
+        }
+        val unmetered = MutableStateFlow(false)
+        val kept = Received("m1", "f1", 5, Card(CardKind.SONG, listOf(lantern), file = file), opened = true)
+        val toasts = ToastState()
+        compose.setContent {
+            val app = rememberAndroidUiGraph(toasts)
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val settings = object : SettingsStore {
+                        override val settings = flowOf(Settings(huddle = HuddleSettings(wifiOnly = true)))
+
+                        override suspend fun update(change: (Settings) -> Settings): Boolean = true
+                    }
+                    override val songFiles = files
+                    override val unmetered = unmetered
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) {
+                LyrifyTheme { KeptPostcard(kept, "Wren", Color(0xFF884422), matcher = null, tilt = 0f, onOpen = {}, onPlay = {}) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("From Wren").assertExists()
+        compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()
+        unmetered.value = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Waiting for the song file").assertExists()
+    }
+
+    @Test
+    fun aSentPostcardSaysFromYouAndNotDeliveredUntilItIs() {
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        var kept by mutableStateOf(Sent("m2", "f1", 5, Card(CardKind.SONG, listOf(lantern)), delivered = false))
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            CompositionLocalProvider(LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalToasts provides toasts) {
+                LyrifyTheme { KeptPostcard(kept, "Wren", Color(0xFF884422), matcher = null, tilt = 0f, onOpen = {}, onPlay = {}) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("From you").assertExists()
+        compose.onNodeWithText("From Wren").assertDoesNotExist()
+        compose.onNodeWithText("Not delivered").assertExists()
+        kept = kept.copy(delivered = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Not delivered").assertDoesNotExist()
     }
 
     @Test

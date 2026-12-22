@@ -9,6 +9,7 @@ class UiFeaturesTest {
     private val on = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
+        huddle = true,
     )
 
     @Test
@@ -33,7 +34,7 @@ class UiFeaturesTest {
         val none = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false,
+            insights = false, huddle = false,
         )
         assertEquals(DockTab.entries - DockTab.DOWNLOADS - DockTab.INSIGHTS, DockTab.entries.filter(none::offers))
     }

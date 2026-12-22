@@ -74,6 +74,7 @@ data class UiFeatures(
     val updates: Boolean,
     val trash: Boolean,
     val insights: Boolean,
+    val huddle: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

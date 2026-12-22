@@ -12,10 +12,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Received
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-/** A LyrifySheet on the iPhone: it opens with its handle; a button or a swipe down puts it away (u-plan.md, U1e). */
+/** A LyrifySheet on the iPhone: it opens with its handle; a button or a swipe down puts it away (u-plan.md, U1e). A friend's postcard (U2c). */
 @OptIn(ExperimentalTestApi::class)
 class ComponentsIosTest {
     @Test
@@ -52,5 +57,20 @@ class ComponentsIosTest {
         waitForIdle()
         assertFalse(open)
         onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a friend's postcard draws on the iPhone in the colour Android gives them`() = runComposeUiTest {
+        // A friend's colour is from their id's hash, the JVM's on both phones: "out-f1"'s is below zero.
+        assertEquals(FriendColors[5], friendColor("f1"))
+        assertEquals(FriendColors[4], friendColor("out-f1"))
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme { KeptPostcard(Received("m1", "f1", 5, Card(CardKind.SONG, listOf(lantern))), "Wren", friendColor("f1"), matcher = null, tilt = 0f, onOpen = {}, onPlay = {}) }
+            }
+        }
+        onNodeWithText("From Wren").assertExists()
+        onNodeWithText("NEW").assertExists()
     }
 }
