@@ -56,8 +56,21 @@ class HuddleSocketIosTest {
         val replay = """{"t":"msgs","data":"${"a".repeat(2 * 1024 * 1024)}"}"""
         peer.session.outgoing.send(Frame.Text(replay))
         assertEquals("text $replay", events.next(link))
-        peer.session.outgoing.send(Frame.Close(CloseReason(4429, """{"retryAfter":1}""")))
-        assertEquals("""closing 4429 {"retryAfter":1}""", events.next(link))
+        // D14: a server close the connection's end follows at once may be told as failed, so the close goes to up to three
+        // sockets, each telling the close or failed, until one tells its code and reason.
+        val closing = """closing 4429 {"retryAfter":1}"""
+        val told = mutableListOf<String>()
+        var (to, from) = link to peer
+        while (true) {
+            from.session.outgoing.send(Frame.Close(CloseReason(4429, """{"retryAfter":1}""")))
+            told += events.next(to)
+            assertContains(setOf(closing, "failed null null"), told.last())
+            if (told.last() == closing || told.size == 3) break
+            to = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+            from = withTimeout(5_000) { peers.receive() }
+            assertEquals("opened", events.next(to))
+        }
+        assertEquals(closing, told.last(), "told $told")
 
         // D3: Darwin's failed upgrade carries no status, so neither the 503 nor the 429's Retry-After reaches HuddleSocket.
         assertEquals("failed null null", events.next(KtorSockets(0).open("ws://127.0.0.1:$port/refused", emptyMap(), PROTOCOL, events)))
