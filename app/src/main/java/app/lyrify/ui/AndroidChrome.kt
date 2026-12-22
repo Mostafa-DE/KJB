@@ -287,6 +287,7 @@ fun songCoverRequest(context: Context, model: Any, at: CoverAt = CoverAt.ELSEWHE
         CoverAt.BAR -> request.memoryCacheKey(barCoverKey(art)).placeholderMemoryCacheKey(own)
         CoverAt.PLAYER -> request.placeholderMemoryCacheKey(barCoverKey(art))
         CoverAt.ELSEWHERE -> request.placeholderMemoryCacheKey(own)
+        CoverAt.BACKDROP -> return backdropRequest(context, art)
     }.scale(Scale.FIT).build()
 }
 

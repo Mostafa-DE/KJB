@@ -551,7 +551,7 @@ class SongFiles(
      * The same, as friends' cards say it: one whose file a Camp holds as it was ([IncomingFile.card]); one under way whose
      * Camp copy downloads for it (Get it during the Camp) with that download's stage and progress (c5).
      */
-    val cards: StateFlow<Map<String, IncomingFile>> = _incoming.map { all ->
+    override val cards: StateFlow<Map<String, IncomingFile>> = _incoming.map { all ->
         all.mapValues { (_, row) -> row.card?.let { card -> if (card.stage in UNDER_WAY && row.stage in UNDER_WAY) card.copy(stage = row.stage, got = row.got) else card } ?: row }
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 

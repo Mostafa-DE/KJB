@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +15,7 @@ import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import app.lyrify.huddle.NowCover
 import kotlinx.coroutines.CancellationException
 import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
@@ -25,6 +27,22 @@ import kotlin.test.assertTrue
 /** What the shared screens take from the iPhone: its back swipe, VoiceOver (u-plan.md, U1d) and its one root (U1e). */
 @OptIn(ExperimentalTestApi::class)
 class PlatformUiIosTest {
+    @Test
+    fun `Huddle's glyph reads as its vector with the friends and the note HuddleButton cuts apart`() = runComposeUiTest {
+        var names = emptyList<String>()
+        setContent { names = vectorOf(glyph(Glyph.HUDDLE)).root.filterIsInstance<VectorPath>().map { it.name } }
+        waitForIdle()
+        assertEquals(listOf("friends", "note"), names)
+    }
+
+    @Test
+    fun `a friend's cover decodes to its picture and one that is not a picture to none`() {
+        // A 3 by 2 PNG.
+        val png = intArrayOf(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 2, 0, 0, 0, 18, 22, 241, 77, 0, 0, 0, 16, 73, 68, 65, 84, 120, 218, 99, 56, 161, 17, 5, 65, 12, 112, 22, 0, 80, 0, 7, 189, 80, 172, 182, 209, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130).map { it.toByte() }.toByteArray()
+        assertEquals(3 to 2, NowCover(png).picture?.let { it.width to it.height })
+        assertNull(NowCover(byteArrayOf(1, 2, 3)).picture)
+    }
+
     @Test
     fun `a back swipe's moves reach PredictiveBack with their edge and it ends in Back or a cancel`() = runComposeUiTest {
         val back = DirectNavigationEventInput()

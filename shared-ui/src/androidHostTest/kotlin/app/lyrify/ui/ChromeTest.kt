@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -14,6 +15,7 @@ import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
@@ -22,6 +24,7 @@ import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistsState
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.NavSettings
@@ -360,6 +363,21 @@ class ChromeTest {
             covers.versions.value = mapOf("/music/Wren.mp3" to 3, "/music/Auk.mp3" to 4)
             compose.waitForIdle()
             assertEquals("a song's cover is drawn by the app's covers at its version in this process", SongArt("/music/Wren.mp3", 7, 3) to CoverAt.PLAYER, covers.drawn.lastOrNull())
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    fun `a friend's song glows behind their card from the app's covers, asked as the backdrop at its version`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        val song = Song(SongRef("/music/Wren.mp3", 7), "Paper Lantern", "Kit Calloway", "Harbour Glass", null, 200_000, null, null, null, null, "Music/", 7, 7, 4_000_000, "audio/mpeg")
+        try {
+            compose.setContent { Box { FriendGlow(song, Color(0xFF884422), 22.dp) } }
+            compose.waitForIdle()
+            assertEquals(SongArt("/music/Wren.mp3", null, 2) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
         } finally {
             appCovers = old
         }

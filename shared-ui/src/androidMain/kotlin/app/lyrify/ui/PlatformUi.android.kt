@@ -17,16 +17,20 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import app.lyrify.huddle.NowCover
 import app.lyrify.sharedui.R
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -115,10 +119,16 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.PLAYLIST_ADD -> R.drawable.ic_playlist_add
     Glyph.SORT -> R.drawable.ic_sort
     Glyph.KEYBOARD_ARROW_DOWN -> R.drawable.ic_keyboard_arrow_down
+    Glyph.HUDDLE -> R.drawable.ic_huddle
 }
 
 @Composable
 internal actual fun painterOf(icon: Int): Painter = painterResource(icon)
+
+@Composable
+internal actual fun vectorOf(icon: Int): ImageVector = ImageVector.Builder(defaultWidth = 1.dp, defaultHeight = 1.dp, viewportWidth = 1f, viewportHeight = 1f).build()
+
+actual val NowCover.picture: ImageBitmap? get() = null
 
 internal actual fun nameScript(letter: String): NameScript = when (Character.UnicodeScript.of(letter.codePointAt(0))) {
     Character.UnicodeScript.GREEK -> NameScript.GREEK

@@ -116,6 +116,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Song
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.kjb_default_cover
 import kotlinx.coroutines.CompletableDeferred
@@ -786,6 +787,9 @@ enum class CoverAt {
 
     /** Anywhere else: starting on whatever size of the song's cover is already in memory. */
     ELSEWHERE,
+
+    /** Blurred behind a card or the player: a small one under its own key (`backdropRequest` in :app). */
+    BACKDROP,
 }
 
 /** Where covers come from: the app sets its own at start ([coverPort]; Android: today's Coil loader). */
@@ -813,6 +817,9 @@ var coverPort: CoverPort
     }
 
 internal var appCovers: CoverPort? = null
+
+@Composable
+internal fun BoxScope.FriendGlow(song: Song?, color: Color, blur: Dp, modifier: Modifier = Modifier) = Unit
 
 /**
  * [path]'s cover as the player's backdrop asks for it: its version in this process (`CoverVersions`) is in its key; by
