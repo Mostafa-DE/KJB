@@ -21,7 +21,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventHandler
@@ -36,6 +35,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.decodeToImageVector
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -101,15 +101,20 @@ internal actual fun glyph(which: Glyph): Int = which.ordinal + 1
 
 @Composable
 internal actual fun painterOf(icon: Int): Painter {
-    val glyph = Glyph.entries.getOrNull(icon - 1) ?: return ColorPainter(Color.Transparent)
-    val density = LocalDensity.current
-    return rememberVectorPainter(remember(glyph, density) { glyphData.getValue(glyph).value.decodeToImageVector(density) })
+    if (Glyph.entries.getOrNull(icon - 1) == null) return ColorPainter(Color.Transparent)
+    return rememberVectorPainter(vectorOf(icon))
 }
 
 @Composable
-internal actual fun vectorOf(icon: Int): ImageVector = ImageVector.Builder(defaultWidth = 1.dp, defaultHeight = 1.dp, viewportWidth = 1f, viewportHeight = 1f).build()
+internal actual fun vectorOf(icon: Int): ImageVector {
+    val glyph = Glyph.entries[icon - 1]
+    val density = LocalDensity.current
+    return remember(glyph, density) { glyphData.getValue(glyph).value.decodeToImageVector(density) }
+}
 
-actual val NowCover.picture: ImageBitmap? get() = null
+/** Decoded at each read: U2h owns caching. */
+@HiddenFromObjC
+actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
 
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
 

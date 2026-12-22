@@ -414,16 +414,6 @@ class OpenedFilesTest {
     }
 
     @Test
-    fun `a cover is decoded at the largest halving still at least the size asked, and never for no size`() {
-        assertEquals(8, coverSample(4_000, 3_000, 500))
-        assertEquals(1, coverSample(300, 300, 500))
-        assertNull(coverSample(300, 300, 0))
-        assertNull(coverSample(300, 300, -1))
-        assertNull("not a picture", coverSample(-1, -1, 500))
-        assertEquals(1 shl 30, coverSample(Int.MAX_VALUE, 1, 1))
-    }
-
-    @Test
     fun `an opened copy's title, artist and album are kept to a few hundred characters, blank ones none`() {
         assertEquals("Harbour Lamp", tagText("Harbour Lamp"))
         assertEquals(MAX_TAG_TEXT, tagText("Lamp ".repeat(10_000))!!.length)

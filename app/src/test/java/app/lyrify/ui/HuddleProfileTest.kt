@@ -31,7 +31,6 @@ import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.NowCover
-import app.lyrify.huddle.picture
 import app.lyrify.settings.DockTab
 import app.lyrify.widget.CropRect
 import kotlinx.coroutines.runBlocking

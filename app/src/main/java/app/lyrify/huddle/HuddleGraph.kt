@@ -28,6 +28,7 @@ import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayEvents
 import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.FriendsSource
+import app.lyrify.ui.picture
 import app.lyrify.widget.centerCrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

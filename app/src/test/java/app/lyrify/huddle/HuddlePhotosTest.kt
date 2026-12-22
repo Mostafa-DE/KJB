@@ -2,6 +2,7 @@ package app.lyrify.huddle
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import app.lyrify.ui.picture
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent

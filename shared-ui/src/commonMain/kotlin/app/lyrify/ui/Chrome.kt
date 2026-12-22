@@ -2,6 +2,7 @@
 
 package app.lyrify.ui
 
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -116,7 +117,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LyricsStatus
-import app.lyrify.library.Song
+import app.lyrify.settings.DockTab
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.kjb_default_cover
 import kotlinx.coroutines.CompletableDeferred
@@ -130,6 +131,7 @@ import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 
 // Glass
 
@@ -282,6 +284,80 @@ fun LyrifyTopBar(
             }
         }
     }
+}
+
+/**
+ * The header of the main pages, the bar's roots (Library, Playlists, Search, Tools and what else the bar holds): the KJB
+ * logo at the start, then the page's title in the title style, the page's own actions (user decision 2026-11-11), and at
+ * the very end Huddle ([HuddleButton]: in reach from every one but Huddle's own, user 2026-11-23; a pill at the end, user
+ * 2026-11-24). One line measured as the list header's: Huddle shows its word only while the title still fits whole
+ * beside it ([huddleWord]), else its glyph alone, and the title takes what is left. The logo is decorative, so TalkBack
+ * reads one heading, the title alone, then the page's buttons, then Huddle. [below]: more of the band under the line, as
+ * Search's field. Inner pages keep [LyrifyTopBar] with Back and their own title.
+ */
+@Composable
+fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: @Composable RowScope.() -> Unit = {}, below: (@Composable () -> Unit)? = null) {
+    val title = stringResource(headerPage(tab))
+    TopBand(under, backdrop) {
+        Column(Modifier.statusBarsPadding()) {
+            SubcomposeLayout(Modifier.heightIn(min = BAR_HEIGHT).padding(start = 20.dp, end = 12.dp)) { constraints ->
+                val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                val titlePart = subcompose("title") {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
+                        HeaderLogo()
+                        Spacer(Modifier.width(12.dp))
+                        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                val own = subcompose("actions") { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }.map { it.measure(loose) }
+                val buttons = own.sumOf { it.width }
+                val huddle = if (tab == DockTab.HUDDLE) emptyList() else {
+                    // Huddle with its word, measured only for its width: a copy never shown, so it runs no clocks of its own.
+                    val withWord = subcompose("huddle width") { CompositionLocalProvider(LocalLayerHeaded provides false) { HuddleButton(word = true) {} } }.sumOf { it.measure(loose).width }
+                    val word = huddleWord(constraints.maxWidth, titlePart.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }, buttons, withWord)
+                    subcompose("huddle") {
+                        // Opened as Tools' Huddle row opens it (so on its name step until one is picked); Back comes back here.
+                        val nav = LocalNavigator.current
+                        HuddleButton(word) { nav.open(Page.Huddle(), keepOrigin = true) }
+                    }.map { it.measure(loose) }
+                }
+                val end = buttons + huddle.sumOf { it.width }
+                // The title shortens (ending in "...") only once Huddle is down to its glyph and the line is still too short.
+                val shownTitle = titlePart.map { it.measure(loose.copy(maxWidth = (constraints.maxWidth - end).coerceAtLeast(0))) }
+                val height = maxOf((shownTitle + own + huddle).maxOf { it.height }, constraints.minHeight)
+                layout(constraints.maxWidth, height) {
+                    shownTitle.forEach { it.placeRelative(0, (height - it.height) / 2) }
+                    own.forEach { it.placeRelative(constraints.maxWidth - end, (height - it.height) / 2) }
+                    huddle.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
+                }
+            }
+            below?.invoke()
+        }
+    }
+}
+
+/**
+ * Whether the main pages' header shows Huddle with its word, from what is measured, never from the font scale alone:
+ * only while the [title] whole (the logo, its gap and the words), the page's own [buttons] and Huddle with its word
+ * ([huddle]) all fit [maxWidth], so the title keeps priority over the word (user 2026-11-24). Else the glyph alone.
+ */
+@HiddenFromObjC
+fun huddleWord(maxWidth: Int, title: Int, buttons: Int, huddle: Int): Boolean = title + buttons + huddle <= maxWidth
+
+/** The name a dock destination's header shows after the logo: the dock's own word for it. */
+@HiddenFromObjC
+fun headerPage(tab: DockTab): StringResource = tab.label
+
+/** The header's logo: the launcher's black tile with the Note arm K, as default cover A. */
+@HiddenFromObjC
+val HEADER_LOGO = 30.dp
+
+/** The KJB logo at [HEADER_LOGO], its corners rounded as the launcher's; in dark theme a hairline keeps it off the page. Decorative. */
+@Composable
+private fun HeaderLogo() {
+    val shape = RoundedCornerShape(HEADER_LOGO * 10 / 36)
+    val edge = if (LocalDarkTheme.current) Modifier.border(1.dp, BrandBlackBorder, shape) else Modifier
+    Image(painterResource(Res.drawable.kjb_default_cover), contentDescription = null, modifier = Modifier.size(HEADER_LOGO).clip(shape).then(edge))
 }
 
 /**
@@ -817,9 +893,6 @@ var coverPort: CoverPort
     }
 
 internal var appCovers: CoverPort? = null
-
-@Composable
-internal fun BoxScope.FriendGlow(song: Song?, color: Color, blur: Dp, modifier: Modifier = Modifier) = Unit
 
 /**
  * [path]'s cover as the player's backdrop asks for it: its version in this process (`CoverVersions`) is in its key; by

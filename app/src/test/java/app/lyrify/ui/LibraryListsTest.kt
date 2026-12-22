@@ -437,7 +437,7 @@ class LibraryListsTest {
 
     @Test
     fun `Huddle's song cards and rows show the song's length under the song's line or after its artist, said in words (read from the source)`() {
-        fun body(file: String, start: String, end: String = "\n}\n") = File("src/main/java/app/lyrify/ui/$file").readText().substringAfter(start).substringBefore(end)
+        fun body(file: String, start: String, end: String = "\n}\n") = uiSources().single { it.name == file }.readText().substringAfter(start).substringBefore(end)
         // Where the song's name is one line ("title · artist"), that line keeps its whole width: the length is the next
         // line of the same column, never beside it in a row (Grok review: beside it, it cut the song's name short).
         fun under(body: String, line: String, length: String) {
@@ -447,11 +447,11 @@ class LibraryListsTest {
             assertFalse(line, before.trimEnd().lines().last().trim().startsWith("Row("))
         }
         // The postcards (Sent to you, its View all, "You and <name>"): a song's card, small, under the song's line.
-        under(body("HuddleParts.kt", "internal fun Postcard("), "Text(title, style = MaterialTheme.typography.bodySmall", "SongLength(lengthMs)")
-        assertTrue(body("HuddleParts.kt", "internal fun KeptPostcard(").contains("lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,"))
+        under(body("HuddleParts.kt", "fun Postcard("), "Text(title, style = MaterialTheme.typography.bodySmall", "SongLength(lengthMs)")
+        assertTrue(body("HuddleParts.kt", "fun KeptPostcard(").contains("lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,"))
         // Listening now's card, and Library's card from a friend: after the artist. Listening now's song lines are
         // cleared for TalkBack, so the card's words above say it; elsewhere SongLength says it itself.
-        val friend = body("HuddleParts.kt", "internal fun FriendCard(")
+        val friend = body("HuddleParts.kt", "fun FriendCard(")
         assertTrue(friend.contains("SongLength(play.song.durationMs, color = BrandLilac.copy(alpha = 0.85f))"))
         assertTrue(friend.contains("listOfNotNull(name, playing, songWords, length.ifEmpty { null })"))
         assertTrue(body("HuddleEverywhere.kt", "internal fun FromCard(").contains("if (card.kind == CardKind.SONG) SongLength(first.durationMs)"))

@@ -3,6 +3,7 @@ package app.lyrify.ui
 import android.animation.ValueAnimator
 import android.app.UiModeManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityManager
@@ -18,20 +19,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
+import app.lyrify.player.coverSample
 import app.lyrify.sharedui.R
+import java.util.WeakHashMap
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -120,15 +125,44 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SORT -> R.drawable.ic_sort
     Glyph.KEYBOARD_ARROW_DOWN -> R.drawable.ic_keyboard_arrow_down
     Glyph.HUDDLE -> R.drawable.ic_huddle
+    Glyph.ADD -> R.drawable.ic_add
+    Glyph.CLOSE -> R.drawable.ic_close
+    Glyph.CONTENT_PASTE -> R.drawable.ic_content_paste
+    Glyph.ERROR -> R.drawable.ic_error
+    Glyph.MORE_HORIZ -> R.drawable.ic_more_horiz
+    Glyph.MUSIC_NOTE -> R.drawable.ic_music_note
+    Glyph.SEND -> R.drawable.ic_send
 }
 
 @Composable
 internal actual fun painterOf(icon: Int): Painter = painterResource(icon)
 
 @Composable
-internal actual fun vectorOf(icon: Int): ImageVector = ImageVector.Builder(defaultWidth = 1.dp, defaultHeight = 1.dp, viewportWidth = 1f, viewportHeight = 1f).build()
+internal actual fun vectorOf(icon: Int): ImageVector = ImageVector.vectorResource(icon)
 
-actual val NowCover.picture: ImageBitmap? get() = null
+/** Each cover's [picture], decoded once; an entry goes with its cover ([NowCover] keeps no equals of its own). */
+private val pictures = WeakHashMap<NowCover, Lazy<ImageBitmap?>>()
+
+/**
+ * The cover to draw, decoded at its first read and then kept; null when it does not decode. At the largest halving
+ * still at least [Messages.COVER_PX] on its longer side ([coverSample]), whatever size its header claims. Read on IO and
+ * on main, so the cache takes a lock.
+ */
+actual val NowCover.picture: ImageBitmap?
+    get() {
+        // The decode holds the bytes, never the cover, so the weak key can go.
+        val jpeg = jpeg
+        return synchronized(pictures) {
+            pictures.getOrPut(this) {
+                lazy {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+                    val sample = coverSample(bounds.outWidth, bounds.outHeight, Messages.COVER_PX) ?: return@lazy null
+                    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                }
+            }
+        }.value
+    }
 
 internal actual fun nameScript(letter: String): NameScript = when (Character.UnicodeScript.of(letter.codePointAt(0))) {
     Character.UnicodeScript.GREEK -> NameScript.GREEK

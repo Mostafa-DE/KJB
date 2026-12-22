@@ -174,10 +174,10 @@ class AndroidChromeTest {
     @Test
     fun `each dock destination's header is the KJB logo then its own name, the logo silent, the heading only the title`() {
         assertEquals(DOCK_TABS.map { it.label }, DOCK_TABS.map { headerPage(it) })
-        val chrome = java.io.File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText()
+        val chrome = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
         val logo = chrome.substringAfter("private fun HeaderLogo(").substringBefore("\n}\n")
         // The launcher's black tile with the Note arm K, default cover A, decorative.
-        assertTrue(logo, "R.drawable.kjb_default_cover" in logo && "contentDescription = null" in logo)
+        assertTrue(logo, "Res.drawable.kjb_default_cover" in logo && "contentDescription = null" in logo)
         val strings = java.io.File("src/main/res/values/strings.xml").readText()
         // No brand words in the header any more, and the visible app name stays KJB.
         assertFalse("header_brand" in strings)
@@ -195,7 +195,7 @@ class AndroidChromeTest {
     @Test
     fun `only the bar's pages carry the logo, every inner page keeps Back and its own title`() {
         val ui = uiSources().associate { it.name to it.readText() }
-        val uses = ui.mapValues { (_, text) -> Regex("MainTopBar\\(").findAll(text).count() }.filterValues { it > 0 } - "AndroidChrome.kt"
+        val uses = ui.mapValues { (_, text) -> Regex("MainTopBar\\(").findAll(text).count() }.filterValues { it > 0 } - "Chrome.kt"
         // KJB 3.1: Queues, Favourites, Downloads and Books are roots too when the user puts them on the bar; Insights in
         // 3.2 (changed on purpose, IN1).
         assertEquals(
@@ -220,7 +220,7 @@ class AndroidChromeTest {
     // pill with its word (user 2026-11-24, item 68), HH2
 
     /** MainTopBar's body, which every bar root's header is (the test above) and no inner page's. */
-    private fun mainHeader(): String = java.io.File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText().substringAfter("fun MainTopBar(").substringBefore("\n}\n")
+    private fun mainHeader(): String = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText().substringAfter("fun MainTopBar(").substringBefore("\n}\n")
 
     @Test
     fun `every bar root's header ends with Huddle, after the page's own buttons, the title in what is left, Huddle's own root none`() {
@@ -244,9 +244,9 @@ class AndroidChromeTest {
         // Only there: an inner page's bar (Back and its own title, Settings among them) and the player have none. Huddle's
         // history pages (Page.HuddleCards and the others) are other pages, opened from Huddle's own.
         val ui = uiSources().associate { it.name to it.readText() }
-        assertEquals(setOf("AndroidChrome.kt"), ui.filterValues { Regex("(?<!fun )HuddleButton[ ({]").containsMatchIn(it) }.keys)
+        assertEquals(setOf("Chrome.kt"), ui.filterValues { Regex("(?<!fun )HuddleButton[ ({]").containsMatchIn(it) }.keys)
         // Besides the headers, only What's new's Try it opens Huddle's page (a Camp starts there, fx9).
-        assertEquals(setOf("AndroidChrome.kt", "WhatsNew.kt"), ui.filterValues { Regex("nav\\.open\\(Page\\.Huddle\\b").containsMatchIn(it) }.keys)
+        assertEquals(setOf("Chrome.kt", "WhatsNew.kt"), ui.filterValues { Regex("nav\\.open\\(Page\\.Huddle\\b").containsMatchIn(it) }.keys)
         assertFalse("MainTopBar(" in ui.getValue("PlayerScreen.kt") || "MainTopBar(" in ui.getValue("SettingsScreen.kt"))
     }
 
@@ -275,7 +275,7 @@ class AndroidChromeTest {
         assertTrue(header, "huddleWord(constraints.maxWidth, titlePart.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }, buttons, withWord)" in header)
         assertTrue(header, header.indexOf("huddleWord(") < header.indexOf("subcompose(\"huddle\") {"))
         assertEquals(1, Regex("HuddleButton\\(word\\)").findAll(header).count())
-        assertTrue("internal fun huddleMoves(): Boolean = !LocalReducedMotion.current && LocalLayerHeaded.current" in java.io.File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText())
+        assertTrue("fun huddleMoves(): Boolean = !LocalReducedMotion.current && LocalLayerHeaded.current" in java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText())
         assertFalse(header, "fontScale" in header)
         // The glyph alone keeps the chip's tap of at least 48 dp.
         val chip = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Controls.kt").readText().substringAfter("fun LyrifyChip(").substringBefore("\n}\n")
@@ -302,12 +302,12 @@ class AndroidChromeTest {
     }
 
     /** The headers' Huddle's body (HuddleParts.kt): its whole look, in one place so another can take its place. */
-    private fun huddleButton(): String = java.io.File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText().substringAfter("internal fun HuddleButton(").substringBefore("\n}\n")
+    private fun huddleButton(): String = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText().substringAfter("internal fun HuddleButton(").substringBefore("\n}\n")
 
     @Test
     fun `the header's Huddle is the sort chip's tonal pill with the Huddle glyph and its word, live with the bars and a ring round the pill`() {
         val button = huddleButton()
-        val parts = java.io.File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
+        val parts = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText()
         val chrome = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
         val chip = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Controls.kt").readText().substringAfter("fun LyrifyChip(").substringBefore("\n}\n")
         val sort = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText().substringAfter("private fun SortChip(").substringBefore("\n}\n")
@@ -317,9 +317,9 @@ class AndroidChromeTest {
         assertTrue(parts, "internal fun HuddleButton(word: Boolean, onClick: () -> Unit)" in parts)
         assertTrue(sort, "LyrifyChip(selected = false, onClick = onClick, role = Role.Button, icon = glyph(Glyph.SORT), iconTint = MaterialTheme.colorScheme.onSurfaceVariant" in sort)
         listOf("LyrifyChip(", "selected = false,", "onClick = onClick,", "role = Role.Button,", "leading = {", "val ink = colors.onSurfaceVariant").forEach { assertTrue(button, it in button) }
-        assertTrue(button, "if (word) Text(stringResource(R.string.huddle_title), maxLines = 1, modifier = Modifier.clearAndSetSemantics {})" in button)
+        assertTrue(button, "if (word) Text(stringResource(Res.string.huddle_title), maxLines = 1, modifier = Modifier.clearAndSetSemantics {})" in button)
         assertTrue(chip, "start = if (icon != null || leading != null) 11.dp else 14.dp" in chip && "leading?.invoke()" in chip)
-        assertTrue(button, "ImageVector.vectorResource(R.drawable.ic_huddle)" in button && "ChromeIconButton(" !in button)
+        assertTrue(button, "vectorOf(glyph(Glyph.HUDDLE))" in button && "ChromeIconButton(" !in button)
         // The glass circle's drawing form stays for Insights' Play your story (in2u), not for Huddle.
         assertEquals(2, Regex("fun ChromeIconButton\\(").findAll(chrome).count())
         val story = java.io.File("src/main/java/app/lyrify/ui/ListeningScreen.kt").readText().substringAfter("private fun StoryButton(").substringBefore("\n}\n")
@@ -343,12 +343,12 @@ class AndroidChromeTest {
         // The glyph's two paths, parsed once and drawn by name: the friends, then the note in front of them.
         assertTrue(button, "drawPath(friends, ink)" in button && "drawPath(note, ink, shown)" in button && "getValue(" !in button)
         assertTrue(button, "AnimatedVisibility(live.joined && live.playing.size > 1" in button && "CountBadge(count.value, ring = ground)" in button)
-        assertTrue(button, "AnimatedVisibility(!live.joined" in button && "R.drawable.ic_add" in button && "chrome.action" in button)
+        assertTrue(button, "AnimatedVisibility(!live.joined" in button && "glyph(Glyph.ADD)" in button && "chrome.action" in button)
         // The count is cut out of the pill as the plus is (Grok, hh2); the bar's and Tools' counts keep the glass round them.
         val badge = chrome.substringAfter("fun CountBadge(").substringBefore("\n}\n")
         assertTrue(badge, badge.startsWith("count: Int, modifier: Modifier = Modifier, ring: Color = MaterialTheme.colorScheme.surfaceContainer)") && ".background(ring, CircleShape)" in badge)
         assertFalse(parts, "CubicBezierEasing(" in parts)
-        assertTrue("internal fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int = EQ_MS.size, gap: Color? = null)" in parts)
+        assertTrue("fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int = EQ_MS.size, gap: Color? = null)" in parts)
         // One state for the bar's dot and every header: the shell's, never a second clock that could disagree with the bar.
         assertTrue(button, "val live = LocalDockBar.current.huddleLive?.value ?: HuddleLive()" in button)
         val ui = uiSources().map { it.readText() }
@@ -361,17 +361,17 @@ class AndroidChromeTest {
     @Test
     fun `TalkBack hears Huddle, then not joined yet, who is playing now or how many, once, with or without the word`() {
         assertEquals("Huddle, Wren is playing now", dockItemName("Huddle", null, "Wren is playing now"))
-        val strings = java.io.File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = java.io.File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         listOf(
             """<string name="huddle_title">Huddle</string>""",
             """<string name="huddle_header_not_joined">not joined yet</string>""",
             """<string name="huddle_header_playing">%1${'$'}s is playing now</string>""",
-            """<item quantity="other">%d friends playing now</item>""",
+            """<item quantity="other">%1${'$'}s friends playing now</item>""",
         ).forEach { assertTrue(it, it in strings) }
         val button = huddleButton()
-        assertTrue(button, "if (!live.joined) stringResource(R.string.huddle_header_not_joined) else null" in button)
-        assertTrue(button, "1 -> stringResource(R.string.huddle_header_playing, live.playing.single())" in button)
-        assertTrue(button, "else -> pluralStringResource(R.plurals.huddle_header_playing_count, live.playing.size, live.playing.size)" in button)
+        assertTrue(button, "if (!live.joined) stringResource(Res.string.huddle_header_not_joined) else null" in button)
+        assertTrue(button, "1 -> stringResource(Res.string.huddle_header_playing, live.playing.single())" in button)
+        assertTrue(button, "else -> pluralStringResource(Res.plurals.huddle_header_playing_count, live.playing.size, plainNumber(live.playing.size.toLong()))" in button)
         // The pill is one Button named so; its word is shown, not read a second time.
         assertTrue(button, "modifier = Modifier.semantics { contentDescription = name }," in button)
         assertTrue(button, "modifier = Modifier.clearAndSetSemantics {})" in button)

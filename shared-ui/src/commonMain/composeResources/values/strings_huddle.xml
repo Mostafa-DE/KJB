@@ -74,4 +74,34 @@
         <item quantity="one">Added %1$s song to the Camp</item>
         <item quantity="other">Added %1$s songs to the Camp</item>
     </plurals>
+    <string name="huddle_empty_text">Invite a friend with a link. When they play music, it shows up here.</string>
+    <string name="huddle_empty_title">Your Huddle has room for friends</string>
+    <string name="huddle_found_some">%1$s of %2$s in your library</string>
+    <string name="huddle_from_you">From you</string>
+    <!-- The headers' Huddle, for TalkBack after "Huddle": before a name is picked, one friend playing now ("Huddle, Wren is
+         playing now"), several. -->
+    <string name="huddle_header_not_joined">not joined yet</string>
+    <string name="huddle_header_playing">%1$s is playing now</string>
+    <plurals name="huddle_header_playing_count">
+        <item quantity="one">%1$s friend playing now</item>
+        <item quantity="other">%1$s friends playing now</item>
+    </plurals>
+    <string name="huddle_new">New</string>
+    <string name="huddle_not_delivered">Not delivered</string>
+    <!-- A postcard's play button: "Play Paper Lantern · Kit Calloway". -->
+    <string name="huddle_play_card">Play %1$s</string>
+    <string name="huddle_friend_more">More for %1$s</string>
+    <!-- The start screen's row, and a card sent to you. -->
+    <string name="huddle_from">From %1$s</string>
+    <string name="huddle_invite">Invite a friend</string>
+    <string name="huddle_maybe">Maybe in your library</string>
+    <string name="huddle_maybe_title">Is this the song?</string>
+    <!-- A note a friend wrote, in quotes. -->
+    <string name="huddle_note_quoted">\u201C%1$s\u201D</string>
+    <string name="huddle_not_found">Not in your library</string>
+    <string name="huddle_paste">Paste invite</string>
+    <string name="huddle_paused">Paused</string>
+    <string name="huddle_playing_now">Playing now</string>
+    <!-- A friend's menu. -->
+    <string name="huddle_send_song_to">Send %1$s a song</string>
 </resources>

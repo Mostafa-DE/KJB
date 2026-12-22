@@ -239,11 +239,10 @@ class ThemeTokensTest {
         // Read from the source, as above: the band behind every top bar (LyrifyTopBar, MainTopBar, Library's tabs) is
         // filled with it, and the bars' status bar padding is inside the band, so the fill covers the status bar too.
         val chromeKt = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
-        val androidChrome = File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText()
         val band = chromeKt.substringAfter("fun TopBand(").substringBefore("\n}\n")
         assertTrue(band, band.contains("Box(modifier.fillMaxWidth().background(LocalChromeColors.current.topBar))"))
         assertTrue(Regex("TopBand\\(under, backdrop, modifier\\) \\{\\s*Box\\(Modifier\\.statusBarsPadding\\(\\)\\)").containsMatchIn(chromeKt))
-        assertTrue(Regex("TopBand\\(under, backdrop\\) \\{\\s*Column\\(Modifier\\.statusBarsPadding\\(\\)\\)").containsMatchIn(androidChrome))
+        assertTrue(Regex("TopBand\\(under, backdrop\\) \\{\\s*Column\\(Modifier\\.statusBarsPadding\\(\\)\\)").containsMatchIn(chromeKt))
     }
 
     @Test
