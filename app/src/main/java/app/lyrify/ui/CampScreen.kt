@@ -524,7 +524,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
             campReactor(view, huddle, self)?.let { known[self] = it }
         }
     }
-    val byes = BYE_WORDS.reversed().map { stringResource(it) }
+    val byes = BYE_WORDS.map { stringResource(it) }
     val noteOf by rememberUpdatedState { moment: CampMoment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, campSocial(view, huddle), { self -> campReactor(view, huddle, self) ?: known[self] }, byes, resources) }
     LaunchedEffect(camp) {
         camp.moments.collect { moment -> noteOf(moment)?.let { note = IndexedValue(++notes, it) } }
@@ -750,7 +750,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     val taps = LocalDoubleTaps.current
     // Save on a temporary copy (fx14): what the tap asked for, done on the saved song once it is here; asked of this song only.
     var saving by remember(ui.item.song) { mutableStateOf<((SongRef) -> Unit)?>(null) }
-    val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == CampWait.NO_ROOM) R.drawable.ic_download else R.drawable.ic_info)) } }
+    val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == CampWait.DOWNLOAD) R.drawable.ic_download else R.drawable.ic_info)) } }
     val hosting = view.phase == CampPhase.HOSTING
     val huddle = rememberHuddleState() ?: HuddleState()
     val adds = hosting || CampPick.ADD in campPicks(view, huddle.self)

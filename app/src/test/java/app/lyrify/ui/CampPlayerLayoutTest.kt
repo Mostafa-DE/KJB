@@ -537,6 +537,16 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun whyAddCannotTakeTheSongsAtOnceSaysTheMostOrTheHostsKjb() {
+        var words = emptyMap<CampAddLimit, String>()
+        compose.setContent { Shell(1f) { words = CampAddLimit.entries.associateWith { campAddLimitWords(it, "Auk") } } }
+        compose.runOnIdle {
+            assertEquals("Up to 10 songs at a time", words[CampAddLimit.TOO_MANY])
+            assertEquals("Auk's KJB takes one song at a time", words[CampAddLimit.ONE_AT_A_TIME])
+        }
+    }
+
+    @Test
     fun eachCampWaitSaysTodaysWords() {
         // U2d0b-2: campWaitWords gives a CampWait and campWaitText its words, each the words :app's strings said.
         var words = emptyMap<CampWait, String>()

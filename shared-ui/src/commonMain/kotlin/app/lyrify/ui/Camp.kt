@@ -207,7 +207,7 @@ fun campAddLimitWords(limit: CampAddLimit, host: String): String = when (limit) 
  */
 suspend fun campAddedWords(added: Boolean, count: Int, title: String): String = when {
     !added -> getString(if (count == 1) Res.string.camp_not_added else Res.string.camp_not_added_songs)
-    count != 1 -> getString(Res.string.camp_added, title)
+    count == 1 -> getString(Res.string.camp_added, title)
     else -> getPluralString(Res.plurals.camp_added_songs, count, plainNumber(count.toLong()))
 }
 
@@ -259,8 +259,8 @@ fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streami
 @Composable
 fun campWaitText(wait: CampWait): String = stringResource(
     when (wait) {
-        CampWait.FAILED -> Res.string.huddle_file_expired
-        CampWait.EXPIRED -> Res.string.huddle_file_failed
+        CampWait.FAILED -> Res.string.huddle_file_failed
+        CampWait.EXPIRED -> Res.string.huddle_file_expired
         CampWait.NO_ROOM -> Res.string.camp_not_saved_room
         CampWait.TEMP_HOST -> Res.string.camp_temp_host
         CampWait.SAVE_ASK -> Res.string.camp_save_ask
@@ -280,7 +280,7 @@ fun campKeepAsk(view: CampView): Boolean = view.keep == null && view.state?.let 
 @Composable
 fun rememberCamp(): Camp {
     val graph = LocalUiGraph.current
-    return remember(graph) { uiGraph.camp }
+    return remember(graph) { graph.camp }
 }
 
 /** The Camp as this phone sees it, as it changes. */

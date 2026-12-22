@@ -922,7 +922,7 @@ internal fun CampQueueSheet(
                         val words = wait?.let { campWaitText(it) } ?: stringResource(R.string.player_not_on_phone)
                         val toasts = LocalToasts.current
                         ChromeIconButton(R.drawable.ic_favorite, words, {
-                            if (wait == CampWait.SAVE_ASK) onSaveAsk() else scope.launch { toasts.show(Toast(words, if (wait == CampWait.SAVE_ASK) R.drawable.ic_download else R.drawable.ic_info)) }
+                            if (wait == CampWait.SAVE_ASK) onSaveAsk() else scope.launch { toasts.show(Toast(words, if (wait == CampWait.DOWNLOAD) R.drawable.ic_download else R.drawable.ic_info)) }
                         }, glass = false, tint = colors.onSurface.copy(alpha = 0.38f))
                     }
                     if (item != null) onOut?.let { out -> ChromeIconButton(R.drawable.ic_close, resources.getString(R.string.camp_take_out, row.song.title), { out(item) }, glass = false) }
