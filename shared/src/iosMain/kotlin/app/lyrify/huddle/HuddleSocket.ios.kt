@@ -32,7 +32,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * carries no status, so [SocketEvents.failed] never has one (D3); a socket whose pongs stop is failed 2 x [pingMs] after
  * its ping (D7); a server close that comes while frames wait in Ktor is told without its code (D10); NSURLSession may drop
  * the last frames it reported sent, and the close, when the close follows them (D11). Its own close is told as failed
- * when the connection drops before NSURLSession told the close, as OkHttp's is (D13).
+ * when the connection drops before NSURLSession told the close, as OkHttp's is (D13), and a server close that the
+ * connection's end follows at once may be too (D14).
  */
 internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
     private val client = HttpClient(Darwin) {
