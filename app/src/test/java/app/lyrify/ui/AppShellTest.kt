@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.drawable.ColorDrawable
+import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
@@ -25,7 +26,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
@@ -58,12 +58,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
@@ -483,39 +482,32 @@ class AppGraphStartsTest(@Suppress("unused") private val start: Int) {
 
 /** MainActivity's own graph is remember(toasts, LocalResources.current), and LocalResources is LocalContext's Resources
  * (Compose 1.13): a dark-mode switch made in place (configChanges uiMode) keeps the activity and that Resources, so the
- * graph and the shared helpers' collects stay. */
+ * graph and the shared helpers' collects stay. Driven by its controller, not a compose rule, which waits for an idle app. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MainActivityGraphTest {
-    /** The player's service binds to nothing (CampPlayerLayoutTest), set before MainActivity starts: else media3 gets a null name. */
-    @get:Rule(order = 0)
-    val service = object : ExternalResource() {
-        override fun before() {
-            val app = ApplicationProvider.getApplicationContext<Application>()
-            Shadows.shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
-        }
-    }
-
-    @get:Rule(order = 1)
-    val compose = createAndroidComposeRule<MainActivity>()
-
-    @Before
-    fun phone() {
-        // As InstallDialogReturnTest: a shared storage to ask about, and no update check from a test.
-        ShadowEnvironment.addExternalDir("music")
-        compose.activity.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
-    }
-
     @Test
     fun aDarkModeSwitchKeepsTheActivityAndItsResourcesSoItsGraphStays() {
-        compose.waitUntil(10_000) { compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
-        val activity = compose.activity
-        val resources = activity.resources
-        assertFalse(resources.configuration.isNightModeActive)
-        RuntimeEnvironment.setQualifiers("+night")
-        compose.waitForIdle()
-        assertTrue(compose.activity.resources.configuration.isNightModeActive)
-        assertSame(activity, compose.activity)
-        assertSame(resources, compose.activity.resources)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        // As InstallDialogReturnTest: a shared storage to ask about, no update check from a test; the player's service
+        // binds to nothing (CampPlayerLayoutTest), else media3 gets a null name.
+        ShadowEnvironment.addExternalDir("music")
+        app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        val kjb = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = kjb.get()
+            val resources = activity.resources
+            assertFalse(resources.configuration.isNightModeActive)
+            RuntimeEnvironment.setQualifiers("+night")
+            // Android's change, as the manifest takes it: in place for uiMode, else the activity made again.
+            kjb.configurationChange()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(kjb.get().resources.configuration.isNightModeActive)
+            assertSame(activity, kjb.get())
+            assertSame(resources, kjb.get().resources)
+        } finally {
+            kjb.pause().stop().destroy()
+        }
     }
 }
