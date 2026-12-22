@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ComponentName
@@ -285,9 +286,14 @@ suspend fun shareLyricsText(context: Context, song: Song, title: String, entry: 
     return launchShare(1) { context.startActivity(shareSheet(lyricsTextShare(title, text), context.packageName)) }
 }
 
-/** Huddle's [text] for any chat app (an invite link, an ask for a song, HuddleSheets.kt): ACTION_SEND text/plain. */
-fun shareMessage(context: Context, text: String): Shared =
-    launchShare(1) { context.startActivity(shareSheet(ShareRequest(Intent.ACTION_SEND, TEXT_TYPE, text = text), context.packageName)) }
+/**
+ * Huddle's [text] for any chat app (an invite link, an ask for a song, HuddleSheets.kt): ACTION_SEND text/plain. From the
+ * Application (the app-start graph) the sheet opens in a new task, as Android requires outside an Activity.
+ */
+fun shareMessage(context: Context, text: String): Shared = launchShare(1) {
+    val sheet = shareSheet(ShareRequest(Intent.ACTION_SEND, TEXT_TYPE, text = text), context.packageName)
+    context.startActivity(if (context is Activity) sheet else sheet.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
 
 /** "Lyrics file": the song's synced `.lrc` as it is on disk, through a copy in KJB's cache ([lrcCopy]). */
 suspend fun shareLyricsFile(context: Context, song: Song, title: String): Shared {

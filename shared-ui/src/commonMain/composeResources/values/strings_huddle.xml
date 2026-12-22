@@ -120,11 +120,13 @@
     <string name="huddle_invite_message_album">I'm sending you the album %1$s on KJB. This link is for one person: %2$s</string>
     <string name="huddle_invite_message_playlist">I'm sending you my playlist %1$s on KJB. This link is for one person: %2$s</string>
     <string name="huddle_invite_message_song">I'm sending you %1$s on KJB. This link is for one person: %2$s</string>
+    <string name="huddle_join">Join</string>
     <string name="huddle_join_name_hint">%1$s sees this name. You can change it later.</string>
     <!-- "Join and play Paper Lantern". -->
     <string name="huddle_join_play">Join and play %1$s</string>
     <string name="huddle_join_sees">%1$s will see what you play, and you'll see theirs.</string>
     <string name="huddle_join_stop">Stop sharing with %1$s, or listen privately, any time.</string>
+    <string name="huddle_joined">%1$s is your friend now</string>
     <string name="huddle_joined_sharing_off">Off. %1$s doesn't see what you play. Songs still go both ways</string>
     <string name="huddle_joined_sharing_on">On. %1$s sees each song you play</string>
     <!-- The same switch on while you listen privately: nothing is shared until that ends. -->
@@ -134,6 +136,9 @@
     <string name="huddle_joined_text_private">You see their music now, and can send each other songs.</string>
     <string name="huddle_joined_title">%1$s joined your Huddle!</string>
     <string name="huddle_link_copied">Link copied</string>
+    <!-- Your name, typed once; friends see it. -->
+    <string name="huddle_name_title">Your name</string>
+    <string name="huddle_not_now">Not now</string>
     <string name="huddle_share_link">Share link</string>
     <string name="huddle_share_plays">Share what I play</string>
     <string name="huddle_ticket_admit">Admit one</string>
@@ -146,11 +151,6 @@
     <string name="huddle_ticket_song">Comes with</string>
     <string name="huddle_ticket_stop">Stop sharing with anyone, or listen privately, whenever you like.</string>
     <string name="huddle_ticket_text">Send this ticket in any chat.</string>
-    <string name="huddle_join">Join</string>
-    <string name="huddle_joined">%1$s is your friend now</string>
-    <!-- Your name, typed once; friends see it. -->
-    <string name="huddle_name_title">Your name</string>
-    <string name="huddle_not_now">Not now</string>
     <!-- Your own empty seat on the join screen. -->
     <string name="huddle_you">You</string>
 </resources>

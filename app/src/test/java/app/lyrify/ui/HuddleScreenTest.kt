@@ -358,12 +358,13 @@ class HuddleScreenTest {
 
     @Test
     fun `an invite's sheet says used, taken or expired as the server told it, and its chat message says it is for one person`() {
-        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        // The shared copies alone, the ones the sheets read: a leftover :app copy with old words cannot stand in.
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         listOf(
             """<string name="huddle_accept_used">This invite was already used. Ask %1${'$'}s for a new link.</string>""",
             """<string name="huddle_accept_taken">Someone already used this invite. Ask %1${'$'}s for a new one.</string>""",
             """<string name="huddle_accept_expired">This invite has expired. Ask %1${'$'}s for a new one.</string>""",
-            """<string name="huddle_no_answer">Couldn\'t reach Huddle. Check your connection and try again.</string>""",
+            """<string name="huddle_no_answer">Couldn't reach Huddle. Check your connection and try again.</string>""",
         ).forEach { assertTrue(it, it in strings) }
         listOf("huddle_invite_message", "huddle_invite_message_song", "huddle_invite_message_album", "huddle_invite_message_playlist").forEach { name ->
             val message = strings.substringAfter("<string name=\"$name\">").substringBefore("</string>")

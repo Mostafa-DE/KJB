@@ -60,7 +60,10 @@ internal object IosUiGraph : UiGraph {
         override fun shareText(text: String): Boolean = false
     }
 
-    /** The iPhone says nothing as it copies, so the screen does. */
+    /**
+     * The iPhone says nothing as it copies, so the screen does. UIPasteboard's setter reports no failure, so the screen
+     * says Link copied after any write; Huddle is off on the iPhone, and U2h owns the iPhone's copy feedback.
+     */
     override fun copyText(label: String, text: String): Boolean {
         UIPasteboard.generalPasteboard.string = text
         return false
