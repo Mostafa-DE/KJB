@@ -24,11 +24,11 @@ internal object IosUiGraph : UiGraph {
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
 
-    /** The defaults, and nothing stored. */
+    /** The defaults, and nothing stored until U2h: a change is taken quietly, so no "Couldn't save" is said for it. */
     override val settings: SettingsStore = object : SettingsStore {
         override val settings: Flow<Settings> = flowOf(Settings())
 
-        override suspend fun update(change: (Settings) -> Settings): Boolean = false
+        override suspend fun update(change: (Settings) -> Settings): Boolean = true
     }
 
     override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
