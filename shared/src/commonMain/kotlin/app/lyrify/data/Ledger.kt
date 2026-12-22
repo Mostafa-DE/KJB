@@ -5,11 +5,15 @@ package app.lyrify.data
 import app.lyrify.lyrics.Candidate
 import app.lyrify.lyrics.LOOKUP_REV
 import app.lyrify.lyrics.LocalTrack
+import app.lyrify.syncFile
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import okio.FileSystem
 import okio.IOException
+import okio.Path
+import okio.use
 
 /** What happened to a track's lyrics. */
 @Serializable
@@ -336,4 +340,45 @@ interface LedgerStore {
 
     /** Forgets [path]'s entry (its song went to the phone's trash); false when that could not be written. A path without one changes nothing. */
     suspend fun drop(path: String): Boolean
+}
+
+/** Android's StartedOver note's suffix: the note of the store `<store>` is `<store>-started-over`. */
+internal const val STARTED_OVER_SUFFIX: String = "-started-over"
+
+/**
+ * The unreadable [bytes] of [store] (`huddle`, `queues`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
+ * the newest copy only, and first the note Android's StartedOver reads (`<store>-started-over`), as its serializers do; the
+ * copy's name. [backupDir] is made when missing. Throws an IOException when the note or the copy cannot be made: the store
+ * then stays as it is.
+ */
+internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit): String {
+    fileSystem.createDirectories(backupDir)
+    writeSynced(fileSystem, backupDir / "$store$STARTED_OVER_SUFFIX", ByteArray(0))
+    val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }
+    copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
+    val copy = backupDir / "$store-corrupt-${clock()}.json"
+    // On storage before the store starts over.
+    writeSynced(fileSystem, copy, bytes, mustCreate = true)
+    log("$store unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
+    copies.forEach { old ->
+        try {
+            fileSystem.delete(old, mustExist = false)
+        } catch (e: IOException) {
+            log("$store: old copy ${old.name} not removed: ${e::class.simpleName}")
+        }
+    }
+    return copy.name
+}
+
+/**
+ * [bytes] written to [path] and synced to storage ([syncFile]) before this returns, as Android's SYNC writes (a file there
+ * already is replaced, unless [mustCreate]).
+ */
+internal fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
+    fileSystem.openReadWrite(path, mustCreate = mustCreate).use { handle ->
+        handle.resize(0)
+        handle.write(0, bytes, 0, bytes.size)
+        handle.flush()
+    }
+    syncFile(path)
 }
