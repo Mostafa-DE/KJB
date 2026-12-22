@@ -1097,4 +1097,4 @@ private fun SelectionVerb(@DrawableRes icon: Int, @StringRes label: Int, modifie
 
 /** A song's heart for TalkBack as an R id, for the widget and the notification; the screens read [heartLabel]'s words. */
 @StringRes
-fun heartLabelId(on: Boolean): Int = if (on) R.string.lib_unfavourite else R.string.lib_favourite_song
+internal fun heartLabelId(on: Boolean): Int = if (on) R.string.lib_unfavourite else R.string.lib_favourite_song

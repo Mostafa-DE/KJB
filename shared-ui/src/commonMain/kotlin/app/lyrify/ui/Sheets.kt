@@ -226,8 +226,9 @@ internal fun focusDue(opens: Int, handled: Int): Boolean = opens != handled
 private const val FOCUS_TRIES = 60
 
 /**
- * A full screen over the tabs and the navigation bar, as a dialog window drawn edge to edge ([PlainDialogWindow], the
- * theme's dim behind it as it fades in and out); back or [onDismiss] closes it. The system bars' icons follow the theme.
+ * A full screen over the tabs and the navigation bar, as a dialog window drawn edge to edge ([PlainDialogWindow]: on
+ * Android the theme's dim behind it as it fades in and out, on the iPhone no scrim); back or [onDismiss] closes it. The
+ * system bars' icons follow the theme.
  */
 @Composable
 fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {

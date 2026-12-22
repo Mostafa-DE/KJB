@@ -16,6 +16,7 @@ import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -82,14 +83,21 @@ class IosShellTest {
     @Test
     fun aSettingsChangeIsTakenQuietlyWhileTheIphoneStoresNothing() = runComposeUiTest {
         // u-plan.md D4: the iPhone's settings store is idle until U2h, so the shared helper's change says no "Couldn't save".
+        // Its answer is read as it comes: taken, the test ends at once; refused, it ends when the message shows.
         val toasts = ToastState()
+        var taken: Boolean? = null
+        val graph = object : UiGraph by IosUiGraph {
+            override val settings = object : SettingsStore by IosUiGraph.settings {
+                override suspend fun update(change: (Settings) -> Settings) = IosUiGraph.settings.update(change).also { taken = it }
+            }
+        }
         var change: (((Settings) -> Settings) -> Unit)? = null
         setContent {
-            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) { change = rememberSettingsChange() }
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) { change = rememberSettingsChange() }
         }
         waitForIdle()
         runOnUiThread { checkNotNull(change).invoke { it.copy(nav = it.nav.copy(setupDone = true)) } }
-        runCatching { waitUntil(timeoutMillis = 2_000) { toasts.current != null } }
+        waitUntil(timeoutMillis = 5_000) { taken == true || toasts.current != null }
         assertNull(toasts.current?.toast)
     }
 }
