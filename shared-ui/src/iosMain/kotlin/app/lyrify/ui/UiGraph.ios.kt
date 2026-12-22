@@ -46,7 +46,7 @@ internal object IosUiGraph : UiGraph {
         get() = error("No Huddle on the iPhone's screens yet: IosUiGraph gets I2c's Huddle at U2h (u-plan.md D4).")
 
     override val camp: Camp
-        get() = error("No Camp on the iPhone's screens yet: IosUiGraph gets I2c's Camp at U2h (u-plan.md D4).")
+        get() = error("No Camp on the iPhone's screens yet.")
 
     override val cardMatcher: StateFlow<CardMatcher?> = MutableStateFlow(null)
 
