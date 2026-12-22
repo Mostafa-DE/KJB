@@ -63,6 +63,8 @@ class AndroidChromeTest {
         assertEquals(emptyList<String>(), rootRuleBreaks(sources, rootWrappers))
         // No iPhone unit test can open kjbViewController (a11b-progress.log, U1e r8 fixes), so its one line is read here.
         assertTrue("kjbViewController shows KjbRoot", sources.getValue(rootWrappers.keys.last()).contains(" = ComposeUIViewController { KjbRoot(content) }\n"))
+        // MainViewController goes through kjbViewController, so KjbRoot's is the iPhone's one ToastState (U2b r2 N2).
+        assertEquals(1, Regex("""\bLocalToasts provides\b""").findAll(sources.getValue(rootWrappers.keys.last())).count())
     }
 
     @Test
