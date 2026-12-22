@@ -314,7 +314,10 @@ fun cardLine(card: Card): String = when (card.kind) {
 /** "2 hours ago", from [now]. */
 fun ago(at: Long, now: Long): String = relativeTime(at, now, MINUTE_MS)
 
-/** When a card came: its time today ("9:12"), else its day ("Yesterday", "Monday"). */
+/**
+ * When a card came: its time today ("9:12"), else its day ("Yesterday", "Monday") from [now]. Today is the phone's own
+ * clock at the call ([isToday]), not [now], as DateUtils.isToday was.
+ */
 fun whenSent(at: Long, now: Long): String = if (isToday(at)) clockTime(at) else relativeTime(at, now, DAY_MS)
 
 /**

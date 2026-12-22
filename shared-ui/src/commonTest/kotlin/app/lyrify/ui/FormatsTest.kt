@@ -232,13 +232,16 @@ internal suspend fun songLengthsReadAsTheRowsDo() {
  */
 internal fun aCardsTimeIsItsClockTodayAndItsDayBefore() {
     pin()
-    val today = Clock.System.now().toLocalDateTime(newYork).date
     fun on(date: LocalDate, hour: Int, minute: Int, second: Int = 0) = LocalDateTime(date, LocalTime(hour, minute, second)).toInstant(newYork).toEpochMilliseconds()
-    val yesterday = today.minus(1, DateTimeUnit.DAY)
-    val tenPast = on(today, 0, 10)
-    assertEquals("12:00 AM", whenSent(on(today, 0, 0, 30), tenPast), "just past midnight")
-    assertEquals("12:00 PM", whenSent(on(today, 12, 0), tenPast), "noon today")
-    assertEquals("Yesterday", whenSent(on(yesterday, 23, 59, 30), tenPast), "just before midnight")
-    assertEquals("Yesterday", whenSent(on(yesterday, 12, 0), tenPast), "noon yesterday")
+    fun today() = Clock.System.now().toLocalDateTime(newYork).date
+    // whenSent reads the clock itself: a run across New York's midnight reads its four times again on the new date.
+    fun times(today: LocalDate): List<String> {
+        val yesterday = today.minus(1, DateTimeUnit.DAY)
+        val tenPast = on(today, 0, 10)
+        return listOf(whenSent(on(today, 0, 0, 30), tenPast), whenSent(on(today, 12, 0), tenPast), whenSent(on(yesterday, 23, 59, 30), tenPast), whenSent(on(yesterday, 12, 0), tenPast))
+    }
+    val date = today()
+    val read = times(date).takeIf { today() == date } ?: times(today())
+    assertEquals(listOf("12:00 AM", "12:00 PM", "Yesterday", "Yesterday"), read, "just past midnight, noon today, just before midnight, noon yesterday")
     assertEquals("5 minutes ago", ago(now - 5 * MINUTE_MS, now), "5 minutes")
 }
