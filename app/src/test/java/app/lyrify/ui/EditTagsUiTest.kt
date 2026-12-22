@@ -14,8 +14,8 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -138,6 +138,9 @@ class EditTagsUiTest {
 
     @After
     fun putBack() {
+        // "" and a read: androidx caches the listener set and keeps it while the string is null, as after a reset.
+        Secure.putString(compose.activity.contentResolver, "enabled_notification_listeners", "")
+        assertFalse(hasNotificationAccess(compose.activity))
         libraryBack()
         writerBack()
         historyBack()
@@ -1606,13 +1609,8 @@ class EditTagsUiTest {
                         }
                     }
                 }
-                // A slot of the test's own, newer than the editor's: a message stays on screen until a test reads it,
-                // never timed out while the test clock runs ahead.
-                DisposableEffect(toasts, nav.state.views) {
-                    val holder = Any()
-                    toasts.register(holder)
-                    onDispose { toasts.unregister(holder) }
-                }
+                // A slot of the test's own, newer than the editor's, as the shell's is.
+                key(nav.state.views) { ToastSlot() }
             }
         }
         if (restoration != null) restoration.setContent(content) else compose.setContent(content)

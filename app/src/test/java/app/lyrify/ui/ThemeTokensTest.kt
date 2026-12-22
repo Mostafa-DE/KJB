@@ -208,9 +208,10 @@ class ThemeTokensTest {
         // the Now bar and the dock are solid glass, and solid glass draws the bar colour.
         val source = { name: String -> java.io.File("src/main/java/app/lyrify/ui/$name").readText() }
         val nowBar = source("NowBar.kt")
-        val chromeKt = source("Chrome.kt")
+        val androidChrome = source("AndroidChrome.kt")
+        val chromeKt = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
         assertTrue(Regex("GlassSurface\\(null, CircleShape, [^\\n]*, solid = true\\)").containsMatchIn(nowBar))
-        assertTrue(Regex("fun Dock\\([^\\n]*\\n\\s*GlassSurface\\([^\\n]*solid = true\\)").containsMatchIn(chromeKt))
+        assertTrue(Regex("fun Dock\\([^\\n]*\\n\\s*GlassSurface\\([^\\n]*solid = true\\)").containsMatchIn(androidChrome))
         assertTrue(chromeKt.contains("drawRect(if (solid) chrome.bar else chrome.glassSolid)"))
         // The bar's words take the ink, never the colour left by whatever is around them.
         assertTrue(nowBar.contains("color = ink.title"))
@@ -237,11 +238,12 @@ class ThemeTokensTest {
         }
         // Read from the source, as above: the band behind every top bar (LyrifyTopBar, MainTopBar, Library's tabs) is
         // filled with it, and the bars' status bar padding is inside the band, so the fill covers the status bar too.
-        val chromeKt = java.io.File("src/main/java/app/lyrify/ui/Chrome.kt").readText()
+        val chromeKt = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
+        val androidChrome = File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText()
         val band = chromeKt.substringAfter("fun TopBand(").substringBefore("\n}\n")
         assertTrue(band, band.contains("Box(modifier.fillMaxWidth().background(LocalChromeColors.current.topBar))"))
         assertTrue(Regex("TopBand\\(under, backdrop, modifier\\) \\{\\s*Box\\(Modifier\\.statusBarsPadding\\(\\)\\)").containsMatchIn(chromeKt))
-        assertTrue(Regex("TopBand\\(under, backdrop\\) \\{\\s*Column\\(Modifier\\.statusBarsPadding\\(\\)\\)").containsMatchIn(chromeKt))
+        assertTrue(Regex("TopBand\\(under, backdrop\\) \\{\\s*Column\\(Modifier\\.statusBarsPadding\\(\\)\\)").containsMatchIn(androidChrome))
     }
 
     @Test
@@ -299,8 +301,10 @@ class ThemeTokensTest {
         assertTrue(main, "android:theme=\"@style/Theme.Lyrify.Main\"" in main)
         assertTrue(main, "android:configChanges=\"uiMode\"" in main)
         val activity = source("MainActivity.kt")
-        val content = activity.substring(activity.indexOf("setContent {"))
-        val read = content.indexOf("?: return@setContent")
+        val root = activity.indexOf("setKjbContent {")
+        assertTrue("MainActivity sets its root through setKjbContent", root >= 0)
+        val content = activity.substring(root)
+        val read = content.indexOf("?: return@setKjbContent")
         assertTrue("MainActivity waits for the stored theme", read > 0 && read < content.indexOf("LyrifyTheme(display"))
         assertTrue(activity.contains("ThemeWindow(variant, chosen)"))
     }
@@ -317,7 +321,7 @@ class ThemeTokensTest {
         assertEquals(ThemeVariant.PURE_BLACK, themeVariant(storedDisplay("SYSTEM", pureBlack = true), phoneDark = true))
         val activity = source("MainActivity.kt")
         val create = activity.substring(activity.indexOf("override fun onCreate("))
-        assertTrue("the window is painted before setContent", create.indexOf("paintWindow(") in 0 until create.indexOf("setContent {"))
+        assertTrue("the window is painted before setKjbContent", create.indexOf("paintWindow(") in 0 until create.indexOf("setKjbContent {"))
         assertTrue(activity.contains("StartCopy.write(context, chosen)"))
     }
 

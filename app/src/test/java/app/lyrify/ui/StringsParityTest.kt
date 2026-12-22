@@ -20,8 +20,9 @@ import java.io.File
 /**
  * Every string of :shared-ui has words in each language KJB ships, and one that :app keeps a copy of reads through
  * compose resources as :app's own does through Android's getString, numbers and all, so a screen that moves says the
- * same words (lyrify-bench handoff/ios/u-plan.md, U1b). :app keeps the two its own screens read and index_row_state,
- * whose %d is the oracle for the phone's digits; the rest have nothing to fill in.
+ * same words (lyrify-bench handoff/ios/u-plan.md, U1b). :app keeps the copies its own screens still read and
+ * index_row_state, whose %d is the oracle for the phone's digits; a shared string :app does not keep may still take
+ * a %s.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -53,15 +54,16 @@ class StringsParityTest {
         assertEquals(digits, String.format(resources.configuration.locales[0], "%d", 1234))
         assertEquals(minusFive, String.format(resources.configuration.locales[0], "%d", -5))
         val strings = sharedResources<StringResource>("getAllStringResources")
-        // Exactly the 50 that Status.kt and IndexStrip.kt read, the screens U1d moves first.
-        val read = uiSources().filter { it.name == "Status.kt" || it.name == "IndexStrip.kt" }
+        // The strings Status.kt, IndexStrip.kt and OnboardingScreen.kt read.
+        val read = uiSources().filter { it.name == "Status.kt" || it.name == "IndexStrip.kt" || it.name == "OnboardingScreen.kt" }
             .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
-        assertEquals(50, read.size)
+        assertEquals(80, read.size)
         assertEquals(read, strings.keys.toSortedSet())
         assertEquals(emptyList<String>(), strings.filter { runBlocking { getString(it.value) }.isBlank() }.map { it.key })
         val (kept, onlyShared) = strings.entries.partition { resources.getIdentifier(it.key, "string", context.packageName) != 0 }
-        assertEquals(setOf("group_to_check", "index_row_state", "lib_no_year"), kept.map { it.key }.toSet())
-        assertEquals(emptyList<String>(), onlyShared.filter { PLACE.containsMatchIn(runBlocking { getString(it.value) }) }.map { it.key })
+        assertEquals(setOf("check_back", "group_to_check", "index_row_state", "lib_no_year", "ob_skip_tour", "open_app_info", "setup_done", "setup_not_now", "step_count"), kept.map { it.key }.toSet())
+        // A leftover %d would show as written; a %s is filled by the screen (ob_files_hint).
+        assertEquals(emptyList<String>(), onlyShared.filter { Regex("""%(?:\d+\$)?[+,]?d""").containsMatchIn(runBlocking { getString(it.value) }) }.map { it.key })
         val wrong = NUMBERS.flatMap { number ->
             kept.mapNotNull { (name, shared) ->
                 val id = resources.getIdentifier(name, "string", context.packageName)
@@ -101,7 +103,10 @@ class StringsParityTest {
         val NUMBERS = listOf(0L, 1L, 2L, 3L, 11L, 100L, 1_234L, -5L)
         val PLACE = Regex("""%(?:(\d+)\$)?[+,]?([ds])""")
         val NAMES = listOf("Wren", "Auk", "Kit", "Rook")
-        /** A resource folder of one language, with any qualifiers after it: values-ar, values-sv-rSE, values-ar-v31, values-b+sr+Latn. */
+        /**
+         * A resource folder of one language, with any qualifiers after it: values-ar, values-sv-rSE, values-ar-v31,
+         * values-b+sr+Latn. A folder with a qualifier before the language (values-mcc310-ar) is not read; KJB has none.
+         */
         val LANGUAGE = Regex("""values-(?:b\+)?([a-z]{2,3})(?:[-+].*)?""")
     }
 }

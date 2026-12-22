@@ -13,15 +13,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import app.lyrify.sharedui.R
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -60,6 +65,11 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
     }
 }
 
+@Composable
+actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
+    androidx.activity.compose.BackHandler(enabled, onBack)
+}
+
 internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.CHEVRON_RIGHT -> R.drawable.ic_chevron_right
     Glyph.PAUSE_FILL -> R.drawable.ic_pause_fill
@@ -81,6 +91,16 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.DIFFERENCE -> R.drawable.ic_difference
     Glyph.PERSON_OFF -> R.drawable.ic_person_off
     Glyph.DELETE -> R.drawable.ic_delete
+    Glyph.SEARCH -> R.drawable.ic_search
+    Glyph.CHECK -> R.drawable.ic_check
+    Glyph.BRAND_K -> R.drawable.ic_brand_k
+    Glyph.FOLDER_OPEN -> R.drawable.ic_folder_open
+    Glyph.LIBRARY_MUSIC -> R.drawable.ic_library_music
+    Glyph.HELP -> R.drawable.ic_help
+    Glyph.ARROW_BACK -> R.drawable.ic_arrow_back
+    Glyph.SMARTPHONE -> R.drawable.ic_smartphone
+    Glyph.LOCK -> R.drawable.ic_lock
+    Glyph.INFO -> R.drawable.ic_info
 }
 
 @Composable
@@ -111,3 +131,26 @@ actual fun rememberTouchExploring(): Boolean {
 }
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = excludeSystemGesture()
+
+@Composable
+internal actual fun SheetWindowExit() {
+    val view = LocalView.current
+    SideEffect { (view.parent as? DialogWindowProvider)?.window?.setWindowAnimations(R.style.SheetWindow) }
+}
+
+@Composable
+actual fun PlainDialogWindow() {
+    val view = LocalView.current
+    val dark = LocalDarkTheme.current
+    SideEffect {
+        (view.parent as? DialogWindowProvider)?.window?.let { window ->
+            window.setDimAmount(0f)
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+}
+
+internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)

@@ -12,11 +12,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
@@ -25,9 +28,11 @@ import app.lyrify.sharedui.Res
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.decodeToImageVector
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import platform.Foundation.NSNotificationCenter
@@ -46,6 +51,9 @@ import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
 
 /** Each font's file, read once for all its weights and sizes. */
 private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocking { Res.readBytes("font/${file.name.lowercase()}.ttf") } } }
+
+/** Each glyph's XML, read once. */
+private val glyphData = Glyph.entries.associateWith { glyph -> lazy { runBlocking { Res.readBytes("drawable/ic_${glyph.name.lowercase()}.xml") } } }
 
 internal actual fun font(file: FontFile, weight: FontWeight, settings: FontVariation.Settings): Font =
     Font(file.name, { fontData.getValue(file).value }, weight, FontStyle.Normal, settings)
@@ -85,10 +93,14 @@ internal var voiceOverOn: () -> Boolean = { UIAccessibilityIsVoiceOverRunning() 
 @HiddenFromObjC
 actual fun rememberTouchExploring(): Boolean = phoneSetting(onPhoneChange(UIAccessibilityVoiceOverStatusDidChangeNotification)) { voiceOverOn() }
 
-internal actual fun glyph(which: Glyph): Int = 0
+internal actual fun glyph(which: Glyph): Int = which.ordinal + 1
 
 @Composable
-internal actual fun painterOf(icon: Int): Painter = ColorPainter(Color.Transparent)
+internal actual fun painterOf(icon: Int): Painter {
+    val glyph = Glyph.entries.getOrNull(icon - 1) ?: return ColorPainter(Color.Transparent)
+    val density = LocalDensity.current
+    return rememberVectorPainter(remember(glyph, density) { glyphData.getValue(glyph).value.decodeToImageVector(density) })
+}
 
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
 
@@ -136,7 +148,7 @@ private class PredictiveHandler(
 }
 
 /**
- * ComposeUIViewController provides the dispatcher, its back swipe being on by default; without one this fails, as a
+ * The iPhone's root controller provides the dispatcher, its back swipe being on by default; without one this fails, as a
  * missing UiGraph does, never a back that silently does nothing. Leaving mid-swipe cancels the collector with the
  * composition's scope.
  */
@@ -153,3 +165,21 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
         onDispose { handler.remove() }
     }
 }
+
+@Composable
+@HiddenFromObjC
+actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
+    PredictiveBack(enabled) { progress ->
+        progress.collect { }
+        onBack()
+    }
+}
+
+@Composable
+internal actual fun SheetWindowExit() = Unit
+
+@Composable
+@HiddenFromObjC
+actual fun PlainDialogWindow() = Unit
+
+internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false, scrimColor = Color.Transparent)
