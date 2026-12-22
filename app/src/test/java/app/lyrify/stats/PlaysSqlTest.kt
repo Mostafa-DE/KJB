@@ -7,8 +7,15 @@ import app.lyrify.player.Suggested
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.management.ManagementFactory
+import java.sql.SQLException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * `plays.db`'s own SQL ([PlaysSchema]) on the laptop's SQLite ([JdbcPlayLog]): a new file, a 3.1.0 file brought up to
@@ -222,6 +229,78 @@ class PlaysSqlTest {
             ),
             store.all(),
         )
+    }
+
+    // Several threads (Sql's contract, PlayLog.kt)
+
+    /** Returns once this thread is seen waiting for [lock]'s monitor; fails if it ends first or 5 s go by. */
+    private fun Thread.seenWaitingFor(lock: Any) {
+        val until = System.nanoTime() + 5_000_000_000L
+        while (ManagementFactory.getThreadMXBean().getThreadInfo(threadId())?.lockInfo?.identityHashCode != System.identityHashCode(lock)) {
+            assertTrue("$name never waited for $lock", isAlive && System.nanoTime() < until)
+            Thread.sleep(1)
+        }
+    }
+
+    @Test
+    fun `a transaction holds the log to its end, so another thread's waits and both are kept whole, as plays_db's do`() {
+        val store = store(version = 2)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val failed = CopyOnWriteArrayList<Throwable>()
+        val first = thread(name = "first") {
+            runCatching {
+                store.transaction {
+                    store.put310(LoggedPlay(salt, T0, 200_000, counted = true))
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+            }.onFailure(failed::add)
+        }
+        assertTrue(entered.await(10, TimeUnit.SECONDS))
+        val second = thread(name = "second") { runCatching { store.transaction { store.put310(LoggedPlay(ember, T0 + 1, 200_000, counted = true)) } }.onFailure(failed::add) }
+        try {
+            second.seenWaitingFor(store.connection)
+        } finally {
+            release.countDown()
+        }
+        listOf(first, second).forEach { it.join(10_000); assertFalse("${it.name} still runs", it.isAlive) }
+
+        assertEquals(emptyList<String>(), failed.map { it.stackTraceToString() })
+        assertEquals(setOf(salt.path, ember.path), store.totals310().map { it.song.path }.toSet())
+    }
+
+    @Test
+    fun `a read or write on another thread waits for a transaction, and sees only what it committed`() {
+        val store = store(version = 2)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val failed = CopyOnWriteArrayList<Throwable>()
+        val first = thread(name = "first") {
+            runCatching {
+                store.transaction {
+                    store.put310(LoggedPlay(salt, T0, 200_000, counted = true))
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                    throw SQLException("rolled back")
+                }
+            }.onFailure(failed::add)
+        }
+        assertTrue(entered.await(10, TimeUnit.SECONDS))
+        val write = thread(name = "write") { runCatching { store.put310(LoggedPlay(ember, T0 + 1, 200_000, counted = true)) }.onFailure(failed::add) }
+        val read = CopyOnWriteArrayList<String>()
+        val reader = thread(name = "reader") { runCatching { read += store.totals310().map { it.song.path } }.onFailure(failed::add) }
+        try {
+            write.seenWaitingFor(store.connection)
+            reader.seenWaitingFor(store.connection)
+        } finally {
+            release.countDown()
+        }
+        listOf(first, write, reader).forEach { it.join(10_000); assertFalse("${it.name} still runs", it.isAlive) }
+
+        assertEquals(listOf("rolled back"), failed.map { if (it is SQLException && it.message == "rolled back") it.message else it.stackTraceToString() })
+        assertFalse("read the open transaction's play: $read", salt.path in read)
+        assertEquals(setOf(ember.path), store.totals310().map { it.song.path }.toSet())
     }
 
     // What reads the log
