@@ -13,6 +13,7 @@ import app.lyrify.lyrics.LrcFormat
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
 import app.lyrify.ui.PanelLyrics
+import app.lyrify.ui.picture
 import app.lyrify.ui.readLrc
 import app.lyrify.ui.songLyrics
 import kotlinx.coroutines.CompletableDeferred
