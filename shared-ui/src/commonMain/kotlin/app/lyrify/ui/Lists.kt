@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.foundation.background
@@ -66,6 +68,8 @@ import app.lyrify.sharedui.lib_play
 import app.lyrify.sharedui.lib_shuffle
 import app.lyrify.sharedui.lib_sort_by
 import app.lyrify.sharedui.settings_not_saved
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.launch
 import kotlinx.datetime.YearMonth
 import org.jetbrains.compose.resources.pluralStringResource
@@ -269,6 +273,7 @@ fun ListHeader(
 }
 
 /** The list header's least height. */
+@HiddenFromObjC
 val LIST_HEADER_HEIGHT = 60.dp
 
 /** A list header part's width in pixels: with its word, and as its icon alone. */
