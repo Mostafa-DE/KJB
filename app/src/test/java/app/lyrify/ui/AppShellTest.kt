@@ -1,7 +1,9 @@
 package app.lyrify.ui
 
 import android.content.ComponentName
+import android.content.Context
 import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
@@ -22,6 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
@@ -53,13 +56,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 
 /**
@@ -197,6 +204,33 @@ class AppShellTest {
         compose.setContent { read = LocalUiGraph.current }
         compose.waitForIdle()
         assertSame(graph, read)
+    }
+
+    @Test
+    fun aFullScreenKeepsTheDialogThemesDimBehindItAndAConfirmDialogDrawsItsOwnScrim() {
+        // FullScreen (Tones' song picker) is the dialog window it was before U2d0a, the theme's dim behind it as it fades
+        // in and out; ConfirmDialog's window has no dim, as it draws its own scrim.
+        var confirming by mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme {
+                    SongPickerScreen(LedgerState(), onDismiss = {}, onPick = {})
+                    if (confirming) ConfirmDialog("Delete Rook's tone?", "Delete", "Cancel", onConfirm = {}, onDismiss = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        val picker = checkNotNull(ShadowDialog.getLatestDialog().window).attributes
+        val themeDim = ShadowDialog.getLatestDialog().context.obtainStyledAttributes(intArrayOf(android.R.attr.backgroundDimAmount))
+            .run { getFloat(0, 0f).also { recycle() } }
+        assertTrue("$themeDim", themeDim > 0f)
+        assertTrue(picker.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0)
+        assertEquals(themeDim, picker.dimAmount, 0f)
+        confirming = true
+        compose.waitForIdle()
+        val confirm = checkNotNull(ShadowDialog.getLatestDialog().window).attributes
+        assertTrue(confirm !== picker)
+        assertEquals(0f, confirm.dimAmount, 0f)
     }
 
     @Test
@@ -441,5 +475,35 @@ class AppGraphStartsTest(@Suppress("unused") private val start: Int) {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "start {0}")
         fun starts() = listOf(1, 2)
+    }
+}
+
+/** MainActivity's own graph is remember(toasts, LocalResources.current), and LocalResources is LocalContext's Resources
+ * (Compose 1.13): a dark-mode switch made in place (configChanges uiMode) keeps the activity and that Resources, so the
+ * graph and the shared helpers' collects stay. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainActivityGraphTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun phone() {
+        // As InstallDialogReturnTest: a shared storage to ask about, and no update check from a test.
+        ShadowEnvironment.addExternalDir("music")
+        compose.activity.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
+    }
+
+    @Test
+    fun aDarkModeSwitchKeepsTheActivityAndItsResourcesSoItsGraphStays() {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        val activity = compose.activity
+        val resources = activity.resources
+        assertFalse(resources.configuration.isNightModeActive)
+        RuntimeEnvironment.setQualifiers("+night")
+        compose.waitForIdle()
+        assertTrue(compose.activity.resources.configuration.isNightModeActive)
+        assertSame(activity, compose.activity)
+        assertSame(resources, compose.activity.resources)
     }
 }
