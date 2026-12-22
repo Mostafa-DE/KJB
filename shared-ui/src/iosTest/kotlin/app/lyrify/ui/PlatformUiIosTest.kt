@@ -28,11 +28,16 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class PlatformUiIosTest {
     @Test
-    fun `Huddle's glyph reads as its vector with the friends and the note HuddleButton cuts apart`() = runComposeUiTest {
+    fun `Huddle's glyph reads as its vector with the friends and the note HuddleButton cuts apart and an id no glyph has as nothing`() = runComposeUiTest {
         var names = emptyList<String>()
-        setContent { names = vectorOf(glyph(Glyph.HUDDLE)).root.filterIsInstance<VectorPath>().map { it.name } }
+        var none = listOf(-1, -1)
+        setContent {
+            names = vectorOf(glyph(Glyph.HUDDLE)).root.filterIsInstance<VectorPath>().map { it.name }
+            none = listOf(0, Glyph.entries.size + 1).map { vectorOf(it).root.size }
+        }
         waitForIdle()
         assertEquals(listOf("friends", "note"), names)
+        assertEquals(listOf(0, 0), none)
     }
 
     @Test

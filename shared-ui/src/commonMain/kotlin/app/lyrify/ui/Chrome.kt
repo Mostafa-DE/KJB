@@ -2,8 +2,6 @@
 
 package app.lyrify.ui
 
-import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
@@ -93,6 +91,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -113,6 +112,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -293,11 +293,13 @@ fun LyrifyTopBar(
  * 2026-11-24). One line measured as the list header's: Huddle shows its word only while the title still fits whole
  * beside it ([huddleWord]), else its glyph alone, and the title takes what is left. The logo is decorative, so TalkBack
  * reads one heading, the title alone, then the page's buttons, then Huddle. [below]: more of the band under the line, as
- * Search's field. Inner pages keep [LyrifyTopBar] with Back and their own title.
+ * Search's field. Inner pages keep [LyrifyTopBar] with Back and their own title. No Huddle on a phone without it
+ * ([UiFeatures.huddle]).
  */
 @Composable
 fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: @Composable RowScope.() -> Unit = {}, below: (@Composable () -> Unit)? = null) {
     val title = stringResource(headerPage(tab))
+    val hasHuddle = LocalUiGraph.current.features.huddle
     TopBand(under, backdrop) {
         Column(Modifier.statusBarsPadding()) {
             SubcomposeLayout(Modifier.heightIn(min = BAR_HEIGHT).padding(start = 20.dp, end = 12.dp)) { constraints ->
@@ -311,7 +313,7 @@ fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: 
                 }
                 val own = subcompose("actions") { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }.map { it.measure(loose) }
                 val buttons = own.sumOf { it.width }
-                val huddle = if (tab == DockTab.HUDDLE) emptyList() else {
+                val huddle = if (tab == DockTab.HUDDLE || !hasHuddle) emptyList() else {
                     // Huddle with its word, measured only for its width: a copy never shown, so it runs no clocks of its own.
                     val withWord = subcompose("huddle width") { CompositionLocalProvider(LocalLayerHeaded provides false) { HuddleButton(word = true) {} } }.sumOf { it.measure(loose).width }
                     val word = huddleWord(constraints.maxWidth, titlePart.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }, buttons, withWord)

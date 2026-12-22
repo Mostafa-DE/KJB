@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventHandler
@@ -105,14 +106,18 @@ internal actual fun painterOf(icon: Int): Painter {
     return rememberVectorPainter(vectorOf(icon))
 }
 
+/** An id no glyph has draws nothing, as in [painterOf]. */
 @Composable
 internal actual fun vectorOf(icon: Int): ImageVector {
-    val glyph = Glyph.entries[icon - 1]
+    val glyph = Glyph.entries.getOrNull(icon - 1)
     val density = LocalDensity.current
-    return remember(glyph, density) { glyphData.getValue(glyph).value.decodeToImageVector(density) }
+    return remember(glyph, density) {
+        glyph?.let { glyphData.getValue(it).value.decodeToImageVector(density) }
+            ?: ImageVector.Builder(defaultWidth = 0.dp, defaultHeight = 0.dp, viewportWidth = 1f, viewportHeight = 1f).build()
+    }
 }
 
-/** Decoded at each read: U2h owns caching. */
+/** Decoded at each read, at full size: U2h owns the cache and the COVER_PX cap (Android's coverSample). */
 @HiddenFromObjC
 actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
 

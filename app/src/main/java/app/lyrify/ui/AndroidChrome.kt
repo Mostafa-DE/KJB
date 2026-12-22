@@ -60,9 +60,9 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
-// The main pages' header, say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers
-// and OffBarButtons: the parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app. The header moves at
-// U2c with HuddleParts; say moves with the screens that call it; SongCover is shared, its Android loader stays here.
+// say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers and OffBarButtons: the
+// parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app. say moves with the screens that call it;
+// SongCover is shared, its Android loader stays here.
 
 @Composable
 fun rememberDockOffers(): DockOffers {
@@ -182,12 +182,13 @@ fun coverKey(art: SongArt): String = if (art.version == 0) art.path else "${art.
 fun barCoverKey(art: SongArt): MemoryCache.Key = MemoryCache.Key(coverKey(art), mapOf(BAR_EXTRA to "1"))
 
 /**
- * A [SongCover]'s request for [model], drawn [at] the bar, in the player, elsewhere or blurred behind ([backdropRequest]). Coil keeps a cover under its own
- * key for the song at the size it was loaded at, and a smaller one in memory never stands in for a larger request; the
- * bar's is kept apart ([barCoverKey]). A size not loaded yet starts on one already there, never on the default: the
- * player's on the bar's (as it grows out of the bar), any other on the song's own key. A song's cover is asked to fit:
- * [SongArtFetcher] sizes it by its longer side, as MediaStore cuts it down, so Coil's memory check measures that side
- * too and a wide or tall cover is found by every size up to the one read; the screen still crops it (PW3).
+ * A [SongCover]'s request for [model], drawn [at] the bar, in the player, elsewhere or blurred behind
+ * ([backdropRequest]). Coil keeps a cover under its own key for the song at the size it was loaded at, and a smaller one
+ * in memory never stands in for a larger request; the bar's is kept apart ([barCoverKey]). A size not loaded yet starts
+ * on one already there, never on the default: the player's on the bar's (as it grows out of the bar), any other on the
+ * song's own key. A song's cover is asked to fit: [SongArtFetcher] sizes it by its longer side, as MediaStore cuts it
+ * down, so Coil's memory check measures that side too and a wide or tall cover is found by every size up to the one
+ * read; the screen still crops it (PW3).
  */
 fun songCoverRequest(context: Context, model: Any, at: CoverAt = CoverAt.ELSEWHERE): ImageRequest {
     val request = ImageRequest.Builder(context).data(model)

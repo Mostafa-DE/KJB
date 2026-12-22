@@ -12,7 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -507,6 +512,27 @@ class ChromeTest {
     }
 
     @Test
+    fun `a main page's header ends with Huddle, opening its page, only where the phone has Huddle`() {
+        listOf(true, false).forEach { huddle ->
+            val nav = Navigator(NavState.start(DockTab.LIBRARY))
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    CompositionLocalProvider(LocalUiGraph provides FakeGraph(huddle = huddle), LocalNavigator provides nav) {
+                        LyrifyTheme { MainTopBar(DockTab.LIBRARY, under = false, backdrop = null) }
+                    }
+                }
+            }
+            // The copy measured only for its width is in the tree too, never placed.
+            val pill = compose.onAllNodes(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced })
+            pill.assertCountEquals(if (huddle) 1 else 0)
+            if (huddle) {
+                pill.onFirst().performClick()
+                compose.runOnIdle { assertEquals(listOf<Page>(Page.Huddle()), nav.state.pages) }
+            }
+        }
+    }
+
+    @Test
     fun `the backdrop's art carries the cover's version`() {
         val old = appCovers
         val covers = FakeCovers()
@@ -571,13 +597,13 @@ class ChromeTest {
     }
 
     /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither. */
-    private class FakeGraph(val stores: Boolean = true) : UiGraph {
+    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false) : UiGraph {
         val now = MutableStateFlow(Settings(nav = NavSettings(setupDone = true)))
         val hearts = MutableStateFlow(emptyList<SongRef>())
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false,
+            insights = false, huddle = huddle,
         )
 
         override suspend fun addFavourite(target: FavouriteTarget) = Unit

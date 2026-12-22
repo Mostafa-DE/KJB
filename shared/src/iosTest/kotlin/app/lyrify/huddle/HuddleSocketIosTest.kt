@@ -43,21 +43,32 @@ class HuddleSocketIosTest {
     @Test
     fun `the socket port opens with the headers and subprotocol asked and tells each event with its link`() = standIn { port ->
         val events = Events()
-        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", mapOf("User-Agent" to "KJB/test"), PROTOCOL, events)
-        val peer = withTimeout(5_000) { peers.receive() }
-        assertEquals(PROTOCOL, peer.headers[HttpHeaders.SecWebSocketProtocol])
-        assertEquals("KJB/test", peer.headers[HttpHeaders.UserAgent])
-        // huddle-server refuses an upgrade with an Origin (API.md, Opening), and NSURLSession adds none.
-        assertNull(peer.headers[HttpHeaders.Origin])
-        assertEquals("opened", events.next(link))
-        peer.session.outgoing.send(Frame.Text("""{"t":"ready"}"""))
-        assertEquals("""text {"t":"ready"}""", events.next(link))
         // Past NSURLSession's own 1 MiB message limit, as a replay of msgs can be.
         val replay = """{"t":"msgs","data":"${"a".repeat(2 * 1024 * 1024)}"}"""
-        peer.session.outgoing.send(Frame.Text(replay))
-        assertEquals("text $replay", events.next(link))
-        peer.session.outgoing.send(Frame.Close(CloseReason(4429, """{"retryAfter":1}""")))
-        assertEquals("""closing 4429 {"retryAfter":1}""", events.next(link))
+        val closing = """closing 4429 {"retryAfter":1}"""
+        val told = mutableListOf<String>()
+        // D14: a server close the connection's end follows at once may be told as failed, so up to three sockets each open,
+        // take both texts and the close, until one tells the close's code and reason.
+        while (closing !in told && told.size < 3) {
+            val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", mapOf("User-Agent" to "KJB/test"), PROTOCOL, events)
+            val peer = withTimeout(5_000) { peers.receive() }
+            assertEquals(PROTOCOL, peer.headers[HttpHeaders.SecWebSocketProtocol])
+            assertEquals("KJB/test", peer.headers[HttpHeaders.UserAgent])
+            // huddle-server refuses an upgrade with an Origin (API.md, Opening), and NSURLSession adds none.
+            assertNull(peer.headers[HttpHeaders.Origin])
+            assertEquals("opened", events.next(link))
+            peer.session.outgoing.send(Frame.Text("""{"t":"ready"}"""))
+            assertEquals("""text {"t":"ready"}""", events.next(link))
+            peer.session.outgoing.send(Frame.Text(replay))
+            assertEquals("text $replay", events.next(link))
+            peer.session.outgoing.send(Frame.Close(CloseReason(4429, """{"retryAfter":1}""")))
+            told += events.next(link)
+            assertContains(setOf(closing, "failed null null"), told.last())
+        }
+        // CI's log shows how many sockets D14 took, as it shows no assertion message.
+        println("D14 told $told")
+        assertEquals(closing, told.last(), "told $told")
+        assertNull(peers.tryReceive().getOrNull())
 
         // D3: Darwin's failed upgrade carries no status, so neither the 503 nor the 429's Retry-After reaches HuddleSocket.
         assertEquals("failed null null", events.next(KtorSockets(0).open("ws://127.0.0.1:$port/refused", emptyMap(), PROTOCOL, events)))
