@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import platform.UIKit.UIPasteboard
 
 /** Idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
 internal object IosUiGraph : UiGraph {
@@ -54,11 +55,16 @@ internal object IosUiGraph : UiGraph {
 
     override val unmetered: StateFlow<Boolean> = MutableStateFlow(false)
 
+    /** None until U2h/I2d brings UIActivityViewController (u-plan.md D4): Share link says it could not share. */
     override val shareSheet: ShareSheet = object : ShareSheet {
         override fun shareText(text: String): Boolean = false
     }
 
-    override fun copyText(label: String, text: String): Boolean = false
+    /** The iPhone says nothing as it copies, so the screen does. */
+    override fun copyText(label: String, text: String): Boolean {
+        UIPasteboard.generalPasteboard.string = text
+        return false
+    }
 }
 
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */

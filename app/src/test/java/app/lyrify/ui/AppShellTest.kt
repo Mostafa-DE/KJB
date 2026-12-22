@@ -500,8 +500,11 @@ class AppShellTest {
             // One ticket, one link: the second Copy hands over the link the first made.
             val link = copied.first().second
             assertEquals(listOf(link, link), copied.map { it.second })
+            // The message sits over the sheet's buttons until it goes.
+            toasts.current?.dismiss()
+            runCatching { compose.waitUntil(5_000) { toasts.current == null } }
             compose.onNodeWithText("Share link").performClick()
-            runCatching { compose.waitUntil(5_000) { toasts.current?.toast?.text != "Link copied" } }
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
             assertEquals(listOf("Join me on KJB, so we can send each other songs. This link is for one person: $link"), shared)
             assertEquals("Couldn't share that song", toasts.current?.toast?.text)
             // The ticket kept across a turn of the phone is a random UUID: 36 characters, version 4.

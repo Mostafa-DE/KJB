@@ -66,7 +66,7 @@ internal enum class Glyph {
     FOLDER_OPEN, LIBRARY_MUSIC, HELP, ARROW_BACK, SMARTPHONE, LOCK, INFO,
     QUEUE_MUSIC, QUEUES, FAVORITE, DOWNLOAD, AUTO_STORIES, BAR_CHART, GROUP, HANDYMAN,
     LIBRARY_MUSIC_FILL, HANDYMAN_FILL, SHUFFLE, PLAYLIST_ADD, SORT, KEYBOARD_ARROW_DOWN,
-    HUDDLE, ADD, CLOSE, CONTENT_PASTE, ERROR, MORE_HORIZ, MUSIC_NOTE, SEND,
+    HUDDLE, ADD, CLOSE, CONTENT_PASTE, ERROR, MORE_HORIZ, MUSIC_NOTE, SEND, CONTENT_COPY, NOTES, SHARE, TUNE, VISIBILITY,
 }
 
 /**
@@ -81,7 +81,7 @@ internal expect fun SheetWindowExit()
 @HiddenFromObjC
 expect fun PlainDialogWindow(platformDim: Boolean = true)
 
-/** ConfirmDialog's and FullScreen's window: both actuals keep KJB's own scrim edge to edge. */
+/** ConfirmDialog's, FullScreen's and JoinedDialog's window: both actuals keep KJB's own scrim edge to edge. */
 internal expect fun confirmDialogProperties(): DialogProperties
 
 /** [which] as an Android drawable id; on the iPhone, 1 plus its place in [Glyph], 0 meaning no icon. */

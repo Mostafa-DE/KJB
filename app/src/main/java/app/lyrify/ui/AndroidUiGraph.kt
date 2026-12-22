@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.content.Context
 import android.content.res.Resources
+import android.os.Build
 import app.lyrify.Lyrify
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CardMatcher
@@ -55,8 +56,12 @@ class AndroidUiGraph(
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
 
     override val shareSheet: ShareSheet = object : ShareSheet {
-        override fun shareText(text: String): Boolean = false
+        override fun shareText(text: String): Boolean = shareMessage(context, text) == Shared.Opened
     }
 
-    override fun copyText(label: String, text: String): Boolean = false
+    override fun copyText(label: String, text: String): Boolean {
+        copy(context.applicationContext, label, text)
+        // Android 13 and later say so themselves.
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    }
 }

@@ -56,4 +56,8 @@
     <string name="nav_search">Search</string>
     <string name="nav_tools">Tools</string>
     <string name="nav_attention">Something needs you</string>
+    <plurals name="share_failed">
+        <item quantity="one">Couldn't share that song</item>
+        <item quantity="other">Couldn't share those songs</item>
+    </plurals>
 </resources>

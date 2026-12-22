@@ -479,7 +479,7 @@ class LibraryListsTest {
             "Text(cardLine(it), style = MaterialTheme.typography.bodyMedium",
             "if (it.kind == CardKind.SONG) SongLength(it.songs.first().durationMs, color = BrandLilac.copy(alpha = 0.8f))",
         )
-        under(body("HuddleInvite.kt", "internal fun AcceptInviteSheet("), "Text(cardLine(it), style = MaterialTheme.typography.bodyLarge", "if (it.kind == CardKind.SONG) SongLength(it.songs.first().durationMs)")
+        under(body("HuddleInvite.kt", "fun AcceptInviteSheet("), "Text(cardLine(it), style = MaterialTheme.typography.bodyLarge", "if (it.kind == CardKind.SONG) SongLength(it.songs.first().durationMs)")
     }
 
     @Test

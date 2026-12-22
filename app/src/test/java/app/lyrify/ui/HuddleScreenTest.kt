@@ -302,8 +302,8 @@ class HuddleScreenTest {
         // c5: rows were told apart whole while the list keys them by id, so a row read twice could be one key twice.
         val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
         assertTrue(history.contains("rows = withContext(Dispatchers.Default) { (rows + page).distinctBy(key) }"))
-        val invite = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText()
-        assertTrue(invite.contains("Fact(R.drawable.ic_notes, stringResource(R.string.huddle_note_quoted, note), maxLines = 4)"))
+        val invite = uiSources().single { it.name == "HuddleInvite.kt" }.readText()
+        assertTrue(invite.contains("Fact(glyph(Glyph.NOTES), stringResource(Res.string.huddle_note_quoted, note), maxLines = 4)"))
     }
 
     @Test
@@ -350,15 +350,15 @@ class HuddleScreenTest {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
         // Changed on purpose (fx13): Play along is gone, Camp plays along.
         assertFalse(sheets.contains("playAlongMs(play, System.currentTimeMillis())"))
-        val invite = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText()
+        val invite = uiSources().single { it.name == "HuddleInvite.kt" }.readText()
         assertTrue(invite.contains("if (card?.kind == CardKind.SONG && found is Match.Found) {"))
-        assertTrue(invite.contains("val ticket = rememberSaveable { UUID.randomUUID().toString() }"))
+        assertTrue(invite.contains("val ticket = rememberSaveable { Uuid.random().toString() }"))
         assertTrue(invite.contains("huddle.ticketLink(ticket, card)"))
     }
 
     @Test
     fun `an invite's sheet says used, taken or expired as the server told it, and its chat message says it is for one person`() {
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         listOf(
             """<string name="huddle_accept_used">This invite was already used. Ask %1${'$'}s for a new link.</string>""",
             """<string name="huddle_accept_taken">Someone already used this invite. Ask %1${'$'}s for a new one.</string>""",
@@ -369,11 +369,11 @@ class HuddleScreenTest {
             val message = strings.substringAfter("<string name=\"$name\">").substringBefore("</string>")
             assertTrue(message, message.contains("This link is for one person"))
         }
-        val sheet = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText().substringAfter("internal fun AcceptInviteSheet(")
-        assertTrue(sheet.contains("Accepted.Used -> stringResource(R.string.huddle_accept_used, invite.name)"))
+        val sheet = uiSources().single { it.name == "HuddleInvite.kt" }.readText().substringAfter("fun AcceptInviteSheet(")
+        assertTrue(sheet.contains("Accepted.Used -> stringResource(Res.string.huddle_accept_used, invite.name)"))
         // What joining means gives way to the answer, so it shows above the buttons at 360 dp and font 1.5 (inv1 renders).
         assertTrue(sheet.contains("        if (failed == null) {\n            Column(\n"))
-        assertTrue(sheet.substringAfter("        if (failed == null) {\n            Column(\n").substringBefore("        failed?.let").contains("TicketFact(R.drawable.ic_visibility, stringResource(R.string.huddle_join_sees, invite.name), bold = true)"))
+        assertTrue(sheet.substringAfter("        if (failed == null) {\n            Column(\n").substringBefore("        failed?.let").contains("TicketFact(glyph(Glyph.VISIBILITY), stringResource(Res.string.huddle_join_sees, invite.name), bold = true)"))
     }
 
     @Test
@@ -517,9 +517,9 @@ class HuddleScreenTest {
 
     @Test
     fun `an invite names the card's song by its artist and an opened card says when it came`() {
-        val invite = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText()
+        val invite = uiSources().single { it.name == "HuddleInvite.kt" }.readText()
         assertTrue(invite.contains("val songWords = card?.takeIf { it.kind == CardKind.SONG }?.let { songBy(it.songs.first()) }.orEmpty()"))
-        assertTrue(invite.contains("CardKind.SONG -> resources.getString(R.string.huddle_invite_message_song, songWords, link)"))
+        assertTrue(invite.contains("CardKind.SONG -> getString(Res.string.huddle_invite_message_song, songWords, link)"))
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().contains("Text(whenSent(at, System.currentTimeMillis()),"))
     }
 
@@ -676,13 +676,13 @@ class HuddleScreenTest {
         assertTrue(menu.contains("val now by rememberNow()"))
         assertTrue(menu.contains("val private = rememberHuddleState()?.privateUntil?.let { now < it } == true"))
         assertTrue(menu.contains("if (sharing && !private) R.string.huddle_friends_since_sees else R.string.huddle_friends_since,"))
-        val joined = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText().substringAfter("internal fun JoinedDialog(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
+        val joined = uiSources().single { it.name == "HuddleInvite.kt" }.readText().substringAfter("fun JoinedDialog(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
         assertTrue(joined.contains("val now by rememberNow()"))
         assertTrue(joined.contains("val private = state?.privateUntil?.let { now < it } == true"))
         // Auk sees none of Wren's music while private, or once Wren switches sharing off right there.
-        assertTrue(joined.contains("stringResource(if (private || !sharing) R.string.huddle_joined_text_private else R.string.huddle_joined_text)"))
-        assertTrue(joined.contains("!sharing -> R.string.huddle_joined_sharing_off private -> R.string.huddle_joined_sharing_paused"))
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        assertTrue(joined.contains("stringResource(if (private || !sharing) Res.string.huddle_joined_text_private else Res.string.huddle_joined_text)"))
+        assertTrue(joined.contains("!sharing -> Res.string.huddle_joined_sharing_off private -> Res.string.huddle_joined_sharing_paused"))
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         assertTrue(">On, but paused: %1\$s sees nothing while you listen privately<" in strings)
         assertTrue(">You see their music now, and can send each other songs.<" in strings)
     }
