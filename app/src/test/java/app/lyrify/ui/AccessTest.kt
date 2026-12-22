@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.os.Looper
 import android.provider.Settings as SystemSettings
@@ -9,23 +10,34 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.player.PlaybackService
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.uiSources
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.ExternalResource
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -107,7 +119,7 @@ class AccessTest {
     }
 
     @Test
-    fun `the first run's Welcome names the app as its launcher does, KJB dev in a debug build`() {
+    fun `the first run's Welcome shows the name its host passes, and Android passes its app_name, KJB dev in a debug build`() {
         val name = ApplicationProvider.getApplicationContext<Context>().getString(R.string.app_name)
         assertEquals("KJB dev", name)
         compose.setContent {
@@ -261,5 +273,61 @@ class AccessTest {
     fun `nothing in the tour or the asks mentions the AI add-on yet`() {
         assertFalse("add-on" in file.lowercase())
         assertFalse("add on" in file.lowercase())
+    }
+}
+
+/** Council U1f r1 (Opus B1): MainActivity's own setup call, so its grants and onLeave are what is tested. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainActivitySetupTest {
+    /**
+     * Before KJB opens: a shared storage to ask about, the update check done a moment ago (no GitHub from a test), the
+     * playback service binding to nothing (ReorderHandleTest), as a controller left by an earlier test binds at once, and
+     * a new install's settings and notification access. With All files access, which Robolectric reports as allowed, KJB
+     * skips Welcome when setup was finished or notification access is on, and both outlive a class: the settings' DataStore
+     * and androidx's cached listener set live as long as the JVM. They are put back after.
+     */
+    @get:Rule(order = 0)
+    val phone = object : ExternalResource() {
+        private lateinit var kept: Settings
+        private var listeners: String? = null
+
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            ShadowEnvironment.addExternalDir("music")
+            app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
+            shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+            val store = Lyrify.settings(app)
+            kept = runBlocking { store.settings.first() }
+            listeners = SystemSettings.Secure.getString(app.contentResolver, "enabled_notification_listeners")
+            assertTrue(runBlocking { store.update { Settings() } })
+            // "" rather than null: androidx keeps its cached listener set while the string is null.
+            SystemSettings.Secure.putString(app.contentResolver, "enabled_notification_listeners", "")
+            assertTrue("an earlier class left setup finished or notification access on", setupShows(accessOf(app), runBlocking { store.settings.first() }.nav.setupDone, was = null))
+        }
+
+        override fun after() {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            runBlocking { Lyrify.settings(app).update { kept } }
+            SystemSettings.Secure.putString(app.contentResolver, "enabled_notification_listeners", listeners)
+        }
+    }
+
+    @get:Rule(order = 1)
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun `a new install's Welcome names KJB dev and leaves with Back, and Get started reaches Find your music`() {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(SETUP_WELCOME_TAG).assertTextEquals("KJB dev")
+        compose.onNodeWithContentDescription("Back").assertExists()
+        compose.onNodeWithText("Get started").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Find your music").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        assertTrue(compose.activity.isFinishing)
     }
 }

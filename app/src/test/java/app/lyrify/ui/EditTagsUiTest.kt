@@ -138,6 +138,9 @@ class EditTagsUiTest {
 
     @After
     fun putBack() {
+        // "" and a read: androidx caches the listener set and keeps it while the string is null, as after a reset.
+        Secure.putString(compose.activity.contentResolver, "enabled_notification_listeners", "")
+        assertFalse(hasNotificationAccess(compose.activity))
         libraryBack()
         writerBack()
         historyBack()

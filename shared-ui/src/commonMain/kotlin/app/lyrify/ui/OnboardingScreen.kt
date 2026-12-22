@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.animation.AnimatedContent
@@ -123,6 +125,8 @@ import app.lyrify.sharedui.setup_restricted_title
 import app.lyrify.sharedui.step_count
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 
 /**
  * The first run (onboarding-research.md 4.2, the approved mock onboarding-design/onboarding.html): Welcome, Find your
@@ -132,6 +136,7 @@ import org.jetbrains.compose.resources.stringResource
  * screen back, and leaves KJB from the first. The grants are read again on every return ([access]). Welcome names the app
  * as its launcher does ([appName]: KJB dev in Android's debug build).
  */
+@HiddenFromObjC
 @Composable
 fun OnboardingScreen(
     access: Access,
@@ -620,6 +625,7 @@ private const val TILE_CAMERA = 12f
  * KJB's two grants. All files access is required (the library, `.lrc` files, tags): the setup screen shows until it is
  * on. Notification access is optional, only for music played in other apps (companion mode).
  */
+@HiddenFromObjC
 data class Access(val notifications: Boolean, val allFiles: Boolean) {
     val complete: Boolean get() = allFiles
 }
@@ -630,6 +636,7 @@ data class Access(val notifications: Boolean, val allFiles: Boolean) {
  * 2.0). Once showing, until the user taps Continue (which needs All files access). Afterwards, again whenever All files
  * access is off.
  */
+@HiddenFromObjC
 fun setupShows(access: Access, setupDone: Boolean, was: Boolean?): Boolean = when (was) {
     null -> !access.allFiles || !(setupDone || access.notifications)
     true -> true
@@ -647,6 +654,7 @@ enum class SetupScreen { WELCOME, FILES, OTHER_APPS, READY }
  * off again, only Find your music. [grants]: this phone asks for All files access and notification access; the iPhone has
  * neither, so it gets Welcome and You're ready.
  */
+@HiddenFromObjC
 fun setupScreens(setupDone: Boolean, grants: Boolean): List<SetupScreen> =
     if (!grants) listOf(SetupScreen.WELCOME, SetupScreen.READY) else if (setupDone) listOf(SetupScreen.FILES) else SetupScreen.entries
 
@@ -662,6 +670,7 @@ fun setupBar(screen: SetupScreen, access: Access): SetupBar = when (screen) {
 }
 
 /** Welcome's title, for the iPhone's UI test. */
+@HiddenFromObjC
 const val SETUP_WELCOME_TAG: String = "setup welcome"
 
 /** You're ready's title, for the iPhone's UI test. */

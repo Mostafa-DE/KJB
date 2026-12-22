@@ -266,7 +266,10 @@ class ChromeTest {
 
     @Test
     fun `Detached drops a message at once instead of waiting for ever`() = runTest {
-        assertEquals(false, withTimeoutOrNull(1_000) { ToastState.Detached.show(Toast("Tone deleted", action = "Undo")) })
+        val shown = async { ToastState.Detached.show(Toast("Tone deleted", action = "Undo")) }
+        runCurrent()
+        assertEquals(false, shown.await())
+        assertEquals(0L, testScheduler.currentTime)
         assertNull(ToastState.Detached.current)
     }
 
@@ -376,7 +379,7 @@ class ChromeTest {
     fun `the iPhone sets its covers in MainViewController before its first composition`() {
         // Read from the source: an iPhone test cannot make a controller (its Info.plist check aborts the test run).
         val start = File("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText().substringAfter("fun MainViewController(): UIViewController {")
-        assertTrue(start, start.indexOf("coverPort = IosCovers") in 0..<start.indexOf("ComposeUIViewController {"))
+        assertTrue(start, start.indexOf("coverPort = IosCovers") in 0..<start.indexOf("kjbViewController {"))
     }
 
     @Test

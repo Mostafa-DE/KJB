@@ -12,7 +12,6 @@ import android.provider.Settings.canDrawOverlays
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
@@ -51,7 +50,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -236,10 +234,8 @@ class LockLyricsActivity : ComponentActivity() {
         listening = true
         val ledger = LedgerRepository(this)
         // No ToastSlot over the lock screen: a message there drops at once.
-        setContent {
-            CompositionLocalProvider(LocalToasts provides ToastState.Detached) {
-                LyrifyTheme { LockLyricsScreen(ledger.ledger.collectAsStateWithLifecycle(initialValue = LedgerState()).value, onClose = ::close) }
-            }
+        setKjbContent(ToastState.Detached) {
+            LyrifyTheme { LockLyricsScreen(ledger.ledger.collectAsStateWithLifecycle(initialValue = LedgerState()).value, onClose = ::close) }
         }
     }
 
