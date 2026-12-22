@@ -52,7 +52,7 @@ import kotlin.concurrent.thread
  */
 class HuddleSocketTest {
     private val server = MockWebServer().apply { start() }
-    /** What fails in a test's background jobs, Huddle's own included, fails that test at its end, not the next test's runTest. */
+    /** What fails in a job launched in [scope], Huddle's own included, fails that test at its end, not the next test's runTest. */
     private val failures = CopyOnWriteArrayList<Throwable>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> failures += e })
     private val box = "b".repeat(43)
@@ -73,7 +73,7 @@ class HuddleSocketTest {
         runBlocking { withTimeout(10_000) { scope.coroutineContext.job.cancelAndJoin() } }
         server.close()
         histories.forEach(JdbcHuddleLog::close)
-        assertEquals(emptyList<Throwable>(), failures.toList())
+        assertEquals(emptyList<String>(), failures.map { it.stackTraceToString() })
     }
 
     private fun socket(

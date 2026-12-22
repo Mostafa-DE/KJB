@@ -233,9 +233,14 @@ class PlaysSqlTest {
 
     // Several threads (Sql's contract, PlayLog.kt)
 
-    /** Whether this thread waits for [lock]'s monitor, or is through without it. */
-    private fun Thread.waitsFor(lock: Any): Boolean =
-        !isAlive || ManagementFactory.getThreadMXBean().getThreadInfo(threadId())?.lockInfo?.identityHashCode == System.identityHashCode(lock)
+    /** Returns once this thread is seen waiting for [lock]'s monitor; fails if it ends first or 5 s go by. */
+    private fun Thread.seenWaitingFor(lock: Any) {
+        val until = System.nanoTime() + 5_000_000_000L
+        while (ManagementFactory.getThreadMXBean().getThreadInfo(threadId())?.lockInfo?.identityHashCode != System.identityHashCode(lock)) {
+            assertTrue("$name never waited for the connection", isAlive && System.nanoTime() < until)
+            Thread.sleep(1)
+        }
+    }
 
     @Test
     fun `a transaction holds the log to its end, so another thread's waits and both are kept whole, as plays_db's do`() {
@@ -253,9 +258,12 @@ class PlaysSqlTest {
             }.onFailure(failed::add)
         }
         assertTrue(entered.await(10, TimeUnit.SECONDS))
-        val second = thread { runCatching { store.transaction { store.put310(LoggedPlay(ember, T0 + 1, 200_000, counted = true)) } }.onFailure(failed::add) }
-        while (!second.waitsFor(store.connection)) Thread.sleep(1)
-        release.countDown()
+        val second = thread(name = "second") { runCatching { store.transaction { store.put310(LoggedPlay(ember, T0 + 1, 200_000, counted = true)) } }.onFailure(failed::add) }
+        try {
+            second.seenWaitingFor(store.connection)
+        } finally {
+            release.countDown()
+        }
         first.join(10_000)
         second.join(10_000)
 
@@ -268,6 +276,7 @@ class PlaysSqlTest {
         val store = store(version = 2)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val failed = CopyOnWriteArrayList<Throwable>()
         val first = thread {
             runCatching {
                 store.transaction {
@@ -276,16 +285,21 @@ class PlaysSqlTest {
                     release.await(10, TimeUnit.SECONDS)
                     throw SQLException("rolled back")
                 }
-            }
+            }.onFailure(failed::add)
         }
         assertTrue(entered.await(10, TimeUnit.SECONDS))
-        val write = thread { store.put310(LoggedPlay(ember, T0 + 1, 200_000, counted = true)) }
+        val write = thread(name = "write") { runCatching { store.put310(LoggedPlay(ember, T0 + 1, 200_000, counted = true)) }.onFailure(failed::add) }
         val read = CopyOnWriteArrayList<String>()
-        val reader = thread { read += store.totals310().map { it.song.path } }
-        while (!write.waitsFor(store.connection) || !reader.waitsFor(store.connection)) Thread.sleep(1)
-        release.countDown()
+        val reader = thread(name = "reader") { runCatching { read += store.totals310().map { it.song.path } }.onFailure(failed::add) }
+        try {
+            write.seenWaitingFor(store.connection)
+            reader.seenWaitingFor(store.connection)
+        } finally {
+            release.countDown()
+        }
         listOf(first, write, reader).forEach { it.join(10_000) }
 
+        assertEquals(listOf("rolled back"), failed.map { it.message })
         assertFalse("read the open transaction's play: $read", salt.path in read)
         assertEquals(setOf(ember.path), store.totals310().map { it.song.path }.toSet())
     }

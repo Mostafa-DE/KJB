@@ -169,10 +169,13 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
 
     fun columns(table: String): Set<String> = query("PRAGMA table_info($table)") { rows -> buildSet { while (rows.next()) add(rows.getString("name")) } }
 
+    /** Under [connection]'s monitor as [transaction]; sqlite-jdbc's executeUpdate takes it as well, so no test tells this lock apart. */
     fun update(sql: String, vararg args: Any?) {
-        connection.prepareStatement(sql).use { statement ->
-            args.forEachIndexed { at, value -> statement.setObject(at + 1, value) }
-            statement.executeUpdate()
+        synchronized(connection) {
+            connection.prepareStatement(sql).use { statement ->
+                args.forEachIndexed { at, value -> statement.setObject(at + 1, value) }
+                statement.executeUpdate()
+            }
         }
     }
 
@@ -271,7 +274,7 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
             buildList { while (rows.next()) moodOfferOf(row)?.let(::add) }
         }
 
-    override fun close() = connection.close()
+    override fun close() = synchronized(connection) { connection.close() }
 
     /** Holds [connection] to its end, as DriverSql holds plays.db's: another thread's call waits (Sql's contract, PlayLog.kt). */
     fun transaction(work: () -> Unit) = synchronized(connection) {

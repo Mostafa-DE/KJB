@@ -53,14 +53,11 @@ class SuggestionsSpeedTest {
         }
     }
 
-    /**
-     * [work]'s CPU time on this thread, in ms, as InsightsCacheTest's cpuMs: the engine is pure and runs here. The wall
-     * clock also counts the wait for a core, ten times the work on CI's 4 cores beside lint (health 5,404 ms, run
-     * 50995254738).
-     */
+    /** [work]'s CPU time on this thread, in ms: the engine runs here, and the wall clock counts the wait for a core on CI. */
     private inline fun <T> timed(times: MutableMap<String, Long>, name: String, work: () -> T): T {
         val threads = ManagementFactory.getThreadMXBean()
         val start = threads.currentThreadCpuTime
+        assertTrue("no thread CPU time on this JVM", start >= 0)
         return work().also { times[name] = (threads.currentThreadCpuTime - start) / 1_000_000 }
     }
 
