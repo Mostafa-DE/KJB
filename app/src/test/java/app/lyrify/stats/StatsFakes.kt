@@ -169,7 +169,7 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
 
     fun columns(table: String): Set<String> = query("PRAGMA table_info($table)") { rows -> buildSet { while (rows.next()) add(rows.getString("name")) } }
 
-    /** Under [connection]'s monitor as [transaction]; sqlite-jdbc's executeUpdate takes it as well, so no test tells this lock apart. */
+    /** Under [connection]'s monitor as [transaction]; no test kills this lock, as sqlite-jdbc's executeUpdate already takes it. */
     fun update(sql: String, vararg args: Any?) {
         synchronized(connection) {
             connection.prepareStatement(sql).use { statement ->

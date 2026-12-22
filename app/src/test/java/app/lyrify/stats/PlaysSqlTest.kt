@@ -237,7 +237,7 @@ class PlaysSqlTest {
     private fun Thread.seenWaitingFor(lock: Any) {
         val until = System.nanoTime() + 5_000_000_000L
         while (ManagementFactory.getThreadMXBean().getThreadInfo(threadId())?.lockInfo?.identityHashCode != System.identityHashCode(lock)) {
-            assertTrue("$name never waited for the connection", isAlive && System.nanoTime() < until)
+            assertTrue("$name never waited for $lock", isAlive && System.nanoTime() < until)
             Thread.sleep(1)
         }
     }
@@ -248,7 +248,7 @@ class PlaysSqlTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val failed = CopyOnWriteArrayList<Throwable>()
-        val first = thread {
+        val first = thread(name = "first") {
             runCatching {
                 store.transaction {
                     store.put310(LoggedPlay(salt, T0, 200_000, counted = true))
@@ -264,10 +264,9 @@ class PlaysSqlTest {
         } finally {
             release.countDown()
         }
-        first.join(10_000)
-        second.join(10_000)
+        listOf(first, second).forEach { it.join(10_000); assertFalse("${it.name} still runs", it.isAlive) }
 
-        assertEquals(emptyList<Throwable>(), failed.toList())
+        assertEquals(emptyList<String>(), failed.map { it.stackTraceToString() })
         assertEquals(setOf(salt.path, ember.path), store.totals310().map { it.song.path }.toSet())
     }
 
@@ -277,7 +276,7 @@ class PlaysSqlTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val failed = CopyOnWriteArrayList<Throwable>()
-        val first = thread {
+        val first = thread(name = "first") {
             runCatching {
                 store.transaction {
                     store.put310(LoggedPlay(salt, T0, 200_000, counted = true))
@@ -297,9 +296,9 @@ class PlaysSqlTest {
         } finally {
             release.countDown()
         }
-        listOf(first, write, reader).forEach { it.join(10_000) }
+        listOf(first, write, reader).forEach { it.join(10_000); assertFalse("${it.name} still runs", it.isAlive) }
 
-        assertEquals(listOf("rolled back"), failed.map { it.message })
+        assertEquals(listOf("rolled back"), failed.map { if (it is SQLException && it.message == "rolled back") it.message else it.stackTraceToString() })
         assertFalse("read the open transaction's play: $read", salt.path in read)
         assertEquals(setOf(ember.path), store.totals310().map { it.song.path }.toSet())
     }
