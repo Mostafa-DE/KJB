@@ -4049,6 +4049,40 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aMembersHeaderAndCampSettingsSayTheHostChangesSongs() {
+        // campControlWords gives a shared string the header's pill and Camp settings read (U2d0b-2).
+        inTheAppsCamp {
+            camp(member)
+            var sheet by mutableStateOf(false)
+            compose.setContent { Shell(1f) { if (sheet) CampSheetsHost(CampSheet.Settings) {} else CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+            compose.onNode(hasContentDescription("Only the host can change songs"), useUnmergedTree = true).assertExists()
+            sheet = true
+            compose.waitForIdle()
+            compose.onNodeWithText("Only the host can change songs", useUnmergedTree = true).assertExists()
+        }
+    }
+
+    @Test
+    fun theHostsPickSheetForMoreSongsThanTheCampTakesSaysTheMostAtOnce() {
+        val activity = compose.activity
+        // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        val cards = listOf(ReadCard("c1", "f-kit", opened = false, songs = (1..11).map { song("Music/Made up/Moss $it.mp3") }))
+        inTheAppsCamp {
+            camp(hosting)
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Up to 10 songs at a time", useUnmergedTree = true).assertExists()
+        }
+    }
+
+    @Test
     fun thanksOnADedicationToYouSendsItsCueAndFloatsAHeart() {
         // 4.5 (design 2.3, the owner's mockup's thank()): the cue thanks, and a ❤️ as a reaction, through the app's Camp.
         val activity = compose.activity

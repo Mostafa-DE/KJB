@@ -19,6 +19,9 @@ import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
@@ -110,6 +113,26 @@ class SongMenuSheetTest {
         // Why this? in the sheet's window, the song sheet gone from it.
         compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
         compose.onNodeWithText(text(R.string.suggest_why)).assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun addToTheCampSaysTheMostAtOnceAndThatASongItCannotTakeDidNotGo() {
+        val camp = HuddleGraph.camp(compose.activity)
+        camp.putView(CampView(CampPhase.HOSTING, "camp-1", null, "Wren"))
+        try {
+            val sheets = SongSheets(OpenSheet.AddTo(List(11) { SongRef("Music/Made Up/Song $it.mp3") }, null, "11 songs"))
+            compose.setContent { Shell { Box { ToastSlot(); SongSheetsHost(sheets, ui) } } }
+            compose.waitForIdle()
+            compose.onNodeWithText("Up to 10 songs at a time", useUnmergedTree = true).assertExists()
+            compose.runOnIdle { sheets.show(OpenSheet.AddTo(listOf(bell.ref), null, "Tide Bell")) }
+            compose.waitForIdle()
+            compose.onNodeWithText(text(R.string.camp_add), useUnmergedTree = true).performClick()
+            settle()
+            // With no player here the Camp cannot read the song: the toast says it did not go.
+            compose.onNodeWithText(sharedWords("camp_not_added")).assertExists()
+        } finally {
+            camp.putView(CampView())
+        }
     }
 
     @Test(timeout = TIMEOUT_MS)
