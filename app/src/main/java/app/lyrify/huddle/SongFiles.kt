@@ -674,7 +674,8 @@ class SongFiles(
     }
 
     /**
-     * The friends' song files still under way queued again now (a Camp's are the Camp's), and this phone's uploads: at
+     * The friends' song files still under way queued again now (a Camp's are the Camp's), a kept one's token left in its slot
+     * (a Camp's too), and this phone's uploads: at
      * [start], and each time KJB comes to the front (fx8), so a save or an upload that waited for All files access goes on
      * at once, not at the job's backoff.
      */
@@ -1146,7 +1147,7 @@ class SongFiles(
                 // Its ack did not go before: again, so the server lets the file go (till it expires).
                 val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() } ?: return FileStep.DONE
                 val acked = server.ackFile(fileId, token)
-                if (acked) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.stage == FileStage.SAVED && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) }
+                if (acked) slotCleared(fileId, token)
                 // Asked for again meanwhile (Grok review, council): its grant's token kept, the same one too. This job, on any network
                 // for the ack, fetches it only with Wi-Fi only off; else the job that asked does, on Wi-Fi.
                 if (book().incoming.firstOrNull { it.fileId == fileId }?.stage !in UNDER_WAY) return if (acked) FileStep.DONE else FileStep.RETRY
@@ -1161,7 +1162,8 @@ class SongFiles(
         return pulling.getOrPut(fileId) { Mutex() }.withLock {
             // Another run finished it meanwhile, or it is gone (a Camp's temporary copy once the Camp ended, fx14).
             val now = book().incoming.firstOrNull { it.fileId == fileId } ?: return@withLock FileStep.FAILED
-            if (now.stage !in UNDER_WAY) return@withLock if (now.stage == FileStage.SAVED) FileStep.DONE else FileStep.FAILED
+            // One landed meanwhile with a token left in its slot (its ack's answer lost): tried again, so its SAVED branch acks it.
+            if (now.stage !in UNDER_WAY) return@withLock if (now.stage != FileStage.SAVED) FileStep.FAILED else if (!now.temporary && now.file.token != null && now.file.expiresAt > clock()) FileStep.RETRY else FileStep.DONE
             // Room for the records still to come; the spare room covers the saved copy beside the part.
             if (!arrival.complete && !phone.room(entry.file.size - arrival.count.toLong() * FileSeal.RECORD_BYTES)) {
                 log("song file: no room on the disk")
@@ -1305,10 +1307,10 @@ class SongFiles(
             }
             // The token stays till its ack went: the next run sends it again. A temporary copy never gives back the token of the
             // friend's card it holds while that card needs it (c5): not saved, or its saved file gone (Grok r11).
-            val acked = now.file.token?.takeUnless { temporary && it == now.card?.takeIf { card -> card.stage != FileStage.SAVED || !stat(card).there }?.file?.token }?.let { server.ackFile(entry.fileId, it) } ?: true
-            // Kept, the friend's card it holds is its own (c5): its token moves to the row's token slot as the card goes, acked
-            // only once the row is written kept. The slot holds one token, so while the row's own is still owed nothing is written.
-            val given = if (temporary) null else now.card?.file?.token?.takeIf { it != now.file.token }
+            // Kept, the friend's card's token, the row's own too when they are one (a friend's grant reuses its token), goes in the
+            // token slot as the card goes and is acked after that write; while the row's own is still owed nothing is written.
+            val acked = now.file.token?.takeUnless { it == now.card?.takeIf { card -> !temporary || card.stage != FileStage.SAVED || !stat(card).there }?.file?.token }?.let { server.ackFile(entry.fileId, it) } ?: true
+            val given = if (temporary) null else now.card?.file?.token
             if (given != null && !acked) return FileStep.RETRY.also { if (had != null) withContext(Dispatchers.IO) { File(temporaryDir, part.name).renameTo(part) } }
             // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
             // a temporary copy goes back to it (Grok review), as theirs kept for the Camp does.
@@ -1330,8 +1332,8 @@ class SongFiles(
             } ?: return FileStep.RETRY.also { if (temporary || had != null) withContext(Dispatchers.IO) { File(temporaryDir, part.name).renameTo(part) } }
             // A card sent again since [now] was read (received() takes no landing lock): its token too.
             if (!temporary) card?.file?.token?.takeIf { it != now.file.token && it != given }?.let { server.ackFile(entry.fileId, it) }
-            // With no answer it stays in the slot, and the job tried again acks it ([receive]'s SAVED).
-            val givenAcked = given?.let { token -> server.ackFile(entry.fileId, token).also { went -> if (went) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId && it.stage == FileStage.SAVED && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) } } } ?: true
+            // With no answer it stays in the slot: the job waiting on this landing, or the next [resume], acks it ([receive]'s SAVED).
+            val givenAcked = given?.let { token -> server.ackFile(entry.fileId, token).also { went -> if (went) slotCleared(entry.fileId, token) } } ?: true
             (acked && givenAcked) to saved.takeUnless { temporary || now.lyrics != null || had != null }
         }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
@@ -1527,8 +1529,8 @@ class SongFiles(
             ?.incoming?.firstOrNull { it.fileId == fileId && it.stage == FileStage.SAVED && it.temporary && it.card != null } ?: return
         when (keep(fileId, landed.card?.yes == true)) {
             KeepAnswer.OTHER_COPY -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(card = it.card?.copy(stage = FileStage.OTHER_COPY)) else it }) }
-            // Not saved: the card as it was, so Download asks again.
-            KeepAnswer.NOT_SAVED -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.card?.takeIf { held -> held.stage == FileStage.WAITING }?.let { held -> it.copy(card = held.copy(stage = was ?: FileStage.HELD)) } ?: it else it }) }
+            // Not saved: the card as it was, so Download asks again; one [received] just parked waiting is left on the server as Download's.
+            KeepAnswer.NOT_SAVED -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.card?.takeIf { held -> held.stage == FileStage.WAITING }?.let { held -> it.copy(card = held.copy(stage = was?.takeIf { stage -> stage != FileStage.WAITING } ?: FileStage.HELD)) } ?: it else it }) }
             else -> Unit
         }
     }
@@ -1770,9 +1772,7 @@ class SongFiles(
         val copy = alreadyHere(entry.song, entry.file)
         if (copy != null && copy.path == null && !other) return KeepAnswer.OTHER_COPY
         val here = entry.stage == FileStage.SAVED
-        // Kept, a friend's card it held is its own (c5): its token moves to the row's token slot as the card goes, acked only
-        // once the row is written kept, unless its download still acks it. The slot holds one token, so the row's own still
-        // owed is acked first, and with no answer nothing is written. One still coming keeps the card till it lands ([finish]).
+        // The card's token goes in the slot, acked after the write; the row's own first, so the slot never drops an owed one (c5).
         val given = entry.card?.file?.token?.takeIf { here && it != entry.file.token }
         if (given != null) entry.file.token?.let { if (!server.ackFile(fileId, it)) return KeepAnswer.NOT_SAVED }
         // One still coming with the same audio here lands as kept, and [finish] finds that copy then.
@@ -1805,7 +1805,7 @@ class SongFiles(
             } ?: return KeepAnswer.NOT_SAVED
         }
         // With no answer it stays in the slot: its job acks it ([receive]'s SAVED), queued now or at the next start ([resume]).
-        given?.let { token -> if (server.ackFile(fileId, token)) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.stage == FileStage.SAVED && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) } else phone.receiveLater(fileId, false) }
+        given?.let { token -> if (server.ackFile(fileId, token)) slotCleared(fileId, token) else phone.receiveLater(fileId, false) }
         // The same audio here: the temporary copy stays till the Camp ends, as it may still read it ([source], council P1).
         if (here && copy?.path == null) {
             // Their lyrics, else the usual lookup, once it is written down kept (council): none beside a copy that went.
@@ -1900,6 +1900,9 @@ class SongFiles(
      * Changes the book and writes it whole, aside then moved over; the flows see it once written. Null when it could not be
      * written (a full disk): the book stays as the disk has it, never ahead of it, and the caller hears so (fx17).
      */
+    /** [token] off [fileId]'s kept row once its ack went, unless another took its place meanwhile. */
+    private suspend fun slotCleared(fileId: String, token: String) = change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.stage == FileStage.SAVED && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) }
+
     private suspend fun change(change: (FileBook) -> FileBook): FileBook? = withContext(NonCancellable) {
         lock.withLock {
             val next = change(loaded() ?: return@withLock null)
