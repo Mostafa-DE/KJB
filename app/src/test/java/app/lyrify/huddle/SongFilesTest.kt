@@ -3176,6 +3176,71 @@ class SongFilesTest {
     }
 
     @Test
+    fun `A Camp end gives back the Camp's token a card sent again meanwhile no longer shares (c5, council r1)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val camp = campFiles(server, scope, 246).single()
+                server.files.getValue(camp.fileId).tokens += listOf("t-same", "t-card2")
+                // The clock's next read after this is set: the card comes again with a new token at that moment.
+                val armed = AtomicBoolean(false)
+                var hook: () -> Unit = {}
+                val receiver = Side("receiver", server, listOf(juniper), clock = { if (armed.compareAndSet(true, false)) hook(); 1_000L })
+                val files = receiver.files(scope, windowRecords = 8)
+                // The Camp's copy still coming with the token of the friend's card it holds (a friend's grant reuses its token).
+                files.putIncoming(listOf(IncomingFile(camp.fileId, null, lantern, camp.copy(token = "t-same"), at = 900, temporary = true, card = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-same"), FileStage.HELD, at = 900))))
+                assertTrue(files.getCopy(juniper.id, lantern))
+
+                // After the Camp end's first look at the book, before its write.
+                hook = {
+                    scope.launch { files.received(juniper, Message.Share("m2", 2_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-card2")))) }
+                    val until = System.nanoTime() + 2_000_000_000L
+                    while (files.incoming.value[camp.fileId]?.card?.file?.token != "t-card2" && System.nanoTime() < until) Thread.sleep(5)
+                }
+                armed.set(true)
+                files.ended()
+                withTimeoutOrNull(10_000) { while ("t-same" !in server.ackTokens) delay(10) }
+                assertEquals("the card sent again is the row now", "t-card2", files.incoming.value[camp.fileId]?.file?.token)
+                assertTrue("the Camp's token given back", "t-same" in server.ackTokens)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `A Camp end fetching a held card that shares the Camp's token gives it back only once that card's download lands (c5, council r1)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val camp = campFiles(server, scope, 247).single()
+                // Its one grant: an ack ends the file.
+                server.files.getValue(camp.fileId).tokens.run {
+                    clear()
+                    add("t-same")
+                }
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                files.putIncoming(listOf(IncomingFile(camp.fileId, null, lantern, camp.copy(token = "t-same"), at = 900, temporary = true, card = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-same"), FileStage.HELD, at = 900))))
+                files.ended()
+                withTimeoutOrNull(10_000) { while (files.incoming.value[camp.fileId]?.friendId != juniper.id) delay(10) }
+                assertEquals("fetched now, auto download on", FileStage.WAITING, files.incoming.value[camp.fileId]?.stage)
+                assertEquals("t-same", files.incoming.value[camp.fileId]?.file?.token)
+                files.resume()
+                assertFalse("never given back before it lands", "t-same" in server.ackTokens)
+                assertEquals(FileStep.DONE, files.receive(camp.fileId))
+                assertEquals(FileStage.SAVED, files.incoming.value[camp.fileId]?.stage)
+                assertEquals("given back once landed", listOf("t-same"), server.ackTokens.toList())
+                assertEquals("one copy", 1, receiver.phone.saves.size)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `A friend's card sent again onto a Camp's copy and not saved is left for Download, and Download saves it (c5)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
