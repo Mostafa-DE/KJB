@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,7 +48,6 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -63,7 +61,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -72,8 +69,6 @@ import app.lyrify.R
 import app.lyrify.huddle.CampAction
 import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.BookNow
-import app.lyrify.library.LibraryGraph
-import app.lyrify.library.SongRef
 import app.lyrify.player.CampPart
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerUi
@@ -85,6 +80,7 @@ import app.lyrify.settings.Settings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 // The player's controls near the thumb (P1): the progress bar, the main row (seek back, Previous, Play/Pause, Next,
 // seek forward) and the secondary row (Shuffle, Queue, the heart, Library, Repeat). PlayerScreen.kt lays them out.
@@ -419,31 +415,6 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
     }
 }
 
-/**
- * The heart of [song]: whether it is a favourite, and its tap, which turns that over and says so with Undo ("Added to
- * Favourites"). The player's second row's, and the Camp's row's on this phone's own copy (CampScreen.kt, fx5).
- */
-@Composable
-internal fun rememberHeart(song: SongRef): Pair<Boolean, () -> Unit> {
-    val context = LocalContext.current
-    val toasts = LocalToasts.current
-    val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    val favourites = remember(context) { LibraryGraph.favourites(context) }
-    val favouriteSongs by favourites.songs.collectAsStateWithLifecycle(initialValue = emptyList())
-    val favourite = favouriteSongs.any { it.path == song.path }
-    return favourite to {
-        scope.launch {
-            if (!favourites.setSongs(listOf(song), !favourite)) {
-                toasts.show(Toast(resources.getString(R.string.player_favourite_failed), R.drawable.ic_sync_problem, Tone.ERROR))
-                return@launch
-            }
-            val undo = toasts.show(Toast(resources.getString(if (favourite) R.string.player_unfavourited else R.string.player_favourited), R.drawable.ic_favorite, action = resources.getString(R.string.player_undo)))
-            if (undo) favourites.setSongs(listOf(song), favourite)
-        }
-    }
-}
-
 /** The Shuffle button's colour when on: Smart shuffle in suggestions' teal, so it reads apart from Shuffle's coral (user 2026-11-22). */
 internal fun shuffleColor(step: ShuffleStep, brand: BrandColors): Color = if (step == ShuffleStep.SMART) brand.suggestion else brand.highlight
 
@@ -457,24 +428,6 @@ private fun repeatLabel(repeat: Repeat): Int = when (repeat) {
     Repeat.OFF -> R.string.player_repeat_off
     Repeat.ALL -> R.string.player_repeat_all
     Repeat.ONE -> R.string.player_repeat_one
-}
-
-/** A round icon button [size] across; [container] and [tint] fill it (Insights' play buttons), [modifier] places it. */
-@Composable
-internal fun RoundButton(
-    @DrawableRes icon: Int,
-    label: String,
-    modifier: Modifier = Modifier,
-    size: Dp = TOUCH,
-    iconSize: Dp = 26.dp,
-    container: Color = Color.Transparent,
-    tint: Color = LocalContentColor.current,
-    onClick: () -> Unit,
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier.size(size).clip(CircleShape).background(container).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
-    ) { Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(iconSize)) }
 }
 
 /** A toggle of the second row: in [onColor] (the highlight) with a bar while [on]; [badge]: the suggestion mark on its corner (Smart shuffle). */

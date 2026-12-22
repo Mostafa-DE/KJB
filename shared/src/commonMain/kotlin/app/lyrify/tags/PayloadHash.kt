@@ -39,6 +39,9 @@ data class Payload(
 /** The start of a song's audio payload, hashed ([PayloadHash.slice]); [whole] when that was all of it. */
 data class PayloadSlice(val format: AudioFormat, val sha256: String, val whole: Boolean)
 
+/** An MP3's encoder [delay] and [padding] in samples: what a gapless player trims from its start and its end. */
+internal data class Mp3Gapless(val delay: Int, val padding: Int)
+
 /**
  * The one audio payload hash, used by the writer's checks, by Undo and by Duplicates. It covers the audio data only,
  * so a retag never changes it:
@@ -105,6 +108,43 @@ object PayloadHash {
     private fun range(file: Reader, format: AudioFormat, from: Long, to: Long, limit: Long): Read {
         val stop = if (to - from > limit) from + limit else to
         return Read(Payload(format, file.hash(from, stop)), stop == to)
+    }
+
+    /**
+     * The encoder delay and padding of the MP3 at [path], from the LAME tag after the Xing or Info header of its first
+     * frame, past bytes before it that only look like a frame start (LAME's, or FFmpeg's "Lavf"/"Lavc", as FFmpeg reads
+     * them), as the encoder wrote them: a player adds its own decoder's delay. Null when it has none (it plays untrimmed), is not an MP3, or cannot be read.
+     */
+    internal fun mp3Gapless(path: Path): Mp3Gapless? {
+        if (path.name.substringAfterLast('.', "").lowercase() != "mp3") return null
+        return try {
+            handle(path).use { handle ->
+                val file = Reader(handle)
+                val start = id3v2End(file, 0)
+                val head = file.read(start, minOf(SYNC_WINDOW, file.size - start).toInt())
+                // The first frame start with an Xing or Info header decides, as Media3 reads the first frame only: bytes before
+                // the first frame may look like a frame start.
+                val xing = (0 until head.size - 3).firstNotNullOfOrNull { at ->
+                    val b1 = head[at + 1].toInt() and 0xFF
+                    if (!mpegFrameHeader(head, at) || b1 and 0x06 != 0x02) return@firstNotNullOfOrNull null
+                    // The header follows the side info: MPEG-1's is longer than MPEG-2's and 2.5's, mono's shorter than stereo's.
+                    // A frame's CRC is not counted: LAME writes the header at the same place, where FFmpeg and Media3 read it.
+                    val mono = head[at + 3].toInt() and 0xC0 == 0xC0
+                    val xing = at + 4 + if (b1 and 0x18 == 0x18) (if (mono) 17 else 32) else (if (mono) 9 else 17)
+                    xing.takeIf { it + 8 <= head.size && head.decodeToString(it, it + 4) in XING_IDS }
+                } ?: return null
+                val flags = Buffer().write(head, xing + 4, Int.SIZE_BYTES).readInt()
+                val lame = xing + 8 + XING_FIELDS.sumOf { (flag, bytes) -> if (flags and flag != 0) bytes else 0 }
+                val delays = lame + LAME_DELAYS_AT
+                if (delays + 3 > head.size || head.decodeToString(lame, lame + 4) !in LAME_ENCODERS) return null
+                val bits = (head[delays].toInt() and 0xFF shl 16) or (head[delays + 1].toInt() and 0xFF shl 8) or (head[delays + 2].toInt() and 0xFF)
+                Mp3Gapless(bits shr 12, bits and 0xFFF)
+            }
+        } catch (_: IOException) {
+            null // safe: a song that cannot be read plays untrimmed, and the player tells its own read error
+        } catch (_: Malformed) {
+            null
+        }
     }
 
     /** SHA-256 (hex) of every byte of the file at [path]. */
@@ -427,6 +467,15 @@ object PayloadHash {
     private const val APE_MAX_KEY: Int = 255
     private const val ID3V1_BYTES: Long = 128
     private const val STREAMINFO: Int = 0
+
+    private val XING_IDS = setOf("Xing", "Info")
+
+    /** The Xing header's optional fields after its flags, each there when its flag is set: frames, bytes, TOC, quality. */
+    private val XING_FIELDS = listOf(0x01 to 4, 0x02 to 4, 0x04 to 100, 0x08 to 4)
+    private val LAME_ENCODERS = setOf("LAME", "Lavf", "Lavc")
+
+    /** Where the LAME tag's 12-bit delay and 12-bit padding sit, from its encoder name. */
+    private const val LAME_DELAYS_AT: Int = 21
 
     /** How far after the tag the first MPEG frame may start (some encoders leave a little junk). */
     private const val SYNC_WINDOW: Long = 64 * 1024

@@ -172,6 +172,7 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import org.jetbrains.compose.resources.stringResource
 
 // The Camp on screen (KJB 4.2, lane A4; the approved mockup handoff/camp/preview-camp-v1.html with header A "Campfire"
 // and button B, items 101 to 113 and 127 to 129): the Campfire header and the Camp's row in the player, the player's
@@ -1000,13 +1001,11 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
         }
         RoundButton(
             if (adds || suggests) R.drawable.ic_playlist_add else DockTab.LIBRARY.icon,
-            stringResource(
-                when {
-                    adds -> R.string.camp_add_song
-                    suggests -> R.string.camp_suggest_song
-                    else -> DockTab.LIBRARY.label
-                },
-            ),
+            when {
+                adds -> stringResource(R.string.camp_add_song)
+                suggests -> stringResource(R.string.camp_suggest_song)
+                else -> stringResource(DockTab.LIBRARY.label)
+            },
             onClick = onLibrary,
         )
         RoundButton(R.drawable.ic_more_horiz, if (own != null) stringResource(R.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f)) {
@@ -1991,7 +1990,7 @@ internal fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, on
 // Once, anywhere
 
 /**
- * The Camp in the app, once (the shell, AppShell.kt): what it says once as messages ("Kit is hosting now", "Auk added
+ * The Camp in the app, once (the shell, AndroidShell.kt): what it says once as messages ("Kit is hosting now", "Auk added
  * Paper Lantern"), the Camp ending, the host's answer to a member asking to skip or to its suggestion (4.5), the sheet
  * for a song tapped in a Camp ([CampPickSheet]), and Delete mine or Keep both for another version of a Camp song once the
  * host's copy is here.

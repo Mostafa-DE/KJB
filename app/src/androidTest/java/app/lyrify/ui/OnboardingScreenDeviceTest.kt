@@ -20,6 +20,9 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.lyrify.R
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -40,6 +43,16 @@ class OnboardingScreenDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private fun words(id: Int, vararg args: Any): String = context.getString(id, *args)
 
+    /** :shared-ui's words for [name], as IndexStripDeviceTest reads them: its Res is internal. */
+    private fun sharedWords(name: String): String {
+        val res = Class.forName("app.lyrify.sharedui.Res")
+        val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
+        check(all is Map<*, *>)
+        val words = all[name]
+        check(words is StringResource) { name }
+        return runBlocking { getString(words) }
+    }
+
     private val none = Access(notifications = false, allFiles = false)
     private val files = Access(notifications = false, allFiles = true)
 
@@ -50,7 +63,7 @@ class OnboardingScreenDeviceTest {
             val screen: @Composable () -> Unit = {
                 LyrifyTheme {
                     CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
-                        OnboardingScreen(access, setupDone, onOpenAllFilesAccess = {}, onOpenNotificationAccess = {}, onOpenAppInfo = {}, onFinish = onFinish)
+                        OnboardingScreen(access, setupDone, grants = true, appName = "KJB dev", onOpenAllFilesAccess = {}, onOpenNotificationAccess = {}, onOpenAppInfo = {}, onLeave = {}, onFinish = onFinish)
                     }
                 }
             }
@@ -69,42 +82,47 @@ class OnboardingScreenDeviceTest {
         settle()
     }
 
+    private fun tapShared(name: String) {
+        compose.onNodeWithText(sharedWords(name)).performClick()
+        settle()
+    }
+
     @Test
     fun atFontScale2OnAShortScreenTheButtonStaysInReachAndTheWordsScroll() {
         // Welcome and Find your music have nothing that moves for ever, so the clock runs: performScrollTo's scroll is
         // animated, and with the clock held it never moved and the test spun (phone session 9).
         show(none, phone = DeviceConfigurationOverride.FontScale(2f) then DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)), holdClock = false)
         val root = compose.onRoot().getUnclippedBoundsInRoot()
-        val button = compose.onNodeWithText(words(R.string.ob_get_started)).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val button = compose.onNodeWithText(sharedWords("ob_get_started")).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("Get started ${button.bottom} on screen ${root.bottom}", button.bottom <= root.bottom)
-        compose.onNodeWithText(words(R.string.setup_privacy)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(words(R.string.ob_get_started)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("setup_privacy")).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("ob_get_started")).assertIsDisplayed()
         // Find your music at the same size: its note and button stay under the scrolling words.
-        tap(R.string.ob_get_started)
-        compose.onNodeWithText(words(R.string.ob_open_settings)).assertIsDisplayed()
-        compose.onNodeWithText(words(R.string.ob_files_note)).assertIsDisplayed()
+        tapShared("ob_get_started")
+        compose.onNodeWithText(sharedWords("ob_open_settings")).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("ob_files_note")).assertIsDisplayed()
     }
 
     @Test
     fun findYourMusicHasNoNotNowAndItsTitleTakesTheFocus() {
         show(none)
-        tap(R.string.ob_get_started)
-        compose.onNodeWithText(words(R.string.ob_files_title)).assertIsFocused()
+        tapShared("ob_get_started")
+        compose.onNodeWithText(sharedWords("ob_files_title")).assertIsFocused()
         compose.onNodeWithText(words(R.string.step_count, 2, 4)).assertIsDisplayed()
         compose.onNodeWithText(words(R.string.setup_not_now)).assertDoesNotExist()
-        compose.onNodeWithText(words(R.string.ob_files_note)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("ob_files_note")).assertIsDisplayed()
     }
 
     @Test
     fun withAccessOnTheWalkEndsAtTheToursChoice() {
         var finished: Boolean? = null
         show(files) { finished = it }
-        tap(R.string.ob_get_started)
+        tapShared("ob_get_started")
         compose.onNodeWithText(words(R.string.setup_done)).assertIsDisplayed()
-        tap(R.string.setup_continue)
-        compose.onNodeWithText(words(R.string.ob_apps_title)).assertIsFocused()
+        tapShared("setup_continue")
+        compose.onNodeWithText(sharedWords("ob_apps_title")).assertIsFocused()
         tap(R.string.setup_not_now)
-        compose.onNodeWithText(words(R.string.ob_ready_title)).assertIsFocused()
+        compose.onNodeWithText(sharedWords("ob_ready_title")).assertIsFocused()
         tap(R.string.ob_skip_tour)
         compose.runOnIdle { assertEquals(true, finished) }
     }
@@ -113,9 +131,9 @@ class OnboardingScreenDeviceTest {
     fun aPhoneThatSetUpBeforeGetsFindYourMusicAlone() {
         var finished: Boolean? = null
         show(files, setupDone = true) { finished = it }
-        compose.onNodeWithText(words(R.string.ob_files_title)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("ob_files_title")).assertIsDisplayed()
         compose.onNodeWithText(words(R.string.step_count, 1, 1)).assertDoesNotExist()
-        tap(R.string.setup_continue)
+        tapShared("setup_continue")
         compose.runOnIdle { assertEquals(false, finished) }
     }
 

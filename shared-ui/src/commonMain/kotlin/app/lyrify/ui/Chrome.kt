@@ -1,20 +1,11 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.text.font.lerp
-import androidx.compose.ui.graphics.lerp
-import android.content.res.Resources
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +13,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,23 +26,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -72,6 +61,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -84,14 +74,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -104,17 +91,13 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.AccessibilityManager
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -131,29 +114,54 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import app.lyrify.BuildConfig
-import app.lyrify.R
-import app.lyrify.settings.DockTab
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
-import app.lyrify.settings.DockStyle
+import app.lyrify.data.LyricsStatus
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.kjb_default_cover
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlin.math.max
-import kotlin.math.min
+import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToInt
+import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.painterResource
+
+// Glass
+
+/** What glass chrome blurs: the screen's content, recorded by [glassSource]. */
+@HiddenFromObjC
+@Stable
+class GlassBackdrop internal constructor(val layer: GraphicsLayer) {
+    var origin by mutableStateOf(Offset.Zero)
+}
+
+@HiddenFromObjC
+@Composable
+fun rememberGlassBackdrop(): GlassBackdrop {
+    val layer = rememberGraphicsLayer()
+    return remember(layer) { GlassBackdrop(layer) }
+}
+
+/**
+ * Records this content for the glass over it, and draws it as usual. On Android 12 and later the layer is a RenderNode,
+ * so a scrolling list updates the glass without the glass recording again. Without blur ([enabled] false: Android 11,
+ * Battery Saver, raised contrast) nothing is recorded: the glass is solid then and the content draws directly.
+ */
+@HiddenFromObjC
+fun Modifier.glassSource(backdrop: GlassBackdrop, enabled: Boolean): Modifier = if (!enabled) {
+    this
+} else {
+    this
+        .onGloballyPositioned { backdrop.origin = it.positionInRoot() }
+        .drawWithContent {
+            backdrop.layer.record { this@drawWithContent.drawContent() }
+            drawLayer(backdrop.layer)
+        }
+}
 
 /**
  * Frosted glass: the content under it blurred (when [LocalGlassBlur]) under the translucent glass tint, a hairline and a
@@ -200,236 +208,6 @@ fun GlassSurface(
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) { content() }
     }
 }
-
-// The dock
-
-@get:StringRes
-val DockTab.label: Int
-    get() = when (this) {
-        DockTab.LIBRARY -> R.string.nav_library
-        DockTab.PLAYLISTS -> R.string.nav_playlists
-        DockTab.QUEUES -> R.string.nav_queues
-        DockTab.FAVOURITES -> R.string.nav_favourites
-        DockTab.DOWNLOADS -> R.string.nav_downloads
-        DockTab.BOOKS -> R.string.nav_books
-        DockTab.INSIGHTS -> R.string.nav_insights
-        DockTab.HUDDLE -> R.string.huddle_title
-        DockTab.SEARCH -> R.string.nav_search
-        DockTab.TOOLS -> R.string.nav_tools
-    }
-
-@get:DrawableRes
-val DockTab.icon: Int
-    get() = when (this) {
-        DockTab.LIBRARY -> R.drawable.ic_library_music
-        DockTab.PLAYLISTS -> R.drawable.ic_queue_music
-        DockTab.QUEUES -> R.drawable.ic_queues
-        DockTab.FAVOURITES -> R.drawable.ic_favorite
-        DockTab.DOWNLOADS -> R.drawable.ic_download
-        DockTab.BOOKS -> R.drawable.ic_auto_stories
-        DockTab.INSIGHTS -> R.drawable.ic_bar_chart
-        DockTab.HUDDLE -> R.drawable.ic_group
-        DockTab.SEARCH -> R.drawable.ic_search
-        DockTab.TOOLS -> R.drawable.ic_handyman
-    }
-
-@get:DrawableRes
-private val DockTab.selectedIcon: Int
-    get() = when (this) {
-        DockTab.LIBRARY -> R.drawable.ic_library_music_fill
-        DockTab.FAVOURITES -> R.drawable.ic_favorite_fill
-        DockTab.TOOLS -> R.drawable.ic_handyman_fill
-        // Material Symbols' filled queue_music, download, auto_stories and search are the outlined shapes (or KJB has none);
-        // Queues' Up next is strokes, the same in both states.
-        else -> icon
-    }
-
-/** The dot on Tools: songs to check, duplicate groups not opened yet, or the AI needing the user. */
-fun toolsDot(checks: Int, duplicates: Int, aiAttention: Boolean): Boolean = checks > 0 || duplicates > 0 || aiAttention
-
-/**
- * The dot on a dock item: it pops in and out, never appearing at once. [ping]: a ring spreads from it and fades, again
- * and again (Huddle's "a friend is playing now"); not when motion is off.
- */
-@Composable
-private fun DockDot(dot: Boolean, modifier: Modifier, ping: Boolean = false) {
-    val reduced = LocalReducedMotion.current
-    val highlight = LocalBrandColors.current.highlight
-    AnimatedVisibility(dot, modifier, enter = badgeIn(reduced), exit = badgeOut(reduced)) {
-        val spread = if (ping && !reduced) rememberInfiniteTransition(label = "ping").animateFloat(0f, 1f, infiniteRepeatable(tween(PING_MS, easing = Motion.EmphasizedIn)), label = "spread") else null
-        DotBadge(
-            Modifier.drawBehind {
-                spread?.let { drawCircle(highlight.copy(alpha = 0.7f * (1f - it.value)), radius = size.minDimension / 2 * (1f + 1.6f * it.value)) }
-            },
-        )
-    }
-}
-
-/** A dock item's name for TalkBack: its label, then its dot when it has one. */
-fun dockItemName(vararg parts: String?): String = parts.filterNotNull().joinToString(", ")
-
-/**
- * The dock: a glass capsule with the user's [items] (Library, Playlists, Search and Tools by default), the selected one
- * marked by the sung line, none while the tab shown is off the bar; a dot on Tools when something there needs the user,
- * and a pinging one on Huddle while a friend plays now ([live]).
- * [style]: Standard, 64 dp, each icon over its name (all names a little smaller when one would not fit, else icons
- * only), or Slim, 48 dp, icons only (user 2026-11-18); without names, holding an icon shows its name. TalkBack hears
- * every item's name either way.
- */
-@Composable
-fun Dock(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, modifier: Modifier = Modifier, live: Boolean = false) {
-    GlassSurface(null, CircleShape, modifier.fillMaxWidth().padding(horizontal = 12.dp).tourChrome(), solid = true) {
-        DockItems(items, selected, style, dot, onSelect, live)
-    }
-}
-
-/**
- * The items in equal slots ([DockSlots]), and the sung line under the selected one; its leading end travels faster, so
- * it stretches on the way. The names' size is one for all ([dockLabelShare]), measured at the selected weight so none
- * grows past its room when picked.
- */
-@Composable
-private fun DockItems(items: List<DockTab>, selected: DockTab, style: DockStyle, dot: Boolean, onSelect: (DockTab) -> Unit, live: Boolean) {
-    val highlight = LocalBrandColors.current.highlight
-    val reduced = LocalReducedMotion.current
-    val density = LocalDensity.current
-    val line = items.indexOf(selected)
-    // Made again whenever the line comes back after a tab off the bar, so it shows at its item at once.
-    val start = remember(line >= 0) { Animatable(line.toFloat()) }
-    val end = remember(line >= 0) { Animatable(line.toFloat()) }
-    LaunchedEffect(line, reduced) {
-        if (line < 0) return@LaunchedEffect
-        val target = line.toFloat()
-        if (reduced) {
-            start.snapTo(target)
-            end.snapTo(target)
-            return@LaunchedEffect
-        }
-        val forward = target > start.value
-        launch { start.animateTo(target, if (forward) LINE_TRAIL else LINE_LEAD) }
-        launch { end.animateTo(target, if (forward) LINE_LEAD else LINE_TRAIL) }
-    }
-    val slim = style == DockStyle.SLIM
-    val labels = items.map { stringResource(it.label) }
-    val full = MaterialTheme.typography.labelSmall
-    val measurer = rememberTextMeasurer()
-    BoxWithConstraints {
-        val room = (maxWidth - DOCK_SIDE * 2) / items.size.coerceAtLeast(1) - DOCK_LABEL_SIDE * 2
-        val share = if (slim) null else remember(labels, room, full, density) {
-            val widest = labels.maxOfOrNull { measurer.measure(it, full.copy(fontWeight = FontWeight(650)), maxLines = 1, softWrap = false).size.width } ?: 0
-            dockLabelShare(widest.toFloat(), with(density) { room.toPx() })
-        }
-        val names = share?.let { full.copy(fontSize = full.fontSize * it, lineHeight = full.lineHeight * it) }
-        val height = if (slim) SLIM_DOCK_HEIGHT else DOCK_HEIGHT
-        Layout(
-            content = {
-                items.forEachIndexed { index, tab ->
-                    DockItem(tab, labels[index], tab == selected, dot && tab == DockTab.TOOLS, live && tab == DockTab.HUDDLE, names, height, Modifier.tourTarget(dockStop(tab))) { onSelect(tab) }
-                }
-            },
-            modifier = Modifier
-                .selectableGroup()
-                .heightIn(min = height)
-                .padding(horizontal = DOCK_SIDE)
-                .drawWithCache {
-                    // Built again only when the bar's size or items change; while the line travels only the draw runs.
-                    val slots = DockSlots(items.size, size.width.roundToInt())
-                    val half = SUNG_LINE_WIDTH.toPx() / 2
-                    val thick = SUNG_LINE_HEIGHT.toPx()
-                    val top = size.height - (if (slim) SLIM_LINE_BOTTOM else LINE_BOTTOM).toPx() - thick
-                    onDrawBehind {
-                        if (line < 0) return@onDrawBehind
-                        val left = slots.middle(min(start.value, end.value)) - half
-                        val right = slots.middle(max(start.value, end.value)) + half
-                        val x = if (layoutDirection == LayoutDirection.Rtl) size.width - right else left
-                        drawRoundRect(highlight, Offset(x, top), Size(right - left, thick), CornerRadius(thick / 2))
-                    }
-                },
-        ) { measurables, constraints ->
-            // Each item gets its slot here, not from a Row's weight: Material's TooltipBox puts the modifier it is
-            // given on a box inside one of its own, so the weight of an item without a name (Slim, or Standard with
-            // its names left out) never reached the Row, and the first such item took the whole bar (user 2026-11-19).
-            val slots = DockSlots(measurables.size, constraints.maxWidth)
-            val placeables = measurables.mapIndexed { index, item ->
-                item.measure(Constraints(minWidth = slots.size(index), maxWidth = slots.size(index), maxHeight = constraints.maxHeight))
-            }
-            val tallest = (placeables.maxOfOrNull { it.height } ?: 0).coerceIn(constraints.minHeight, constraints.maxHeight)
-            layout(constraints.maxWidth, tallest) {
-                placeables.forEachIndexed { index, item -> item.placeRelative(slots.start(index), 0) }
-            }
-        }
-    }
-}
-
-/**
- * One item: its icon (filled while selected, maybe with its dot) over its name in [names]' style, or, with no [names],
- * the icon alone in the middle of the bar's [height], where a hold shows the name in a tooltip.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DockItem(tab: DockTab, label: String, selected: Boolean, dot: Boolean, live: Boolean, names: TextStyle?, height: Dp, modifier: Modifier, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val brand = LocalBrandColors.current
-    // The label and icon take the selected look over the line's own travel time, never at once.
-    val lit by animateFloatAsState(if (selected) 1f else 0f, motion(tween(Motion.SHORT_MS, easing = Motion.Standard), LocalReducedMotion.current), label = "dock item")
-    val name = dockItemName(label, if (dot) stringResource(R.string.nav_attention) else null, if (live) stringResource(R.string.huddle_live_dot) else null)
-    val press = PressIndication(RoundedCornerShape(20.dp), 0.92f)
-    val icon: @Composable () -> Unit = {
-        Box(Modifier.testTag(DOCK_ICON_TAG)) {
-            Icon(
-                painterResource(if (selected) tab.selectedIcon else tab.icon),
-                contentDescription = null,
-                tint = lerp(colors.onSurfaceVariant, brand.highlight, lit),
-                modifier = Modifier.size(24.dp),
-            )
-            DockDot(dot || live, Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp), ping = live)
-        }
-    }
-    if (names != null) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = modifier
-                .selectable(selected, interactionSource = null, indication = press, role = Role.Tab, onClick = onClick)
-                .semantics { contentDescription = name }
-                .heightIn(min = 56.dp)
-                .padding(top = 9.dp, bottom = 14.dp),
-        ) {
-            icon()
-            Text(
-                label,
-                style = names,
-                fontWeight = lerp(FontWeight.Medium, FontWeight(650), lit),
-                color = lerp(colors.onSurfaceVariant, colors.onSurface, lit),
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(top = 2.dp).clearAndSetSemantics {},
-            )
-        }
-        return
-    }
-    val tip = rememberTooltipState()
-    val scope = rememberCoroutineScope()
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-        tooltip = { PlainTooltip { Text(label) } },
-        state = tip,
-        modifier = modifier,
-        enableUserInput = false,
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .semantics { this.selected = selected }
-                .combinedClickable(interactionSource = null, indication = press, role = Role.Tab, onLongClick = { scope.launch { tip.show() } }, onClick = onClick)
-                .semantics { contentDescription = name }
-                .fillMaxWidth()
-                .heightIn(min = height),
-        ) { icon() }
-    }
-}
-
-/** A bar item's icon's test tag: it is no TalkBack stop of its own, so device tests find it by this. */
-const val DOCK_ICON_TAG: String = "dock icon"
 
 /**
  * A count on a row or a dock item: a coral capsule ringed in [ring], the glass colour unless it sits on something else
@@ -506,77 +284,6 @@ fun LyrifyTopBar(
 }
 
 /**
- * The header of the main pages, the bar's roots (Library, Playlists, Search, Tools and what else the bar holds): the KJB
- * logo at the start, then the page's title in the title style, the page's own actions (user decision 2026-11-11), and at
- * the very end Huddle ([HuddleButton]: in reach from every one but Huddle's own, user 2026-11-23; a pill at the end, user
- * 2026-11-24). One line measured as the list header's: Huddle shows its word only while the title still fits whole
- * beside it ([huddleWord]), else its glyph alone, and the title takes what is left. The logo is decorative, so TalkBack
- * reads one heading, the title alone, then the page's buttons, then Huddle. [below]: more of the band under the line, as
- * Search's field. Inner pages keep [LyrifyTopBar] with Back and their own title.
- */
-@Composable
-fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: @Composable RowScope.() -> Unit = {}, below: (@Composable () -> Unit)? = null) {
-    val title = stringResource(headerPage(tab))
-    TopBand(under, backdrop) {
-        Column(Modifier.statusBarsPadding()) {
-            SubcomposeLayout(Modifier.heightIn(min = BAR_HEIGHT).padding(start = 20.dp, end = 12.dp)) { constraints ->
-                val loose = constraints.copy(minWidth = 0, minHeight = 0)
-                val titlePart = subcompose("title") {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
-                        HeaderLogo()
-                        Spacer(Modifier.width(12.dp))
-                        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                val own = subcompose("actions") { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }.map { it.measure(loose) }
-                val buttons = own.sumOf { it.width }
-                val huddle = if (tab == DockTab.HUDDLE) emptyList() else {
-                    // Huddle with its word, measured only for its width: a copy never shown, so it runs no clocks of its own.
-                    val withWord = subcompose("huddle width") { CompositionLocalProvider(LocalLayerHeaded provides false) { HuddleButton(word = true) {} } }.sumOf { it.measure(loose).width }
-                    val word = huddleWord(constraints.maxWidth, titlePart.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }, buttons, withWord)
-                    subcompose("huddle") {
-                        // Opened as Tools' Huddle row opens it (so on its name step until one is picked); Back comes back here.
-                        val nav = LocalNavigator.current
-                        HuddleButton(word) { nav.open(Page.Huddle(), keepOrigin = true) }
-                    }.map { it.measure(loose) }
-                }
-                val end = buttons + huddle.sumOf { it.width }
-                // The title shortens (ending in "...") only once Huddle is down to its glyph and the line is still too short.
-                val shownTitle = titlePart.map { it.measure(loose.copy(maxWidth = (constraints.maxWidth - end).coerceAtLeast(0))) }
-                val height = maxOf((shownTitle + own + huddle).maxOf { it.height }, constraints.minHeight)
-                layout(constraints.maxWidth, height) {
-                    shownTitle.forEach { it.placeRelative(0, (height - it.height) / 2) }
-                    own.forEach { it.placeRelative(constraints.maxWidth - end, (height - it.height) / 2) }
-                    huddle.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
-                }
-            }
-            below?.invoke()
-        }
-    }
-}
-
-/**
- * Whether the main pages' header shows Huddle with its word, from what is measured, never from the font scale alone:
- * only while the [title] whole (the logo, its gap and the words), the page's own [buttons] and Huddle with its word
- * ([huddle]) all fit [maxWidth], so the title keeps priority over the word (user 2026-11-24). Else the glyph alone.
- */
-fun huddleWord(maxWidth: Int, title: Int, buttons: Int, huddle: Int): Boolean = title + buttons + huddle <= maxWidth
-
-/** The name a dock destination's header shows after the logo: the dock's own word for it. */
-fun headerPage(tab: DockTab): Int = tab.label
-
-/** The header's logo: the launcher's black tile with the Note arm K, as default cover A. */
-val HEADER_LOGO = 30.dp
-
-/** The KJB logo at [HEADER_LOGO], its corners rounded as the launcher's; in dark theme a hairline keeps it off the page. Decorative. */
-@Composable
-private fun HeaderLogo() {
-    val shape = RoundedCornerShape(HEADER_LOGO * 10 / 36)
-    val edge = if (LocalDarkTheme.current) Modifier.border(1.dp, BrandBlackBorder, shape) else Modifier
-    Image(painterResource(R.drawable.kjb_default_cover), contentDescription = null, modifier = Modifier.size(HEADER_LOGO).clip(shape).then(edge))
-}
-
-/**
  * The band behind a top bar, from the top of the status bar: the page's own colour at rest, opaque ([ChromeColors.topBar]),
  * so a list scrolls under it and never shows through; glass and a hairline while content is [under] it.
  */
@@ -590,13 +297,27 @@ fun TopBand(under: Boolean, backdrop: GlassBackdrop?, modifier: Modifier = Modif
 }
 
 /**
+ * Whether the list has scrolled under the top bar. The bar keeps the scroll state's limit, as Material's bar does: it is
+ * what lets the state say how much content is under it. Changes only when the answer does, not on every scrolled pixel.
+ */
+@HiddenFromObjC
+@ExperimentalMaterial3Api
+@Composable
+fun TopAppBarScrollBehavior.contentUnder(): Boolean {
+    val limit = with(LocalDensity.current) { -BAR_HEIGHT.toPx() }
+    SideEffect { if (state.heightOffsetLimit != limit) state.heightOffsetLimit = limit }
+    val under by remember(state) { derivedStateOf { state.overlappedFraction > 0.01f } }
+    return under
+}
+
+/**
  * A round icon button: a 40 dp glass circle in top bars (back, close, actions), or with [glass] false a plain one
  * (inside a field, on a row). The tap, and what TalkBack outlines, take a target of at least 48 dp round it; the press
  * shows on the circle.
  */
 @Composable
 fun ChromeIconButton(
-    @DrawableRes icon: Int,
+    icon: Int,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -607,7 +328,7 @@ fun ChromeIconButton(
     tint: Color = LocalContentColor.current,
 ) {
     ChromeIconButton(contentDescription, onClick, modifier, enabled, glass, size) {
-        Icon(painterResource(icon), contentDescription = null, tint = if (enabled) tint else tint.copy(alpha = DISABLED_ALPHA), modifier = Modifier.size(iconSize))
+        Icon(painterOf(icon), contentDescription = null, tint = if (enabled) tint else tint.copy(alpha = DISABLED_ALPHA), modifier = Modifier.size(iconSize))
     }
 }
 
@@ -660,7 +381,7 @@ fun LyrifySearchField(
         placeholder = placeholder,
         shape = CircleShape,
         ring = 1.5.dp,
-        leading = { Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)) },
+        leading = { Icon(painterOf(glyph(Glyph.SEARCH)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)) },
         trailing = trailing,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -685,7 +406,7 @@ fun LyrifySearchField(
         placeholder = placeholder,
         shape = CircleShape,
         ring = 1.5.dp,
-        leading = { Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)) },
+        leading = { Icon(painterOf(glyph(Glyph.SEARCH)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp)) },
         trailing = trailing,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -694,13 +415,29 @@ fun LyrifySearchField(
 
 // Menus
 
+/** KJB's menu: DropdownMenu (its anchoring, dismiss and focus) as a 20 dp card with a hairline and a soft shadow. */
+@HiddenFromObjC
+@Composable
+fun LyrifyMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 0.dp,
+        shadowElevation = 16.dp,
+        border = BorderStroke(1.dp, LocalChromeColors.current.glassEdge),
+        content = content,
+    )
+}
+
 /**
  * A menu item: 48 dp, inset from the menu's edge; the selected one on the brand's container with a check, a destructive
  * one in red. A [detail] (what a running sleep timer has left) shows under the text in the quieter ink; [description]
  * is what TalkBack says for the row instead of its words.
  */
 @Composable
-fun MenuRow(text: String, @DrawableRes icon: Int?, onClick: () -> Unit, selected: Boolean = false, destructive: Boolean = false, detail: String? = null, description: String? = null) {
+fun MenuRow(text: String, icon: Int?, onClick: () -> Unit, selected: Boolean = false, destructive: Boolean = false, detail: String? = null, description: String? = null) {
     val colors = MaterialTheme.colorScheme
     val brand = LocalBrandColors.current
     val content = when {
@@ -722,7 +459,7 @@ fun MenuRow(text: String, @DrawableRes icon: Int?, onClick: () -> Unit, selected
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
             .padding(horizontal = 12.dp),
     ) {
-        if (icon != null) Icon(painterResource(icon), contentDescription = null, tint = if (destructive || selected) content else colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        if (icon != null) Icon(painterOf(icon), contentDescription = null, tint = if (destructive || selected) content else colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
         if (detail == null) {
             Text(text, style = MaterialTheme.typography.bodyLarge, color = content, modifier = Modifier.weight(1f))
         } else {
@@ -731,7 +468,7 @@ fun MenuRow(text: String, @DrawableRes icon: Int?, onClick: () -> Unit, selected
                 Text(detail, style = MaterialTheme.typography.bodyMedium.tabular(), color = colors.onSurfaceVariant)
             }
         }
-        if (selected) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
+        if (selected) Icon(painterOf(glyph(Glyph.CHECK)), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -739,7 +476,7 @@ fun MenuRow(text: String, @DrawableRes icon: Int?, onClick: () -> Unit, selected
 
 /** A short message: its text, maybe a status icon on its tone, maybe one action. */
 @Immutable
-data class Toast(val text: String, @DrawableRes val icon: Int? = null, val tone: Tone? = null, val action: String? = null)
+data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null, val action: String? = null)
 
 /**
  * KJB's messages, in place of SnackbarHostState: one at a time, and the newest wins. [show] replaces the message on
@@ -820,10 +557,11 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     }
 
     /** Whether [slot] shows the message: the newest slot on screen does, so one raised in an open sheet takes it. */
-    fun showsIn(slot: Any): Boolean = slots.lastOrNull() === slot
+    internal fun showsIn(slot: Any): Boolean = slots.lastOrNull() === slot
 
-    internal companion object {
-        /** Stands in for the app's state where none was provided (release builds only): drops every message at once. */
+    @HiddenFromObjC
+    companion object {
+        /** Stands in where no message can show (an editor not yet on screen, the lock screen): drops each at once. */
         val Detached = ToastState(live = false, a11y = null)
     }
 }
@@ -846,24 +584,19 @@ fun rememberToastState(a11y: AccessibilityManager?): ToastState {
 }
 
 /** The [ToastState] of the activity made last, while it lives: where a message a turn of the phone cut short shows again. */
-internal var newestToasts by mutableStateOf<ToastState?>(null)
+@HiddenFromObjC
+var newestToasts by mutableStateOf<ToastState?>(null)
     private set
 
-/** Shows the string [message] with the icon and tone that fit it ([messageToast]). */
-suspend fun ToastState.say(resources: Resources, @StringRes message: Int, vararg args: Any): Boolean =
-    show(messageToast(message, resources.getString(message, *args)))
-
-/** The app's one [ToastState]; the activity provides it, so the shell, its sheets and full screens find it. */
-val LocalToasts = staticCompositionLocalOf { missingToasts(BuildConfig.DEBUG) }
-
 /**
- * No [ToastState] was provided: a mistake. A debug build fails loud; a release build drops the messages rather than
- * crash, or keep a caller waiting for a message nothing would ever show.
+ * The app's one [ToastState]; each root provides it through its wrapper (setKjbContent, kjbViewController), so the
+ * shell, its sheets and full screens find it. A screen with none above it is a mistake and fails loud, in any build.
  */
-internal fun missingToasts(debug: Boolean): ToastState {
-    check(!debug) { "No ToastState: provide LocalToasts above this composable (the activity does)." }
-    return ToastState.Detached
-}
+val LocalToasts = staticCompositionLocalOf<ToastState> { error("No ToastState: provide LocalToasts above this composable (each root does).") }
+
+/** Shows the words of the string [message] as a plain message; [ToastState.show]'s answer. */
+@HiddenFromObjC
+suspend fun ToastState.say(message: StringResource): Boolean = show(Toast(getString(message)))
 
 /**
  * How long a message stays: 3 s, 6 s with an action or two lines, or the phone's accessibility timeout ([a11y], asked
@@ -873,22 +606,6 @@ fun toastMillis(toast: Toast, a11y: AccessibilityManager?): Long {
     val own = if (toast.action != null || toast.text.length > TWO_LINES) LONG_MS else SHORT_MS
     val asked = a11y?.calculateRecommendedTimeoutMillis(own, containsIcons = toast.icon != null, containsText = true, containsControls = toast.action != null) ?: own
     return maxOf(own, asked)
-}
-
-/** [text], the words of the string or plural [message], with the icon and tone that fit it: failures in the error tone. */
-fun messageToast(message: Int, text: String): Toast = when (message) {
-    R.string.check_done_synced -> Toast(text, R.drawable.ic_lyrics, Tone.SYNCED)
-    R.string.removal_done, R.string.removal_done_samsung, R.plurals.dupes_moved, R.plurals.dupes_moved_some, R.string.tones_deleted,
-    R.plurals.trash_deleted, R.plurals.trash_deleted_some,
-    -> Toast(text, R.drawable.ic_delete, Tone.NONE)
-    R.string.dupes_restored -> Toast(text, R.drawable.ic_restore_from_trash, Tone.SYNCED)
-    R.string.check_not_saved, R.string.check_busy, R.string.dupes_trash_unconfirmed -> Toast(text, R.drawable.ic_sync_problem, Tone.ERROR)
-    R.string.removal_failed, R.string.dupes_trash_failed, R.plurals.dupes_moved_none, R.plurals.dupes_trash_refused,
-    R.plurals.trash_deleted_none, R.plurals.trash_delete_refused,
-    R.string.tones_not_saved, R.string.tones_song_unreadable, R.string.tones_not_deleted, R.string.tones_not_renamed,
-    R.string.tones_not_played, R.string.tones_clock_not_opened,
-    -> Toast(text, R.drawable.ic_error, Tone.ERROR)
-    else -> Toast(text)
 }
 
 /** Which way a message floats from its [ToastSlot]: up from it (above a dock or buttons), or down from it (under a top bar). */
@@ -1029,25 +746,12 @@ private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) 
 
 private val GLASS_BLUR = 24.dp
 private val GLASS_SHADOW = 16.dp
+@HiddenFromObjC
+val BAR_HEIGHT = 64.dp
 private const val BAND_FADE_MS = 180
 
-/** One spread of the live dot's ring (the mockup's ping). */
-private const val PING_MS = 1_800
-
-/** The sung line sits this far above the capsule's bottom edge, under the labels; on the Slim bar a little lower. */
-private val LINE_BOTTOM = 7.dp
-private val SLIM_LINE_BOTTOM = 5.dp
-
-/** The bar's height: Standard, and Slim (user 2026-11-18). */
-private val DOCK_HEIGHT = 64.dp
-private val SLIM_DOCK_HEIGHT = 48.dp
-
-/** The room at the capsule's ends, and at each side of a name, so neighbours' names never touch. */
-private val DOCK_SIDE = 6.dp
-private val DOCK_LABEL_SIDE = 2.dp
-private val LINE_LEAD = spring(dampingRatio = 0.8f, stiffness = 700f, visibilityThreshold = 0.001f)
-private val LINE_TRAIL = spring(dampingRatio = 0.8f, stiffness = 260f, visibilityThreshold = 0.001f)
-private const val DISABLED_ALPHA = 0.38f
+/** Material's disabled opacity: a dimmed icon button, a sheet row that cannot act now ([ActionRow]'s enabled). */
+internal const val DISABLED_ALPHA = 0.38f
 
 private const val SHORT_MS = 3_000L
 private const val LONG_MS = 6_000L
@@ -1060,3 +764,93 @@ private val ToastEasing = Motion.Pop
 private const val TOAST_SCALE = 0.92f
 private val TOAST_RISE = 16.dp
 private const val TOAST_OUT_MS = Motion.QUICK_MS
+
+// Covers
+
+/**
+ * A song file's cover, by its path: MediaStore's thumbnail of the audio file (its embedded art). [mediaStoreId] is the
+ * library's id for it, from the same MediaStore read: with it, a row's cover skips the lookup by path. [version] is the
+ * cover's version in this process (`CoverVersions`): [SongCover] fills it in.
+ */
+@HiddenFromObjC
+data class SongArt(val path: String, val mediaStoreId: Long? = null, val version: Int = 0)
+
+/** Where a [SongCover] is drawn, for where its bitmap is kept in memory (`songCoverRequest` in :app). */
+@HiddenFromObjC
+enum class CoverAt {
+    /** The Now bar's orb: its bitmap under a key of its own (`barCoverKey` in :app), the one the player's cover starts on. */
+    BAR,
+
+    /** The player's: its own size, starting on the bar's bitmap while it loads (as it grows out of the bar). */
+    PLAYER,
+
+    /** Anywhere else: starting on whatever size of the song's cover is already in memory. */
+    ELSEWHERE,
+}
+
+/** Where covers come from: the app sets its own at start ([coverPort]; Android: today's Coil loader). */
+@HiddenFromObjC
+interface CoverPort {
+    /** Each cover's version in this process by song path: Covers & tags bumps it, so a changed cover is a new key. */
+    val versions: StateFlow<Map<String, Int>>
+
+    /** [model]'s cover (a [SongArt] at its version, or a bitmap) filling [modifier], cropped, over the default cover; nothing while it loads or when there is none. */
+    @Composable
+    fun Cover(model: Any, at: CoverAt, modifier: Modifier)
+}
+
+/**
+ * The app's covers ([CoverPort]), set once at start before anything is drawn: Android's Lyrify.onCreate, the iPhone's
+ * MainViewController (u-plan.md D4). Read before that, it fails, so a missing setter never shows blank covers; set to
+ * another port after, it fails too (tests swap [appCovers]).
+ */
+@HiddenFromObjC
+var coverPort: CoverPort
+    get() = appCovers ?: error("No CoverPort: set coverPort at app start, before the first composition (the Application's onCreate, MainViewController).")
+    set(value) {
+        check(appCovers == null || appCovers === value) { "coverPort is set once, at app start" }
+        appCovers = value
+    }
+
+internal var appCovers: CoverPort? = null
+
+/**
+ * [path]'s cover as the player's backdrop asks for it: its version in this process (`CoverVersions`) is in its key; by
+ * the library's [mediaStoreId] when it has one, read with one MediaStore call (PW3).
+ */
+@HiddenFromObjC
+@Composable
+fun backdropArt(path: String, mediaStoreId: Long? = null): SongArt {
+    val versions by coverPort.versions.collectAsState()
+    return SongArt(path, mediaStoreId, versions[path] ?: 0)
+}
+
+/**
+ * A song's cover ([model]: a [SongArt], the player's bitmap, or null) on KJB's default cover (`kjb_default_cover`,
+ * the one the widget, the notification and Android Auto show too): the default shows until the cover is in, and stays
+ * when there is none. A song's cover already in memory at another size (the Now bar's, as the player's cover grows out
+ * of it) shows while this size loads, never the default (phone test 2026-11-17); [at] says where it is drawn, for its
+ * place in memory (`songCoverRequest` in :app). With [status], its badge sits on the bottom-end corner. Decorative: the song's
+ * name and status are text next to it.
+ */
+@HiddenFromObjC
+@Composable
+fun SongCover(
+    model: Any?,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    shape: Shape = MaterialTheme.shapes.small,
+    status: LyricsStatus? = null,
+    at: CoverAt = CoverAt.ELSEWHERE,
+) {
+    // A song Covers & tags changed gets its new cover at once: its version is part of the key.
+    val versions by coverPort.versions.collectAsState()
+    val shown = (model as? SongArt)?.let { it.copy(version = versions[it.path] ?: 0) } ?: model
+    Box(modifier.size(size)) {
+        Box(Modifier.fillMaxSize().clip(shape)) {
+            Image(painterResource(Res.drawable.kjb_default_cover), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (shown != null) coverPort.Cover(shown, at, Modifier.fillMaxSize())
+        }
+        if (status != null) StatusBadge(status, Modifier.align(Alignment.BottomEnd).padding(1.dp))
+    }
+}

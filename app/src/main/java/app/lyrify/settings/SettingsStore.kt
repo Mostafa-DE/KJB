@@ -24,15 +24,6 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 
-/** Where the settings are kept: a DataStore file in the app ([SettingsRepository]), in memory in tests. */
-interface SettingsStore {
-    /** The settings now and after every change; the defaults while the file cannot be read. */
-    val settings: Flow<Settings>
-
-    /** Stores [change] applied to the settings; false when it could not be written, and the settings stay as they were. */
-    suspend fun update(change: (Settings) -> Settings): Boolean
-}
-
 /**
  * Reads and writes `settings.json`. A field this version cannot use (unknown, of another type, out of range) reads as
  * its default and the rest as stored ([SettingsJson.decode]), so only a file that is not settings at all is corrupt: it

@@ -420,7 +420,7 @@ class HuddleScreenTest {
         // (LibraryHead); an invite alone is no friend. LibrarySmoothnessTest draws the row with a friend.
         val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
         assertEquals(2, Regex(Regex.escape("if (tab == head.opensOn && head.friends) item(key = \"huddle\"")).findAll(everywhere).count())
-        assertTrue(File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap, state.value?.friends.orEmpty().isNotEmpty(), state, inbox)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap?.toKotlinYearMonth(), state.value?.friends.orEmpty().isNotEmpty(), state, inbox)"))
         // Each tab's list has it at its top, right under the month's recap card when that shows (in1's first row).
         val lines = (File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText() + File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()).lines()
         LibraryTab.entries.forEach { tab ->
@@ -691,7 +691,7 @@ class HuddleScreenTest {
         assertTrue(sent.contains("nav.open(Page.HuddleCards)"))
         // KJB's headings all say View all.
         assertTrue(sent.contains("LyrifyButton(stringResource(R.string.lib_view_all)"))
-        assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("is Page.HuddlePages -> HuddleHistoryPage(page)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("is Page.HuddlePages -> HuddleHistoryPage(page)"))
     }
 
     @Test
@@ -869,7 +869,7 @@ class HuddleScreenTest {
         assertTrue(history.contains("Downloads.answer(context, play.song, song.path, true)"))
         assertTrue(history.contains("Downloads.answer(context, play.song, song.path, false)"))
         // Only the No button says No: back or a tap outside closes the question and asks again next time (Grok review).
-        assertTrue(File("src/main/java/app/lyrify/ui/Components.kt").readText().contains("LyrifyButton(dismiss, { exit.leave(onDismissButton) }"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Components.kt").readText().contains("LyrifyButton(dismiss, { exit.leave(onDismissButton) }"))
         assertTrue(history.contains("onDismiss = { asking = null },\n            onDismissButton = {"))
         assertTrue(sheets.contains("onDismiss = { asking = null },\n                onDismissButton = {"))
         // The cards look again once an answer is kept. Changed on purpose (fx8): with Huddle's saved song files too.

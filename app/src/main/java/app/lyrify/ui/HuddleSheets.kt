@@ -727,7 +727,7 @@ internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, o
         }
         is HuddleSheet.Rename -> {
             val renamed = checkNotNull(friend)
-            NameDialog(stringResource(R.string.huddle_rename_title, renamed.shownName), renamed.shownName, R.drawable.ic_edit, onDismiss = close, confirm = R.string.lib_rename) { name ->
+            NameDialog(stringResource(R.string.huddle_rename_title, renamed.shownName), renamed.shownName, R.drawable.ic_edit, onDismiss = close, confirm = stringResource(R.string.lib_rename)) { name ->
                 close()
                 // The name they gave back when the field is left as it is.
                 scope.launch { huddle.rename(renamed.id, name.takeUnless { it == renamed.name }) }

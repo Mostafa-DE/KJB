@@ -362,13 +362,6 @@ fun nameGate(state: HuddleState): NameGate? = when {
     else -> null
 }
 
-/**
- * What the bar's Huddle item and the headers' Huddle show: whether a name is picked ([joined]; the headers' plus until
- * then), and the friends still here playing now by the names you see, those begun last first ([playing]; the bar's live
- * dot, the headers' bars, their count, TalkBack's name).
- */
-data class HuddleLive(val joined: Boolean = true, val playing: List<String> = emptyList())
-
 /** [HuddleLive] for [state] at [now] ([friendsNow]). */
 fun huddleLive(state: HuddleState, now: Long): HuddleLive =
     HuddleLive(joined = state.name != null, playing = friendsNow(state, now).filter { it.playing }.map { it.friend.shownName })
@@ -518,7 +511,7 @@ private fun NewNameDialog(state: HuddleState, onDone: () -> Unit) {
         state.name.orEmpty(),
         R.drawable.ic_person,
         onDismiss = onDone,
-        confirm = R.string.huddle_save,
+        confirm = stringResource(R.string.huddle_save),
         text = stringResource(R.string.huddle_new_name_text, friend.shownName, state.name.orEmpty()),
     ) { name ->
         onDone()

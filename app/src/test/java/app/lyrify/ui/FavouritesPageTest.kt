@@ -177,7 +177,7 @@ class FavouritesPageTest {
         assertEquals(listOf("hero", "periods", "find"), Regex("""item\(key = "([^"]+)"""").findAll(page).map { it.groupValues[1] }.toList().take(3))
         assertFalse("ListeningCard(" in page)
         assertTrue(page.indexOf("if (list == BuiltInList.MOST_PLAYED) HeaderButton(R.drawable.ic_bar_chart, stringResource(R.string.insights_open), enabled = true, primary = false, label = false) { nav.open(Page.Listening) }") in page.indexOf("ListHeader(songs.size,")..page.indexOf("key = \"periods\""))
-        assertTrue("besideSort: @Composable () -> Unit = {}," in File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText())
+        assertTrue("besideSort: @Composable () -> Unit = {}," in File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText())
         assertTrue(File("src/main/res/values/strings_insights.xml").readText().contains("""<string name="insights_open">Open Insights</string>"""))
     }
 

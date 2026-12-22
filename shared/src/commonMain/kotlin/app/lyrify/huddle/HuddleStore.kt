@@ -12,6 +12,8 @@ import app.lyrify.backup.JsonFields.int
 import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.ZipLimits
+import app.lyrify.data.keepAside
+import app.lyrify.data.writeSynced
 import app.lyrify.data.writeWithRetries
 import app.lyrify.stats.PlayRow
 import app.lyrify.stats.PlaysSchema
@@ -647,40 +649,13 @@ internal class OkioHuddleFiles(
             return try {
                 HuddleJson.decode(text)
             } catch (e: SerializationException) {
-                throw CorruptionException("Unreadable huddle, kept as ${keep(bytes)}", e)
+                throw CorruptionException("Unreadable huddle, kept as ${keepAside(fileSystem, backupDir, "huddle", bytes, clock, log)}", e)
             }
         }
 
         override suspend fun writeTo(t: HuddleState, sink: BufferedSink) {
             sink.write(HuddleJson.encode(t).encodeToByteArray())
         }
-
-        /** [bytes] copied to [backupDir], and the note StartedOver reads on Android made first; the copy's name. */
-        private fun keep(bytes: ByteArray): String {
-            writeSynced(fileSystem, backupDir / "$NOTE$NOTE_SUFFIX", ByteArray(0))
-            val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
-            copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
-            val copy = backupDir / "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX"
-            // On storage before Huddle starts over.
-            writeSynced(fileSystem, copy, bytes, mustCreate = true)
-            log("huddle unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
-            copies.forEach { old ->
-                try {
-                    fileSystem.delete(old, mustExist = false)
-                } catch (e: IOException) {
-                    log("huddle: old copy ${old.name} not removed: ${e::class.simpleName}")
-                }
-            }
-            return copy.name
-        }
-    }
-
-    internal companion object {
-        /** HuddleSerializer's on Android: the note's name and StartedOver's suffix, so the two read alike. */
-        const val NOTE: String = "huddle"
-        const val NOTE_SUFFIX: String = "-started-over"
-        const val BACKUP_PREFIX: String = "huddle-corrupt-"
-        const val BACKUP_SUFFIX: String = ".json"
     }
 }
 
@@ -782,19 +757,6 @@ internal class OkioHuddlePhotos(
         const val SUFFIX = ".jpg"
         const val PART = ".part"
     }
-}
-
-/**
- * [bytes] written to [path] and synced to storage ([syncFile]) before this returns, as Android's SYNC writes (a file there
- * already is replaced, unless [mustCreate]).
- */
-internal fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
-    fileSystem.openReadWrite(path, mustCreate = mustCreate).use { handle ->
-        handle.resize(0)
-        handle.write(0, bytes, 0, bytes.size)
-        handle.flush()
-    }
-    syncFile(path)
 }
 
 /**

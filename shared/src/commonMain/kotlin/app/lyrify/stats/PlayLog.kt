@@ -9,8 +9,8 @@ import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 import app.lyrify.audio.OutputKind
-import app.lyrify.huddle.OkioHuddleFiles
-import app.lyrify.huddle.writeSynced
+import app.lyrify.data.STARTED_OVER_SUFFIX
+import app.lyrify.data.writeSynced
 import app.lyrify.library.SongRef
 import app.lyrify.player.OWN_QUEUE_KEY
 import app.lyrify.player.SourceKind
@@ -399,7 +399,7 @@ internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: P
     val dir = file.parent
     if (dir == null || !fileSystem.exists(file)) return null
     try {
-        writeSynced(fileSystem, noteDir / "${file.name}${OkioHuddleFiles.NOTE_SUFFIX}", ByteArray(0))
+        writeSynced(fileSystem, noteDir / "${file.name}$STARTED_OVER_SUFFIX", ByteArray(0))
     } catch (_: IOException) {
         return null
     }

@@ -520,4 +520,10 @@ class OwnPlaybackTest {
         runCurrent()
         assertEquals(5, posts)
     }
+
+    @Test
+    fun `shared TIME_UNSET equals Media3's, and is a song's length until the player knows it`() {
+        assertEquals(C.TIME_UNSET, TIME_UNSET)
+        assertEquals(C.TIME_UNSET, Transport().durationMs)
+    }
 }

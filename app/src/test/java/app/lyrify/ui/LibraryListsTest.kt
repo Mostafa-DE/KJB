@@ -12,7 +12,6 @@ import app.lyrify.stats.SongPlays
 import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -140,26 +139,6 @@ class LibraryListsTest {
         )
         // One heading per run of songs: "(Dear Tide)" sits among the other D titles, never above "#" and "A".
         assertEquals(listOf("#", "A", "A", "C", "D", "D", "D", "E", "T", "ا", "ب", "س"), sorted.map(::heading))
-    }
-
-    @Test
-    fun `the list header drops the chip's word, then Shuffle's, then Play's, then the chip, before anything overlaps`() {
-        val shuffle = PartWidth(label = 100, icon = 48)
-        val play = PartWidth(label = 90, icon = 48)
-        val chip = PartWidth(label = 120, icon = 56)
-        fun fit(width: Int, sort: PartWidth? = chip) = headerFit(width, fixed = 100, shuffle, play, sort)
-
-        assertEquals(HeaderFit(true, true, ChipFit.LABEL), fit(410))
-        assertEquals(HeaderFit(true, true, ChipFit.ICON), fit(346))
-        assertEquals(HeaderFit(false, true, ChipFit.ICON), fit(294))
-        assertEquals(HeaderFit(false, false, ChipFit.ICON), fit(252))
-        assertEquals(HeaderFit(false, false, ChipFit.NONE), fit(251))
-        // Narrower than even that: the fewest parts, never a chip over Play.
-        assertEquals(HeaderFit(false, false, ChipFit.NONE), fit(100))
-        // No chip: Shuffle, then Play.
-        assertEquals(HeaderFit(true, true, ChipFit.NONE), fit(290, sort = null))
-        assertEquals(HeaderFit(false, true, ChipFit.NONE), fit(238, sort = null))
-        assertEquals(HeaderFit(false, false, ChipFit.NONE), fit(237, sort = null))
     }
 
     @Test
@@ -302,7 +281,7 @@ class LibraryListsTest {
     fun `a queue edit makes no new LibraryUi, so playing a song draws no tab again`() {
         // Council round 2 (Opus P3-B): LibraryUi held the queues, so the tap that starts a song (a new queue) made a new
         // one and drew every kept tab's rows again. The two that list queues read them themselves.
-        val parts = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText()
+        val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()
         assertFalse(parts.substringAfter("class LibraryUi(").substringBefore(")").contains("queues"))
         assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
         val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
@@ -381,33 +360,9 @@ class LibraryListsTest {
 
     // A song row's length at its end (LN1)
 
+    // The length itself and its words: shared-ui's FormatsTest (songLengthsReadAsTheRowsDo, U2c).
     @Test
-    fun `a row shows its song's length as the player's clock does, and nothing for a length unknown`() {
-        assertEquals("5:07", rowLength(307_000))
-        assertEquals("0:01", rowLength(1_000))
-        assertEquals("59:59", rowLength(3_599_999))
-        assertEquals("1:02:13", rowLength(3_733_000))
-        // MediaStore's 0 for a length it could not read, and under a second, which would say "0:00".
-        assertNull(rowLength(0))
-        assertNull(rowLength(-1))
-        assertNull(rowLength(999))
-    }
-
-    @Test
-    fun `TalkBack hears the length in words after the note, each part but those at none`() {
-        assertEquals(listOf(R.plurals.lib_length_minutes to 5, R.plurals.tones_seconds to 7), spokenLength(307_000))
-        assertEquals(listOf(R.plurals.lib_length_hours to 1, R.plurals.lib_length_minutes to 2, R.plurals.tones_seconds to 13), spokenLength(3_733_000))
-        assertEquals(listOf(R.plurals.lib_length_minutes to 3), spokenLength(180_000))
-        assertEquals(listOf(R.plurals.lib_length_hours to 1, R.plurals.tones_seconds to 5), spokenLength(3_605_000))
-        assertEquals(listOf(R.plurals.tones_seconds to 45), spokenLength(45_900))
-        // A length the row hides is not said either.
-        assertEquals(emptyList<Pair<Int, Int>>(), spokenLength(0))
-        assertEquals(emptyList<Pair<Int, Int>>(), spokenLength(999))
-        assertEquals(emptyList<Pair<Int, Int>>(), spokenLength(-61_000))
-        val strings = File("src/main/res/values").listFiles().orEmpty().filter { it.name.startsWith("strings") }.joinToString("\n") { it.readText() }
-        assertTrue(strings.contains("<item quantity=\"one\">%d hour</item>") && strings.contains("<item quantity=\"other\">%d hours</item>"))
-        assertTrue(strings.contains("<item quantity=\"one\">%d minute</item>") && strings.contains("<item quantity=\"other\">%d minutes</item>"))
-        assertTrue(strings.contains("<item quantity=\"one\">%d second</item>") && strings.contains("<item quantity=\"other\">%d seconds</item>"))
+    fun `TalkBack hears the length in words after the note`() {
         assertEquals(
             "Paper Lantern, Tin Roof, Synced lyrics, 5 minutes 7 seconds",
             songRowWords("Paper Lantern", "Tin Roof", "Synced lyrics", note = null, line = null, playing = null, length = "5 minutes 7 seconds"),
@@ -443,16 +398,16 @@ class LibraryListsTest {
 
     @Test
     fun `a length shows as on the song rows, small in the secondary ink and on one line, and TalkBack hears it in words (the wiring, read from the source)`() {
-        // No Compose renderer on the JVM: rowLength and spokenLength, above, are the format and the words.
-        val parts = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText()
-        assertTrue(parts.contains("fun SongLength(ms: Long, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {"))
-        val shown = parts.substringAfter("fun SongLength(").substringBefore("\n}\n")
+        // No Compose renderer on the JVM: rowLength and spokenLength (shared-ui's FormatsTest) are the format and the words.
+        val shared = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Components.kt").readText()
+        assertTrue(shared.contains("fun SongLength(ms: Long, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {"))
+        val shown = shared.substringAfter("fun SongLength(").substringBefore("\n}\n")
         // A length unknown (0, or under a second) shows nothing, and is not said either.
         assertTrue(shown.contains("val length = rowLength(ms) ?: return"))
         assertTrue(shown.contains("Text(length, style = MaterialTheme.typography.bodySmall.tabular(), color = color, maxLines = 1, softWrap = false, modifier = modifier.semantics { contentDescription = words })"))
-        assertTrue(parts.substringAfter("fun lengthWords(").substringBefore("\n\n").contains("spokenLength(ms).map { (words, count) -> pluralStringResource(words, count, count) }.joinToString(\" \")"))
+        assertEquals("spokenLength(ms).map { (words, count) -> pluralStringResource(words, count, plainNumber(count.toLong())) }.joinToString(\" \")", shared.substringAfter("fun lengthWords(ms: Long): String = ", "").substringBefore("\n"))
         // A row that opens something shows it at the end of its line when given one (What <name> played), and says it.
-        val nav = parts.substringAfter("fun NavRow(").substringBefore("\n}\n")
+        val nav = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText().substringAfter("fun NavRow(").substringBefore("\n}\n")
         assertTrue(nav.contains("lengthMs: Long = 0,"))
         assertTrue(nav.contains("SongLength(lengthMs, Modifier.padding(start = 8.dp))"))
         // Changed on purpose (council round 3): an empty line (a count still read) is not said.

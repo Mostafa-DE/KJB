@@ -1,6 +1,11 @@
 package app.lyrify.ui
 
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
 import android.graphics.drawable.ColorDrawable
+import android.os.Looper
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
@@ -13,6 +18,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -21,21 +28,47 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ApplicationProvider
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
+import app.lyrify.data.LedgerState
+import app.lyrify.library.FakeLibrarySource
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.SongsRead
+import app.lyrify.library.song
+import app.lyrify.lyrics.Removal
+import app.lyrify.player.PlaybackService
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import app.lyrify.settings.SettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 
 /**
@@ -84,6 +117,13 @@ class AppShellTest {
     }
 
     @Test
+    fun androidsFeaturesAreAllOnSoItsAppHidesNothing() {
+        // The graph MainActivity builds; read by its text, so a flag added later is checked too (IosShellTest's mirror).
+        val features = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).features
+        assertFalse(features.toString(), "=false" in features.toString())
+    }
+
+    @Test
     fun aDockSwitchWritesNothingAndLeavingTheScreenKeepsTheTabShownOutsideTheSettings() {
         val context = compose.activity
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
@@ -98,7 +138,7 @@ class AppShellTest {
         // The next start opens on it; settings.json does not hold it, so coming back sends the screens no new settings.
         assertEquals(DockTab.PLAYLISTS, StartCopy.tab(context))
         assertFalse("lastTab" in SettingsJson.encode(Settings()))
-        assertTrue("remember(context) { StartCopy.tab(context) }" in File("src/main/java/app/lyrify/ui/AppShell.kt").readText())
+        assertTrue("remember(context) { StartCopy.tab(context) }" in File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
     }
 
     @Test
@@ -115,7 +155,7 @@ class AppShellTest {
         // Counted once at the start as before (no "All done" the first time Tools or the AI page opens), then only where
         // they show or the dock's dot needs them, never in MainActivity (area council u1, item 9). The first count waits
         // for the ledger's first read: an empty ledger before it would count 0 and stay "All done" (Grok on w1fix).
-        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        val shell = File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText()
         listOf(
             "val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED",
             "produceState<Pair<Int, Int>?>(null, ledger, ledgerRead, ai.enabled, aiCounted) {",
@@ -135,9 +175,9 @@ class AppShellTest {
         // bp1's dump on the phone (2026-12-02): an item's click and its name on two nodes. Both looks, both trees.
         val tabs = listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
         var style by mutableStateOf(DockStyle.STANDARD)
-        compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}) } }
+        compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}, capsule = Modifier, itemTarget = { Modifier }) } }
         val resources = compose.activity.resources
-        val names = tabs.associateBy { dockItemName(resources.getString(it.label), resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
+        val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
         DockStyle.entries.forEach { shown ->
             compose.runOnUiThread { style = shown }
             compose.waitForIdle()
@@ -156,6 +196,145 @@ class AppShellTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun theAppSetsItsCoversAtStartBeforeAnyScreenIsDrawn() {
+        // u-plan.md D4: the Application's onCreate sets coverPort; SongCover and backdropArt read it, and fail unset.
+        assertSame(AndroidCovers, runCatching { coverPort }.getOrNull())
+        // Read from the source too: the port lives the whole sandbox, so an earlier class's MainActivity could have set it.
+        val start = File("src/main/java/app/lyrify/Lyrify.kt").readText().substringAfter("class LyrifyApplication : Application()").substringAfter("override fun onCreate() {", "")
+        assertTrue(start.substringBefore("\n    }\n").contains("\n        coverPort = AndroidCovers\n"))
+    }
+
+    @Test
+    fun theAppSetsItsGraphAtStartAndAScreenWithNoGraphProvidedReadsIt() {
+        // u-plan.md D4: the Application's onCreate sets uiGraph, LocalUiGraph's default; a provider still overrides it.
+        val graph = runCatching { uiGraph }.getOrNull()
+        assertTrue("$graph", graph is AndroidUiGraph)
+        var read: UiGraph? = null
+        compose.setContent { read = LocalUiGraph.current }
+        compose.waitForIdle()
+        assertSame(graph, read)
+    }
+
+    @Test
+    fun aFullScreenKeepsTheDialogThemesDimBehindItAndAConfirmDialogDrawsItsOwnScrim() {
+        // FullScreen (Tones' song picker) is the dialog window it was before U2d0a, the theme's dim behind it as it fades
+        // in and out; ConfirmDialog's window has no dim, as it draws its own scrim.
+        var confirming by mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme {
+                    SongPickerScreen(LedgerState(), onDismiss = {}, onPick = {})
+                    if (confirming) ConfirmDialog("Delete Rook's tone?", "Delete", "Cancel", onConfirm = {}, onDismiss = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        val picker = checkNotNull(ShadowDialog.getLatestDialog().window).attributes
+        val themeDim = ShadowDialog.getLatestDialog().context.obtainStyledAttributes(intArrayOf(android.R.attr.backgroundDimAmount))
+            .run { getFloat(0, 0f).also { recycle() } }
+        assertTrue("$themeDim", themeDim > 0f)
+        assertTrue(picker.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0)
+        assertEquals(themeDim, picker.dimAmount, 0f)
+        confirming = true
+        compose.waitForIdle()
+        val confirm = checkNotNull(ShadowDialog.getLatestDialog().window).attributes
+        assertTrue(confirm !== picker)
+        assertEquals(0f, confirm.dimAmount, 0f)
+    }
+
+    @Test
+    fun theSharedHelpersWithNoGraphProvidedReadAndChangeTheAppsOwnStores() {
+        // Call sites of uiGraph's members: the settings, the library, the playlists and Favourites the app keeps are
+        // what the shared helpers show, and a change through them is the app's. Each wait ends in an assertion.
+        val app = compose.activity.application
+        val rook = song("Music/Rook/Lantern.mp3")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(rook))), flowOf(Settings()), scope))
+        val playlists = LibraryGraph.playlists(app)
+        val before = runBlocking { Lyrify.settings(app).settings.first() }.library
+        val made = runBlocking { playlists.create("Rook's", listOf(rook.ref)) }
+        try {
+            runBlocking { assertTrue(Lyrify.settings(app).update { it.copy(library = it.library.copy(showFileNames = !before.showFileNames)) }) }
+            runBlocking { assertTrue(playlists.setSongs(listOf(rook.ref), true)) }
+            var ui: LibraryUi? = null
+            var settings: Settings? = null
+            var store: SettingsStore? = null
+            var change: (((Settings) -> Settings) -> Unit)? = null
+            var favourite = false
+            compose.setContent {
+                CompositionLocalProvider(LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides remember { ToastState() }) {
+                    ui = rememberLibraryUi()
+                    settings = rememberSettings()
+                    store = rememberSettingsStore()
+                    change = rememberSettingsChange()
+                    favourite = rememberHeart(rook.ref).first
+                }
+            }
+            runCatching { compose.waitUntil(5_000) { ui?.library != null && favourite && ui?.playlists?.playlists.orEmpty().any { it.id == made?.id } && settings?.library?.showFileNames != before.showFileNames } }
+            assertEquals(listOf(rook.ref), ui?.library?.songs?.map { it.ref })
+            assertTrue(ui?.playlists?.playlists.orEmpty().any { it.id == made?.id })
+            assertTrue(favourite)
+            assertEquals(!before.showFileNames, settings?.library?.showFileNames)
+            assertEquals(!before.showFileNames, ui?.settings?.library?.showFileNames)
+            assertEquals(!before.showFileNames, runBlocking { store?.settings?.first() }?.library?.showFileNames)
+            compose.runOnIdle { change?.invoke { it.copy(library = it.library.copy(showFileNames = before.showFileNames)) } }
+            runCatching { compose.waitUntil(5_000) { runBlocking { Lyrify.settings(app).settings.first() }.library.showFileNames == before.showFileNames } }
+            assertEquals(before.showFileNames, runBlocking { Lyrify.settings(app).settings.first() }.library.showFileNames)
+        } finally {
+            runBlocking {
+                Lyrify.settings(app).update { it.copy(library = before) }
+                playlists.setSongs(listOf(rook.ref), false)
+                made?.let { playlists.delete(it.id) }
+            }
+            LibraryGraph.putRepository(library)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun theFirstRunTourFindsSearchToolsAndTheDocksCapsuleOnTheRealShell() {
+        // The marks are the shell's to pass (Dock has no defaults for them): without them the tour skips Search and Tools,
+        // and a song it points at may sit under the bar (Tour.kt dockStop, TourTargets.chrome).
+        val tour = Tour()
+        // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
+        Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            val scope = rememberCoroutineScope()
+            LyrifyTheme {
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalTour provides tour) {
+                    TourHost {
+                        AppShell(
+                            settings = Settings(nav = NavSettings(setupDone = true)),
+                            onSettings = {},
+                            ledger = LedgerState(),
+                            counts = emptyMap(),
+                            checks = 0,
+                            ledgerRead = true,
+                            track = null,
+                            connected = false,
+                            ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                            aiActions = AiActions({}, {}, {}, {}, { "" }),
+                            grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
+                            versionName = "4.6",
+                            checkActions = CheckActions({ _, _ -> error("not asked") }, { error("not asked") }, { error("not asked") }, { _, _ -> error("not asked") }),
+                            checkAnswers = remember(scope) { CheckAnswers(scope) },
+                            onRetryFailed = {},
+                            onRemove = { Removal.REMOVED },
+                            destination = null,
+                            onDestinationOpened = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, tour.targets.of(TourStop.SEARCH).size)
+        assertEquals(1, tour.targets.of(TourStop.TOOLS).size)
+        assertEquals(1, tour.targets.chrome().size)
     }
 
     @Test
@@ -211,7 +390,7 @@ class AppShellTest {
     @Test
     fun `a page's own Back button is the phone's Back`() {
         // Unit tests run in the module's folder.
-        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        val shell = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/AppShell.kt").readText()
         // The shell's back for pages follows the finger (predictive back) and ends in nav.back().
         assertTrue(Regex("""PredictiveBack\(enabled = .*state\.pages\.isNotEmpty\(\).*\{ events ->[\s\S]{0,300}?val back = backFromPages\(nav""").containsMatchIn(shell))
         assertTrue(shell.substringAfter("private class PlainBack(").substringBefore("\n}\n").contains("nav.back()"))
@@ -219,7 +398,7 @@ class AppShellTest {
         val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
         assertTrue(Regex("""ic_arrow_back[^\n]*\{ nav\.back\(\) }""").containsMatchIn(collections))
         val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
-        assertTrue(Regex("""ic_arrow_back[^\n]*onBack\)""").containsMatchIn(library))
+        assertTrue(Regex("""glyph\(Glyph\.ARROW_BACK\)[^\n]*onBack\)""").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()))
         assertTrue("BackTopBar(title, under, backdrop) { nav.back() }" in library)
     }
 
@@ -280,5 +459,65 @@ class AppShellTest {
         assertFalse(discard, "AddonDownloads.start" in discard)
         val beforeForeground = worker.substringAfter("private suspend fun night(session: AddonSession)").substringBefore("if (!foreground(null))")
         assertTrue("AddonDownloads.startIfIdle" in beforeForeground)
+    }
+}
+
+/** Robolectric starts the app again for each test, in one JVM: each start's screens read its own graph. A default kept
+ * for the process (staticCompositionLocalOf) would give every start the first one's graph (u-plan.md D4). */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@Config(sdk = [35])
+class AppGraphStartsTest(@Suppress("unused") private val start: Int) {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun eachAppStartGivesTheScreensWithNoGraphProvidedItsOwnGraph() {
+        val graph = uiGraph
+        assertTrue("each start makes its own graph", started.none { it === graph })
+        started += graph
+        var read: UiGraph? = null
+        compose.setContent { read = LocalUiGraph.current }
+        compose.waitForIdle()
+        assertSame(graph, read)
+    }
+
+    companion object {
+        private val started = mutableListOf<UiGraph>()
+
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "start {0}")
+        fun starts() = listOf(1, 2)
+    }
+}
+
+/** MainActivity's own graph is remember(toasts, LocalResources.current), and LocalResources is LocalContext's Resources
+ * (Compose 1.13): a dark-mode switch made in place (configChanges uiMode) keeps the activity and that Resources, so the
+ * graph and the shared helpers' collects stay. Driven by its controller, not a compose rule, which waits for an idle app. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainActivityGraphTest {
+    @Test
+    fun aDarkModeSwitchKeepsTheActivityAndItsResourcesSoItsGraphStays() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        // As InstallDialogReturnTest: a shared storage to ask about, no update check from a test; the player's service
+        // binds to nothing (CampPlayerLayoutTest), else media3 gets a null name.
+        ShadowEnvironment.addExternalDir("music")
+        app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        val kjb = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = kjb.get()
+            val resources = activity.resources
+            assertFalse(resources.configuration.isNightModeActive)
+            RuntimeEnvironment.setQualifiers("+night")
+            // Android's change, as the manifest takes it: in place for uiMode, else the activity made again.
+            kjb.configurationChange()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(kjb.get().resources.configuration.isNightModeActive)
+            assertSame(activity, kjb.get())
+            assertSame(resources, kjb.get().resources)
+        } finally {
+            kjb.pause().stop().destroy()
+        }
     }
 }

@@ -9,7 +9,6 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,20 +27,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -52,9 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -306,49 +295,6 @@ internal fun LinkText(text: String, onClick: (() -> Unit)?, modifier: Modifier =
 /** The sheet's song title (.shh .t): Bricolage 21/26. */
 private val SheetSongTitle = display(21, 26, -0.01)
 
-/**
- * A row of a sheet: its icon, its words (and a [supporting] line under them), maybe a value and a chevron; 52 dp tall;
- * [danger] in red; dimmed and fixed when not [enabled], as CheckRow is.
- */
-@Composable
-internal fun ActionRow(
-    @DrawableRes icon: Int,
-    text: String,
-    modifier: Modifier = Modifier,
-    supporting: String? = null,
-    danger: Boolean = false,
-    chevron: Boolean = false,
-    iconTint: Color = Color.Unspecified,
-    enabled: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val content = if (danger) colors.error else colors.onSurface
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .heightIn(min = 52.dp)
-            .alpha(if (enabled) 1f else DISABLED_ALPHA)
-            .padding(horizontal = 8.dp),
-    ) {
-        Icon(painterResource(icon), contentDescription = null, tint = iconTint.takeOrElse { if (danger) colors.error else colors.onSurfaceVariant }, modifier = Modifier.size(22.dp))
-        Column(Modifier.weight(1f)) {
-            Text(text, style = MaterialTheme.typography.bodyLarge, color = content)
-            supporting?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
-        }
-        // The tail (.tail): its value and the chevron 6 dp apart.
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            trailing?.invoke()
-            if (chevron) Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        }
-    }
-}
-
 /** The heart as a sheet row: a filled coral heart and "On" while it is on; TalkBack hears what a tap does. */
 @Composable
 private fun FavouriteRow(on: Boolean, onToggle: () -> Unit) {
@@ -571,50 +517,6 @@ internal fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: (
     }
 }
 
-/**
- * A name for something new or renamed: a field that starts at [start] ([NameField]), maybe a [text] saying why; Create
- * (or [confirm]) waits for a name.
- */
-@Composable
-internal fun NameDialog(
-    title: String,
-    start: String,
-    @DrawableRes icon: Int,
-    onDismiss: () -> Unit,
-    @StringRes confirm: Int = R.string.lib_create,
-    text: String? = null,
-    onName: (String) -> Unit,
-) {
-    var name by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(nameField(start)) }
-    ConfirmDialog(
-        title = title,
-        confirm = stringResource(confirm),
-        dismiss = stringResource(R.string.remove_cancel),
-        onConfirm = { onName(name.text.trim()) },
-        onDismiss = onDismiss,
-        text = text,
-        icon = icon,
-        destructive = false,
-        confirmEnabled = name.text.isNotBlank(),
-    ) {
-        NameField(name, { name = it.copy(text = it.text.take(MAX_NAME)) }, stringResource(R.string.lib_name))
-    }
-}
-
-/**
- * A dialog's name field: focused with the keyboard up when the dialog opens, not again after a turn of the phone
- * ([FocusOnOpen]), so a name is typed at once; a rename's text starts selected ([nameField]).
- */
-@Composable
-internal fun NameField(name: TextFieldValue, onName: (TextFieldValue) -> Unit, label: String) {
-    val focus = remember { FocusRequester() }
-    FocusOnOpen(focus, opens = 1)
-    LyrifyField(name, onName, Modifier.fillMaxWidth().focusRequester(focus), label = label)
-}
-
-/** A name field's start, and Search's words at each Search tap: [start] all selected, so typing replaces it; empty for a new name. */
-fun nameField(start: String): TextFieldValue = TextFieldValue(start, TextRange(0, start.length))
-
 /** KJB's own "Move 2 songs to trash?", before the phone's: from the song sheet, a selection, the player and Duplicates. */
 @Composable
 internal fun SongTrashDialog(count: Int, onCancel: () -> Unit, onConfirm: () -> Unit) {
@@ -644,9 +546,3 @@ internal fun ToneEditorFor(song: Song, entry: LedgerEntry?, onSaved: (SavedTone)
 }
 
 private const val BITS_PER_BYTE: Long = 8
-
-/** The longest playlist or queue name. */
-private const val MAX_NAME = 80
-
-/** A row that cannot act now ([ActionRow]'s enabled), at Material's disabled opacity as CheckRow's. */
-private const val DISABLED_ALPHA = 0.38f

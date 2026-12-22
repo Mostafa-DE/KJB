@@ -10,4 +10,46 @@
     <string name="index_japanese">Japanese</string>
     <string name="index_han">Han</string>
     <string name="index_row_state">%1$s of %2$s</string>
+    <!-- TalkBack's words for a song's length on its row, "1 hour 2 minutes 13 seconds". -->
+    <plurals name="lib_length_hours">
+        <item quantity="one">%1$s hour</item>
+        <item quantity="other">%1$s hours</item>
+    </plurals>
+    <plurals name="lib_length_minutes">
+        <item quantity="one">%1$s minute</item>
+        <item quantity="other">%1$s minutes</item>
+    </plurals>
+    <plurals name="tones_seconds">
+        <item quantity="one">%1$s second</item>
+        <item quantity="other">%1$s seconds</item>
+    </plurals>
+    <!-- The list header -->
+    <string name="lib_shuffle">Shuffle</string>
+    <string name="lib_play">Play</string>
+    <!-- TalkBack name of Add all on a collection page; %1$s is the count in the phone's digits. -->
+    <plurals name="lib_add_all">
+        <item quantity="one">Add all %1$s song</item>
+        <item quantity="other">Add all %1$s songs</item>
+    </plurals>
+    <!-- TalkBack name of the sort chip, "Sort by Title". -->
+    <string name="lib_sort_by">Sort by %1$s</string>
+    <!-- A name dialog -->
+    <string name="lib_name">Name</string>
+    <string name="lib_create">Create</string>
+    <string name="remove_cancel">Cancel</string>
+    <!-- The player -->
+    <string name="player_close">Close the player</string>
+    <string name="player_favourited">Added to Favourites</string>
+    <string name="player_unfavourited">Removed from Favourites</string>
+    <string name="player_favourite_failed">Favourites could not be saved.</string>
+    <string name="player_undo">Undo</string>
+    <!-- A setting that could not be stored -->
+    <string name="settings_not_saved">Couldn't save that setting. Try again.</string>
+    <!-- A heart's TalkBack name: what a tap does now. -->
+    <string name="lib_favourite_album">Favourite this album</string>
+    <string name="lib_favourite_artist">Favourite this artist</string>
+    <string name="lib_favourite_folder">Favourite this folder</string>
+    <string name="lib_favourite_playlist">Favourite this playlist</string>
+    <string name="lib_favourite_song">Favourite this song</string>
+    <string name="lib_unfavourite">Remove from Favourites</string>
 </resources>

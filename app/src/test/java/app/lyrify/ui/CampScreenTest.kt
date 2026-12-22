@@ -807,11 +807,11 @@ class CampScreenTest {
         assertTrue(player.contains("CampfireButton("))
         // The Library card sits above the friends row, the bars above the Now bar.
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))
-        assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("CampBars("))
+        assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("CampBars("))
         // Every list's tap goes through PlaybackCommands.play: in a Camp it waits there for the Camp's sheet.
         val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
         assertTrue(connection.contains("if (campAsks(HuddleGraph.camp(context).view.value, source)) {"))
-        assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("        CampHost()\n"))
+        assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("        CampHost()\n"))
     }
 
     @Test

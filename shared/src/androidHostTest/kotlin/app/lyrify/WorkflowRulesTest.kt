@@ -10,8 +10,9 @@ import java.io.File
  * the sign job holds the friend's App Store Connect key: only `push` and `workflow_dispatch` triggers, every action pinned
  * to a commit, secrets only in a sign job that waits in the `testflight` environment, needs build, runs no repository
  * code, checks build's archive hash, logs every signing tool to a runner file and checks the entitlements before the
- * upload; no cache in build; one artifact, build's archive, kept a day. Read as text, `#` comment lines left out, as
- * ProfileKeysTest reads the profile journeys, at whatever indent the file uses; a file it cannot read fails. A Codemagic
+ * upload; no cache in build; build's archive kept a day, and the launch test's result kept 14 days. Read as text, `#`
+ * comment lines left out, as ProfileKeysTest reads the profile journeys, at whatever indent the file uses; a file it
+ * cannot read fails. A Codemagic
  * fallback's `codemagic.yaml` keeps build and sign apart (design.md 10.1).
  */
 class WorkflowRulesTest {
@@ -68,6 +69,7 @@ class WorkflowRulesTest {
                 "build's setup-gradle caches",
                 "artifact upload not build's one-day archive: build",
                 "artifact upload not build's one-day archive: sign",
+                "artifact upload not build's one-day archive: test",
                 "sign: no environment testflight",
                 "sign: no needs build",
                 "sign: checkout, Gradle, archive or cache",
@@ -112,7 +114,10 @@ class WorkflowRulesTest {
             jobs.forEach { (name, job) ->
                 stepsOf(job).filter { "actions/upload-artifact@" in it }.forEachIndexed { index, step ->
                     val archive = name == "build" && index == 0 && ".xcarchive.tar" in step && Regex("""retention-days:\s*1\s*$""", RegexOption.MULTILINE).containsMatchIn(step)
-                    if (!archive) add("artifact upload not build's one-day archive: $name")
+                    val launch = name == "test" && index == 0 &&
+                        listOf("name: launch-test-xcresult", "path: \${{ runner.temp }}/LaunchTest.xcresult", "retention-days: 14")
+                        .all { Regex("""^\s*${Regex.escape(it)}\s*$""", RegexOption.MULTILINE).containsMatchIn(step) }
+                    if (!archive && !launch) add("artifact upload not build's one-day archive: $name")
                 }
             }
             signing.forEach { (name, job) -> addAll(signRules(job).map { "$name: $it" }) }
@@ -324,6 +329,16 @@ class WorkflowRulesTest {
             |      ALL: ${'$'}{{ toJSON(secrets) }}
             |    steps:
             |      - run: echo test
+            |      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+            |        with:
+            |          name: launch-test-xcresult
+            |          path: ${'$'}{{ runner.temp }}/LaunchTest.xcresult
+            |          retention-days: 14
+            |      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+            |        with:
+            |          name: launch-test-xcresult
+            |          path: ${'$'}{{ runner.temp }}/Other.xcresult
+            |          retention-days: 14
         """.trimMargin()
 
         /** Legal YAML that GitHub accepts, indented by four spaces. */

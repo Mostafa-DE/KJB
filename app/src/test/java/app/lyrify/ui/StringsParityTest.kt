@@ -20,8 +20,9 @@ import java.io.File
 /**
  * Every string of :shared-ui has words in each language KJB ships, and one that :app keeps a copy of reads through
  * compose resources as :app's own does through Android's getString, numbers and all, so a screen that moves says the
- * same words (lyrify-bench handoff/ios/u-plan.md, U1b). :app keeps the two its own screens read and index_row_state,
- * whose %d is the oracle for the phone's digits; the rest have nothing to fill in.
+ * same words (lyrify-bench handoff/ios/u-plan.md, U1b). :app keeps the copies its own screens still read and
+ * index_row_state, whose %d is the oracle for the phone's digits; a shared string or plural :app does not keep may
+ * still take a %s.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -53,15 +54,19 @@ class StringsParityTest {
         assertEquals(digits, String.format(resources.configuration.locales[0], "%d", 1234))
         assertEquals(minusFive, String.format(resources.configuration.locales[0], "%d", -5))
         val strings = sharedResources<StringResource>("getAllStringResources")
-        // Exactly the 50 that Status.kt and IndexStrip.kt read, the screens U1d moves first.
-        val read = uiSources().filter { it.name == "Status.kt" || it.name == "IndexStrip.kt" }
+        // The strings Status.kt, IndexStrip.kt, OnboardingScreen.kt, BottomBar.kt, Lists.kt, Sheets.kt and Controls.kt read.
+        val read = uiSources().filter { it.name in setOf("Status.kt", "IndexStrip.kt", "OnboardingScreen.kt", "BottomBar.kt", "Lists.kt", "Sheets.kt", "Controls.kt") }
             .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
-        assertEquals(50, read.size)
+        assertEquals(110, read.size)
         assertEquals(read, strings.keys.toSortedSet())
         assertEquals(emptyList<String>(), strings.filter { runBlocking { getString(it.value) }.isBlank() }.map { it.key })
         val (kept, onlyShared) = strings.entries.partition { resources.getIdentifier(it.key, "string", context.packageName) != 0 }
-        assertEquals(setOf("group_to_check", "index_row_state", "lib_no_year"), kept.map { it.key }.toSet())
-        assertEquals(emptyList<String>(), onlyShared.filter { PLACE.containsMatchIn(runBlocking { getString(it.value) }) }.map { it.key })
+        assertEquals(setOf("check_back", "group_to_check", "huddle_title", "index_row_state", "lib_favourite_song", "lib_no_year", "lib_play", "lib_shuffle", "lib_unfavourite", "nav_attention", "nav_library", "nav_playlists", "ob_skip_tour", "open_app_info", "player_undo", "remove_cancel", "settings_not_saved", "setup_done", "setup_not_now", "step_count"), kept.map { it.key }.toSet())
+        val (keptPlurals, onlySharedPlurals) = sharedResources<PluralStringResource>("getAllPluralStringResources").entries.partition { resources.getIdentifier(it.key, "plurals", context.packageName) != 0 }
+        assertEquals(setOf("tones_seconds"), keptPlurals.map { it.key }.toSet())
+        // A leftover %d would show as written; a %s is filled by the screen (ob_files_hint).
+        assertEquals(emptyList<String>(), onlyShared.filter { Regex("""%(?:\d+\$)?[+,]?d""").containsMatchIn(runBlocking { getString(it.value) }) }.map { it.key })
+        assertEquals(emptyList<String>(), onlySharedPlurals.filter { (_, plural) -> NUMBERS.any { Regex("""%(?:\d+\$)?[+,]?d""").containsMatchIn(runBlocking { getPluralString(plural, it.toInt()) }) } }.map { it.key })
         val wrong = NUMBERS.flatMap { number ->
             kept.mapNotNull { (name, shared) ->
                 val id = resources.getIdentifier(name, "string", context.packageName)
@@ -69,7 +74,7 @@ class StringsParityTest {
                 val (own, args) = arguments(text, number)
                 // With nothing to fill in, a screen asks for the text as it is, where a lone % is fine.
                 difference(name, if (own.isEmpty()) text else resources.getString(id, *own), runBlocking { getString(shared, *args) })
-            } + sharedResources<PluralStringResource>("getAllPluralStringResources").mapNotNull { (name, shared) ->
+            } + keptPlurals.mapNotNull { (name, shared) ->
                 val id = resources.getIdentifier(name, "plurals", context.packageName)
                 val count = number.toInt()
                 // A screen passes the same arguments whichever form the count takes, so the form with the most places names them.
@@ -101,7 +106,10 @@ class StringsParityTest {
         val NUMBERS = listOf(0L, 1L, 2L, 3L, 11L, 100L, 1_234L, -5L)
         val PLACE = Regex("""%(?:(\d+)\$)?[+,]?([ds])""")
         val NAMES = listOf("Wren", "Auk", "Kit", "Rook")
-        /** A resource folder of one language, with any qualifiers after it: values-ar, values-sv-rSE, values-ar-v31, values-b+sr+Latn. */
+        /**
+         * A resource folder of one language, with any qualifiers after it: values-ar, values-sv-rSE, values-ar-v31,
+         * values-b+sr+Latn. A folder with a qualifier before the language (values-mcc310-ar) is not read; KJB has none.
+         */
         val LANGUAGE = Regex("""values-(?:b\+)?([a-z]{2,3})(?:[-+].*)?""")
     }
 }

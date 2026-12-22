@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.flow.Flow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -48,18 +49,41 @@ data class BackProgress(val progress: Float, val fromLeft: Boolean)
 @HiddenFromObjC
 expect fun PredictiveBack(enabled: Boolean = true, onBack: suspend (Flow<BackProgress>) -> Unit)
 
+/** Back as the phone reports it, with no swipe to follow: Android's [androidx.activity.compose.BackHandler]. */
+@Composable
+@HiddenFromObjC
+expect fun BackHandler(enabled: Boolean = true, onBack: () -> Unit)
+
 /** The icons the shared files draw or hand out; callers' own icons stay Android drawable ids ([painterOf]). */
 internal enum class Glyph {
     CHEVRON_RIGHT, PAUSE_FILL, PLAY_ARROW_FILL, FAVORITE_FILL,
     LYRICS_FILL, LYRICS, AUTO_AWESOME_FILL, HEARING_FILL, HELP_FILL, HOURGLASS_TOP_FILL,
     SYNC_PROBLEM, REPLAY, SAVE, SEARCH_OFF, PIANO, VOICE_OVER_OFF, DO_NOT_DISTURB_ON,
-    DIFFERENCE, PERSON_OFF, DELETE,
+    DIFFERENCE, PERSON_OFF, DELETE, SEARCH, CHECK, BRAND_K,
+    FOLDER_OPEN, LIBRARY_MUSIC, HELP, ARROW_BACK, SMARTPHONE, LOCK, INFO,
+    QUEUE_MUSIC, QUEUES, FAVORITE, DOWNLOAD, AUTO_STORIES, BAR_CHART, GROUP, HANDYMAN,
+    LIBRARY_MUSIC_FILL, HANDYMAN_FILL, SHUFFLE, PLAYLIST_ADD, SORT, KEYBOARD_ARROW_DOWN,
 }
 
-/** [which] as an Android drawable id; 0 on the iPhone, which shows none of these screens yet. */
+/**
+ * Inside a sheet's content: its window's exit (the SheetWindow style in androidMain res). A sheet its own button closes
+ * leaves the composition at once, so the window slides a little and fades away with its scrim instead of vanishing.
+ */
+@Composable
+internal expect fun SheetWindowExit()
+
+/** A dialog window whose system bars' icons follow the theme; [platformDim] false for one that draws its own scrim. */
+@Composable
+@HiddenFromObjC
+expect fun PlainDialogWindow(platformDim: Boolean = true)
+
+/** ConfirmDialog's and FullScreen's window: both actuals keep KJB's own scrim edge to edge. */
+internal expect fun confirmDialogProperties(): DialogProperties
+
+/** [which] as an Android drawable id; on the iPhone, 1 plus its place in [Glyph], 0 meaning no icon. */
 internal expect fun glyph(which: Glyph): Int
 
-/** [icon], an Android drawable id of :app's or :shared-ui's, painted; nothing on the iPhone. */
+/** [icon], an Android drawable id of :app's or :shared-ui's, painted; on the iPhone, the glyph [glyph] gave. */
 @Composable
 internal expect fun painterOf(icon: Int): Painter
 

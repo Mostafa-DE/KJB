@@ -34,7 +34,6 @@
     </plurals>
 
     <!-- The player -->
-    <string name="player_close">Close the player</string>
     <!-- What TalkBack calls the open player, as a pane. -->
     <string name="player_pane">Player</string>
     <string name="player_from">From %1$s</string>
@@ -84,9 +83,6 @@
     <string name="player_shuffle_off">Shuffle, off</string>
     <string name="player_shuffled">Shuffle on</string>
     <string name="player_unshuffled">Shuffle off</string>
-    <string name="player_favourited">Added to Favourites</string>
-    <string name="player_unfavourited">Removed from Favourites</string>
-    <string name="player_favourite_failed">Favourites could not be saved.</string>
     <string name="player_queue">Queue</string>
     <string name="player_repeat_off">Repeat off</string>
     <string name="player_repeat_all">Repeat all</string>

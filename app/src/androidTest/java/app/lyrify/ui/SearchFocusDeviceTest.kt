@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -119,7 +120,7 @@ class SearchFocusDeviceTest {
 
     @Test
     fun aNameDialogOpensWithItsFieldFocusedAndTheNameSelected() {
-        compose.setContent { NameDialog("Rename playlist", "Road trip", R.drawable.ic_edit, onDismiss = {}, confirm = R.string.lib_rename) {} }
+        compose.setContent { NameDialog("Rename playlist", "Road trip", R.drawable.ic_edit, onDismiss = {}, confirm = stringResource(R.string.lib_rename)) {} }
         compose.waitForIdle()
         compose.onNode(hasSetTextAction()).assertIsFocused()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0, "Road trip".length)))

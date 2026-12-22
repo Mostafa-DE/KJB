@@ -12,7 +12,6 @@ import android.provider.Settings.canDrawOverlays
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
@@ -234,7 +233,10 @@ class LockLyricsActivity : ComponentActivity() {
         )
         listening = true
         val ledger = LedgerRepository(this)
-        setContent { LyrifyTheme { LockLyricsScreen(ledger.ledger.collectAsStateWithLifecycle(initialValue = LedgerState()).value, onClose = ::close) } }
+        // No ToastSlot over the lock screen: a message there drops at once.
+        setKjbContent(ToastState.Detached) {
+            LyrifyTheme { LockLyricsScreen(ledger.ledger.collectAsStateWithLifecycle(initialValue = LedgerState()).value, onClose = ::close) }
+        }
     }
 
     /** Its own task (opened by the screen turning on) goes with it; in KJB's task, the player below stays. */

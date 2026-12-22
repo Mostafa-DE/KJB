@@ -274,7 +274,6 @@ class ContrastTest {
         passes("Surface(color = colors.primaryContainer) { Text(\"Hi\") }")
         flags("val knob = if (on) brand.onHighlight else Color.White")
         flags("drawRect(Color.Black)")
-        // Only the iPhone placeholder's own two lines may: a second composable in its file is checked.
         if (inkFindings("MainViewController.kt", "Text(\"Hi\", color = Color.White)").isEmpty()) wrong += "not caught in MainViewController.kt"
         val copy = "        BasicText(\"Wren\", Modifier.testTag(\"wren\"), style = TextStyle(color = Color.White, fontSize = 20.sp))"
         if (inkFindings("MainViewController.kt", copy).isEmpty()) wrong += "not caught in MainViewController.kt: $copy"
@@ -368,6 +367,7 @@ class ContrastTest {
     private val blackOrWhite = mapOf(
         // The dim under a page or a view while another goes over it.
         "AppShell.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
+        "AndroidShell.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
         // The fades at a list's edges: masks (DstIn), never drawn.
         "LyricsViews.kt" to Regex("BlendMode\\.DstIn"),
         "PlayerScreen.kt" to Regex("BlendMode\\.DstIn"),
@@ -375,11 +375,6 @@ class ContrastTest {
         "Controls.kt" to Regex("val knob = if \\(checked && LocalDarkTheme\\.current\\) brand\\.onHighlight else Color\\.White"),
         // The play icon on the queue's cover shade, the same dark in both themes.
         "QueueScreens.kt" to Regex("tint = Color\\.White"),
-        // The iPhone's placeholder, outside the theme, until onboarding takes its place (U1f): its two lines only.
-        "MainViewController.kt" to Regex(
-            "^\\s*(Box\\(Modifier\\.fillMaxSize\\(\\)\\.background\\(Color\\.Black\\), contentAlignment = Alignment\\.Center\\) \\{|" +
-                "BasicText\\(\"KJB is coming to iPhone\\.\", Modifier\\.testTag\\(\"placeholder\"\\), style = TextStyle\\(color = Color\\.White, fontSize = 20\\.sp\\)\\))$",
-        ),
     )
 
     private fun source(name: String): String = uiSources().single { it.name == name }.readText()

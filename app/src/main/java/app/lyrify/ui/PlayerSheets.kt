@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -39,7 +38,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -155,9 +153,6 @@ private const val CUSTOM_STEP: Int = 5
 
 /** Whether [part] is the song's at [path]: its chip and handles show. */
 fun partShown(part: AbPart?, path: String): Boolean = part != null && part.path == path
-
-/** The song playing as its extras know it: the library's file, else the queue's. */
-internal fun PlayerUi.path(): String = song?.path ?: item.song.path
 
 /** The song playing as the library knows it, its id hint too. */
 internal fun PlayerUi.ref(): SongRef = song?.ref ?: item.song
@@ -560,36 +555,6 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
             store.change { it.thisSongOnly(ui.ref(), on, usualAtOpen) }
         }
         Text(stringResource(if (own) R.string.speed_own_sentence else R.string.speed_usual_sentence), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-internal fun sliderColors() = LocalBrandColors.current.let { brand ->
-    SliderDefaults.colors(thumbColor = brand.highlight, activeTrackColor = brand.highlight, inactiveTrackColor = brand.highlight.copy(alpha = 0.16f))
-}
-
-/** A switch row inside a sheet: one TalkBack stop with its name, its line and its state. */
-@Composable
-internal fun SheetSwitch(@DrawableRes icon: Int, title: String, detail: String, checked: Boolean, onSwitch: (Boolean) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .toggleable(checked, role = Role.Switch, onValueChange = onSwitch)
-            .heightIn(min = 64.dp)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(colors.surfaceContainerHighest)) {
-            Icon(painterResource(icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        }
-        LyrifySwitch(checked)
     }
 }
 

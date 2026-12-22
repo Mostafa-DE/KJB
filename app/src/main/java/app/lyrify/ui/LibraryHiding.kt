@@ -22,7 +22,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -34,7 +33,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Folder
 import app.lyrify.library.Song
@@ -93,13 +91,6 @@ suspend fun SongActions.hideFolder(path: String, settings: SettingsStore): Outco
             now.copy(library = now.library.copy(foldersToSkip = now.library.foldersToSkip.filterNot { it.trim('/').equals(folder, ignoreCase = true) }))
         }
     }
-}
-
-/** The app's settings store, for the actions that change settings (Hide, Hide folder, Unhide). */
-@Composable
-fun rememberSettingsStore(): SettingsStore {
-    val context = LocalContext.current
-    return remember(context) { Lyrify.settings(context) }
 }
 
 /**

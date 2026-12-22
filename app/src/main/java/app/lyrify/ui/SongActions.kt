@@ -639,23 +639,6 @@ private fun saidIcon(said: Said): Int = when (said) {
     is Said.CampAdded -> R.drawable.ic_local_fire_department
 }
 
-/** A song's heart for TalkBack (the sheet's, the player's, the widget's, the notification's): what a tap does now. */
-@StringRes
-fun heartLabel(on: Boolean): Int = if (on) R.string.lib_unfavourite else R.string.lib_favourite_song
-
-/** A collection page's heart for TalkBack: "Favourite this album", or "Remove from Favourites" while it is on. */
-@StringRes
-fun heartLabel(kind: CollectionKind, on: Boolean): Int = if (on) {
-    R.string.lib_unfavourite
-} else {
-    when (kind) {
-        CollectionKind.ALBUM -> R.string.lib_favourite_album
-        CollectionKind.ARTIST -> R.string.lib_favourite_artist
-        CollectionKind.FOLDER -> R.string.lib_favourite_folder
-        CollectionKind.PLAYLIST -> R.string.lib_favourite_playlist
-    }
-}
-
 /** How a queue's source reads: "Album · Harbour Glass", "Favourites"; the start of a new queue's name. */
 fun sourceLabel(resources: Resources, source: QueueSource): String = when (source.kind) {
     SourceKind.ALBUM -> resources.getString(R.string.lib_source_album, source.name)
@@ -1111,3 +1094,7 @@ private fun SelectionVerb(@DrawableRes icon: Int, @StringRes label: Int, modifie
         Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
     }
 }
+
+/** A song's heart for TalkBack as an R id, for the widget and the notification; the screens read [heartLabel]'s words. */
+@StringRes
+internal fun heartLabelId(on: Boolean): Int = if (on) R.string.lib_unfavourite else R.string.lib_favourite_song

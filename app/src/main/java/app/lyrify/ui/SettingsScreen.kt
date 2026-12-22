@@ -80,6 +80,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.update.Updates
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Settings > Backup's actions; milestone B2 fills them ([rememberBackupActions] in BackupScreens.kt), lane IM1 Import from

@@ -1290,4 +1290,27 @@ class CardsTest {
         // A 4.2 friend's profile: no photo, so their face keeps its letter.
         assertNull((Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","w":"AAECAwQFBgcICQoLDA0ODw","u":"$push","g":2}""")) as Message.Profile).photo)
     }
+
+    @Test
+    fun `a profile's photo is the first of 128 then 96 px each at quality 85 70 55 then 40 that fits 2_5 KiB av1`() {
+        // Each try's bytes are its quality, so the photo shows which try it came from.
+        fun ladder(size: (px: Int, quality: Int) -> Int): Pair<NowCover?, List<Pair<Int, Int>>> {
+            val tried = mutableListOf<Pair<Int, Int>>()
+            val photo = photoOf { px, quality -> tried += px to quality; ByteArray(size(px, quality)) { quality.toByte() } }
+            return photo to tried
+        }
+        val fits = Messages.PHOTO_MAX_BYTES
+        val (first, firstTried) = ladder { _, _ -> fits }
+        assertContentEquals(ByteArray(fits) { 85 }, first?.jpeg)
+        assertEquals(listOf(128 to 85), firstTried)
+        // Too large at 128 px whatever the quality: 96 px from its best quality down.
+        val (smaller, smallerTried) = ladder { px, quality -> if (px == 128 || quality > 70) fits + 1 else fits }
+        assertContentEquals(ByteArray(fits) { 70 }, smaller?.jpeg)
+        assertEquals(listOf(128 to 85, 128 to 70, 128 to 55, 128 to 40, 96 to 85, 96 to 70), smallerTried)
+        // An encoder that made nothing is no photo, the next quality is tried.
+        assertContentEquals(ByteArray(1) { 70 }, ladder { _, quality -> if (quality == 85) 0 else 1 }.first?.jpeg)
+        val (none, noneTried) = ladder { _, _ -> fits + 1 }
+        assertNull(none)
+        assertEquals(listOf(128, 96).flatMap { px -> listOf(85, 70, 55, 40).map { px to it } }, noneTried)
+    }
 }

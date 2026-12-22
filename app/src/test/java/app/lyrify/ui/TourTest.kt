@@ -127,7 +127,7 @@ class TourTest {
         assertFalse(fresh.nav.tourSeen)
         // The first run shows first; the shell, and the tour with it, only after it.
         assertTrue(setupShows(Access(notifications = false, allFiles = false), fresh.nav.setupDone, was = null))
-        val screens = setupScreens(fresh.nav.setupDone)
+        val screens = setupScreens(fresh.nav.setupDone, grants = true)
         val taken = setupPrimary(screens, SetupScreen.READY, Access(notifications = false, allFiles = true))
         assertEquals(SetupMove.Finish(declinesTour = false), taken)
         assertTrue(tourStarts(seen = fresh.nav.tourSeen, ended = Tour().ended, showing = false, libraryRead = true))

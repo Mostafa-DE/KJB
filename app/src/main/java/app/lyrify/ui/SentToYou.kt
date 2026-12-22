@@ -306,13 +306,13 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
     }
     val chip = @Composable { beside: Boolean -> SenderChip(filter, filter?.let(names::get), hidden = state.selecting || (filter != null && filter !in names), beside) { state.sheet = true } }
     val header = @Composable { beside: Boolean ->
-        ListHeader(count, R.plurals.huddle_noun_cards, onShuffle = { play(true) }, onPlay = { play(false) }, songs = songs, besideSort = { if (beside) chip(true) })
+        ListHeader(count, pluralStringResource(R.plurals.huddle_noun_cards, count), onShuffle = { play(true) }, onPlay = { play(false) }, songs = songs, besideSort = { if (beside) chip(true) })
     }
     SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val gap = 8.dp.roundToPx()
         fun width(slot: String, content: @Composable () -> Unit) = subcompose(slot, content).maxOfOrNull { it.measure(loose).width } ?: 0
-        val needed = width("count") { CountLabel(count, R.plurals.huddle_noun_cards) } + width("chip") { chip(true) } + gap * 3 +
+        val needed = width("count") { CountLabel(count, pluralStringResource(R.plurals.huddle_noun_cards, count)) } + width("chip") { chip(true) } + gap * 3 +
             width("shuffle") { HeaderButton(R.drawable.ic_shuffle, stringResource(R.string.lib_shuffle), true, primary = false, label = false) {} } +
             width("play") { HeaderButton(R.drawable.ic_play_arrow_fill, stringResource(R.string.lib_play), true, primary = true, label = false) {} }
         val beside = needed <= constraints.maxWidth - 2 * ScreenPadding.roundToPx()

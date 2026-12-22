@@ -420,6 +420,9 @@ fun body(size: Float, lineHeight: Int, weight: Int = 400): TextStyle = TextStyle
     lineHeightStyle = CssLine,
 )
 
+/** Large text: the phone's font scale over this. The hero drops its lines, the card goes full width, the halo stops. */
+const val LARGE_TEXT: Float = 1.3f
+
 /**
  * The prototype's text roles. Bricolage: big numbers (display), page and player titles (headline), sheet and dialog
  * titles (titleLarge), group headings (titleMedium). Roboto Flex: the Now bar's title (titleSmall), row titles
