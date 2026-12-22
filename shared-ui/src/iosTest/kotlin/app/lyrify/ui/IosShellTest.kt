@@ -15,8 +15,10 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import kotlin.test.Test
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b). */
 @OptIn(ExperimentalTestApi::class)
@@ -75,5 +77,19 @@ class IosShellTest {
         waitForIdle()
         onNode(hasContentDescription("Downloads") and isSelectable()).assertExists()
         onNodeWithContentDescription("Insights").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSettingsChangeIsTakenQuietlyWhileTheIphoneStoresNothing() = runComposeUiTest {
+        // u-plan.md D4: the iPhone's settings store is idle until U2h, so the shared helper's change says no "Couldn't save".
+        val toasts = ToastState()
+        var change: (((Settings) -> Settings) -> Unit)? = null
+        setContent {
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) { change = rememberSettingsChange() }
+        }
+        waitForIdle()
+        runOnUiThread { checkNotNull(change).invoke { it.copy(nav = it.nav.copy(setupDone = true)) } }
+        runCatching { waitUntil(timeoutMillis = 2_000) { toasts.current != null } }
+        assertNull(toasts.current?.toast)
     }
 }
