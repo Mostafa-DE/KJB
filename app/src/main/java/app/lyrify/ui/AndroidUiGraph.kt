@@ -45,7 +45,7 @@ class AndroidUiGraph(
 
     override val huddle: Huddle get() = HuddleGraph.huddle(context)
 
-    override val cardMatcher: StateFlow<CardMatcher?> get() = HuddleGraph.matcher(context)
+    override val cardMatcher: StateFlow<CardMatcher?> = HuddleGraph.matcher(context)
 
     override val songFiles: SongFilesPort get() = HuddleGraph.files(context)
 

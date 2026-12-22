@@ -295,7 +295,7 @@ class Pages<T>(val rows: List<T>?, val failed: Boolean = false)
 @Composable
 fun rememberHuddle(): Huddle {
     val graph = LocalUiGraph.current
-    return remember(graph) { graph.huddle }
+    return remember(graph) { uiGraph.huddle }
 }
 
 /** What Huddle keeps, as it changes; null until it is read. */
@@ -348,7 +348,7 @@ fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
 @Composable
 fun rememberCardMatcher(): CardMatcher? {
     val graph = LocalUiGraph.current
-    return remember(graph) { graph.cardMatcher }.collectAsStateWithLifecycle().value
+    return remember(graph) { uiGraph.cardMatcher }.collectAsStateWithLifecycle().value
 }
 
 /**
@@ -390,9 +390,9 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
     val graph = LocalUiGraph.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
-    val files = remember(graph) { graph.songFiles }
+    val files = remember(graph) { uiGraph.songFiles }
     // Its file waits for Wi-Fi only off Wi-Fi (council).
-    val wifiOnly = rememberSettings().huddle.wifiOnly && !remember(graph) { graph.unmetered }.collectAsState().value
+    val wifiOnly = rememberSettings().huddle.wifiOnly && !remember(graph) { uiGraph.unmetered }.collectAsState().value
     val name = friend.shownName
     when (offer) {
         PeekOffer.Waiting -> {

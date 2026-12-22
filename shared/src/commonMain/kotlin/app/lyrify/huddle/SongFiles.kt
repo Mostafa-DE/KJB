@@ -160,7 +160,7 @@ interface SongFilesPort {
 
 /** No friend's song files: nothing goes, nothing comes. */
 object NoSongFiles : SongFilesPort {
-    override suspend fun getCopy(friendId: String, song: CardSong): Boolean = true
+    override suspend fun getCopy(friendId: String, song: CardSong): Boolean = false
 
     override suspend fun download(fileId: String) = Unit
 
