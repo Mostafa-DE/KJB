@@ -224,12 +224,15 @@ class HuddleProfileTest {
 
     @Test
     fun aPickedPhotoIsReadCutToTheCirclesMiddleAndSavedAt128Px() {
-        // 400 by 200, red on the left half and blue on the right: the circle's square is the middle, half of each.
+        // 400 by 200: green at both ends, red then blue in the middle, so the circle's square is half red, half blue.
         val red = 0xFFDD2222.toInt()
         val blue = 0xFF2244CC.toInt()
         val wide = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(red)
-            android.graphics.Canvas(this).drawRect(200f, 0f, 400f, 200f, android.graphics.Paint().apply { color = blue })
+            eraseColor(0xFF22AA44.toInt())
+            android.graphics.Canvas(this).apply {
+                drawRect(100f, 0f, 200f, 200f, android.graphics.Paint().apply { color = red })
+                drawRect(200f, 0f, 300f, 200f, android.graphics.Paint().apply { color = blue })
+            }
         }
         val file = File(compose.activity.cacheDir, "picked.jpg").apply { outputStream().use { wide.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
         val asked = mutableListOf<Any?>()
