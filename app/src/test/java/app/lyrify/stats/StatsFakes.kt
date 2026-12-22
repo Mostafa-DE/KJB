@@ -176,9 +176,11 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
         }
     }
 
-    fun <T> query(sql: String, vararg args: Any?, read: (ResultSet) -> T): T = connection.prepareStatement(sql).use { statement ->
-        args.forEachIndexed { at, value -> statement.setObject(at + 1, value) }
-        statement.executeQuery().use(read)
+    fun <T> query(sql: String, vararg args: Any?, read: (ResultSet) -> T): T = synchronized(connection) {
+        connection.prepareStatement(sql).use { statement ->
+            args.forEachIndexed { at, value -> statement.setObject(at + 1, value) }
+            statement.executeQuery().use(read)
+        }
     }
 
     override suspend fun put(play: LoggedPlay, open: OpenState?): Boolean {
@@ -271,7 +273,8 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
 
     override fun close() = connection.close()
 
-    fun transaction(work: () -> Unit) {
+    /** Holds [connection] to its end, as DriverSql holds plays.db's: another thread's call waits (Sql's contract, PlayLog.kt). */
+    fun transaction(work: () -> Unit) = synchronized(connection) {
         connection.autoCommit = false
         try {
             work()
