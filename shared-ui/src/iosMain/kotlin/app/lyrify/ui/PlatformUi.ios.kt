@@ -180,6 +180,6 @@ internal actual fun SheetWindowExit() = Unit
 
 @Composable
 @HiddenFromObjC
-actual fun PlainDialogWindow() = Unit
+actual fun PlainDialogWindow(platformDim: Boolean) = Unit
 
 internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false, scrimColor = Color.Transparent)

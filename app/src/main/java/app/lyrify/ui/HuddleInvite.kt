@@ -456,7 +456,7 @@ internal fun JoinedDialog(friend: Friend, onSend: () -> Unit, onDone: () -> Unit
     val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
     val title = stringResource(R.string.huddle_joined_title, name)
     Dialog(onDismissRequest = onDone, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        PlainDialogWindow()
+        PlainDialogWindow(platformDim = false)
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.fillMaxSize().background(chrome.scrim).pointerTapOutside(onDone).imePadding().padding(16.dp),

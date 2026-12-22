@@ -72,10 +72,10 @@ internal enum class Glyph {
 @Composable
 internal expect fun SheetWindowExit()
 
-/** A dialog window that draws its own scrim: no platform dim; the system bars' icons follow the theme. */
+/** A dialog window whose system bars' icons follow the theme; [platformDim] false for one that draws its own scrim. */
 @Composable
 @HiddenFromObjC
-expect fun PlainDialogWindow()
+expect fun PlainDialogWindow(platformDim: Boolean = true)
 
 /** ConfirmDialog's and FullScreen's window: both actuals keep KJB's own scrim edge to edge. */
 internal expect fun confirmDialogProperties(): DialogProperties

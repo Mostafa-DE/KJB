@@ -153,12 +153,12 @@ internal actual fun SheetWindowExit() {
 }
 
 @Composable
-actual fun PlainDialogWindow() {
+actual fun PlainDialogWindow(platformDim: Boolean) {
     val view = LocalView.current
     val dark = LocalDarkTheme.current
     SideEffect {
         (view.parent as? DialogWindowProvider)?.window?.let { window ->
-            window.setDimAmount(0f)
+            if (!platformDim) window.setDimAmount(0f)
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !dark
                 isAppearanceLightNavigationBars = !dark

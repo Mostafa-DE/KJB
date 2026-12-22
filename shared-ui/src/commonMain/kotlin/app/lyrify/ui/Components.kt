@@ -535,7 +535,7 @@ fun ConfirmDialog(
     }
     val cancel = { exit.leave(onDismiss) }
     Dialog(onDismissRequest = { cancel() }, properties = confirmDialogProperties()) {
-        PlainDialogWindow()
+        PlainDialogWindow(platformDim = false)
         val scrim by rememberTransition(shown, label = "scrim").animateFloat(
             transitionSpec = { tween(if (reduced) Motion.REDUCED_MS else if (targetState) Motion.FADE_IN_MS else Motion.FADE_OUT_MS) },
             label = "scrim",
