@@ -1304,6 +1304,10 @@ class SongFiles(
             // The token stays till its ack went: the next run sends it again. A temporary copy never gives back the token of the
             // friend's card it holds while that card needs it (c5): not saved, or its saved file gone (Grok r11).
             val acked = now.file.token?.takeUnless { temporary && it == now.card?.takeIf { card -> card.stage != FileStage.SAVED || !stat(card).there }?.file?.token }?.let { server.ackFile(entry.fileId, it) } ?: true
+            // Kept, the friend's card it holds is its own (c5): its token goes before the book lets the card go, so a stop between
+            // never loses it; with no answer, tried again.
+            val given = if (temporary) null else now.card?.file?.token?.takeIf { it != now.file.token }
+            if (given != null && !server.ackFile(entry.fileId, given)) return FileStep.RETRY.also { if (had != null) withContext(Dispatchers.IO) { File(temporaryDir, part.name).renameTo(part) } }
             // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
             // a temporary copy goes back to it (Grok review), as theirs kept for the Camp does.
             // The lyrics go to the pipeline with the song saved; a temporary copy keeps them for Save. Kept, it is the friend's card's
@@ -1322,7 +1326,8 @@ class SongFiles(
                     },
                 )
             } ?: return FileStep.RETRY.also { if (temporary || had != null) withContext(Dispatchers.IO) { File(temporaryDir, part.name).renameTo(part) } }
-            if (!temporary) card?.file?.token?.takeIf { it != now.file.token }?.let { server.ackFile(entry.fileId, it) }
+            // A card sent again since [now] was read (received() takes no landing lock): its token too.
+            if (!temporary) card?.file?.token?.takeIf { it != now.file.token && it != given }?.let { server.ackFile(entry.fileId, it) }
             acked to saved.takeUnless { temporary || now.lyrics != null || had != null }
         }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
@@ -1756,6 +1761,9 @@ class SongFiles(
         if (phone.songs() == null) return KeepAnswer.NOT_READ
         val copy = alreadyHere(entry.song, entry.file)
         if (copy != null && copy.path == null && !other) return KeepAnswer.OTHER_COPY
+        // Kept, a friend's card it held is its own (c5): that card's token goes before the book lets the card go, unless its
+        // download still acks it; with no answer, not saved.
+        val given = entry.card?.file?.token?.takeIf { it != entry.file.token }
         val here = entry.stage == FileStage.SAVED
         // One still coming with the same audio here lands as kept, and [finish] finds that copy then.
         val saved = when {
@@ -1766,7 +1774,7 @@ class SongFiles(
             else -> entry.saved?.let { temporary ->
                 withContext(NonCancellable) {
                     phone.save(File(temporary), entry.song, entry.file.ext) { path ->
-                        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = path, lyrics = null, had = false, friendId = it.card?.friendId ?: it.friendId, card = null) else it }) } != null
+                        (given == null || server.ackFile(fileId, given)) && change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = path, lyrics = null, had = false, friendId = it.card?.friendId ?: it.friendId, card = null) else it }) } != null
                     }
                 }
             } ?: return KeepAnswer.NOT_SAVED
@@ -1774,10 +1782,9 @@ class SongFiles(
         // Not kept: still the temporary copy, its file too (Grok review). One still coming keeps the yes to theirs, so it
         // lands kept ([finish], c5).
         if (!here || copy?.path != null) {
+            if (given != null && !server.ackFile(fileId, given)) return KeepAnswer.NOT_SAVED
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { here }, had = here, yes = it.yes || other, friendId = it.card?.friendId ?: it.friendId, card = null) else it }) } ?: return KeepAnswer.NOT_SAVED
         }
-        // Kept, a friend's card it held is its own (c5): that card's token given back, unless its download still acks it.
-        entry.card?.file?.token?.takeIf { it != entry.file.token }?.let { server.ackFile(fileId, it) }
         // The same audio here: the temporary copy stays till the Camp ends, as it may still read it ([source], council P1).
         if (here && copy?.path == null) {
             // Their lyrics, else the usual lookup, once it is written down kept (council): none beside a copy that went.
