@@ -2985,6 +2985,41 @@ class SongFilesTest {
     }
 
     @Test
+    fun `An owed token a card a Camp holds takes back while the owed acks go is never acked (c5, council r1)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val camp = campFiles(server, scope, 248).single()
+                server.files.getValue(camp.fileId).tokens += listOf("t-card", "t-camp", "t1", "t2")
+                val receiver = Side("receiver", server, listOf(juniper))
+                receiver.phone.autoDownload = false
+                val files = receiver.files(scope, windowRecords = 8)
+                val owed = { Json.parseToJsonElement(File(receiver.root, "huddle-files.json").readText()).jsonObject.getValue("owed").jsonArray.map { it.jsonObject.getValue("token").jsonPrimitive.content } }
+                val again = { id: String, token: String -> Message.Share(id, 2_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = token))) }
+                files.putIncoming(listOf(IncomingFile(camp.fileId, null, lantern, camp.copy(token = "t-camp"), at = 900, temporary = true, card = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900))))
+                // The card sent again twice, not asked for: each token owed, their acks lost on the way.
+                server.lose = { it == "t1" || it == "t2" }
+                files.received(juniper, again("m2", "t1"))
+                files.received(juniper, again("m3", "t2"))
+                assertEquals(listOf("t1", "t2"), owed())
+                server.lose = { false }
+                assertTrue(files.getCopy(juniper.id, lantern))
+
+                // As the first owed ack goes, their file comes again under t2 for that ask.
+                server.beforeAck = { token -> if (token == "t1") files.received(juniper, again("m4", "t2")) }
+                files.resume()
+                assertEquals("the card holds it", "t2", files.incoming.value[camp.fileId]?.card?.file?.token)
+                assertTrue("t1 given back", "t1" in server.ackTokens)
+                assertFalse("t2 never acked while the card holds it", "t2" in server.ackTokens)
+                assertFalse("nor owed", "t2" in owed())
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `A token No thanks owes that a card sent again takes back is never acked, and Get it still fetches it (c5, council r1)`() = runTest {
         val server = FakeFiles { 1_000L }
         val receiver = Side("receiver", server, listOf(juniper))
