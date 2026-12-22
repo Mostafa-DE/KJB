@@ -675,9 +675,8 @@ class SongFiles(
 
     /**
      * The friends' song files still under way queued again now (a Camp's are the Camp's), a kept one's token left in its slot
-     * (a Camp's too), and this phone's uploads: at
-     * [start], and each time KJB comes to the front (fx8), so a save or an upload that waited for All files access goes on
-     * at once, not at the job's backoff.
+     * (a Camp's too), and this phone's uploads: at [start], and each time KJB comes to the front (fx8), so a save or an
+     * upload that waited for All files access goes on at once, not at the job's backoff.
      */
     suspend fun resume() {
         val wifiOnly = phone.wifiOnly()
@@ -1896,13 +1895,13 @@ class SongFiles(
     /** The book; empty while it cannot be read (fx17). */
     private suspend fun book(): FileBook = lock.withLock { loaded() ?: FileBook() }
 
+    /** [token] off [fileId]'s kept row once its ack went, unless another took its place meanwhile. */
+    private suspend fun slotCleared(fileId: String, token: String) = change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.stage == FileStage.SAVED && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) }
+
     /**
      * Changes the book and writes it whole, aside then moved over; the flows see it once written. Null when it could not be
      * written (a full disk): the book stays as the disk has it, never ahead of it, and the caller hears so (fx17).
      */
-    /** [token] off [fileId]'s kept row once its ack went, unless another took its place meanwhile. */
-    private suspend fun slotCleared(fileId: String, token: String) = change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.stage == FileStage.SAVED && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) }
-
     private suspend fun change(change: (FileBook) -> FileBook): FileBook? = withContext(NonCancellable) {
         lock.withLock {
             val next = change(loaded() ?: return@withLock null)

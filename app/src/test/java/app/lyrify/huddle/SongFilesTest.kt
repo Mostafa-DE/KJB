@@ -2241,7 +2241,7 @@ class SongFilesTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> })
         try {
             withTimeout(30_000) {
-                listOf("saved", "had", "saved, shared").flatMap { kind -> listOf("stopped", "lost").map { kind to it } }.forEachIndexed { n, (kind, how) ->
+                listOf("saved", "had", "saved, shared", "had, shared").flatMap { kind -> listOf("stopped", "lost").map { kind to it } }.forEachIndexed { n, (kind, how) ->
                     val case = "$kind, $how"
                     val server = FakeFiles { 1_000L }
                     val receiver = Side("receiver-$n", server, listOf(juniper))
@@ -2394,8 +2394,12 @@ class SongFilesTest {
                 assertEquals("tried again, its slot still filled", FileStep.RETRY, job.await())
                 assertEquals("t-card", files.incoming.value.getValue(camp.fileId).file.token)
 
-                // A Camp end meanwhile leaves the kept row and its slot alone: KJB coming to the front queues it too.
+                // A Camp end meanwhile leaves the kept row and its slot alone: KJB coming to the front queues it too. Its pass is
+                // over once it cleared the Camp's folder.
+                val mark = File(receiver.root, "camp/mark").apply { parentFile?.mkdirs() }.apply { writeText("") }
                 files.ended()
+                while (mark.exists()) delay(10)
+                assertEquals("t-card", files.incoming.value.getValue(camp.fileId).file.token)
                 receiver.phone.receives.clear()
                 files.resume()
                 assertTrue(camp.fileId to false in receiver.phone.receives)
@@ -2530,6 +2534,10 @@ class SongFilesTest {
             assertEquals(FileStage.SAVED, row.stage)
             assertNull(row.file.token)
             assertEquals(saved.path, row.saved)
+            server.calls.clear()
+            assertEquals(FileStep.DONE, again.receive(kept))
+            assertEquals("the Camp's kept copy: an ack, nothing fetched again", listOf("ack $kept"), server.calls.toList())
+            assertNull(again.incoming.value.getValue(kept).file.token)
             assertTrue(receiver.phone.saves.isEmpty())
         } finally {
             scope.cancel()
