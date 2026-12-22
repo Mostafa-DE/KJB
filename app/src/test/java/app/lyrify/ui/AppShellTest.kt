@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.drawable.ColorDrawable
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
@@ -59,6 +61,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.RobolectricTestRunner
@@ -484,7 +487,16 @@ class AppGraphStartsTest(@Suppress("unused") private val start: Int) {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MainActivityGraphTest {
-    @get:Rule
+    /** The player's service binds to nothing (CampPlayerLayoutTest), set before MainActivity starts: else media3 gets a null name. */
+    @get:Rule(order = 0)
+    val service = object : ExternalResource() {
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            Shadows.shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        }
+    }
+
+    @get:Rule(order = 1)
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Before
