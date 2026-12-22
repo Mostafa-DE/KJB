@@ -466,13 +466,15 @@ class AppShellTest {
     @Test
     fun anInviteSharesAndCopiesItsLinkThroughTheProvidedGraphAndSaysCopiedOnlyWhenThePhoneDoesNot() {
         // Share link and Copy link go to the graph's share sheet and clipboard: a phone that says it copied (Android 13 and
-        // later) gets no second word, one that does not gets Link copied, and a share sheet that could not open is said.
-        // Each wait ends in an assertion.
+        // later) gets no second word, one that does not gets Link copied, and only a share sheet that could not open is
+        // said, as :app's say(resources, Shared) says it. Each wait ends in an assertion; a wait for a message that must
+        // not come is bounded, so a late one still fails.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
         val copied = mutableListOf<Pair<String, String>>()
         val shared = mutableListOf<String>()
         var saysItself = true
+        var opens = true
         val toasts = ToastState()
         val saved = SaveableStateRegistry(null) { true }
         try {
@@ -482,7 +484,7 @@ class AppShellTest {
                     object : UiGraph by app {
                         override val huddle = huddle
                         override val shareSheet = object : ShareSheet {
-                            override fun shareText(text: String): Boolean = false.also { shared += text }
+                            override fun shareText(text: String): Boolean = opens.also { shared += text }
                         }
 
                         override fun copyText(label: String, text: String): Boolean = saysItself.also { copied += label to text }
@@ -494,7 +496,7 @@ class AppShellTest {
             }
             compose.onNodeWithText("Copy link").performClick()
             runCatching { compose.waitUntil(5_000) { copied.isNotEmpty() } }
-            compose.waitForIdle()
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
             assertEquals(listOf("Huddle"), copied.map { it.first })
             assertEquals(null, toasts.current)
             saysItself = false
@@ -507,10 +509,18 @@ class AppShellTest {
             // The message sits over the sheet's buttons until it goes.
             toasts.current?.dismiss()
             runCatching { compose.waitUntil(5_000) { toasts.current == null } }
+            val message = "Join me on KJB, so we can send each other songs. This link is for one person: $link"
+            compose.onNodeWithText("Share link").performClick()
+            runCatching { compose.waitUntil(5_000) { shared.isNotEmpty() } }
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            assertEquals(listOf(message), shared)
+            assertEquals(null, toasts.current)
+            opens = false
             compose.onNodeWithText("Share link").performClick()
             runCatching { compose.waitUntil(5_000) { toasts.current != null } }
-            assertEquals(listOf("Join me on KJB, so we can send each other songs. This link is for one person: $link"), shared)
-            assertEquals("Couldn't share that song", toasts.current?.toast?.text)
+            assertEquals(listOf(message, message), shared)
+            val resources = compose.activity.resources
+            assertEquals(Toast(resources.getQuantityString(R.plurals.share_failed, 1, 1), R.drawable.ic_error, Tone.ERROR), toasts.current?.toast)
             // The ticket kept across a turn of the phone is a random UUID: 36 characters, version 4.
             val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
             assertEquals(1, saved.performSave().values.flatten().filterIsInstance<String>().count(uuid::matches))
@@ -530,20 +540,38 @@ class AppShellTest {
         assertTrue(graph.shareSheet.shareText("Join me"))
         val chooser = Shadows.shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        // From MainActivity, as before the move: in its task, no new one.
+        assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
         val send = chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
         assertEquals(Intent.ACTION_SEND, send?.action)
         assertEquals("Join me", send?.getStringExtra(Intent.EXTRA_TEXT))
     }
 
     @Test
-    @Config(sdk = [30])
+    fun theAppStartGraphSharesFromTheApplicationAndCopies() {
+        // The graph Lyrify.onCreate makes holds the Application, not an Activity: a screen with no graph provided shares
+        // through it, and Android 9+ refuses an Activity start from there without a new task.
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val graph = uiGraph
+        assertTrue(runCatching { graph.shareSheet.shareText("Join me") }.getOrElse { throw AssertionError("share threw $it") })
+        val chooser = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals("Join me", chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.getStringExtra(Intent.EXTRA_TEXT))
+        assertTrue(graph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        assertEquals("Huddle", app.getSystemService(ClipboardManager::class.java)?.primaryClip?.description?.label)
+    }
+
     // As PlayerViewTest's Android 11 test, so CI's one test JVM reuses that sandbox: each new SDK and graphics pair keeps
     // another ~100 MB there (UpdatesTest ran out of memory).
+    @Test
+    @Config(sdk = [30])
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun beforeAndroid13TheAppsGraphCopiesAndLeavesTheWordToTheScreen() {
         val app = compose.activity
         assertFalse(AndroidUiGraph(app, app.resources, ToastState()).copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
-        assertEquals("https://kjb-huddle.up.railway.app/i/abc", app.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.text)
+        val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
+        assertEquals("Huddle", clip?.description?.label)
+        assertEquals("https://kjb-huddle.up.railway.app/i/abc", clip?.getItemAt(0)?.text)
     }
 
     @Test
