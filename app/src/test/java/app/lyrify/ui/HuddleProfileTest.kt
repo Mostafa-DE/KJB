@@ -97,6 +97,20 @@ class HuddleProfileTest {
     }
 
     @Test
+    fun aFacesLetterIsTheNamesWholeFirstCharacterNeverHalfOfOne() {
+        compose.setContent {
+            LyrifyTheme {
+                Row {
+                    FriendFace("\uD83C\uDFB8 Kit", Color(0xFF884422), 56.dp, Modifier.testTag("whole"))
+                    FriendFace("\uD83C", Color(0xFF884422), 56.dp, Modifier.testTag("half"))
+                }
+            }
+        }
+        val (whole, half) = listOf("whole", "half").map { tag -> compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap().let { bitmap -> IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) } } }
+        assertTrue(!whole.contentEquals(half))
+    }
+
+    @Test
     fun theCirclesSquareIsThePicturesShorterSideAtFirstZoomedAndMovedWithinThePicture() {
         // Wide: the middle square, the full height.
         assertEquals(CropRect(100, 0, 200, 200), photoCrop(400, 200, 300f, 1f, Offset.Zero))

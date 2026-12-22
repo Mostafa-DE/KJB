@@ -448,6 +448,7 @@ class AppShellTest {
             }
         }
         compose.waitForIdle()
+        compose.onNodeWithText("From Wren").assertExists()
         compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()
         unmetered.value = true
         compose.waitForIdle()
