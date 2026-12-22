@@ -1588,23 +1588,28 @@ class SongFiles(
      * could not be written.
      */
     suspend fun decline(fileId: String): Boolean = pulling.getOrPut(fileId) { Mutex() }.withLock {
-        val row = book().incoming.firstOrNull { it.fileId == fileId }
+        var row = book().incoming.firstOrNull { it.fileId == fileId }
         // On a friend's card a Camp holds (c5): that card goes, the Camp's copy and its download stay; its token once that copy
         // no longer acks it.
         row?.card?.takeIf { it.stage == FileStage.OTHER_COPY }?.let { card ->
             var dropped: OwedAck? = null
-            var declined = false
+            var cleared = false
             change { book ->
                 // That card as the book has it then: one sent again meanwhile ([received] takes no lock here) is left as it is.
-                val now = book.incoming.firstOrNull { it.fileId == fileId && it.card?.let { held -> held.stage == FileStage.OTHER_COPY && held.at == card.at && held.file.token == card.file.token } == true } ?: return@change book
-                declined = true
+                val now = book.incoming.firstOrNull { it.fileId == fileId && it.card?.let { held -> held.stage == FileStage.OTHER_COPY && held.at == card.at && held.file.token == card.file.token } == true } ?: run {
+                    // A Camp end meanwhile put that card in its row's place ([afterCamp]): No thanks on that row, below.
+                    row = book.incoming.firstOrNull { it.fileId == fileId && it.card == null && it.stage == FileStage.OTHER_COPY && it.at == card.at && it.file.token == card.file.token }
+                    return@change book
+                }
+                cleared = true
                 dropped = now.card?.file?.takeIf { it.token != now.file.token && it.expiresAt > clock() }?.let { held -> held.token?.let { OwedAck(fileId, it, held.expiresAt) } }
                 book.copy(incoming = book.incoming.map { if (it === now) it.copy(card = null) else it }, owed = book.owed.owing(listOfNotNull(dropped)))
             } ?: return@withLock false
-            if (!declined) return@withLock true
-            giveBack(listOfNotNull(dropped))
-            if (card.file.onRequest) card.friendId?.let { tell(it, card.song, fileId, have = true) }
-            return@withLock true
+            if (cleared) {
+                giveBack(listOfNotNull(dropped))
+                if (card.file.onRequest) card.friendId?.let { tell(it, card.song, fileId, have = true) }
+                return@withLock true
+            }
         }
         // Get it first: theirs comes, and the server is told nothing. Get it tapped meanwhile waits for this ([download], c5).
         if (row?.stage != FileStage.OTHER_COPY) return@withLock true
@@ -1818,19 +1823,18 @@ class SongFiles(
      */
     suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer {
         var dropped: OwedAck? = null
-        // The row's own given back outside the landing, as [ended]: an ack with no answer holds up no landing or Save meanwhile.
-        return landing.withLock {
-            val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return KeepAnswer.NOT_SAVED
+        val answer = landing.withLock {
+            val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return@withLock KeepAnswer.NOT_SAVED
             // A library not read says nothing of a copy here, as in [finish] (council): not saved now, so no check undoes it later.
-            if (phone.songs() == null) return KeepAnswer.NOT_READ
+            if (phone.songs() == null) return@withLock KeepAnswer.NOT_READ
             val copy = alreadyHere(entry.song, entry.file)
-            if (copy != null && copy.path == null && !other) return KeepAnswer.OTHER_COPY
+            if (copy != null && copy.path == null && !other) return@withLock KeepAnswer.OTHER_COPY
             val here = entry.stage == FileStage.SAVED
             // The card's token goes in the slot, acked after the write; the row's own first, so the slot never drops an owed one (c5).
             // The slot takes the card as the book has it then: one sent again during the save gives its own token, and the row's
             // own, unless acked here first, is owed.
             val preAcked = entry.file.token?.takeIf { token -> entry.card?.file?.token?.let { here && it != token } == true }
-            if (preAcked != null && !server.ackFile(fileId, preAcked)) return KeepAnswer.NOT_SAVED
+            if (preAcked != null && !server.ackFile(fileId, preAcked)) return@withLock KeepAnswer.NOT_SAVED
             var given: String? = null
             // One still coming with the same audio here lands as kept, and [finish] finds that copy then.
             val saved = when {
@@ -1854,7 +1858,7 @@ class SongFiles(
                             } != null
                         })
                     }
-                } ?: return KeepAnswer.NOT_SAVED
+                } ?: return@withLock KeepAnswer.NOT_SAVED
             }
             // Not kept: still the temporary copy, its file too (Grok review). One still coming keeps the yes to theirs, so it
             // lands kept ([finish], c5).
@@ -1872,7 +1876,7 @@ class SongFiles(
                         },
                         owed = book.owed.owing(listOfNotNull(dropped)),
                     )
-                } ?: return KeepAnswer.NOT_SAVED
+                } ?: return@withLock KeepAnswer.NOT_SAVED
             }
             // With no answer it stays in the slot: its job acks it ([receive]'s SAVED), queued now or at the next start ([resume]).
             given?.let { token -> if (server.ackFile(fileId, token)) slotCleared(fileId, token) else phone.receiveLater(fileId, false) }
@@ -1883,7 +1887,10 @@ class SongFiles(
                 withContext(NonCancellable + Dispatchers.IO) { entry.saved?.let { temporary -> listOfNotNull(temporary, LrcFormat.sidecarPath(temporary)).forEach { File(it).delete() } } }
             }
             if (copy?.path != null) KeepAnswer.HAD else KeepAnswer.SAVED
-        }.also { giveBack(listOfNotNull(dropped)) }
+        }
+        // The row's own given back outside the landing, as [ended]: an ack with no answer holds up no landing or Save meanwhile.
+        giveBack(listOfNotNull(dropped))
+        return answer
     }
 
     /**
@@ -1958,7 +1965,8 @@ class SongFiles(
     /**
      * [acks] sent, each off the book once answered: one for a file ended or a token acked before answers so too (files.ts ackFile,
      * ack.ts). One past its file's end, or that a row or a card holds again, goes off the book unsent (c5); one a stream holds
-     * stays on it unsent, as the book is a stream's token's only record once KJB is gone.
+     * stays on it unsent, as the book is a stream's token's only record once KJB is gone: sent as that stream ends whole
+     * ([played]), else, its replay cut short, at the next resume or start.
      * Known window (queued, server side): a replay granting the same token after the check and before the ack lands a download
      * under an acked token, as files.ts grantFile answers GRANTED for a token it holds and keeps its ackedAt.
      */
