@@ -32,22 +32,25 @@ import kotlin.time.measureTimedValue
 sealed interface SongsRead {
     data class Songs(val songs: List<Song>) : SongsRead
 
-    /** MediaStore refused or failed; [cause] is for the log (an exception's class name, never a title or path). */
+    /** The source refused or failed; [cause] is for the log (an exception's class name, never a title or path). */
     data class Unavailable(val cause: String) : SongsRead
 }
 
-/** Where the library's songs come from: MediaStore in the app ([LibraryReader]), made up in tests. */
+/**
+ * Where the library's songs come from: MediaStore on Android (LibraryReader), KJB's folder on the iPhone ([FolderSource]),
+ * made up in tests.
+ */
 interface LibrarySource {
     /** Every song. Blocking. */
     fun read(): SongsRead
 
     /**
-     * A token that changes whenever MediaStore's songs may have changed: its version and generation per volume. Null when
-     * MediaStore cannot say, so the songs are read again. Blocking.
+     * A token that changes whenever the songs may have changed: MediaStore's version and generation per volume, or a hash
+     * of the folder's files. Null when the source cannot say, so the songs are read again. Blocking.
      */
     fun stamp(): String?
 
-    /** A signal for each change MediaStore reports to its songs; they come in bursts while it scans. */
+    /** A signal for each change the source reports to its songs; MediaStore's come in bursts while it scans. */
     val changes: Flow<Unit>
 }
 

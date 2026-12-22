@@ -5,6 +5,8 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.res.Resources
 import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -31,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -76,9 +79,9 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-// The main pages' header, say and messageToast, covers, rememberDockOffers and OffBarButtons: the parts of
-// Chrome.kt, Components.kt and BottomBar.kt that still need :app. The header moves at U2c with HuddleParts; say
-// moves with the screens that call it; covers at I4.
+// The main pages' header, say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers
+// and OffBarButtons: the parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app. The header moves at
+// U2c with HuddleParts; say moves with the screens that call it; SongCover is shared, its Android loader stays here.
 
 @Composable
 fun rememberDockOffers(): DockOffers {
@@ -186,6 +189,14 @@ private fun HeaderLogo() {
 }
 
 // Toasts
+
+/**
+ * KJB's one Compose root on Android: each activity sets its content here, under LocalToasts ([toasts], or a live
+ * [ToastState] when none is given). AndroidChromeTest's root rule keeps the raw root APIs to this file and the iPhone's.
+ */
+fun ComponentActivity.setKjbContent(toasts: ToastState? = null, content: @Composable () -> Unit) = setContent {
+    CompositionLocalProvider(LocalToasts provides (toasts ?: rememberToastState(LocalAccessibilityManager.current))) { content() }
+}
 
 /** Shows the string [message] with the icon and tone that fit it ([messageToast]). */
 suspend fun ToastState.say(resources: Resources, @StringRes message: Int, vararg args: Any): Boolean =

@@ -22,16 +22,24 @@ import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import platform.UIKit.UIViewController
 
+/**
+ * KJB's one Compose root on the iPhone: [content] under a live LocalToasts ([KjbRoot]), as setKjbContent on Android.
+ * AndroidChromeTest's root rule keeps the raw root APIs to this file and Android's.
+ */
+internal fun kjbViewController(content: @Composable () -> Unit): UIViewController = ComposeUIViewController { KjbRoot(content) }
+
+/** What [kjbViewController] shows; PlatformUiIosTest composes it alone, as an iPhone test cannot draw a controller. */
+@Composable
+internal fun KjbRoot(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) { content() }
+}
+
 /** The iPhone app (iosApp/Sources/KJBApp.swift): onboarding's Welcome, then You're ready, then the shell ([IosApp]). */
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
 fun MainViewController(): UIViewController {
     coverPort = IosCovers
     uiGraph = IosUiGraph
-    return ComposeUIViewController {
-        CompositionLocalProvider(LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) {
-            IosApp(DisplaySettings.DEFAULT_DOCK)
-        }
-    }
+    return kjbViewController { IosApp(DisplaySettings.DEFAULT_DOCK) }
 }
 
 /**

@@ -117,6 +117,13 @@ class AppShellTest {
     }
 
     @Test
+    fun androidsFeaturesAreAllOnSoItsAppHidesNothing() {
+        // The graph MainActivity builds; read by its text, so a flag added later is checked too (IosShellTest's mirror).
+        val features = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).features
+        assertFalse(features.toString(), "=false" in features.toString())
+    }
+
+    @Test
     fun aDockSwitchWritesNothingAndLeavingTheScreenKeepsTheTabShownOutsideTheSettings() {
         val context = compose.activity
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
@@ -195,6 +202,9 @@ class AppShellTest {
     fun theAppSetsItsCoversAtStartBeforeAnyScreenIsDrawn() {
         // u-plan.md D4: the Application's onCreate sets coverPort; SongCover and backdropArt read it, and fail unset.
         assertSame(AndroidCovers, runCatching { coverPort }.getOrNull())
+        // Read from the source too: the port lives the whole sandbox, so an earlier class's MainActivity could have set it.
+        val start = File("src/main/java/app/lyrify/Lyrify.kt").readText().substringAfter("class LyrifyApplication : Application()").substringAfter("override fun onCreate() {", "")
+        assertTrue(start.substringBefore("\n    }\n").contains("\n        coverPort = AndroidCovers\n"))
     }
 
     @Test

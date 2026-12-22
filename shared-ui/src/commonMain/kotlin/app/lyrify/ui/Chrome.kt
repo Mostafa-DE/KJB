@@ -557,7 +557,7 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     }
 
     /** Whether [slot] shows the message: the newest slot on screen does, so one raised in an open sheet takes it. */
-    fun showsIn(slot: Any): Boolean = slots.lastOrNull() === slot
+    internal fun showsIn(slot: Any): Boolean = slots.lastOrNull() === slot
 
     @HiddenFromObjC
     companion object {
@@ -589,12 +589,13 @@ var newestToasts by mutableStateOf<ToastState?>(null)
     private set
 
 /**
- * The app's one [ToastState]; each root provides it (the activities, MainViewController), so the shell, its sheets and
- * full screens find it. A screen with none above it is a mistake and fails loud, in any build.
+ * The app's one [ToastState]; each root provides it through its wrapper (setKjbContent, kjbViewController), so the
+ * shell, its sheets and full screens find it. A screen with none above it is a mistake and fails loud, in any build.
  */
 val LocalToasts = staticCompositionLocalOf<ToastState> { error("No ToastState: provide LocalToasts above this composable (each root does).") }
 
 /** Shows the words of the string [message] as a plain message; [ToastState.show]'s answer. */
+@HiddenFromObjC
 suspend fun ToastState.say(message: StringResource): Boolean = show(Toast(getString(message)))
 
 /**
@@ -800,12 +801,14 @@ interface CoverPort {
 
 /**
  * The app's covers ([CoverPort]), set once at start before anything is drawn: Android's Lyrify.onCreate, the iPhone's
- * MainViewController (u-plan.md D4). Read before that, it fails, so a missing setter never shows blank covers.
+ * MainViewController (u-plan.md D4). Read before that, it fails, so a missing setter never shows blank covers; set to
+ * another port after, it fails too (tests swap [appCovers]).
  */
 @HiddenFromObjC
 var coverPort: CoverPort
     get() = appCovers ?: error("No CoverPort: set coverPort at app start, before the first composition (the Application's onCreate, MainViewController).")
     set(value) {
+        check(appCovers == null || appCovers === value) { "coverPort is set once, at app start" }
         appCovers = value
     }
 

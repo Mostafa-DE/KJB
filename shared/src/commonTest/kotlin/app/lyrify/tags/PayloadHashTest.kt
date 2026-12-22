@@ -5,6 +5,7 @@ import app.lyrify.tags.TagFixtures.flac
 import app.lyrify.tags.TagFixtures.flacAudio
 import app.lyrify.tags.TagFixtures.id3v1
 import app.lyrify.tags.TagFixtures.id3v2
+import app.lyrify.tags.TagFixtures.lameFrame
 import app.lyrify.tags.TagFixtures.m4a
 import app.lyrify.tags.TagFixtures.mp3
 import app.lyrify.tags.TagFixtures.mp3Audio
@@ -112,6 +113,79 @@ class PayloadHashTest {
     }
 
     // FLAC
+
+    @Test
+    fun `a LAME header gives the encoder delay and padding`() {
+        val audio = mp3Audio()
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("Paper Lantern.mp3", mp3(audio = lameFrame(576, 1_234) + audio))))
+        // FFmpeg's tag after an Xing header holding only its frame count, with no ID3v2 tag.
+        assertEquals(Mp3Gapless(1_105, 2), PayloadHash.mp3Gapless(file("Tin Roof.mp3", mp3(tag = null, audio = lameFrame(1_105, 2, encoder = "Lavf58.76", id = "Xing", flags = 0x01) + audio))))
+        // Mono MPEG-1 and stereo MPEG-2 frames have shorter side info before the header.
+        val mono = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0xC0.toByte())
+        assertEquals(Mp3Gapless(576, 4_095), PayloadHash.mp3Gapless(file("mono.mp3", mp3(audio = lameFrame(576, 4_095, header = mono, sideInfo = 17) + audio))))
+        val mpeg2 = byteArrayOf(0xFF.toByte(), 0xF3.toByte(), 0x90.toByte(), 0x00)
+        assertEquals(Mp3Gapless(4_095, 0), PayloadHash.mp3Gapless(file("mpeg2.mp3", mp3(audio = lameFrame(4_095, 0, header = mpeg2, sideInfo = 17) + audio))))
+    }
+
+    @Test
+    fun `a LAME header is read in every first frame layout`() {
+        val audio = mp3Audio()
+        val tag = "TIT2 Paper Lantern".encodeToByteArray()
+        // A frame with a CRC (`lame -p`): LAME writes the header where it goes without one, and LAME, FFmpeg and Media3 read it there.
+        val crc = byteArrayOf(0xFF.toByte(), 0xFA.toByte(), 0x90.toByte(), 0x00)
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("crc.mp3", mp3(audio = lameFrame(576, 1_234, header = crc) + audio))))
+        val mpeg2Mono = byteArrayOf(0xFF.toByte(), 0xF3.toByte(), 0x90.toByte(), 0xC0.toByte())
+        assertEquals(Mp3Gapless(1_105, 7), PayloadHash.mp3Gapless(file("mpeg2 mono.mp3", mp3(audio = lameFrame(1_105, 7, header = mpeg2Mono, sideInfo = 9) + audio))))
+        // Frame count and TOC only: 4 and 100 bytes before the LAME tag.
+        assertEquals(Mp3Gapless(576, 33), PayloadHash.mp3Gapless(file("toc.mp3", mp3(audio = lameFrame(576, 33, flags = 0x05) + audio))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("footer.mp3", mp3(tag = id3v2(tag, version = 4, footer = true), audio = lameFrame(576, 1_234) + audio))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("extended.mp3", mp3(tag = id3v2(tag, extended = true), audio = lameFrame(576, 1_234) + audio))))
+    }
+
+    @Test
+    fun `a LAME header after bytes that look like a frame start is still read`() {
+        // A JPEG's APP2 marker left before the first frame reads as an MPEG-2.5 Layer III header.
+        val junk = byteArrayOf(0xFF.toByte(), 0xE2.toByte(), 0x00, 0x10) + ByteArray(12)
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("junk.mp3", mp3(audio = junk + lameFrame(576, 1_234) + mp3Audio()))))
+    }
+
+    @Test
+    fun `a LAME header reads alike with MPEG-2_5 or a free-format frame and with tags or a cut frame at the end`() {
+        val audio = mp3Audio()
+        val mpeg25 = byteArrayOf(0xFF.toByte(), 0xE3.toByte(), 0x80.toByte(), 0x00)
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("mpeg2.5.mp3", mp3(audio = lameFrame(576, 1_234, header = mpeg25, sideInfo = 17) + audio))))
+        val freeFormat = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x00, 0x00)
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("free.mp3", mp3(audio = lameFrame(576, 1_234, header = freeFormat) + audio))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("v1.mp3", mp3(audio = lameFrame(576, 1_234) + audio, v1 = id3v1()))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("ape.mp3", mp3(audio = lameFrame(576, 1_234) + audio, v1 = TagFixtures.ape(mapOf("Title" to "Paper Lantern"))))))
+        assertEquals(Mp3Gapless(576, 1_234), PayloadHash.mp3Gapless(file("cut.mp3", mp3(audio = (lameFrame(576, 1_234) + audio).copyOf(TagFixtures.MP3_FRAME_BYTES * 5 + 100)))))
+    }
+
+    @Test
+    fun `the first Xing or Info header decides and a later LAME tag is not read`() {
+        // As Media3 reads only the first frame: another encoder's Info header, then a LAME frame later on.
+        assertNull(PayloadHash.mp3Gapless(file("other first.mp3", mp3(audio = lameFrame(576, 1_234, encoder = "Xing1.5") + mp3Audio(frames = 2) + lameFrame(1_105, 2) + mp3Audio()))))
+    }
+
+    @Test
+    fun `two songs joined are not trimmed by the second one's LAME tag when the first one's Xing header has none`() {
+        val joined = lameFrame(576, 1_234, encoder = "", id = "Xing") + mp3Audio(frames = 3) + lameFrame(1_105, 2) + mp3Audio(frames = 3, seed = 4)
+        assertNull(PayloadHash.mp3Gapless(file("joined.mp3", mp3(audio = joined))))
+    }
+
+    @Test
+    fun `an MP3 without a LAME header is not trimmed`() {
+        assertNull(PayloadHash.mp3Gapless(file("plain.mp3", mp3())))
+        // An Xing header whose encoder is neither LAME nor FFmpeg holds no delay or padding.
+        assertNull(PayloadHash.mp3Gapless(file("other.mp3", mp3(audio = lameFrame(576, 1_234, encoder = "Xing1.5") + mp3Audio()))))
+        // LAME's name where its tag would be, in a frame with no Xing or Info header (Fraunhofer's VBRI).
+        assertNull(PayloadHash.mp3Gapless(file("vbri.mp3", mp3(audio = lameFrame(576, 1_234, id = "VBRI") + mp3Audio()))))
+        // A Layer II frame has no side info, so no LAME tag where Layer III's would be.
+        val layer2 = byteArrayOf(0xFF.toByte(), 0xFD.toByte(), 0x90.toByte(), 0x00)
+        assertNull(PayloadHash.mp3Gapless(file("layer 2.mp3", mp3(audio = lameFrame(576, 1_234, header = layer2) + mp3Audio()))))
+        assertNull(PayloadHash.mp3Gapless(file("no audio.mp3", mp3(audio = ByteArray(2_000)))))
+        assertNull(PayloadHash.mp3Gapless(file("Paper Lantern.flac", flac())))
+    }
 
     @Test
     fun `a FLAC retag keeps the payload with any comment cover padding ID3 prefix or ID3v1 tag`() {

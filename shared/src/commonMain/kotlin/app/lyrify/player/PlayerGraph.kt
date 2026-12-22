@@ -2,6 +2,13 @@
 
 package app.lyrify.player
 
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.core.okio.OkioSerializer
+import androidx.datastore.core.okio.OkioStorage
+import app.lyrify.data.keepAside
+import app.lyrify.data.writeSynced
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -22,6 +29,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.BufferedSink
+import okio.BufferedSource
+import okio.FileSystem
+import okio.IOException
+import okio.Path
+import okio.Path.Companion.toPath
 import kotlin.random.Random
 
 /** Where the player is: the song [uid] of the queue playing, [positionMs] in. */
@@ -36,6 +49,86 @@ interface QueueStorage {
     suspend fun saveBook(book: QueueBook): Boolean
 
     suspend fun savePlace(place: PlaybackPlace)
+}
+
+/**
+ * [QueueStorage] over Okio, Android's QueueFiles on the iPhone: `queues.json` at [file] in a DataStore holding the JSON
+ * Android writes (one that is not queues at all first kept aside in [backupDir], [keepAside], then started over; a
+ * failed write tried again a few times, then false), and the place at [placeFile] written whole or not at all, as
+ * PlaceFile writes it. `syncFile` syncs by path, so [fileSystem]'s paths are FileSystem.SYSTEM's.
+ */
+internal class OkioQueueFiles(
+    private val fileSystem: FileSystem,
+    file: Path,
+    private val placeFile: Path,
+    private val backupDir: Path,
+    scope: CoroutineScope,
+    private val io: CoroutineDispatcher,
+    private val clock: () -> Long,
+    private val log: (String) -> Unit,
+) : QueueStorage {
+    private val store = DataStoreFactory.create(
+        storage = OkioStorage(fileSystem, JsonFile()) { file },
+        corruptionHandler = ReplaceFileCorruptionHandler { QueueBook() },
+        scope = scope,
+    )
+
+    /**
+     * One place write at a time, in order, whatever [io] runs at once (Android passes QueueFiles one serial io): they all
+     * write [placeFile]'s one aside file. No lock is held across the hop back, which savePlaceNow's runBlocking would wait on.
+     */
+    private val placeWrites = io.limitedParallelism(1)
+
+    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
+    override suspend fun load(): Pair<QueueBook, Repeat> = withContext(io) {
+        val book = store.data.first()
+        val text = try {
+            if (fileSystem.metadataOrNull(placeFile)?.isRegularFile == true) fileSystem.read(placeFile) { readUtf8() } else null
+        } catch (e: IOException) {
+            log("playback place not readable (${e::class.simpleName})")
+            null
+        }
+        val place = text?.let { PlaybackJson.decode(it) ?: null.also { log("playback place unreadable (${text.length} chars)") } }
+        withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
+    }
+
+    override suspend fun saveBook(book: QueueBook): Boolean =
+        writeWithRetries(onFailure = { log("queues not written: ${it::class.simpleName}") }) { store.updateData { book } }
+
+    /** Aside, then moved over: the place before stays when it cannot be written. */
+    override suspend fun savePlace(place: PlaybackPlace) {
+        val aside = "$placeFile.tmp".toPath()
+        withContext(placeWrites) {
+            try {
+                placeFile.parent?.let { fileSystem.createDirectories(it) }
+                // On storage before the move: a power cut after it must not leave an empty file, which loses Repeat.
+                writeSynced(fileSystem, aside, PlaybackJson.encode(place).encodeToByteArray())
+                fileSystem.atomicMove(aside, placeFile)
+            } catch (e: IOException) {
+                try {
+                    fileSystem.delete(aside, mustExist = false)
+                } catch (_: IOException) {
+                    // safe: the place write already failed and is logged below; a leftover is written over next time
+                }
+                log("playback place not written (${e::class.simpleName})")
+            }
+        }
+    }
+
+    /** The JSON in the file, as QueuesSerializer reads and writes it on Android: only the song lists changed are encoded. */
+    private inner class JsonFile : OkioSerializer<QueueBook> {
+        private val encoder = QueuesJson.Encoder()
+
+        override val defaultValue: QueueBook = QueueBook()
+
+        override suspend fun readFrom(source: BufferedSource): QueueBook {
+            val bytes = source.readByteArray()
+            return QueuesJson.decode(bytes.decodeToString()) { log("queues: $it queues or songs this version cannot read left out") }
+                ?: throw CorruptionException("Unreadable queues, kept as ${keepAside(fileSystem, backupDir, "queues", bytes, clock, log)}")
+        }
+
+        override suspend fun writeTo(t: QueueBook, sink: BufferedSink) = encoder.write(t, sink)
+    }
 }
 
 /**
@@ -193,6 +286,7 @@ class PlayerCore(
         val kept = after.copy(
             queues = after.queues.map { queue -> before.queue(queue.id)?.takeIf(copy) ?: queue },
             jumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.jumps else after.jumps,
+            leftJumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.leftJumps else after.leftJumps,
         ).let { book -> book.queues.filter { copy(it) && before.queue(it.id) == null && it.id != book.currentId }.fold(book) { made, queue -> made.delete(queue.id) } }
         if (!touches(before, kept)) put(kept)
         false
@@ -359,11 +453,11 @@ class PlayerCore(
 private const val PLACES_EVERY_MS: Long = 10_000
 
 /**
- * Whether [after] is [before] with only places moved: each queue's song, position and last play, and the jumps, which are
- * not stored. Lists count as the same only as the same lists, so any edit of a queue's songs is more than that.
+ * Whether [after] is [before] with only places moved: each queue's song, position and last play, and both jump counts,
+ * which are not stored. Lists count as the same only as the same lists, so any edit of a queue's songs is more than that.
  */
 private fun placesOnly(before: QueueBook, after: QueueBook): Boolean =
-    before.copy(queues = after.queues, jumps = after.jumps) == after && before.queues.size == after.queues.size &&
+    before.copy(queues = after.queues, jumps = after.jumps, leftJumps = after.leftJumps) == after && before.queues.size == after.queues.size &&
         before.queues.indices.all { i ->
             val was = before.queues[i]
             val now = after.queues[i]

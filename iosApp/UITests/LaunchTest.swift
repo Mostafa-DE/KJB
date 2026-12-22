@@ -10,6 +10,7 @@ final class LaunchTest: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         let welcome = app.descendants(matching: .any)["setup welcome"]
         XCTAssertTrue(welcome.waitForExistence(timeout: 60))
+        XCTAssertEqual(welcome.label, "KJB")
         let atWelcome = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         atWelcome.name = "U1f welcome"
         atWelcome.lifetime = .keepAlways
@@ -37,6 +38,9 @@ final class LaunchTest: XCTestCase {
             tab.tap()
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: tab)], timeout: 30), .completed, name)
         }
-        XCTAssertFalse(app.descendants(matching: .any)["Downloads"].exists)
+        // The bar holds those four only: the tabs the default leaves off, Downloads among them, are not on it.
+        for name in ["Queues", "Favourites", "Downloads", "Books", "Insights", "Huddle"] {
+            XCTAssertFalse(app.descendants(matching: .any)[name].exists, name)
+        }
     }
 }

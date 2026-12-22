@@ -1,8 +1,27 @@
 package app.lyrify.ui
 
+import android.app.Application
+import android.app.KeyguardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Looper
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.R
 import app.lyrify.huddle.HuddleState
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.uiSources
 import org.jetbrains.compose.resources.StringResource
@@ -10,7 +29,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowEnvironment
 
 class AndroidChromeTest {
     @Test
@@ -27,105 +52,98 @@ class AndroidChromeTest {
     }
 
     @Test
-    fun `every Compose root provides LocalToasts, whose default fails loud in any build`() {
-        // Every source set but the tests', in :app, :shared and :shared-ui.
-        val roots = listOf("src", "../shared/src", "../shared-ui/src").flatMap { src -> java.io.File(src).listFiles().orEmpty().filterNot { it.name.contains("test", ignoreCase = true) } }
+    fun `only the two root wrappers touch a raw Compose root, and both are there`() {
+        // Every source set but the tests', in each module settings.gradle.kts includes; unit tests run in app/.
+        val sources = modules(java.io.File("../settings.gradle.kts").readText())
+            .flatMap { module ->
+                java.io.File("../$module/src").listFiles().orEmpty().filterNot { it.name.contains("test", ignoreCase = true) }
+            }
             .flatMap { set -> set.walkTopDown().filter { it.extension == "kt" } }
-            .flatMap { file -> toastRoots(file.readText()).map { (kind, provides) -> Triple(file.name, kind, provides) } }
-        // A new root joins this list once it provides LocalToasts, a live ToastState or, with no ToastSlot, Detached.
-        assertEquals(
-            listOf(
-                "LockLyricsActivity.kt setContent",
-                "MainActivity.kt setContent",
-                "MainViewController.kt ComposeUIViewController",
-                "SaveToKjbActivity.kt setContent",
-                "WidgetAddActivity.kt setContent",
-            ),
-            roots.map { "${it.first} ${it.second}" }.sorted(),
-        )
-        roots.forEach { (name, kind, provides) -> assertTrue("$name $kind", provides) }
+            .associate { it.invariantSeparatorsPath to it.readText() }
+        assertEquals(emptyList<String>(), rootRuleBreaks(sources, rootWrappers))
+        // No iPhone unit test can open kjbViewController (a11b-progress.log, U1e r8 fixes), so its one line is read here.
+        assertTrue("kjbViewController shows KjbRoot", sources.getValue(rootWrappers.keys.last()).contains(" = ComposeUIViewController { KjbRoot(content) }\n"))
+        // MainViewController goes through kjbViewController, so KjbRoot's is the iPhone's one ToastState (U2b r2 N2).
+        assertEquals(1, Regex("""\bLocalToasts provides\b""").findAll(sources.getValue(rootWrappers.keys.last())).count())
     }
 
     @Test
-    fun `the root rule sees every shape of root, and a provider only in code`() {
-        val probe = """
-            import androidx.activity.compose.setContent as show
-            class A : ComponentActivity() {
-                fun wrapped() = setContent(
-                    parent = null,
-                ) {
-                    // CompositionLocalProvider(LocalToasts provides toasts) {
-                    Screen()
-                }
-                fun later() = setContent
-                    { Text("LocalToasts provides") }
-                fun aliased() = show { Screen() }
-                fun view() = ComposeView(this).apply { setContent { /* LocalToasts provides */ Screen() } }
-            }
-            fun configured() = ComposeUIViewController(configure = { opaque = false }) { Screen() }
-            class B(context: Context) : AbstractComposeView(context) {
-                @Composable
-                override fun Content() = Screen()
-            }
-            class C(context: Context) : LifecycleOwner, AbstractComposeView(context) {
-                @Composable
-                override fun Content() = Screen()
-            }
-            fun ComponentActivity.setContent(content: () -> Unit) = Unit
-            fun provided() = setContent { CompositionLocalProvider(LocalToasts provides ToastState.Detached) { Screen() } }
-        """
+    fun `the root rule fails a raw root named anywhere but the wrappers, however it is written, and a wrapper gone`() {
+        val probe = mapOf(
+            rootWrappers.keys.first() to
+                "import androidx.activity.compose.setContent\nfun ComponentActivity.setKjbContent() = setContent { }\nopen class Host(c: Context) : AbstractComposeView(c)",
+            rootWrappers.keys.last() to "import androidx.compose.ui.window.ComposeUIViewController\nfun kjbViewController() = ComposeUIViewController { }",
+            "Main.kt" to "fun ComponentActivity.go() = setContent { Screen() }",
+            "Aliased.kt" to "import androidx.activity.compose.setContent as show\nfun ComponentActivity.go() = show { Screen() }",
+            "Referenced.kt" to "val host = ComponentActivity::setContent",
+            "Qualified.kt" to "fun Context.view() =\n    androidx.compose.ui.platform.ComposeView(this)",
+            "Viewed.kt" to "class Card(c: Context) : AbstractComposeView(c)",
+            "Root.kt" to "fun root() = ComposeUIViewController { Screen() }",
+            "Embedded.kt" to "fun card(): UIView = ComposeUIView { Screen() }",
+            "Rendered.kt" to "val image = renderComposeScene(1, 1) { Screen() }\nval scene = ImageComposeScene(1, 1) { Screen() }",
+            "Mentioned.kt" to "// setContent { Screen() }\nval s = \"\${ComposeView::class}\"",
+            "Plain.kt" to "fun Activity.plain() { setContentView(view); builder.setContentTitle(\"ComposeViewer\") }",
+            "Wrapped.kt" to "fun ComponentActivity.go() = setKjbContent { Screen() }",
+        )
         assertEquals(
             listOf(
-                "setContent" to false,
-                "setContent" to false,
-                "show" to false,
-                "ComposeView" to true,
-                "setContent" to false,
-                "ComposeUIViewController" to false,
-                "AbstractComposeView" to false,
-                "AbstractComposeView" to false,
-                "setContent" to true,
+                "${rootWrappers.keys.first()} names [import setContent, setContent, AbstractComposeView], not its pinned [import setContent, setContent]",
+                "Main.kt line 1 names setContent", "Aliased.kt line 1 names setContent", "Referenced.kt line 1 names setContent",
+                "Qualified.kt line 2 names ComposeView", "Viewed.kt line 1 names AbstractComposeView",
+                "Root.kt line 1 names ComposeUIViewController", "Embedded.kt line 1 names ComposeUIView",
+                "Rendered.kt line 1 names renderComposeScene", "Rendered.kt line 2 names ImageComposeScene",
+                "Mentioned.kt line 1 names setContent", "Mentioned.kt line 2 names ComposeView",
             ),
-            toastRoots(probe),
+            rootRuleBreaks(probe, rootWrappers).map { it.substringBefore(":") },
+        )
+        assertEquals(
+            listOf("${rootWrappers.keys.first()} is a root wrapper but is gone"),
+            rootRuleBreaks(probe.filterKeys { it == rootWrappers.keys.last() }, rootWrappers).map { it.substringBefore(":") },
+        )
+        assertEquals(
+            listOf("app", "ai-addon", "dl-addon", "feature/player"),
+            modules("include(\":app\")\n// include(\":old\")\ninclude(\":ai-addon\", \":dl-addon\")\ninclude(\":feature:player\")"),
         )
     }
 
     /**
-     * The Compose roots in [source], in order, each with whether it provides LocalToasts: a setContent or
-     * ComposeUIViewController call (or an import alias of one) with its arguments and content, and an AbstractComposeView
-     * subclass's body. A ComposeView is listed and always passes: its content comes through its own setContent, read on its
-     * own. Comments and strings read as blank, so a provider there counts for nothing.
+     * What breaks the root rule in [files] (path to source): any line outside the wrappers that names a public root API
+     * of Compose 1.13 (setContent, ComposeView, AbstractComposeView; on the iPhone ComposeUIViewController, ComposeUIView,
+     * renderComposeScene, ImageComposeScene), in code, a comment or a string alike; a wrapper whose names differ from its
+     * pin in [wrapperPins] (its import and its one call); and a wrapper that is gone. Each wrapper provides LocalToasts, as
+     * KjbRootTest and PlatformUiIosTest check, so a root that goes through one provides it too. Accepted limits: a root
+     * hidden on purpose (a name built from pieces, reflection) is out of scope, and compositions with no screen (Glance's
+     * provideContent in Widgets.kt, the runtime's Composition) cannot show a KJB screen.
      */
-    private fun toastRoots(source: String): List<Pair<String, Boolean>> {
-        val code = Regex(""""{3}[\s\S]*?"{3}|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'|//[^\n]*|/\*[\s\S]*?\*/""")
-            .replace(source) { it.value.replace(Regex("[^\n]"), " ") }
-        val aliases = Regex("""(?m)^\s*import\s+[\w.]+\.(?:setContent|ComposeUIViewController)\s+as\s+(\w+)""").findAll(code).map { it.groupValues[1] }
-        val names = (listOf("setContent", "ComposeUIViewController") + aliases).joinToString("|")
-        // The end of the bracketed run that opens at [from], or [from] itself when none opens there.
-        fun closing(from: Int): Int {
-            var depth = 0
-            for (at in from until code.length) {
-                when (code[at]) {
-                    '(', '{' -> depth++
-                    ')', '}' -> if (--depth == 0) return at + 1
-                    else -> if (depth == 0 && !code[at].isWhitespace()) return from
+    private val rootWrappers = mapOf(
+        "../app/src/main/java/app/lyrify/ui/AndroidChrome.kt" to listOf("import setContent", "setContent"),
+        "../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt" to
+            listOf("import ComposeUIViewController", "ComposeUIViewController"),
+    )
+
+    /** The modules [settings] (a settings.gradle.kts) includes, as folders: ":a:b" is a/b. */
+    private fun modules(settings: String): List<String> =
+        Regex("""^include\((.*)\)""", RegexOption.MULTILINE).findAll(settings)
+            .flatMap { Regex("\":([^\"]+)\"").findAll(it.groupValues[1]) }
+            .map { it.groupValues[1].replace(':', '/') }
+            .toList()
+
+    private fun rootRuleBreaks(files: Map<String, String>, wrapperPins: Map<String, List<String>>): List<String> {
+        val token = Regex("""\b(setContent|ComposeUIViewController|ComposeUIView|ComposeView|AbstractComposeView|renderComposeScene|ImageComposeScene)\b""")
+        return wrapperPins.keys.filterNot { it in files }.map { "$it is a root wrapper but is gone: put it back or change the list" } +
+            files.flatMap { (path, source) ->
+                val hits = source.lines().flatMapIndexed { index, line ->
+                    token.findAll(line).map { index + 1 to if (line.trimStart().startsWith("import ")) "import ${it.value}" else it.value }
+                }
+                val pin = wrapperPins[path]
+                when {
+                    pin == null -> hits.map { (line, name) ->
+                        "$path line $line names ${name.removePrefix("import ")}: set the root through setKjbContent or kjbViewController"
+                    }
+                    hits.map { it.second } != pin -> listOf("$path names ${hits.map { it.second }}, not its pinned $pin: a wrapper holds one root")
+                    else -> emptyList()
                 }
             }
-            return code.length
-        }
-        return Regex("""\b($names)\b\s*[({]|\bComposeView\s*\(|[:,]\s*(AbstractComposeView)\s*\(""").findAll(code)
-            .filterNot { Regex("""\bfun\s+(?:[\w.<>]+\.)?$""").containsMatchIn(code.substring(maxOf(0, it.range.first - 80), it.range.first)) }
-            .map { match ->
-                val kind = match.groupValues[1].ifEmpty { match.groupValues[2] }.ifEmpty { "ComposeView" }
-                val after = match.range.first + match.value.indexOfFirst { it == '(' || it == '{' }
-                val body = if (kind == "AbstractComposeView") {
-                    code.substring(code.indexOf('{', after).let { open -> open until closing(open) })
-                } else {
-                    val args = closing(after)
-                    code.substring(after, if (code[after] == '(') closing(args) else args)
-                }
-                kind to (kind == "ComposeView" || "LocalToasts provides" in body)
-            }.toList()
     }
 
     // The dock
@@ -165,6 +183,13 @@ class AndroidChromeTest {
         assertFalse("header_brand" in strings)
         assertTrue("""<string name="app_name">KJB</string>""" in strings)
         assertTrue(HEADER_LOGO.value in 28f..32f)
+    }
+
+    @Test
+    fun `the default cover is one drawing in the app and in its shared screens`() {
+        // Two copies: :app's for the widget, the notification and Android Auto, shared-ui's for the screens (U2c).
+        val app = java.io.File("src/main/res/drawable/kjb_default_cover.xml").readText()
+        assertEquals(app, java.io.File("../shared-ui/src/commonMain/composeResources/drawable/kjb_default_cover.xml").readText())
     }
 
     @Test
@@ -375,3 +400,68 @@ class AndroidChromeTest {
         assertEquals("Library", dockItemName("Library", null))
     }
 }
+
+/** The Android root wrapper run for real: it provides LocalToasts, and each activity's first frame goes through it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class KjbRootTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun `setKjbContent provides a live LocalToasts, so a message shows, and Detached where it is given`() {
+        val failure = runCatching {
+            compose.runOnUiThread {
+                compose.activity.setKjbContent {
+                    val toasts = LocalToasts.current
+                    LaunchedEffect(toasts) { toasts.show("Rock on") }
+                    ToastSlot()
+                }
+            }
+            compose.waitForIdle()
+        }.exceptionOrNull()
+        assertNull(failure?.toString(), failure)
+        compose.onNodeWithText("Rock on").assertExists()
+        var detached: ToastState? = null
+        compose.runOnUiThread { compose.activity.setKjbContent(ToastState.Detached) { detached = LocalToasts.current } }
+        compose.waitForIdle()
+        assertTrue(detached === ToastState.Detached)
+    }
+
+    @Test
+    fun `each activity's first frame composes through the wrapper without failing`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        ShadowEnvironment.addExternalDir("music")
+        // Checked a moment ago: the shell's update check does not ask GitHub from a test.
+        app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
+        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        // The lock screen's lyrics open only over a locked phone with a song loaded. PlayerGraph lives as long as the JVM,
+        // so an earlier test class may leave the queues read with nothing loaded (CI's single fork): they would close at once.
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        val core = PlayerGraph.core(app)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        val before = core.book.value
+        val song = SongRef("/storage/emulated/0/Music/song.mp3")
+        compose.runOnUiThread { core.change { QueueBook().play(listOf(song), 0, QueueSource(SourceKind.FOLDER, "music", "Music"), now = 1).book } }
+        val opened = listOf(
+            Intent(app, MainActivity::class.java),
+            Intent(app, LockLyricsActivity::class.java),
+            Intent(app, SaveToKjbActivity::class.java).setAction(Intent.ACTION_SEND)
+                .putExtra(Intent.EXTRA_TEXT, "https://example.invalid/song"),
+            Intent(app, WidgetAddActivity::class.java).putExtra(WidgetAddActivity.EXTRA_PATH, "/storage/emulated/0/Music/song.mp3"),
+        ).map { intent ->
+            intent.component?.className?.substringAfterLast('.') to runCatching {
+                ActivityScenario.launch<ComponentActivity>(intent).use { scenario ->
+                    shadowOf(Looper.getMainLooper()).idle()
+                    var children = 0
+                    scenario.onActivity { children = it.findViewById<ViewGroup>(android.R.id.content).childCount }
+                    children
+                }
+            }.fold({ "root views $it" }, { it.toString() })
+        }
+        compose.runOnUiThread { core.change { before } }
+        val activities = listOf("MainActivity", "LockLyricsActivity", "SaveToKjbActivity", "WidgetAddActivity")
+        assertEquals(activities.map { it to "root views 1" }, opened)
+    }
+}
+

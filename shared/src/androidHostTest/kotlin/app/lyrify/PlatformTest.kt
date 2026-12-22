@@ -1,14 +1,24 @@
 package app.lyrify
 
+import android.os.SystemClock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
+import kotlin.math.abs
 
 /**
  * [normalize]'s four Unicode normal forms, as java.text.Normalizer gave them before it (lyrify-bench handoff/ios/design.md
  * 13, T-A2-2): ligatures, fullwidth and superscript forms, accents both ways, Arabic presentation forms, "ß", Roman
  * numerals and Hangul. The iPhone's actual must give the same. And the iPhone's Latin script table, as the JDK has the
- * script (T-A12-2).
+ * script (T-A12-2). And Android's [sinceBootNanos] (I2c-a), on Robolectric's SystemClock.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class PlatformTest {
     @Test
     fun `each form folds as today`() {
@@ -21,6 +31,16 @@ class PlatformTest {
     fun `the Latin table holds every code point the JDK calls Latin and no other`() {
         val wrong = (0..0x10FFFF).filter { inLatinScript(it) != (Character.UnicodeScript.of(it) == Character.UnicodeScript.LATIN) }
         assertEquals("the first of ${wrong.size} code points the table gets wrong", emptyList<String>(), wrong.take(20).map { "%X".format(it) })
+    }
+
+    @Test
+    fun `sinceBootNanos is SystemClock's clock that counts sleep`() {
+        ShadowSystemClock.simulateDeepSleep(Duration.ofSeconds(1))
+        val android = SystemClock.elapsedRealtimeNanos()
+        val awake = SystemClock.uptimeMillis() * 1_000_000
+        val shared = sinceBootNanos()
+        assertTrue("$shared against $android", abs(shared - android) < 5_000_000)
+        assertTrue("$shared against $awake awake", abs(shared - awake - 1_000_000_000) < 5_000_000)
     }
 
     private companion object {
