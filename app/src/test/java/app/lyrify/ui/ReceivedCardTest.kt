@@ -8,19 +8,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.Received
 import app.lyrify.huddle.SongFile
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.runBlocking
@@ -156,6 +162,25 @@ class ReceivedCardTest {
             HuddleGraph.unmetered.value = false
             runBlocking { Lyrify.settings(compose.activity).update { it.copy(huddle = it.huddle.copy(wifiOnly = false)) } }
         }
+    }
+
+    @Test
+    fun aFriendsCardSaysTheirSongByItsArtistAndACardThatCameTodayItsTime() {
+        // The shared helpers' call sites (U2d0b): Listening now's card says the song by its artist to TalkBack, and a card
+        // from a friend says the time it came today.
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        val now = System.currentTimeMillis()
+        val received = Received("m1", "f-wren", now, Card(CardKind.SONG, listOf(lantern)))
+        compose.setContent {
+            Shell {
+                Column {
+                    FriendCard(FriendNow(wren, FriendPlay("f-wren", now, lantern), playing = true), PeekOffer.Missing, null, "Wren", onPlay = {}, onOpen = {}, onSend = {}, onMore = {})
+                    FromCard(received, wren, now, null, Modifier, onOpen = {}, onSendBack = {}, onHide = {})
+                }
+            }
+        }
+        compose.onNode(hasContentDescription("Wren, Playing now, Paper Lantern by Kit Calloway", substring = true)).assertExists()
+        compose.onNodeWithText("· " + clockTime(now), useUnmergedTree = true).assertExists()
     }
 
     @Composable

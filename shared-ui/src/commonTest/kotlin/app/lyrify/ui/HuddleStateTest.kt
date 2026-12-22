@@ -104,7 +104,7 @@ class HuddleStateTest {
         val play = FriendPlay("f1", 1_000_000, lantern)
         assertEquals(72_000L, playAlongMs(play, 1_072_000))
         assertEquals(0L, playAlongMs(play, 999_000), "a clock a little behind theirs")
-        assertEquals(lantern.durationMs - PLAY_ALONG_END_MS, playAlongMs(play, 1_000_000 + 250_000))
+        assertEquals(lantern.durationMs - 10_000, playAlongMs(play, 1_000_000 + 250_000), "never in its last 10 s")
         assertEquals(0L, playAlongMs(play.copy(song = lantern.copy(durationMs = 0)), 1_072_000), "no length known: from the top")
     }
 

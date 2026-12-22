@@ -515,6 +515,14 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `an invite names the card's song by its artist and an opened card says when it came`() {
+        val invite = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText()
+        assertTrue(invite.contains("val songWords = card?.songs?.first()?.let { songBy(it) }.orEmpty()"))
+        assertTrue(invite.contains("CardKind.SONG -> resources.getString(R.string.huddle_invite_message_song, songWords, link)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().contains("Text(whenSent(at, System.currentTimeMillis()),"))
+    }
+
+    @Test
     fun `TalkBack says each face on the friends row as playing a song by its artist, paused, or when they last played`() {
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         assertTrue("""<string name="huddle_row_playing">%1${'$'}s, playing %2${'$'}s</string>""" in strings)
@@ -526,6 +534,8 @@ class HuddleScreenTest {
             "friend.paused -> stringResource(R.string.huddle_row_paused, name)",
             "else -> stringResource(R.string.huddle_row_played, name, ago(play.at, now))",
         ).forEach { assertTrue(it, row.contains(it)) }
+        // Not playing: what they played by its artist, and when.
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("stringResource(R.string.huddle_played, songBy(play.song), ago(play.at, now))"))
     }
 
     @Test
