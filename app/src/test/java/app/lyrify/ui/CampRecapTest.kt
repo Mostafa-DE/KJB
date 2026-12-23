@@ -36,8 +36,11 @@ import app.lyrify.settings.Settings
 import app.lyrify.stats.CampCard
 import app.lyrify.stats.FriendName
 import app.lyrify.stats.fakeInsightsPage
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.toKotlinLocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -67,6 +70,13 @@ class CampRecapTest {
         friends = mapOf(wren.id to 600_000L, auk.id to 300_000L),
         songs = listOf(RecapSong("h-lantern", lantern, T0, 200_000), RecapSong("h-bell", bell, T0 + 200_000, 180_000)),
     )
+
+    @Test
+    fun theRecapSaysTheDayTheCampStartedOnThePhonesClock() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(quiet, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        val day = Instant.ofEpochMilli(T0).atZone(ZoneId.systemDefault()).toLocalDate().toKotlinLocalDate()
+        compose.onNodeWithText("${dayText(day, weekday = true)} · ", substring = true).assertExists()
+    }
 
     @Test
     fun aQuietCampShowsItsCampAndHidesTheSectionsItHasNothingFor() {
