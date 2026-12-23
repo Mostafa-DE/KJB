@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.graphics.scale
 import androidx.core.view.WindowCompat
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
@@ -212,7 +213,7 @@ internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?
 
 internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
     val square = asAndroidBitmap()
-    val scaled = if (square.width > px) Bitmap.createScaledBitmap(square, px, px, true) else square
+    val scaled = if (square.width > px) square.scale(px, px) else square
     return ByteArrayOutputStream().also { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray()
 }
 
