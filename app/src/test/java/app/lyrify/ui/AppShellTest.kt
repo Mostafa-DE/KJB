@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
+import android.view.ContextThemeWrapper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
@@ -31,6 +32,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -467,8 +470,8 @@ class AppShellTest {
     fun anInviteSharesAndCopiesItsLinkThroughTheProvidedGraphAndSaysCopiedOnlyWhenThePhoneDoesNot() {
         // Share link and Copy link go to the graph's share sheet and clipboard: a phone that says it copied (Android 13 and
         // later) gets no second word, one that does not gets Link copied, and only a share sheet that could not open is
-        // said, as :app's say(resources, Shared) says it. Each wait ends in an assertion; a wait for a message that must
-        // not come is bounded, so a late one still fails.
+        // said, as :app's say(resources, Shared) says it. Each wait ends in an assertion; a message that must not come is
+        // checked once the button is enabled again, which the sheet does only after saying what it says.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
         val copied = mutableListOf<Pair<String, String>>()
@@ -496,7 +499,7 @@ class AppShellTest {
             }
             compose.onNodeWithText("Copy link").performClick()
             runCatching { compose.waitUntil(5_000) { copied.isNotEmpty() } }
-            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Copy link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
             assertEquals(listOf("Huddle"), copied.map { it.first })
             assertEquals(null, toasts.current)
             saysItself = false
@@ -512,7 +515,7 @@ class AppShellTest {
             val message = "Join me on KJB, so we can send each other songs. This link is for one person: $link"
             compose.onNodeWithText("Share link").performClick()
             runCatching { compose.waitUntil(5_000) { shared.isNotEmpty() } }
-            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Share link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
             assertEquals(listOf(message), shared)
             assertEquals(null, toasts.current)
             opens = false
@@ -540,11 +543,32 @@ class AppShellTest {
         assertTrue(graph.shareSheet.shareText("Join me"))
         val chooser = Shadows.shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
-        // From MainActivity, as before the move: in its task, no new one.
+        // From an Activity (MainActivity's graph): in its task, no new one.
         assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
         val send = chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
         assertEquals(Intent.ACTION_SEND, send?.action)
         assertEquals("Join me", send?.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    @Test
+    fun aGraphOnAWrappedActivitySharesInTheActivitysTask() {
+        // A themed or localized context around the Activity (a dialog's, a sheet's) still starts the chooser in its task.
+        val app = compose.activity
+        assertTrue(AndroidUiGraph(ContextThemeWrapper(app, app.theme), app.resources, ToastState()).shareSheet.shareText("Join me"))
+        val chooser = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    @Test
+    fun theComposedGraphSharesInItsActivitysTask() {
+        lateinit var graph: UiGraph
+        compose.setContent { graph = rememberAndroidUiGraph(ToastState()) }
+        compose.waitForIdle()
+        assertTrue(graph.shareSheet.shareText("Join me"))
+        val chooser = Shadows.shadowOf(compose.activity).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     @Test
@@ -556,6 +580,7 @@ class AppShellTest {
         assertTrue(runCatching { graph.shareSheet.shareText("Join me") }.getOrElse { throw AssertionError("share threw $it") })
         val chooser = Shadows.shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, (chooser?.flags ?: 0) and Intent.FLAG_ACTIVITY_NEW_TASK)
         assertEquals("Join me", chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.getStringExtra(Intent.EXTRA_TEXT))
         assertTrue(graph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
         assertEquals("Huddle", app.getSystemService(ClipboardManager::class.java)?.primaryClip?.description?.label)
