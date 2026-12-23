@@ -344,6 +344,15 @@ class HuddleHostTest {
         assertEquals(listOf(wants), dismissed)
     }
 
+    @Test
+    fun theExamplePostcardSaysWhatItIsToTalkBack() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        compose.setContent { Shell { HuddlePage(onBack = {}) } }
+        val example = sharedWords("huddle_example")
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(example)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNode(hasContentDescription(example)).assertExists()
+    }
+
     @Composable
     private fun Shell(graph: (UiGraph) -> UiGraph = { it }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
