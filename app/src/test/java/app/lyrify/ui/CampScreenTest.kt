@@ -127,6 +127,11 @@ class CampScreenTest {
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.distinct().size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_ART.distinct().size)
+        // Each emoji's own art in Messages.CAMP_REACTIONS' order, on both phones: the iPhone reads the same files by name.
+        val names = listOf("love", "fire", "laugh", "wow", "clap", "rock", "pig_face", "pig", "angry", "guitar", "dance", "cry", "tear", "drum", "mindblown", "hearthands", "sleepy", "cool")
+        assertEquals(names.map { if (it == "pig_face") app.lyrify.sharedui.R.drawable.reaction_pig_face else app.lyrify.sharedui.R.raw::class.java.getField("reaction_$it").getInt(null) }, REACTION_ART)
+        val iosArt = File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/PlatformUi.ios.kt").readText().substringAfter("private val reactionPictures = listOf(").substringBefore(")")
+        assertEquals(names.map { "reaction_$it" }, Regex("\"(reaction_\\w+)\\.(?:webp|png)\"").findAll(iosArt).map { it.groupValues[1] }.toList())
         // The pig face, which Noto does not animate: its still Noto image, a PNG of 128 px, bounced by the app.
         val pigFace = File("../shared-ui/src/androidMain/res/drawable-nodpi/reaction_pig_face.png")
         val png = pigFace.readBytes()

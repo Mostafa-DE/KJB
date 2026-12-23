@@ -1175,6 +1175,18 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun theHostsCampCardCountsThemWithTheListeningMembers() {
+        // U2f: the count reaches the words as a plain number, through the card the Library and Huddle pages show.
+        camp(hosting.copy(state = state.copy(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Kit", CampMemberState.LISTENING, "s-kit")))))
+        try {
+            compose.setContent { Shell(1f) { CampCardHost(Modifier) } }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(sharedWords("camp_on_count", 3)).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            camp(CampView())
+        }
+    }
+
+    @Test
     fun aMemberIsAskedOncePerJoinToKeepTheCampsSongsTheirLastAnswerFirstWholeAtFont15() {
         // fx14: in place of fx5's one-time note. The last answer is the filled button, at the end (ConfirmDialog's order).
         runBlocking { Lyrify.settings(compose.activity).update { it.copy(camp = it.camp.copy(keep = false)) } }
