@@ -329,7 +329,7 @@ internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> 
 }
 
 @Composable
-internal actual fun reactionStill(art: Int): Painter = painterResource(art)
+internal actual fun reactionStill(art: Int): Painter? = painterResource(art)
 
 /**
  * A Camp reaction's animated [art] (4.4, rx2): the one request the app's image loader plays an animated image for. Never

@@ -149,7 +149,7 @@ private val reactionPictures = listOf(
 internal fun reactionPicture(art: Int): ImageBitmap? = reactionPictures.getOrNull(art - 1)?.value
 
 @Composable
-internal actual fun reactionStill(art: Int): Painter = remember(art) { reactionPicture(art)?.let(::BitmapPainter) ?: ColorPainter(Color.Transparent) }
+internal actual fun reactionStill(art: Int): Painter? = remember(art) { reactionPicture(art)?.let(::BitmapPainter) }
 
 @Composable
 internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> Unit) {
@@ -158,7 +158,7 @@ internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> 
         LaunchedEffect(art) { onError() }
         return
     }
-    Image(BitmapPainter(picture), contentDescription = null, modifier = Modifier.size(size))
+    Image(remember(picture) { BitmapPainter(picture) }, contentDescription = null, modifier = Modifier.size(size))
 }
 
 /** Decoded at each read, at full size: U2h owns the cache and the COVER_PX cap (Android's coverSample). */

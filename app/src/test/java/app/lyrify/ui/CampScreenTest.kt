@@ -59,9 +59,6 @@ class CampScreenTest {
     private fun host(state: Message.CampState = state(), away: StepOut? = null, ownQueue: Boolean = true) =
         CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state, away = away, ownQueue = ownQueue)
 
-
-
-
     @Test
     fun `while music plays on for the Camp's song, the bar says which song comes from whom and how much of it is here`() {
         // Owner, 2026-11-30: no silence, no waiting, and clear words that KJB is getting the Camp's song.
@@ -84,23 +81,11 @@ class CampScreenTest {
         assertFalse("no more Filling in", "Filling in" in strings)
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
     @Test
     fun `reactions float up from the song's details over the cover in a Camp only, their words in strings_huddle`() {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
-        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Drum<", ">Mind blown<", ">Heart hands<", ">Sleepy<", ">Cool<", ">More reactions<", ">Fewer reactions<")) {
             assertTrue(words, words in strings)
         }
@@ -129,6 +114,8 @@ class CampScreenTest {
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_ART.distinct().size)
         // Each emoji's own art in Messages.CAMP_REACTIONS' order, on both phones: the iPhone reads the same files by name.
         val names = listOf("love", "fire", "laugh", "wow", "clap", "rock", "pig_face", "pig", "angry", "guitar", "dance", "cry", "tear", "drum", "mindblown", "hearthands", "sleepy", "cool")
+        assertEquals("pig_face", names[Messages.CAMP_REACTIONS.indexOf("🐷")])
+        assertEquals("fire", names[Messages.CAMP_REACTIONS.indexOf("🔥")])
         assertEquals(names.map { if (it == "pig_face") app.lyrify.sharedui.R.drawable.reaction_pig_face else app.lyrify.sharedui.R.raw::class.java.getField("reaction_$it").getInt(null) }, REACTION_ART)
         val iosArt = File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/PlatformUi.ios.kt").readText().substringAfter("private val reactionPictures = listOf(").substringBefore(")")
         assertEquals(names.map { "reaction_$it" }, Regex("\"(reaction_\\w+)\\.(?:webp|png)\"").findAll(iosArt).map { it.groupValues[1] }.toList())
@@ -157,14 +144,13 @@ class CampScreenTest {
         assertTrue("${art.sumOf { it.length() } + pigFace.length()} bytes", art.sumOf { it.length() } + pigFace.length() < 2_200_000)
     }
 
-
     @Test
     fun `each of the six hearts has its TalkBack words and no Noto art, so it shows as the phone's emoji, and never takes the first row (4_5)`() {
         assertEquals(6, Messages.CAMP_HEARTS.size)
         assertEquals(Messages.CAMP_HEARTS.size, HEART_WORDS.distinct().size)
         assertTrue(HEART_WORDS.none { it in REACTION_WORDS })
         assertTrue(Messages.CAMP_HEARTS.none { it in Messages.CAMP_REACTIONS })
-        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(">Heart eyes<", ">Smiling with hearts<", ">Purple heart<", ">Black heart<", ">Broken heart<", ">Holding back tears<")) {
             assertTrue(words, words in strings)
         }
@@ -188,7 +174,7 @@ class CampScreenTest {
         )
         assertNull(cueWords("zap", clean = false))
         assertNull(cueWords("zap", clean = true))
-        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(
             ">This riff! 🎸<", ">Solo time 🔥<", ">Turn it up 🔊<", ">Wait for it…<", ">Play it again<", ">Who's this?<",
             ">Shiiiit 🤯<", ">Fuuuuck 🔥<", ">Fuck yeah 🤘<", ">Holy shit 😱<", ">Damn! 🔥<", ">Whoa 🤯<", ">Hell yeah 🤘<", ">No way 😱<", ">Skip?<",
@@ -197,11 +183,6 @@ class CampScreenTest {
             assertTrue(words, words in strings)
         }
     }
-
-
-
-
-
 
     @Test
     fun `the header's pill and the Members sheet ask campMissing about the Camp's song playing now`() {
@@ -230,8 +211,6 @@ class CampScreenTest {
         assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(membersAdd = true)), null))
         assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(control = CampControl.EVERYONE)), null))
     }
-
-
 
     @Test
     fun `inside a Camp the player says nobody in it is playing this too, and still names a friend outside it`() {
@@ -313,12 +292,10 @@ class CampScreenTest {
         assertTrue(cover.contains("FavouriteTarget.Unavailable(wait, if (reason == CampWait.DOWNLOAD) R.drawable.ic_download else R.drawable.ic_info, "))
     }
 
-
-
     /** Sense audit M-11: only a friend on 4.4 sees or joins an open Camp (ss1), as camp_invite_none says. */
     @Test
     fun `Who can join's lines name KJB 4_4, the KJB a friend needs to see and join Wren's Camp`() {
-        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         fun words(name: String) = strings.substringAfter("name=\"$name\">").substringBefore("</string>")
         assertEquals("Friends with KJB 4.4 or newer see your Camp in KJB and ask to join. You let them in.", words("camp_join_ask_text"))
         assertEquals("Friends with KJB 4.4 or newer see your Camp in KJB and join right away, up to 10 people.", words("camp_join_free_text"))
@@ -344,7 +321,7 @@ class CampScreenTest {
         assertEquals("a weak connection still shows", CampSync.Weak, campSync(temporary.copy(weak = true), me, missing = false, temporary = true))
         assertEquals("filling in still shows", CampSync.Filling, campSync(temporary.copy(filling = true), me, missing = true, temporary = true))
         assertEquals("a full disk's stream is unchanged", CampSync.Streaming, campSync(member(), me, missing = false, streams = true))
-        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         assertEquals("Temporary copy", strings.substringAfter("name=\"camp_sync_temporary\">").substringBefore("</string>"))
         for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED)) {
             assertEquals(CampWait.SAVE_ASK, campWaitWords(playing, entry(stage), emptyMap(), temporary))
@@ -468,7 +445,7 @@ class CampScreenTest {
         // Each new answer once, never one standing as the app comes up nor one old by the time it shows (ReorderHandleTest);
         // in the words the owner approved (tl3-wording.md).
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().contains("view.answer?.takeIf { it != told && camp.serverNow()?.let { now -> now - it.t <= ANSWER_SAID_MS } != false }?.let { answer -> campAnswerWords(answer.outcome) }"))
-        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf("The song changed before your tap got there.", "That song was taken out of the Camp.", "No more songs in the Camp queue.", "Couldn't play that song.")) assertTrue(words, ">$words<" in strings)
     }
 
@@ -477,7 +454,7 @@ class CampScreenTest {
         assertEquals(CampSync.RanOut, campSync(host(ownQueue = false), me, missing = false, ranOut = true))
         assertEquals(CampSync.Live(1), campSync(host(ownQueue = false), me, missing = false))
         assertEquals(CampSync.Waiting, campSync(member().copy(waiting = true), me, missing = false))
-        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(">No songs left<", ">Add a song to keep the Camp going.<", "name=\"camp_everyone_text\">Anyone can skip, go back, pick a song, or add songs.<")) assertTrue(words, words in strings)
     }
 
@@ -524,8 +501,6 @@ class CampScreenTest {
         assertTrue(answers.contains("camp.files.playable(it)?.path?.startsWith(\"\$SONG_FILE_SCHEME://\") == false"))
     }
 
-
-
     @Test
     fun `the header and Camp settings say who can change songs, a member the host lets control among them (cf2)`() {
         val words = sharedResources<StringResource>("getAllStringResources")
@@ -541,9 +516,6 @@ class CampScreenTest {
         assertEquals(words.getValue("camp_control_all"), campControlWords(host(state(control = CampControl.EVERYONE)), "s-wren"))
     }
 
-
-
-
     @Test
     fun `a hand-over that does not go says so in a toast, one that goes says it was handed`() {
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
@@ -556,7 +528,6 @@ class CampScreenTest {
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("onRules = { rules ->").substringBefore("\n                },")
         assertTrue(sheet.contains("if (camp.changeRules(rules)) store.update"))
     }
-
 
     @Test
     fun `the F2 words are design 4_2's, and What leaves your phone says a Camp's friend requests go through its host (design 5_1)`() {

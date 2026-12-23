@@ -60,19 +60,6 @@ class CampScreenTest {
     private fun host(state: Message.CampState = state(), away: StepOut? = null, ownQueue: Boolean = true) =
         CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state, away = away, ownQueue = ownQueue)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
     private fun member(invite: CampInvite) = member().copy(invites = listOf(invite))
 
     @Test

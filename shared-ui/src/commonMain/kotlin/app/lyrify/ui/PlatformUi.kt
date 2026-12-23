@@ -106,9 +106,9 @@ internal expect fun vectorOf(icon: Int): ImageVector
 @HiddenFromObjC
 expect val REACTION_ART: List<Int>
 
-/** [art] of [REACTION_ART] still, as its image is (the pig face, which [ReactionEmoji] bounces). */
+/** [art] of [REACTION_ART] still, as its image is (the pig face, which [ReactionEmoji] bounces); null when it does not decode. */
 @Composable
-internal expect fun reactionStill(art: Int): Painter
+internal expect fun reactionStill(art: Int): Painter?
 
 /**
  * [art] of [REACTION_ART] at [size], playing as [ReactionEmoji] says ([taps]): Coil's animated decoder on Android; on the

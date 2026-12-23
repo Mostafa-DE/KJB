@@ -82,6 +82,10 @@ class PlatformUiTest {
         // The reactions' art, each its own link to :shared-ui's Android copy (the Camp, U2f).
         val art = File("src/androidMain/res/raw").listFiles().orEmpty().toList() + File("src/androidMain/res/drawable-nodpi/reaction_pig_face.png")
         assertEquals(art.map { it.canonicalFile }.sortedBy { it.name }, File("src/iosFont/files").listFiles().orEmpty().map { it.canonicalFile }.sortedBy { it.name })
+        File("src/iosFont/files").listFiles().orEmpty().forEach { link ->
+            val folder = if (link.name == "reaction_pig_face.png") "drawable-nodpi" else "raw"
+            assertEquals("../../androidMain/res/$folder/${link.name}", Files.readSymbolicLink(link.toPath()).toString())
+        }
         assertEquals("../androidMain/res/font", Files.readSymbolicLink(File("src/iosFont/font").toPath()).toString())
         assertEquals("../androidMain/res/drawable", Files.readSymbolicLink(File("src/iosFont/drawable").toPath()).toString())
         listOf("font", "drawable").forEach { assertEquals(File("src/androidMain/res/$it").canonicalFile, File("src/iosFont/$it").canonicalFile) }

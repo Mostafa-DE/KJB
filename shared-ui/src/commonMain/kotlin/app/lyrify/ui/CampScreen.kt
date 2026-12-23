@@ -362,7 +362,7 @@ sealed interface CampSync {
  * guest's name ([campFaces]) when there is only one. The header's pill and Library's card both count with it, from the
  * same Camp state; on 4.2 r4 both counted only members listening, so a guest's own pause made the card say "0 listening".
  */
-fun campCount(view: CampView, huddle: HuddleState): CampSync.Live {
+internal fun campCount(view: CampView, huddle: HuddleState): CampSync.Live {
     val guests = campFaces(view, huddle).filterNot { it.host }
     return CampSync.Live(guests.size + 1, guests.singleOrNull()?.name)
 }
@@ -374,6 +374,7 @@ fun campCount(view: CampView, huddle: HuddleState): CampSync.Live {
  * whose start is still ahead at [serverNow], or a member's own control shown before the host's answer: starting (ss1). A
  * host's Camp that [ranOut] of songs by the clock now (5.7, tl3).
  */
+@HiddenFromObjC
 fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false, serverNow: Long? = null, ranOut: Boolean = false): CampSync = when {
     view.phase == CampPhase.JOINING -> if (view.invites.any { it.campId == view.campId && it.join == CampJoin.ASK }) CampSync.Asking else CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
@@ -401,6 +402,7 @@ data class CampGetting(val song: CardSong, val from: String, val progress: Float
  * host sends songs or its download is under way ([incoming] by file id, [streaming]); null in step, and when nothing comes
  * (the host sends none, or its file failed, expired or found no room): the member's own music then ("Playing your music").
  */
+@HiddenFromObjC
 fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): CampGetting? {
     if (!view.filling || view.phase !in setOf(CampPhase.LISTENING, CampPhase.STEPPED_OUT) || song == null || hash == null) return null
     val entry = incoming.values.firstOrNull { it.file.hash == hash }
@@ -412,7 +414,7 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
 /** Where Next, Previous and a seek go: the host's own player, the Camp's timeline, or, a member's under Only I control, an ask. */
 enum class CampTap { PLAYER, CAMP, ASK }
 
-fun campTap(view: CampView, self: String?): CampTap = when {
+internal fun campTap(view: CampView, self: String?): CampTap = when {
     view.phase == CampPhase.HOSTING -> if (view.ownQueue && view.away == null) CampTap.PLAYER else CampTap.CAMP
     campControls(view.state, self) -> CampTap.CAMP
     else -> CampTap.ASK
@@ -436,13 +438,14 @@ sealed interface CampCard {
  * so a member's face joins through its host too; the newest of them, as the card. None for an Invite only Camp, nor while this phone is in a Camp or joining
  * one, as the card shows that one instead.
  */
+@HiddenFromObjC
 fun campJoinable(view: CampView, friend: Friend, campId: String?, now: Long): CampInvite? = when (view.phase) {
     CampPhase.HOSTING, CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT -> null
     else -> view.invites.filter { it.join != CampJoin.INVITE && now - it.startedAt < INVITE_SHOWN_MS && (it.hostId == friend.id || it.campId == campId) }.maxByOrNull { it.startedAt }
 }
 
 /** The card for [view] at [now] (the server's clock, near enough the phone's): an invite only while under 6 hours old (spec 5). */
-fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (view.phase) {
+internal fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (view.phase) {
     CampPhase.HOSTING -> CampCard.Hosting(view.state?.song, campCount(view, huddle))
     CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT -> CampCard.In(view.hostName.orEmpty(), view.state?.song)
     else -> view.invites.filter { now - it.startedAt < INVITE_SHOWN_MS }.maxByOrNull { it.startedAt }?.let { CampCard.Invited(it, again = view.phase == CampPhase.LEFT && it.campId == view.campId, joins = campJoins(it, huddle)) }
@@ -452,14 +455,14 @@ fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (
  * The react button (4.3, rx1) shows in the Camp's player ([campPlayer]) of its host, and of a member whose host's KJB sends
  * reactions on ([Messages.LYRICS_LEVEL]): a host on 4.2 sends none on, so its members have none, and nothing says so.
  */
-fun campReacts(view: CampView, huddle: HuddleState): Boolean =
+internal fun campReacts(view: CampView, huddle: HuddleState): Boolean =
     campPlayer(view) && (view.phase == CampPhase.HOSTING || huddle.friends.any { it.id == view.hostId && it.level >= Messages.LYRICS_LEVEL })
 
 /**
  * Who dedicated [playing] and to whom, each by the name this phone ([huddle]) knows them by ([campReactor]); null for a
  * song with no dedication, or when either one is not in [view]'s Camp, so its chip ([CampDedicationChip]) is not drawn.
  */
-fun campDedication(playing: Message.CampState, view: CampView, huddle: HuddleState): Pair<CampFace, CampFace>? {
+internal fun campDedication(playing: Message.CampState, view: CampView, huddle: HuddleState): Pair<CampFace, CampFace>? {
     val dedication = playing.dedication ?: return null
     val from = campReactor(view, huddle, playing.by) ?: return null
     val to = campReactor(view, huddle, dedication.to) ?: return null
@@ -471,7 +474,7 @@ fun campDedication(playing: Message.CampState, view: CampView, huddle: HuddleSta
  * the name the Camp queue gives them ([campQueueRow]), their face keyed as the Camp's faces are ([campFaces]); none when
  * not known (a KJB 4.2 host's state, or one who left and is not your friend).
  */
-fun campAdder(playing: Message.CampState, view: CampView, huddle: HuddleState): CampFace? {
+internal fun campAdder(playing: Message.CampState, view: CampView, huddle: HuddleState): CampFace? {
     val song = playing.song ?: return null
     val row = campQueueRow(CampSong(song, playing.hash.orEmpty(), playing.by), view, huddle, now = true, local = null)
     if (!row.you && row.by == null) return null
@@ -550,6 +553,7 @@ suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: 
  * Whether this phone may add songs to [view]'s Camp now ([self] its own, ma1): it hosts, or listens (or paused just for
  * itself) in one whose host lets members add or lets it control ([campPicks]).
  */
+@HiddenFromObjC
 fun campAdds(view: CampView, self: String?): Boolean =
     (view.phase == CampPhase.HOSTING || view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && CampPick.ADD in campPicks(view, self)
 
@@ -564,6 +568,7 @@ fun rememberPlayNextTo(): PlayNextTo? {
 }
 
 /** What the Camp takes at once, said beside a selection's [count] once it holds more, while this phone [adds] (ma1); else null. */
+@HiddenFromObjC
 fun campSelectedCap(count: Int, adds: Boolean): Int? = Messages.CAMP_ADD_MAX.takeIf { adds && count > it }
 
 /** What this phone's tap the Camp did nothing with says ([CampView.answer], tl3); null when it says nothing. */
@@ -582,10 +587,12 @@ fun campAnswerWords(outcome: Timeline.Outcome): StringResource? = when (outcome)
  * now as [toMs] is from [fromMs], this phone's own place (paused just for itself it stands still, filling in it plays
  * another song), and within the Camp's song. Null while the Camp has no song.
  */
+@HiddenFromObjC
 fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? =
     campPlace(state, serverNow)?.let { place -> (place.positionMs + toMs - fromMs).coerceIn(0, place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE) }
 
 /** A list's tap asks first ([CampPickSheet]) while the Camp plays on this phone, never one of the Camp's own queue. */
+@HiddenFromObjC
 fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) && source.kind != SourceKind.CAMP
 
 /**
@@ -593,6 +600,7 @@ fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) &&
  * still arriving plays from `kjbfile://<fileId>` and has none till its download is saved ([incoming], by file id); then
  * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed.
  */
+@HiddenFromObjC
 fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef? = if (playing.path.startsWith("$SONG_FILE_SCHEME://")) {
     incoming[playing.path.substringAfter("://")]?.takeIf { it.stage == FileStage.SAVED && !it.temporary }?.saved?.let(::SongRef)
 } else {
@@ -1550,13 +1558,14 @@ fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boo
 fun ReactionEmoji(emoji: String, taps: Int? = null, size: Dp = 32.dp) {
     val art = REACTION_ART.getOrNull(Messages.CAMP_REACTIONS.indexOf(emoji))
     var failed by remember(emoji) { mutableStateOf(false) }
+    val still = if (emoji == "🐷" && art != null) reactionStill(art) else null
     when {
-        art == null || failed || LocalReducedMotion.current -> {
+        art == null || failed || LocalReducedMotion.current || emoji == "🐷" && still == null -> {
             // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
             with(LocalDensity.current) { Text(emoji, fontSize = (size - 6.dp).toSp(), lineHeight = size.toSp(), color = BrandLilac) }
         }
         // The pig face, Noto's still image.
-        emoji == "🐷" -> {
+        still != null -> {
             // Two hops with a tilt about its chin, then a moment still: every 1.6 s in a bubble, once a tap in the picker.
             // In dp up, and in degrees.
             val lift = remember { Animatable(0f) }
@@ -1591,7 +1600,7 @@ fun ReactionEmoji(emoji: String, taps: Int? = null, size: Dp = 32.dp) {
                 }
             }
             Image(
-                reactionStill(art),
+                still,
                 contentDescription = null,
                 modifier = Modifier.size(size).graphicsLayer {
                     transformOrigin = TransformOrigin(0.5f, 0.9f)
@@ -1948,10 +1957,10 @@ fun CampHost() {
         val fresh = pending == null
         if (fresh && (before !in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT) || view.phase != CampPhase.ENDED && view.phase != CampPhase.LEFT)) return@LaunchedEffect
         val member = view.phase == CampPhase.ENDED && view.hostId != null
-        val ended = Toast(getString(Res.string.camp_ended_by, view.hostName.orEmpty()), glyph(Glyph.LOCAL_FIRE_DEPARTMENT))
         val player = FullScreen.Player in nav.state.views
         val campId = pending ?: view.campId
         pending = campId
+        val ended = Toast(getString(Res.string.camp_ended_by, view.hostName.orEmpty()), glyph(Glyph.LOCAL_FIRE_DEPARTMENT))
         if (fresh && member && player) launch { toasts.show(ended) }
         // The closing line's time from the end: a late look has already had it.
         val rain = launch { delay((RAIN_MS + RAIN_FADE_MS).toLong()) }
@@ -1995,19 +2004,25 @@ private suspend fun campRecapHere(log: CampLog, campId: String): Boolean =
     }
 
 /** The header's who-can-change-songs words, for the tests (fx5). */
+@HiddenFromObjC
 const val CAMP_WHO_TAG: String = "camp who"
 
 /** The faces row's tag, for the device tests (CampScreenDeviceTest). */
+@HiddenFromObjC
 const val CAMP_FACES_TAG: String = "camp faces"
 
 /** A reaction's tag as it floats, for the tests (CampPlayerLayoutTest); TalkBack passes over it. */
+@HiddenFromObjC
 const val CAMP_REACTION_TAG: String = "camp reaction"
 
 /** The reaction picker's tag, for the tests (CampPlayerLayoutTest). */
+@HiddenFromObjC
 const val CAMP_PICKER_TAG: String = "camp reaction picker"
 
 /** A Camp bubble and its tail, for the tests (CampPlayerLayoutTest). */
+@HiddenFromObjC
 const val CAMP_BUBBLE_TAG: String = "camp bubble"
+@HiddenFromObjC
 const val CAMP_BUBBLE_TAIL_TAG: String = "camp bubble tail"
 
 /**
