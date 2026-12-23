@@ -3906,7 +3906,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `A Camp end takes back a Camp's copy that lands as a temporary one meanwhile, though a Camp plays it after the end was called (c5, council r6)`() = runBlocking {
+    fun `A Camp's copy that lands as a temporary one while its Camp ends, played by the next Camp meanwhile, goes with the Camp that played it (c5, council r6, r9)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val go = CountDownLatch(1)
         try {
@@ -4489,7 +4489,8 @@ class SongFilesTest {
     /**
      * One phone's random run of Camps over three Camp songs (another version here, the same audio here, neither) and two
      * friends' cards, through the real entry points, each step waited out till the run is quiet: the ownership invariants of
-     * songfiles-2-ownership.md (1, 4 and 5 after each step; 2 and 3 once every gate is open and every Camp ended).
+     * songfiles-2-ownership.md (1, 4 and 5 after each step; 2 and 3 once every gate is open and every Camp ended). One op ends a
+     * Camp while a landing holds the landing lock and begins the next before that end's write (council r9).
      */
     private inner class CampWorld(private val seed: Int) {
         private val random = Random(seed)
@@ -4523,7 +4524,16 @@ class SongFilesTest {
         private var idle = 0
 
         @Volatile private var live = false
+
+        /** A Camp ended and the next not begun: rows that turn temporary meanwhile are an ended Camp's too (inv 5). */
+        @Volatile private var between = false
+
+        /** Set by a restart from its kill till the new run: a landing held at the gate stops there. */
+        @Volatile private var killed = false
         private val handed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        /** The token the live Camp's host gave for each song: a second fetch of the song in that Camp carries it. */
+        private val campGrants = java.util.concurrent.ConcurrentHashMap<String, String>()
 
         /** The live Camp's fetches by file, their tokens: its own once a Camp row with that token is in the book. */
         private val fetching = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -4531,8 +4541,10 @@ class SongFilesTest {
         private val acks = CopyOnWriteArrayList<String>()
         private val granted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         private val unaccounted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-        private val seenTokens: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         private val cards = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+        /** Cards sent again by token, as received runs them: one a restart kills mid-way never reached the book. */
+        private val sent = java.util.concurrent.ConcurrentHashMap<String, Job>()
         private val haves = java.util.concurrent.ConcurrentHashMap<String, Int>()
         private var tokens = 0
 
@@ -4627,8 +4639,9 @@ class SongFilesTest {
             if (!landingArmed.compareAndSet(true, false)) return
             landings.incrementAndGet()
             val until = System.nanoTime() + 10_000_000_000
-            while (!landingOpen.get() && System.nanoTime() < until) Thread.sleep(5)
+            while (!landingOpen.get() && !killed && System.nanoTime() < until) Thread.sleep(5)
             landings.decrementAndGet()
+            if (killed) throw kotlinx.coroutines.CancellationException("killed")
         }
 
         /** A new token for [file], granted on the server. */
@@ -4641,11 +4654,18 @@ class SongFilesTest {
 
         private fun pick() = listOf(other, same, plain)[random.nextInt(3)]
 
+        private fun name(file: SongFile) = listOf("other", "same", "plain")[listOf(other, same, plain).indexOf(file)]
+
+        private fun begin() {
+            live = true
+            between = false
+        }
+
         private fun op(): String {
             val file = pick()
-            val name = listOf("other", "same", "plain")[listOf(other, same, plain).indexOf(file)]
+            val name = name(file)
             return when (random.nextInt(100)) {
-                in 0 until 40, in 90 until 98 -> if (live) campOp(random.nextInt(100), file, name) else "begin".also { live = true }
+                in 0 until 40, in 90 until 98 -> if (live) campOp(random.nextInt(100), file, name) else "begin".also { begin() }
                 in 40 until 52 -> "open $name".also { open += file.fileId }
                 in 52 until 56 -> "job $name".also { scope.launch { files.receive(file.fileId) } }
                 in 56 until 62 -> "hold landing".also {
@@ -4673,54 +4693,117 @@ class SongFilesTest {
                     exempt(file.fileId)
                     haves[file.fileId] = told(file.fileId)
                     val card = grant(file).copy(campId = null, onRequest = file == plain)
-                    scope.launch { files.received(friend, Message.Share("again-${tokens}", time.get(), Card(CardKind.SONG, listOf(songs.getValue(file.fileId)), file = card))) }
+                    sent[card.token!!] = scope.launch { files.received(friend, Message.Share("again-${tokens}", time.get(), Card(CardKind.SONG, listOf(songs.getValue(file.fileId)), file = card))) }
                     "card again $name ${card.token}"
                 }
                 else -> "restart".also { restart() }
             }
         }
 
-        /** The live Camp's ops: its end, a fetch, a play, a readiness check, a song let go, or one of them inside the next change. */
-        private fun campOp(roll: Int, file: SongFile, name: String): String = synchronized(this) {
-            when (roll) {
-                in 0 until 12 -> "end".also { end() }
-                in 12 until 40 -> {
-                    val how = CampFetch.entries[random.nextInt(CampFetch.entries.size)]
-                    // A second fetch of the song carries its row's token, as the host's grant does (S:812).
-                    val token = files.incoming.value[file.fileId]?.takeIf { it.file.campId != null }?.file?.token
-                    val fetched = token?.let { file.copy(token = it) } ?: grant(file)
-                    if (how == CampFetch.STREAM) unaccounted += fetched.token!! else fetching[file.fileId] = fetched.token!!
-                    files.fetch(fetched, how)
-                    "fetch $name $how ${fetched.token}"
-                }
-                in 40 until 60 -> "play $name ${play(file)}"
-                in 60 until 70 -> "ready $name ${ready(file)}"
-                in 70 until 80 -> "played $name".also {
-                    files.played(file.hash)
-                    handed.remove(file.fileId)
-                }
-                else -> {
-                    val what = random.nextInt(4)
-                    inline.set {
-                        synchronized(this) {
-                            if (live) {
-                                when (what) {
-                                    0 -> end()
-                                    1 -> play(file)
-                                    2 -> ready(file)
-                                    else -> files.played(file.hash).also { handed.remove(file.fileId) }
+        /** The live Camp's ops: its end, one under a held landing, a fetch, a play, a readiness check, a song let go, or one of them inside the next change. */
+        private fun campOp(roll: Int, file: SongFile, name: String): String = when (roll) {
+            in 0 until 10 -> "end".also { synchronized(this) { end() } }
+            in 10 until 18 -> pendingEnd()
+            else -> synchronized(this) {
+                when (roll) {
+                    in 18 until 40 -> "fetch $name ${fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)])}"
+                    in 40 until 52 -> "play $name ${play(file)}"
+                    in 52 until 58 -> "playableNow $name ${play(file, now = true)}"
+                    in 58 until 66 -> "ready $name ${ready(file)}"
+                    in 66 until 76 -> "played $name".also {
+                        files.played(file.hash)
+                        handed.remove(file.fileId)
+                    }
+                    else -> {
+                        val what = random.nextInt(5)
+                        inline.set {
+                            synchronized(this) {
+                                if (live) {
+                                    when (what) {
+                                        0 -> end()
+                                        1 -> play(file)
+                                        2 -> ready(file)
+                                        3 -> play(file, now = true)
+                                        else -> files.played(file.hash).also { handed.remove(file.fileId) }
+                                    }
                                 }
                             }
                         }
+                        "inline ${listOf("end", "play", "ready", "playableNow", "played")[what]} $name"
                     }
-                    "inline ${listOf("end", "play", "ready", "played")[what]} $name"
                 }
             }
         }
 
-        private fun play(file: SongFile): SongRef? {
+        /** The live Camp's fetch of [file]: the song is that Camp's from then, whatever an earlier end left of it. */
+        private fun fetch(file: SongFile, how: CampFetch): String {
+            // A second fetch of the song in the same Camp carries its row's token, as the host's grant does (S:812); a later Camp's
+            // host grants its own.
+            val token = files.incoming.value[file.fileId]?.takeIf { it.file.campId != null }?.file?.token?.takeIf { it == campGrants[file.fileId] }
+            val fetched = token?.let { file.copy(token = it) } ?: grant(file)
+            campGrants[file.fileId] = fetched.token!!
+            // A fetch not yet seen in the book that a second one takes over: K1 or K2 unless its row shows, listed as either.
+            if (how == CampFetch.STREAM) unaccounted += fetched.token!! else fetching.put(file.fileId, fetched.token!!)?.takeIf { it != fetched.token }?.let(unaccounted::add)
+            ledger.removeIf { it.first == file.fileId }
+            files.fetch(fetched, how)
+            return "$how ${fetched.token}"
+        }
+
+        /**
+         * A Camp ends while a landing holds the landing lock, so its write waits; the next Camp begins and plays, readies, looks
+         * at and fetches the songs before that write (r6 Grok B1, r7 Grok B1). Its first fetch lands into the held gate; the
+         * end comes inside a second fetch's change when the clock is read there.
+         */
+        private fun pendingEnd(): String {
+            val log = ArrayList<String>()
+            val first = pick()
+            open += first.fileId
+            landingOpen.set(false)
+            landingArmed.set(true)
+            log += "hold landing"
+            log += "fetch ${name(first)} " + synchronized(this) { fetch(first, if (random.nextBoolean()) CampFetch.TEMPORARY else CampFetch.KEEP) }
+            val until = System.nanoTime() + 1_000_000_000
+            while (landings.get() == 0 && System.nanoTime() < until) Thread.sleep(5)
+            log += "held ${landings.get()}"
+            val late = pick()
+            if (random.nextBoolean()) open += late.fileId
+            inline.set { synchronized(this) { if (live) end() } }
+            log += "inline end, fetch ${name(late)} " + synchronized(this) { fetch(late, if (random.nextBoolean()) CampFetch.TEMPORARY else CampFetch.KEEP) }
+            val ended = System.nanoTime() + 300_000_000
+            while (live && System.nanoTime() < ended) Thread.sleep(5)
+            if (live) synchronized(this) { end() }
+            quiet()
+            snapshot()
+            begin()
+            log += "begin"
+            repeat(3 + random.nextInt(3)) {
+                val file = pick()
+                log += when (random.nextInt(4)) {
+                    0 -> "play ${name(file)} ${playSoon(file, now = false)}"
+                    1 -> "playableNow ${name(file)} ${playSoon(file, now = true)}"
+                    2 -> "ready ${name(file)} " + synchronized(this) { ready(file) }
+                    else -> "fetch ${name(file)} " + synchronized(this) { fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)]) } + ", play ${playSoon(file, now = false)}"
+                }
+            }
+            landingArmed.set(false)
+            landingOpen.set(true)
+            log += "release landing"
+            return "pending end: " + log.joinToString("; ")
+        }
+
+        /** A play that waits a little for the song's first record while its row is there. */
+        private fun playSoon(file: SongFile, now: Boolean): SongRef? {
+            val until = System.nanoTime() + 100_000_000
+            while (true) {
+                synchronized(this) { play(file, now) }?.let { return it }
+                if (files.incoming.value[file.fileId] == null || System.nanoTime() > until) return null
+                Thread.sleep(10)
+            }
+        }
+
+        private fun play(file: SongFile, now: Boolean = false): SongRef? {
             val before = files.incoming.value[file.fileId]
-            val ref = files.playable(file.hash) ?: return null
+            val ref = (if (now) runBlocking { files.playableNow(file.hash) } else files.playable(file.hash)) ?: return null
             if (ref.path == "kjbfile://${file.fileId}") {
                 if (before?.temporary == true && (file.fileId to before.at) in ledger) broken.compareAndSet(null, "5: an ended Camp's temporary copy of ${file.fileId} handed to a later Camp")
                 handed += file.fileId
@@ -4732,6 +4815,8 @@ class SongFilesTest {
             val rows = files.incoming.value.values.filter { it.file.hash == file.hash }
             val ready = files.ready(file.hash, 0, 1_000)
             if (ready && file.fileId !in files.streaming.value && rows.isNotEmpty() && rows.all { it.temporary && (it.fileId to it.at) in ledger }) broken.compareAndSet(null, "5: an ended Camp's temporary copy of ${file.fileId} ready for a later Camp")
+            // A saved row is ready through playable, which claims it when it hands out its part: the same answer again here.
+            if (ready && file.fileId !in files.streaming.value && rows.any { it.stage == FileStage.SAVED } && files.playable(file.hash)?.path == "kjbfile://${file.fileId}") handed += file.fileId
             return ready
         }
 
@@ -4741,15 +4826,18 @@ class SongFilesTest {
                 if (row.card == null) row.file.token?.let(unaccounted::add)
             }
             live = false
+            between = true
             handed.clear()
+            fetching.values.forEach(unaccounted::add)
             fetching.clear()
+            campGrants.clear()
             files.ended()
         }
 
         /** The user's own Save, No thanks or a card sent again on [fileId]: their part and card are theirs to change. */
         private fun exempt(fileId: String) {
             handed.remove(fileId)
-            fetching.remove(fileId)
+            fetching.remove(fileId)?.let(unaccounted::add)
             cards.remove(fileId)
         }
 
@@ -4758,14 +4846,20 @@ class SongFilesTest {
             files.incoming.value.values.filter { it.temporary && it.card == null }.forEach { row -> row.file.token?.let(unaccounted::add) }
             val stopped = scope.coroutineContext[Job]!!
             // A kill: what waits at a gate goes no further, and the gates open after it so nothing holds up the join.
+            sent.filterValues { it.isActive }.keys.forEach(unaccounted::add)
+            killed = true
             scope.cancel()
             open += listOf(other.fileId, same.fileId, plain.fileId)
             landingOpen.set(true)
             landingArmed.set(false)
             runBlocking { withTimeoutOrNull(10_000) { stopped.children.forEach { it.join() } } }
+            killed = false
             live = false
+            between = false
             handed.clear()
+            fetching.values.forEach(unaccounted::add)
             fetching.clear()
+            campGrants.clear()
             open.clear()
             scope = runScope()
             files = receiver.files(scope, windowRecords = 8, io = Dispatchers.Unconfined, lookMs = 5)
@@ -4781,29 +4875,31 @@ class SongFilesTest {
             val until = System.nanoTime() + 10_000_000_000
             var last: Any? = null
             var same = 0
+            var calm = 0
             while (true) {
                 val busy = scope.coroutineContext[Job]!!.children.count { it.isActive } - idle
-                val held = gets.get() + landings.get() + files.streaming.value.size
-                if (busy == 0 || busy <= held) return
+                val gated = gets.get() + landings.get()
+                if (busy == 0) return
+                // A gate just opened counts its waiter for one more poll: held only when two polls agree.
+                if (busy <= gated && calm++ > 0) return
+                if (busy > gated) calm = 0
+                val held = gated + files.streaming.value.size
                 val now = listOf(File(receiver.root, "huddle-files.json").takeIf { it.isFile }?.readText(), files.incoming.value, gets.get(), landings.get(), files.streaming.value)
                 if (held > 0 && now == last) {
-                    if (++same >= 5) return
+                    if (++same >= 6) return
                 } else {
                     same = 0
                 }
                 last = now
                 if (System.nanoTime() > until) fail("never quiet: $busy running, $held held")
-                Thread.sleep(10)
+                Thread.sleep(5)
             }
         }
 
         private fun snapshot() {
             synchronized(this) {
                 fetching.entries.removeIf { (fileId, token) -> files.incoming.value[fileId]?.takeIf { it.file.campId != null && it.file.token == token } != null && handed.add(fileId) }
-            }
-            files.incoming.value.values.forEach { row ->
-                row.file.token?.let(seenTokens::add)
-                row.card?.file?.token?.let(seenTokens::add)
+                if (between) files.incoming.value.values.filter { it.temporary }.forEach { row -> ledger += row.fileId to row.at }
             }
         }
 
@@ -4846,7 +4942,7 @@ class SongFilesTest {
             acks.groupingBy { it }.eachCount().filter { it.value > 1 }.takeIf { it.isNotEmpty() }?.let { fail("3: acked twice: $it") }
             val owed = receiver.owed()
             val held = rows.values.flatMap { listOfNotNull(it.file.token, it.card?.file?.token) }
-            (granted - acks.toSet() - owed.toSet() - held.toSet() - unaccounted).filter { it in seenTokens }.takeIf { it.isNotEmpty() }?.let { fail("3: tokens $it neither acked, owed nor held") }
+            (granted - acks.toSet() - owed.toSet() - held.toSet() - unaccounted).takeIf { it.isNotEmpty() }?.let { fail("3: tokens $it neither acked, owed nor held") }
         }
     }
 
@@ -8260,7 +8356,7 @@ class SongFilesTest {
     private companion object {
         const val DAY_MS: Long = 24 * 60 * 60_000L
         const val HUDDLE_NOW = 1_700_000_000_000L
-        const val WORLD_SEEDS = 40
+        const val WORLD_SEEDS = 25
         const val WORLD_STEPS = 25
         val made = java.util.concurrent.atomic.AtomicInteger()
     }

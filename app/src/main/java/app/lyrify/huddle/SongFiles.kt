@@ -1272,7 +1272,7 @@ class SongFiles(
             // One stopped part way goes on at the name it took (c5), never at a second one.
             val copy = if (now.temporary || now.saved != null) null else alreadyHere(now.song, now.file)
             val had = copy?.path
-            // A Camp's that no live Camp holds lands as a friend's would (council r8f): read past the look at the library.
+            // A Camp's copy whose Camp is over lands as a friend's would (council r8f).
             val campOver = now.file.campId != null && !campLive(entry.fileId)
             // Another version here and no yes to theirs (c5, rule B): a friend's asks first, its part kept for Get it, and so
             // does a Camp's whose Camp ended, its part still read by a later Camp's play; a Camp's lands as its temporary copy,
@@ -1795,7 +1795,7 @@ class SongFiles(
         // The Camp asking, read first: the number its rows are checked against and claimed for (council r8f).
         val live = camps.get()
         // A saved one only while its file is there: one deleted since is not here (Opus). None an earlier Camp's end takes back (c5 r11).
-        val rows = _incoming.value.values.filter { it.file.hash == hash && !taken(it, live) }
+        val rows = _incoming.value.values.filter { it.file.hash == hash && !endPending(it, live) }
         rows.firstOrNull { it.stage == FileStage.SAVED && !it.temporary && it.saved != null && seen(it).first }?.saved?.let { return SongRef(it) }
         val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.count > 0 && !it.value.second.failed }?.let { it.key to it.value.second.size }
             ?: rows.firstOrNull { (it.stage == FileStage.SAVED && seen(it).let { (saved, kept) -> saved || kept }) || arrivals[it.fileId]?.has(0) == true }
@@ -1809,7 +1809,7 @@ class SongFiles(
     }
 
     /** [row] is an earlier Camp's to take back, its end still to come ([ended]): its temporary copy, or a friend's card it holds not under way. */
-    private fun taken(row: IncomingFile, live: Long) = (row.temporary || row.card?.let { it.stage !in UNDER_WAY } == true) && campOf[row.fileId]?.let { it < live } == true
+    private fun endPending(row: IncomingFile, live: Long) = (row.temporary || row.card?.let { it.stage !in UNDER_WAY } == true) && campOf[row.fileId]?.let { it < live } == true
 
     /** Whether the live Camp holds [fileId]'s part: its claim read before the Camp's number, as both only rise (council r8f). */
     private fun campLive(fileId: String): Boolean {
@@ -1825,7 +1825,7 @@ class SongFiles(
     override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean {
         // None an earlier Camp's end takes back, as [playable] (c5 r11).
         val live = camps.get()
-        val arrival = _incoming.value.values.firstNotNullOfOrNull { entry -> arrivals[entry.fileId]?.takeIf { entry.file.hash == hash && entry.stage != FileStage.SAVED && !taken(entry, live) } }
+        val arrival = _incoming.value.values.firstNotNullOfOrNull { entry -> arrivals[entry.fileId]?.takeIf { entry.file.hash == hash && entry.stage != FileStage.SAVED && !endPending(entry, live) } }
             ?: return playable(hash) != null
         return arrival.readyAt(campRecords(fromMs, lengthMs, arrival.records))
     }
@@ -1940,7 +1940,8 @@ class SongFiles(
 
     /**
      * The Camp ended, or this phone left it ([Camp] calls it): every song streamed through a window goes, and every
-     * temporary copy (fx14), its download stopped.
+     * temporary copy (fx14) this Camp or an earlier one holds by its claim, its download stopped; one a later Camp claimed
+     * stays for that Camp's end (council r8f).
      */
     override fun ended() {
         // This Camp's number, the next Camp's from now on: its end takes back only what no later Camp holds (council r8f).

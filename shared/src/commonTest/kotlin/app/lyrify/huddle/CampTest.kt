@@ -4351,9 +4351,11 @@ class CampTest {
         wren.camp.received(friendOf("kit"), invite.copy(seq = seq))
         runCurrent()
         assertEquals(CampPhase.HOSTING, wren.view.phase, "an invite not newer than the host's own state: no demotion")
+        assertEquals(0, wren.files.ended)
         wren.camp.received(friendOf("kit"), invite)
         runCurrent()
         assertEquals(CampPhase.INVITED, wren.view.phase)
+        assertEquals(1, wren.files.ended, "the demoted host lets go of its Camp's songs (council r9)")
         assertEquals(CampPhase.LISTENING, kit.view.phase)
     }
 
