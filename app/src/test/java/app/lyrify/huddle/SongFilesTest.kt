@@ -4090,7 +4090,9 @@ class SongFilesTest {
                 files.fetch(camp.copy(token = "t-next"), CampFetch.TEMPORARY)
                 withTimeoutOrNull(10_000) { while (files.playable(camp.hash) == null) delay(10) }
                 assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
-                assertEquals("t-next", files.incoming.value[camp.fileId]?.file?.token)
+                // On its row till it lands, then acked as the landing gives it back (S:1342): t-next either way.
+                val row = files.incoming.value[camp.fileId]
+                assertTrue("brought with t-next: $row", row?.file?.token == "t-next" || row?.stage == FileStage.SAVED && row.file.token == null && synchronized(server) { "t-next" in server.files.getValue(camp.fileId).acked })
             }
         } finally {
             go.countDown()
