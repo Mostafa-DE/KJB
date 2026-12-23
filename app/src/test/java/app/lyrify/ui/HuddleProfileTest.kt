@@ -254,13 +254,15 @@ class HuddleProfileTest {
     @Test
     fun backingOutOfThePickerChangesNothingAndSaysNothing() {
         val toasts = ToastState()
+        val asked = mutableListOf<Any?>()
         compose.setContent {
-            Shell(toasts) { CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(null)) { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } } }
+            Shell(toasts) { CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(null, asked)) { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } } }
         }
         compose.onNodeWithText("Add a photo").performClick()
         // Bounded: a toast, if one comes, comes well within this.
         runCatching { compose.waitUntil(2_000) { toasts.current != null } }
         assertNull(toasts.current?.toast)
+        assertEquals(listOf(ActivityResultContracts.PickVisualMedia.ImageOnly), asked)
         compose.onNodeWithText("Add a photo").assertExists()
         compose.onNodeWithText("Use this photo").assertDoesNotExist()
     }

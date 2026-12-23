@@ -65,7 +65,7 @@ class HuddlePhotosTest {
     }
 
     /** A made-up picture [px] square, bands of colour with a little noise, as a JPEG of a phone's camera. */
-    private fun picture(px: Int, seed: Int = 1, quality: Int = 70): ByteArray {
+    private fun picture(px: Int, seed: Int = 1): ByteArray {
         val noise = Random(seed)
         val pixels = IntArray(px * px) { at ->
             val x = at % px
@@ -76,7 +76,7 @@ class HuddlePhotosTest {
             (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
         val bitmap = Bitmap.createBitmap(pixels, px, px, Bitmap.Config.ARGB_8888)
-        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray()
     }
 
     private fun photo(seed: Int = 1): NowCover = NowCover(picture(Messages.PHOTO_PX, seed)).also { assertTrue("${it.jpeg.size} bytes", it.jpeg.size <= Messages.PHOTO_MAX_BYTES) }

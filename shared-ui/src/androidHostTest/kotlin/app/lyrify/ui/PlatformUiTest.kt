@@ -247,7 +247,9 @@ class PlatformUiTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `a square not inside the picture is refused, as Bitmap createBitmap refused it`() {
         val picture = noise(37, 23).asImageBitmap()
-        for (square in listOf(CropRect(-1, 0, 9, 9), CropRect(0, -1, 9, 9), CropRect(30, 0, 9, 9), CropRect(0, 15, 9, 9))) {
+        // Also an empty square, and ones whose far edge is past Int.MAX_VALUE.
+        val outside = listOf(CropRect(-1, 0, 9, 9), CropRect(0, -1, 9, 9), CropRect(30, 0, 9, 9), CropRect(0, 15, 9, 9), CropRect(0, 0, 0, 9), CropRect(Int.MAX_VALUE, 0, 9, 9), CropRect(0, Int.MAX_VALUE, 9, 9))
+        for (square in outside) {
             assertThrows("$square", IllegalArgumentException::class.java) { picture.cropped(square) }
         }
     }
