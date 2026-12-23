@@ -108,7 +108,10 @@ expect val NowCover.picture: ImageBitmap?
 @Composable
 internal expect fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit
 
-/** This square picture as a JPEG at [quality], scaled down to [px] across when wider ([app.lyrify.huddle.photoOf]'s encoder). */
+/**
+ * This square picture as a JPEG at [quality], scaled down to [px] across when wider ([app.lyrify.huddle.photoOf]'s
+ * encoder); empty when the phone cannot encode it, which photoOf takes as no fit.
+ */
 internal expect fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray
 
 /** The scripts the index strip has a stop for, and every other. */

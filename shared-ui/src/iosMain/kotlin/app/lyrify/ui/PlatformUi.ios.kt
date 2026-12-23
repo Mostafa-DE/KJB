@@ -132,10 +132,12 @@ actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToIma
 @Composable
 internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit = {}
 
-/** Skia's JPEG, scaled bilinear as Android's createScaledBitmap when wider; none when Skia cannot encode it. */
+/** Skia's JPEG, scaled bilinear as Android's createScaledBitmap when wider; empty when Skia cannot make or encode it. */
 internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
     val scaled = if (width > px) ImageBitmap(px, px).also { Canvas(it).drawImageRect(this, dstSize = IntSize(px, px), paint = Paint().apply { filterQuality = FilterQuality.Low }) } else this
-    return Image.makeFromBitmap(scaled.asSkiaBitmap()).encodeToData(EncodedImageFormat.JPEG, quality)?.bytes ?: ByteArray(0)
+    // makeFromBitmap throws a RuntimeException when Skia gives no image.
+    val image = try { Image.makeFromBitmap(scaled.asSkiaBitmap()) } catch (_: RuntimeException) { return ByteArray(0) }
+    return image.encodeToData(EncodedImageFormat.JPEG, quality)?.bytes ?: ByteArray(0)
 }
 
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)

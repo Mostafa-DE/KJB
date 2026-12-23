@@ -109,20 +109,23 @@ fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit, onSave: 
             }
         } else {
             FriendFace(typed.ifBlank { name }, OwnFaceColor, 112.dp, Modifier.align(Alignment.CenterHorizontally), cover = chosen?.picture)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
-                if (graph.features.photos) LyrifyButton(
-                    stringResource(if (chosen == null) Res.string.huddle_photo_add else Res.string.huddle_photo_change),
-                    onClick = pick,
-                    kind = ButtonKind.GHOST,
-                    icon = glyph(Glyph.PHOTO_LIBRARY),
-                    compact = true,
-                )
-                if (chosen != null) LyrifyButton(stringResource(Res.string.huddle_photo_remove), onClick = {
-                        picked = null
-                        edited = true
-                    }, kind = ButtonKind.GHOST, icon = glyph(Glyph.HIDE_IMAGE), compact = true)
+            // A phone without the photo picker draws no photo rows at all (D5), only the name.
+            if (graph.features.photos) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
+                    LyrifyButton(
+                        stringResource(if (chosen == null) Res.string.huddle_photo_add else Res.string.huddle_photo_change),
+                        onClick = pick,
+                        kind = ButtonKind.GHOST,
+                        icon = glyph(Glyph.PHOTO_LIBRARY),
+                        compact = true,
+                    )
+                    if (chosen != null) LyrifyButton(stringResource(Res.string.huddle_photo_remove), onClick = {
+                            picked = null
+                            edited = true
+                        }, kind = ButtonKind.GHOST, icon = glyph(Glyph.HIDE_IMAGE), compact = true)
+                }
+                Text(stringResource(Res.string.huddle_photo_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(stringResource(Res.string.huddle_photo_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LyrifyField(typed, { typed = it.take(Invites.NAME_MAX) }, Modifier.fillMaxWidth(), label = stringResource(Res.string.huddle_name_title))
         }
     }
@@ -206,9 +209,18 @@ internal fun photoCrop(width: Int, height: Int, circle: Float, zoom: Float, pan:
     return CropRect(x, y, side, side)
 }
 
-/** [square] of this picture, pixel for pixel as Android's Bitmap.createBitmap cut it: no filtering, its colours kept. */
-internal fun ImageBitmap.cropped(square: CropRect): ImageBitmap = ImageBitmap(square.width, square.height, config, hasAlpha, colorSpace).also {
-    Canvas(it).drawImageRect(this, IntOffset(square.x, square.y), IntSize(square.width, square.height), paint = Paint().apply { filterQuality = FilterQuality.None })
+/**
+ * [square] of this picture as Android's Bitmap.createBitmap cut it: no filtering, its colour space kept, 8 bits a channel
+ * (a 10-bit photo comes out 8-bit) and no gain map (an Ultra HDR photo comes out a plain picture). A square not inside
+ * the picture is refused, as createBitmap refused it.
+ */
+internal fun ImageBitmap.cropped(square: CropRect): ImageBitmap {
+    require(square.x >= 0 && square.y >= 0 && square.width > 0 && square.height > 0 && square.x + square.width <= width && square.y + square.height <= height) {
+        "$square is not inside $width by $height"
+    }
+    return ImageBitmap(square.width, square.height, config, hasAlpha, colorSpace).also {
+        Canvas(it).drawImageRect(this, IntOffset(square.x, square.y), IntSize(square.width, square.height), paint = Paint().apply { filterQuality = FilterQuality.None })
+    }
 }
 
 /** A picked photo is read at the largest halving still this many pixels across: room to zoom into a 128 px face. */
