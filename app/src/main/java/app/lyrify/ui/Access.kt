@@ -1,11 +1,9 @@
 package app.lyrify.ui
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -40,7 +38,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import app.lyrify.LOG_TAG
 import app.lyrify.R
 import app.lyrify.addon.AddonExemptions
@@ -145,10 +142,6 @@ fun aiAsks(switchedOn: Boolean, notifications: NotificationGrant, unrestricted: 
     AiAsk.BATTERY.takeIf { switchedOn && !unrestricted },
     AiAsk.ADDON.takeIf { switchedOn && addonOffer },
 )
-
-/** True when KJB may post notifications: allowed on Android 13 and later, always on 11 and 12. */
-fun notificationsAllowed(context: Context): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 /** KJB's own notification settings, else App info. */
 fun notificationSettingsIntents(context: Context): List<Intent> =

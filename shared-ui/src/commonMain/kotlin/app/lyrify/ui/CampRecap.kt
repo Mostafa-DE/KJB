@@ -75,11 +75,7 @@ import app.lyrify.suggestions.friendSong
 import app.lyrify.suggestions.nameKey
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
-import kotlin.time.Instant
 import kotlinx.coroutines.launch
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
@@ -149,7 +145,7 @@ fun CampRecapScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(painterOf(glyph(Glyph.LOCAL_FIRE_DEPARTMENT)), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(16.dp))
                     Text(
-                        stringResource(Res.string.recap_when, dayText(dayOf(recap.startedAt), weekday = true), clockTime(recap.startedAt), clockTime(recap.endedAt ?: recap.startedAt)),
+                        stringResource(Res.string.recap_when, dayText(dayOf(recap.startedAt).date, weekday = true), clockTime(recap.startedAt), clockTime(recap.endedAt ?: recap.startedAt)),
                         style = CardKicker,
                         color = colors.onSurfaceVariant,
                     )
@@ -295,7 +291,7 @@ fun CampRecapView(view: FullScreen.CampRecap) {
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val shown = recap ?: return@Box
-        val name = stringResource(Res.string.camp_recap_playlist, dayText(dayOf(shown.startedAt)))
+        val name = stringResource(Res.string.camp_recap_playlist, dayText(dayOf(shown.startedAt).date))
         CampRecapScreen(
             shown,
             friends = huddle?.let { state -> state.friends.map { FriendName(it.id, it.shownName, past = false) } + state.past.map { FriendName(it.id, it.name, past = true) } }.orEmpty(),
@@ -323,5 +319,3 @@ fun CampRecapView(view: FullScreen.CampRecap) {
 private const val FACES_SHOWN = 5
 private const val TOP_REACTIONS = 5
 
-/** The day [millis] (wall-clock) falls on, on this phone's clock. */
-private fun dayOf(millis: Long): LocalDate = Instant.fromEpochMilliseconds(millis).toLocalDateTime(TimeZone.currentSystemDefault()).date

@@ -71,6 +71,11 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import platform.Foundation.NSString
 import platform.Foundation.rangeOfComposedCharacterSequenceAtIndex
+import platform.UIKit.UIPasteboard
+import platform.UserNotifications.UNAuthorizationOptionAlert
+import platform.UserNotifications.UNAuthorizationOptionBadge
+import platform.UserNotifications.UNAuthorizationOptionSound
+import platform.UserNotifications.UNUserNotificationCenter
 
 /** Each font's file, read once for all its weights and sizes. */
 private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocking { Res.readBytes("font/${file.name.lowercase()}.ttf") } } }
@@ -165,10 +170,14 @@ internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> 
 @HiddenFromObjC
 actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
 
-actual fun clipText(): String? = null
+@HiddenFromObjC
+actual fun clipText(): String? = UIPasteboard.generalPasteboard.string?.takeIf(String::isNotBlank)
 
+/** iOS asks only once of itself; later calls answer without a prompt. */
 @Composable
-actual fun rememberNoticeAsk(): () -> Unit = {}
+actual fun rememberNoticeAsk(): () -> Unit = {
+    UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound or UNAuthorizationOptionBadge) { _, _ -> }
+}
 
 /** None until U2h brings PHPickerViewController (u-plan.md D4): UiFeatures.photos keeps Add photo off the iPhone. */
 @Composable

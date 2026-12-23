@@ -70,7 +70,7 @@ class AndroidUiGraph(
 
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
 
-    override fun huddleInFront(): Job = Job()
+    override fun huddleInFront(): Job = HuddleGraph.push(context).inFront()
 
     override val player: PlayerUiPort get() = PlayerGraph.connection(context)
 
