@@ -268,7 +268,11 @@ class HuddleHostTest {
     @Test
     fun huddleAsksToNotifyOnceItHasAFriendAndNotBefore() {
         val activity = compose.activity
-        runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit") } }
+        // Not asked yet, whatever a test before this one in the same JVM left in the settings.
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Kit") }
+            Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false)) }
+        }
         compose.setContent { Shell { HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState()) } }
         compose.waitForIdle()
         assertNull(shadowOf(activity).lastRequestedPermission)

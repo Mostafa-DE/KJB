@@ -19,13 +19,10 @@
     <!-- An invite no friend has joined yet: when it was sent ("Sent 2 hours ago"). -->
     <string name="huddle_no_answer">Couldn\'t reach Huddle. Check your connection and try again.</string>
     <!-- A friend not playing now: what they played last ("Played Paper Lantern by Kit Calloway, 2 hours ago"). -->
-    <string name="huddle_friend_more">More for %1$s</string>
 
     <!-- Listen privately: no play is shared for a while. -->
-    <string name="huddle_private">Listen privately</string>
 
     <!-- Your name, typed once; friends see it. -->
-    <string name="huddle_name_title">Your name</string>
     <string name="huddle_save">Save</string>
 
     <!-- Your photo and name (4.3): the Huddle page's header opens them in a sheet. -->
@@ -35,18 +32,10 @@
 
     <!-- Send to a friend: the song sheet, the player, an album's and a playlist's menu. -->
     <string name="huddle_send">Send to a friend</string>
-    <string name="huddle_sent">Sent to %1$s</string>
 
     <!-- The start screen's row, and a card sent to you. -->
     <string name="huddle_from">From %1$s</string>
-    <string name="huddle_play">Play</string>
-    <string name="huddle_maybe_title">Is this the song?</string>
-    <string name="huddle_maybe_no">No</string>
-    <string name="huddle_yes">Yes</string>
     <!-- Get <name>'s copy (item 140): their phone sends the song file it has. -->
-    <string name="huddle_get_copy">Get %1$s\'s copy</string>
-    <string name="huddle_copy_asked">Asked %1$s\'s phone for the song</string>
-    <string name="huddle_maybe">Maybe in your library</string>
     <string name="huddle_not_found">Not in your library</string>
 
     <!-- Opening an invite link. -->
@@ -61,14 +50,7 @@
 
 
     <!-- The Huddle page: Listening now, Sent to you, Not playing. -->
-    <string name="huddle_paused">Paused</string>
-    <string name="huddle_nothing_yet">Nothing shared yet</string>
-    <plurals name="huddle_new_count">
-        <item quantity="one">%d new</item>
-        <item quantity="other">%d new</item>
-    </plurals>
     <!-- A note a friend wrote, in quotes. -->
-    <string name="huddle_note_quoted">\u201C%1$s\u201D</string>
 
 
 
@@ -76,22 +58,16 @@
     <string name="huddle_sent_song">%1$s sent you a song</string>
     <string name="huddle_sent_album">%1$s sent you an album</string>
     <string name="huddle_sent_playlist">%1$s sent you a playlist</string>
-    <string name="huddle_send_back">Send back</string>
 
     <!-- A friend's song, from their face or card. -->
-    <string name="huddle_their_favourite">One of %1$s\'s favourites</string>
 
     <!-- A friend's menu. -->
-    <string name="huddle_send_song_to">Send %1$s a song</string>
 
     <!-- "Auk's recent plays". -->
-    <string name="huddle_played_title">%1$s\'s recent plays</string>
     <!-- Past friends (HY2): friends who left Huddle or whom you removed, their history kept on the phone. -->
-    <string name="huddle_past_title">Past friends</string>
     <!-- Camp (lane A3, KJB 4.2): a member's queue of the Camp they listen along to, "Wren's Camp". -->
     <string name="camp_queue">%1$s\'s Camp</string>
     <!-- Song files (4.2, lane A2): sending a song's own file, receiving it, the Wi-Fi switch. -->
-    <string name="huddle_file_not_sent">Couldn\'t send the song file. Try again later</string>
     <!-- On the Huddle page: "Auk asks for Paper Lantern again". -->
     <string name="huddle_file_asks">%1$s asks for %2$s again</string>
     <string name="huddle_file_wants">%1$s wants your copy of %2$s</string>

@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
@@ -61,7 +62,8 @@ class HuddleIosTest {
     @Test
     fun theChecklistGlyphDrawsPaths() = runComposeUiTest {
         var paths = 0
-        setContent { paths = vectorOf(glyph(Glyph.CHECKLIST)).root.filterIsInstance<VectorPath>().size }
+        // Its paths sit in one group, which moves them into the 960 viewport.
+        setContent { paths = vectorOf(glyph(Glyph.CHECKLIST)).root.flatMap { (it as? VectorGroup)?.toList() ?: listOf(it) }.filterIsInstance<VectorPath>().size }
         waitForIdle()
         assertTrue(paths > 0)
     }

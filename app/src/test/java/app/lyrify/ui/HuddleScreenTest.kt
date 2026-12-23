@@ -262,9 +262,9 @@ class HuddleScreenTest {
                 assertFalse("$name: $gone", text.contains(gone))
             }
         }
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (gone in listOf("huddle_find_youtube", "huddle_play_along", "huddle_play_it", "\"huddle_ask\"", "huddle_ask_message", "\"huddle_missing\"")) assertFalse(gone, strings.contains(gone))
-        assertTrue(strings.contains("""<string name="huddle_get_copy">Get %1${'$'}s\'s copy</string>"""))
+        assertTrue(strings.contains("""<string name="huddle_get_copy">Get %1${'$'}s's copy</string>"""))
     }
 
     @Test
