@@ -4513,7 +4513,7 @@ class SongFilesTest {
 
         /** Each file's download gate, open or not, and the GETs held at one. */
         private val open: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-        private val gets = AtomicInteger()
+        private val gets = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
         /** The landing gate: armed, the next ack, library look or look for the same audio waits there till it opens. */
         private val landingArmed = AtomicBoolean(false)
@@ -4601,11 +4601,11 @@ class SongFilesTest {
             receiver.phone.autoDownload = false
             server.holdGet = { file ->
                 if (file !in open) {
-                    gets.incrementAndGet()
+                    gets += file
                     try {
                         while (file !in open) delay(5)
                     } finally {
-                        gets.decrementAndGet()
+                        gets.remove(file)
                     }
                 }
             }
@@ -4772,7 +4772,7 @@ class SongFilesTest {
             // Held once its ack takes the gate; a fetch whose row is not under way with its token (K2, a dead one, landed) holds nothing.
             val until = System.nanoTime() + 1_000_000_000
             val shown = System.nanoTime() + 100_000_000
-            while (landingArmed.get() && live && System.nanoTime() < until && (System.nanoTime() < shown || files.incoming.value[first.fileId]?.let { it.file.token == campGrants[first.fileId] && it.stage in setOf(FileStage.WAITING, FileStage.RECEIVING) } == true)) Thread.sleep(5)
+            while (landingArmed.get() && live && System.nanoTime() < until && !still() && (System.nanoTime() < shown || files.incoming.value[first.fileId]?.let { it.file.token == campGrants[first.fileId] && it.stage in setOf(FileStage.WAITING, FileStage.RECEIVING) } == true)) Thread.sleep(5)
             log += "held ${landings.get()}"
             // A Camp fetches only while it lives: once an end came (an earlier inline one, in the first fetch's change), a fetch is
             // the next Camp's.
@@ -4784,7 +4784,7 @@ class SongFilesTest {
                 log += "inline end, fetch ${name(late)} " + synchronized(this) { fetch(late, if (random.nextBoolean()) CampFetch.TEMPORARY else CampFetch.KEEP) }
                 // A change that reads no clock (`else -> book`) or waits on `pulling` never fires it: the end below comes instead.
                 val ended = System.nanoTime() + 100_000_000
-                while (live && System.nanoTime() < ended) Thread.sleep(5)
+                while (live && System.nanoTime() < ended && !still()) Thread.sleep(5)
                 inline.compareAndSet(inlineEnd, null)
             }
             if (live) synchronized(this) { end() }
@@ -4816,7 +4816,7 @@ class SongFilesTest {
             val until = System.nanoTime() + 100_000_000
             while (true) {
                 synchronized(this) { play(file, now) }?.let { return it }
-                if (files.incoming.value[file.fileId] == null || System.nanoTime() > until) return null
+                if (files.incoming.value[file.fileId] == null || System.nanoTime() > until || still()) return null
                 Thread.sleep(10)
             }
         }
@@ -4895,6 +4895,15 @@ class SongFilesTest {
             }
         }
 
+        /** The run's jobs going, and those of them held at a gate still shut. */
+        private fun busy() = scope.coroutineContext[Job]!!.children.count { it.isActive } - idle
+
+        // One let through, though not woken yet, runs on till done (soak seed 132, council r10).
+        private fun gated() = gets.count { it !in open } + if (landingOpen.get()) 0 else landings.get()
+
+        /** Every job done or held at a shut gate, on two looks 5 ms apart: nothing changes till the next op. */
+        private fun still(): Boolean = busy() <= gated() && Thread.sleep(5).let { busy() <= gated() }
+
         /** Waits till every child of the run is done, held at a gate, or still with a gate held and nothing changing. */
         private fun quiet() {
             val until = System.nanoTime() + 10_000_000_000
@@ -4902,14 +4911,14 @@ class SongFilesTest {
             var same = 0
             var calm = 0
             while (true) {
-                val busy = scope.coroutineContext[Job]!!.children.count { it.isActive } - idle
-                val gated = gets.get() + landings.get()
+                val busy = busy()
+                val gated = gated()
                 if (busy == 0) return
-                // A gate just opened counts its waiter for one more poll: held only when two polls agree.
+                // Held only when two polls agree.
                 if (busy <= gated && calm++ > 0) return
                 if (busy > gated) calm = 0
                 val held = gated + files.streaming.value.size
-                val now = listOf(File(receiver.root, "huddle-files.json").takeIf { it.isFile }?.readText(), files.incoming.value, gets.get(), landings.get(), files.streaming.value)
+                val now = listOf(File(receiver.root, "huddle-files.json").takeIf { it.isFile }?.readText(), files.incoming.value, gated, files.streaming.value)
                 if (held > 0 && now == last) {
                     // 10 polls 5 ms apart: 50 ms with nothing changing (council r10).
                     if (++same >= 10) return
