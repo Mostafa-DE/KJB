@@ -267,13 +267,15 @@ class SongRowsTest {
         // The owner's 4.2 report (fx15): a long press and move reordered while scrolling, so the handle moved to the row's
         // start and lifts its row at once (item 67's hold before a drag is gone). Unit tests run in the module's folder;
         // the files that draw a grip are read whole, wherever their gestures sit (ReorderHandleTest drags them).
+        // A grip drawn: :app's drawable, or :shared-ui's glyph of it.
+        val grip = Regex("""painterResource\(R\.drawable\.ic_drag_indicator\)|painterOf\(glyph\(Glyph\.DRAG_INDICATOR\)\)""")
         val handles = (listOf("src/main/java") + SHARED_SOURCE_ROOTS).flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" } }
-            .map { it.name to it.readText() }.filter { (_, source) -> "R.drawable.ic_drag_indicator" in source }.toList()
+            .map { it.name to it.readText() }.filter { (_, source) -> grip in source }.toList()
 
-        // The queue's (the Queue sheet and a queue's page), and DragHandle's (Favourites and playlists).
-        assertEquals(listOf("CustomOrder.kt", "QueueScreens.kt"), handles.map { it.first }.sorted())
+        // The queue's (the Queue sheet and a queue's page, :shared-ui's QueueHandle since U2g), and DragHandle's (Favourites and playlists).
+        assertEquals(listOf("CustomOrder.kt", "Lists.kt"), handles.map { it.first }.sorted())
         handles.forEach { (file, source) ->
-            val grips = source.split("R.drawable.ic_drag_indicator").size - 1
+            val grips = grip.findAll(source).count()
             assertTrue(file, source.split("detectDragGestures(").size - 1 >= grips)
             assertTrue(file, source.split("HapticFeedbackType.LongPress").size - 1 >= grips)
             assertFalse(file, "detectDragGesturesAfterLongPress(" in source)
