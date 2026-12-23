@@ -89,6 +89,7 @@ import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.datetime.toKotlinLocalDate
 
 // Your story's slides (the approved mockup's part 2): the intro, your time, the quiz, your top song, the artists' race,
 // your hour, new to you, most like you, your listening type and the picture, each on its own ground with its parts
@@ -219,7 +220,7 @@ internal fun Slide(slide: StorySlide, page: InsightsPage, settings: Settings, st
                     Text(
                         listOfNotNull(
                             stringResource(R.string.stats_row_line, first.top.item.artist.orEmpty(), playsNote(first.top.plays)).takeIf { first.top.item.artist != null } ?: playsNote(first.top.plays),
-                            day?.let { pluralStringResource(R.plurals.insights_story_repeat, it.plays, it.plays, dayText(it.day, weekday = true)) },
+                            day?.let { pluralStringResource(R.plurals.insights_story_repeat, it.plays, it.plays, dayText(it.day.toKotlinLocalDate(), weekday = true)) },
                         ).joinToString(". "),
                         style = SlideLine,
                         color = BrandLilac.copy(alpha = 0.9f),

@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.lyrify.huddle.NowCover
@@ -69,6 +70,7 @@ internal enum class Glyph {
     HUDDLE, ADD, CLOSE, CONTENT_PASTE, ERROR, MORE_HORIZ, MUSIC_NOTE, SEND, CONTENT_COPY, NOTES, SHARE, TUNE, VISIBILITY,
     PHOTO_LIBRARY, HIDE_IMAGE,
     BLUETOOTH, DRAG_INDICATOR, HEADPHONES, LOCAL_FIRE_DEPARTMENT, LOGOUT, PERSON, SKIP_NEXT_FILL, STOP_CIRCLE,
+    ADD_REACTION, EXPAND_LESS, EXPAND_MORE, MAIL, SETTINGS,
 }
 
 /**
@@ -101,7 +103,19 @@ internal expect fun vectorOf(icon: Int): ImageVector
  * Each of [app.lyrify.huddle.Messages.CAMP_REACTIONS]' art (Google's Noto Animated Emoji, credited in NOTICE): on Android
  * its raw WebP's id, or the pig face's still PNG's; on the iPhone, 1 plus its place.
  */
-internal expect val REACTION_ART: List<Int>
+@HiddenFromObjC
+expect val REACTION_ART: List<Int>
+
+/** [art] of [REACTION_ART] still, as its image is (the pig face, which [ReactionEmoji] bounces). */
+@Composable
+internal expect fun reactionStill(art: Int): Painter
+
+/**
+ * [art] of [REACTION_ART] at [size], playing as [ReactionEmoji] says ([taps]): Coil's animated decoder on Android; on the
+ * iPhone its first frame, still, which Skia decodes (u-plan.md 3). [onError] once it cannot be drawn.
+ */
+@Composable
+internal expect fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> Unit)
 
 /** A friend's cover or photo to draw, decoded; null when it does not decode. */
 @HiddenFromObjC

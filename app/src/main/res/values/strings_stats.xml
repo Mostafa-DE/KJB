@@ -20,8 +20,6 @@
     <string name="stats_empty_text">Play some music and your top songs show here.</string>
 
     <!-- Listening time: whole minutes, then hours and minutes. -->
-    <string name="stats_minutes">%1$s min</string>
-    <string name="stats_hours">%1$s h %2$s min</string>
     <plurals name="stats_plays">
         <item quantity="one">%1$s play</item>
         <item quantity="other">%1$s plays</item>

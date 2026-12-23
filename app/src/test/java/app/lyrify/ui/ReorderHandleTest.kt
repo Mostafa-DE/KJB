@@ -580,7 +580,7 @@ class ReorderHandleTest {
         // Answered just now: said.
         camp(hosting.copy(answer = Timeline.Answer(now, Timeline.Outcome.LAST)))
         compose.waitUntil { toasts.current != null }
-        assertEquals(compose.activity.getString(R.string.camp_tap_last, "Wren"), toasts.current?.toast?.text)
+        assertEquals(sharedWords("camp_tap_last", "Wren"), toasts.current?.toast?.text)
     }
 
     @Test(timeout = TIMEOUT_MS)

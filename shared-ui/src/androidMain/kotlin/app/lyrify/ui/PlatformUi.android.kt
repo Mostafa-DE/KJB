@@ -14,12 +14,15 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.systemGestureExclusion as excludeSystemGesture
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -36,6 +39,7 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.graphics.scale
@@ -44,6 +48,17 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.player.coverSample
 import app.lyrify.sharedui.R
+import coil3.annotation.ExperimentalCoilApi
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImageModelEqualityDelegate
+import coil3.compose.LocalAsyncImageModelEqualityDelegate
+import coil3.compose.useExistingImageAsPlaceholder
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.onAnimationEnd
+import coil3.gif.repeatCount
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.WeakHashMap
@@ -161,6 +176,11 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.PERSON -> R.drawable.ic_person
     Glyph.SKIP_NEXT_FILL -> R.drawable.ic_skip_next_fill
     Glyph.STOP_CIRCLE -> R.drawable.ic_stop_circle
+    Glyph.ADD_REACTION -> R.drawable.ic_add_reaction
+    Glyph.EXPAND_LESS -> R.drawable.ic_expand_less
+    Glyph.EXPAND_MORE -> R.drawable.ic_expand_more
+    Glyph.MAIL -> R.drawable.ic_mail
+    Glyph.SETTINGS -> R.drawable.ic_settings
 }
 
 @Composable
@@ -281,4 +301,51 @@ actual fun PlainDialogWindow(platformDim: Boolean) {
 
 internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
 
-internal actual val REACTION_ART: List<Int> = emptyList()
+@OptIn(ExperimentalCoilApi::class)
+@Composable
+internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> Unit) {
+    val context = LocalContext.current
+    // The last of [taps] whose play came to its end, the one before stopped as a newer took its place included.
+    var played by remember(art) { mutableIntStateOf(0) }
+    val playing = taps == null || taps > played
+    // Coil's default asks again only when the art or its size changes, never for a play or the still frame.
+    CompositionLocalProvider(LocalAsyncImageModelEqualityDelegate provides AsyncImageModelEqualityDelegate.AllProperties) {
+        AsyncImage(
+            remember(art, context, taps, playing) {
+                when {
+                    taps == null -> reactionArtRequest(context, art)
+                    // Until each is drawn the one before stays: the still frame into the play, which starts on it, and back.
+                    // A cut, not the loader's fade, which would blend the still frame into the play's first ones.
+                    playing -> reactionArtRequest(context, art).newBuilder().repeatCount(0).onAnimationEnd { played = maxOf(played, taps) }.useExistingImageAsPlaceholder(true).crossfade(false).build()
+                    // Not animated, the app's loader draws a WebP's first frame.
+                    else -> ImageRequest.Builder(context).data(art).useExistingImageAsPlaceholder(true).build()
+                }
+            },
+            contentDescription = null,
+            modifier = Modifier.size(size),
+            onError = { onError() },
+        )
+    }
+}
+
+@Composable
+internal actual fun reactionStill(art: Int): Painter = painterResource(art)
+
+/**
+ * A Camp reaction's animated [art] (4.4, rx2): the one request the app's image loader plays an animated image for. Never
+ * from memory: an animation is never kept there, and a still copy of the same art kept by another request would show.
+ */
+fun reactionArtRequest(context: Context, art: Int): ImageRequest =
+    ImageRequest.Builder(context).data(art).decoderFactory(AnimatedImageDecoder.Factory()).memoryCachePolicy(CachePolicy.DISABLED).build()
+
+/**
+ * Each of [Messages.CAMP_REACTIONS] as Google's Noto Animated Emoji (CC BY 4.0, credited in NOTICE): its animated WebP
+ * from googlefonts.github.io/noto-emoji-animation, cut to 128 px (sharp at 32 dp on the densest screens) and 15 frames a
+ * second, so all together stay under 2.2 MB. Noto animates no pig face: it is Noto Emoji's still image (Apache 2.0, a
+ * 128 px PNG), which [ReactionEmoji] bounces.
+ */
+actual val REACTION_ART: List<Int> = listOf(
+    R.raw.reaction_love, R.raw.reaction_fire, R.raw.reaction_laugh, R.raw.reaction_wow, R.raw.reaction_clap, R.raw.reaction_rock,
+    R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_drum,
+    R.raw.reaction_mindblown, R.raw.reaction_hearthands, R.raw.reaction_sleepy, R.raw.reaction_cool,
+)

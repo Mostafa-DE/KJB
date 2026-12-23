@@ -42,6 +42,9 @@ kotlin {
     sourceSets {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
+            // The Camp's reactions: the app's image loader, and its animated decoder for their WebPs.
+            implementation(libs.coil.compose)
+            implementation(libs.coil.gif)
         }
         commonMain.dependencies {
             api(project(":shared"))
@@ -77,7 +80,8 @@ kotlin {
 compose.resources {
     packageOfResClass = "app.lyrify.sharedui"
     // The fonts are Android resources, which :app shares in memory between every weight and size; the iPhone bundles the same files.
-    // iosFont/font is that folder, and iosFont/drawable the icons the shared screens draw.
+    // iosFont/font is that folder, iosFont/drawable the icons the shared screens draw, and iosFont/files a link to each of
+    // the Camp reactions' art (res/raw and the pig face's PNG).
     customDirectory("iosMain", provider { layout.projectDirectory.dir("src/iosFont") })
 }
 

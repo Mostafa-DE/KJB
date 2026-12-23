@@ -89,7 +89,7 @@ class CampScreenDeviceTest {
     @Test
     fun theCampfireHeaderIsOneBarOfAtMost64DpWith4Or10PeopleAt360390And412DpAndNamesEveryoneToTalkBack() {
         // fx5 (the owner's 4.2 r4 test): one bar with the faces overlapping, in place of a band with a row of named faces.
-        val title = context.getString(R.string.camp_with, "Korrimandel")
+        val title = sharedWords("camp_with", "Korrimandel")
         compose.setContent {
             val now = shown
             Shell(now.fontScale) {
@@ -118,17 +118,17 @@ class CampScreenDeviceTest {
 
     @Test
     fun theLibraryCardTheBarsAndTheCampsRowKeepTheirWordsWholeAnd48DpToTouchOnA360DpPhoneAtFontScaleTwo() {
-        val card = context.getString(R.string.camp_rejoin_line, "Korrimandel")
+        val card = sharedWords("camp_rejoin_line", "Korrimandel")
         val song = "Harbour Bells by Saltmarsh Choir"
-        val rejoin = context.getString(R.string.camp_rejoin_line, "Korrimandel")
-        val filling = context.getString(R.string.camp_filling)
+        val rejoin = sharedWords("camp_rejoin_line", "Korrimandel")
+        val filling = sharedWords("camp_filling")
         var joined = 0
         var rejoined = 0
         compose.setContent {
             Shell(2f) {
                 Box(Modifier.requiredWidth(360.dp)) {
                     androidx.compose.foundation.layout.Column {
-                        CampBandCard(context.getString(R.string.camp_new), card, song, Modifier.testTag(CARD)) {
+                        CampBandCard(sharedWords("camp_new"), card, song, Modifier.testTag(CARD)) {
                             LyrifyButton(context.getString(R.string.camp_join), onClick = { joined++ }, modifier = Modifier.weight(1f), compact = true)
                             LyrifyButton(context.getString(R.string.camp_not_now), onClick = {}, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true)
                         }

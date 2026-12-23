@@ -73,12 +73,15 @@ class PlatformUiTest {
         )
     }
 
-    /** The iPhone reads the font and drawable folders (build.gradle.kts), linked from iosFont, and nothing else. */
+    /** The iPhone reads the font and drawable folders and the reactions' art (build.gradle.kts), linked from iosFont, and nothing else. */
     @Test
     fun `the iPhone reads the font and drawable folders and nothing else`() {
-        assertEquals(listOf("anim", "drawable", "font", "values"), File("src/androidMain/res").list()?.sorted())
+        assertEquals(listOf("anim", "drawable", "drawable-nodpi", "font", "raw", "values"), File("src/androidMain/res").list()?.sorted())
         assertEquals(listOf("bricolage_grotesque.ttf", "roboto_flex.ttf"), File("src/androidMain/res/font").list()?.sorted())
-        assertEquals(listOf("drawable", "font"), File("src/iosFont").list()?.sorted())
+        assertEquals(listOf("drawable", "files", "font"), File("src/iosFont").list()?.sorted())
+        // The reactions' art, each its own link to :shared-ui's Android copy (the Camp, U2f).
+        val art = File("src/androidMain/res/raw").listFiles().orEmpty().toList() + File("src/androidMain/res/drawable-nodpi/reaction_pig_face.png")
+        assertEquals(art.map { it.canonicalFile }.sortedBy { it.name }, File("src/iosFont/files").listFiles().orEmpty().map { it.canonicalFile }.sortedBy { it.name })
         assertEquals("../androidMain/res/font", Files.readSymbolicLink(File("src/iosFont/font").toPath()).toString())
         assertEquals("../androidMain/res/drawable", Files.readSymbolicLink(File("src/iosFont/drawable").toPath()).toString())
         listOf("font", "drawable").forEach { assertEquals(File("src/androidMain/res/$it").canonicalFile, File("src/iosFont/$it").canonicalFile) }
@@ -95,7 +98,7 @@ class PlatformUiTest {
         val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
         assertEquals(icons.map { it.nameWithoutExtension }.sorted(), Glyph.entries.map { compose.activity.resources.getResourceEntryName(glyph(it)) }.sorted())
         val kept = icons.filter { File("../app/src/main/res/drawable", it.name).isFile }
-        assertEquals(61, kept.size)
+        assertEquals(66, kept.size)
         kept.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
         Glyph.entries.forEach { which ->
             assertEquals(which.name, "ic_${which.name.lowercase()}", compose.activity.resources.getResourceEntryName(glyph(which)))

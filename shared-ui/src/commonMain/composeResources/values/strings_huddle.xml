@@ -362,4 +362,187 @@
     <string name="camp_suggest_sent">Sent to %1$s. Fingers crossed 🤘</string>
     <string name="camp_suggest_wait">One song at a time. Try again soon 🤘</string>
     <string name="camp_suggest_lost">Your suggestion didn't get through. Hit it again 🤘</string>
+    <!-- Camp (lane A3, KJB 4.2): a member's queue of the Camp they listen along to, "Wren's Camp". -->
+    <string name="camp_queue">%1$s's Camp</string>
+    <string name="camp_yours">Your Camp</string>
+    <string name="camp_with">Camp with %1$s</string>
+    <!-- The host's sync pill: "Live · 3 in sync". -->
+    <string name="camp_sync_live">Live · %1$s in Camp</string>
+    <string name="camp_sync_in">In sync</string>
+    <!-- ss1: a song change or seek waits a moment so every phone starts it at the same time. -->
+    <string name="camp_sync_starting">Starting together</string>
+    <string name="camp_sync_joining">Joining</string>
+    <string name="camp_sync_asking">Asking %1$s to let you in</string>
+    <string name="camp_sync_paused_here">Paused here</string>
+    <string name="camp_sync_paused_all">Paused for everyone</string>
+    <string name="camp_sync_waiting">Waiting for %1$s</string>
+    <!-- tl3: the host's pill while its Camp has nothing left to play. -->
+    <string name="camp_sync_ran_out">No songs left</string>
+    <string name="camp_sync_weak">Weak connection, Camp may drift</string>
+    <string name="camp_sync_getting">Getting %1$s's copy</string>
+    <string name="camp_sync_filling">Playing your music</string>
+    <!-- fx12: a full phone plays the Camp's song as it comes, and keeps none of it. -->
+    <string name="camp_sync_streaming">Not saved, no room</string>
+    <!-- A face for TalkBack: "Auk, away". -->
+    <string name="camp_face">%1$s, %2$s</string>
+    <!-- Who's in the Camp (cm1, v4.3): the header's faces open it; each person's line says where they are. -->
+    <string name="camp_members_see">See who's in the Camp</string>
+    <string name="camp_end">End</string>
+    <string name="camp_rejoin_line">Camp with %1$s is playing</string>
+    <string name="camp_rejoin_yours">Your Camp is playing</string>
+    <string name="camp_rejoin">Rejoin</string>
+    <string name="camp_filling">Playing your music. You'll rejoin Camp at the next song you have.</string>
+    <!-- While other music plays on for the Camp's song (4.3): "Getting Paper Lantern from Kit", over how much of it came. -->
+    <string name="camp_getting">Getting %1$s from %2$s</string>
+    <string name="camp_back">Back in sync</string>
+    <!-- Library's card, and the Huddle page's. -->
+    <string name="camp_join">Join</string>
+    <string name="camp_open">Open</string>
+    <string name="camp_new">New in Huddle</string>
+    <string name="camp_card_text">Listen together. Each phone plays its own copy, in sync with yours.</string>
+    <string name="camp_not_joined">Couldn't join the Camp. Try again</string>
+    <string name="camp_host_newer">%1$s needs KJB 4.4 to Camp with you</string>
+    <!-- ss1: on a 4.4 phone, the button of a Camp whose host is on a KJB before 4.4: the host is the one who needs it. -->
+    <string name="camp_host_old">Host needs KJB 4.4</string>
+    <!-- cj1: the host invites more friends while the Camp runs, from Who's in the Camp. -->
+    <string name="camp_not_let_in">%1$s didn't let you in this time</string>
+    <!-- F1: a member asks the host (%1$s) to invite friends; the host is never told more than who asked for whom. -->
+    <string name="camp_bring_asked">Asked %1$s</string>
+    <!-- "Wren wants to invite Auk": a member's ask, to the host. -->
+    <string name="camp_brought">%1$s invited %2$s</string>
+    <!-- F2: a friend request from one member of a Camp to another, through its host. -->
+    <string name="camp_request_sent">Request sent to %1$s</string>
+    <string name="camp_requests_stopped">No more requests from %1$s</string>
+    <string name="camp_request_taken">Someone else took this request</string>
+    <string name="camp_requests_full">You have %1$s friend requests waiting. Add more when one ends.</string>
+    <!-- The pill, and the heart, Add to and the cover's double tap, on a temporary copy. -->
+    <string name="camp_sync_temporary">Temporary copy</string>
+    <string name="camp_sync_with">Live · with %1$s</string>
+    <string name="camp_on_count">Your Camp is on · %1$s in Camp</string>
+    <!-- A member's Next while only the host controls. -->
+    <string name="camp_host_controls">%1$s controls this Camp. Next lets you ask to skip.</string>
+    <!-- tl3: on the phone that tapped, when the Camp did nothing with its tap. -->
+    <string name="camp_tap_late">The song changed before your tap got there.</string>
+    <string name="camp_tap_gone">That song was taken out of the Camp.</string>
+    <string name="camp_tap_last">No more songs in the Camp queue.</string>
+    <string name="camp_tap_unread">Couldn't play that song.</string>
+    <!-- The host's skip banner (4.5): Keep or Skip. -->
+    <string name="camp_keep">Keep</string>
+    <string name="camp_skip">Skip</string>
+    <string name="camp_not_added_said">Couldn't add %1$s to the Camp</string>
+    <!-- Leaving and ending. -->
+    <string name="camp_ended_empty">Your Camp ended because no one was in it.</string>
+    <string name="camp_ended_by">%1$s ended the Camp. The song plays on, just for you.</string>
+    <!-- What the Camp says once. -->
+    <string name="camp_hosting_you">You're the host now</string>
+    <string name="camp_hosting">%1$s is hosting now</string>
+    <string name="camp_no_reach">Couldn't reach %1$s's Camp</string>
+    <string name="camp_added_said">%1$s added %2$s</string>
+    <plurals name="camp_added_said_more">
+        <item quantity="one">%1$s added %2$s and %3$s more</item>
+        <item quantity="other">%1$s added %2$s and %3$s more</item>
+    </plurals>
+    <string name="camp_not_sending">%1$s isn't sending songs</string>
+    <!-- Camp reactions (4.3, rx1; twelve in 4.4, rx2): the react button over the cover in a Camp, and what TalkBack says for each. -->
+    <string name="camp_react">React</string>
+    <string name="camp_react_close">Close reactions</string>
+    <string name="camp_react_love">Love</string>
+    <string name="camp_react_fire">Fire</string>
+    <string name="camp_react_laugh">Laugh</string>
+    <string name="camp_react_wow">Wow</string>
+    <string name="camp_react_clap">Clap</string>
+    <string name="camp_react_rock">Rock on</string>
+    <string name="camp_react_pig_face">Pig face</string>
+    <string name="camp_react_pig">Pig</string>
+    <string name="camp_react_angry">Angry</string>
+    <string name="camp_react_guitar">Guitar</string>
+    <string name="camp_react_dance">Dance</string>
+    <string name="camp_react_cry">Cry</string>
+    <string name="camp_react_tear">Tear</string>
+    <string name="camp_react_drum">Drum</string>
+    <string name="camp_react_mind_blown">Mind blown</string>
+    <string name="camp_react_heart_hands">Heart hands</string>
+    <string name="camp_react_sleepy">Sleepy</string>
+    <string name="camp_react_cool">Cool</string>
+    <!-- The picker's chevron (4.4, rx2): the other reactions, under this phone's six most sent. -->
+    <string name="camp_react_more">More reactions</string>
+    <string name="camp_react_fewer">Fewer reactions</string>
+    <!-- The picker's heart row (4.5, social, design 10): what TalkBack says for each. -->
+    <string name="camp_react_heart_eyes">Heart eyes</string>
+    <string name="camp_react_smiling_hearts">Smiling with hearts</string>
+    <string name="camp_react_purple_heart">Purple heart</string>
+    <string name="camp_react_black_heart">Black heart</string>
+    <string name="camp_react_broken_heart">Broken heart</string>
+    <string name="camp_react_holding_tears">Holding back tears</string>
+    <!-- The picker's phrases (4.5, social, design 10): one tap sends; with Clean words on, the swear lines read clean. -->
+    <string name="camp_cue_riff">This riff! 🎸</string>
+    <string name="camp_cue_solo">Solo time 🔥</string>
+    <string name="camp_cue_up">Turn it up 🔊</string>
+    <string name="camp_cue_wait">Wait for it…</string>
+    <string name="camp_cue_again">Play it again</string>
+    <string name="camp_cue_who">Who's this?</string>
+    <string name="camp_cue_shit">Shiiiit 🤯</string>
+    <string name="camp_cue_fuck">Fuuuuck 🔥</string>
+    <string name="camp_cue_fyeah">Fuck yeah 🤘</string>
+    <string name="camp_cue_holy">Holy shit 😱</string>
+    <string name="camp_cue_damn">Damn! 🔥</string>
+    <string name="camp_cue_whoa">Whoa 🤯</string>
+    <string name="camp_cue_hellyeah">Hell yeah 🤘</string>
+    <string name="camp_cue_noway">No way 😱</string>
+    <string name="camp_cue_skip">Skip?</string>
+    <!-- Skip? from the reaction picker when its ask did not reach the host: "Your skip didn't reach Kit. Hit it again 🤘". -->
+    <string name="camp_skip_lost">Your skip didn't reach %1$s. Hit it again 🤘</string>
+    <!-- The end of the phrase row: Celebrate, then 🍻 and 🤘 ("Celebrate 🍻" to TalkBack). -->
+    <string name="camp_celebrate">Celebrate</string>
+    <string name="camp_celebrate_with">Celebrate %1$s</string>
+    <!-- The host's banners (4.5, social): "2 of 4 want to skip", "Wren and Auk asked"; "Auk suggests: Orbit Song". -->
+    <string name="camp_skip_wants">%1$s of %2$s want to skip</string>
+    <string name="camp_skip_asked">%1$s asked</string>
+    <string name="camp_suggests">%1$s suggests: %2$s</string>
+    <!-- "Orbit Song is in the Camp queue". -->
+    <string name="camp_suggest_added">%1$s is in the Camp queue</string>
+    <!-- Camp moments (4.5, social): bubbles from the sender's face. "Auk's in 🤘", and Say hi sends "Let's rock 🤘". -->
+    <string name="camp_joined">%1$s's in 🤘</string>
+    <string name="camp_say_hi">Say hi 🤘</string>
+    <string name="camp_cue_hello">Let's rock 🤘</string>
+    <!-- "Auk left: Rock on 🤘", or with no goodbye "Auk left". -->
+    <string name="camp_left_bye">%1$s left: %2$s</string>
+    <string name="camp_left_said">%1$s left</string>
+    <string name="camp_drink_said">%1$s: Grabbing a drink 🍺</string>
+    <string name="camp_back_said">%1$s: Back in the pit 🤘</string>
+    <string name="camp_lost_said">%1$s lost connection. KJB brings them back.</string>
+    <string name="camp_found">%1$s is back in sync</string>
+    <string name="camp_celebrates">%1$s starts a celebration</string>
+    <string name="camp_celebrate_you">You start a celebration</string>
+    <!-- "Passing the mic to Auk 🎤 Auk hosts now", then the old host's goodbye: "… · Rock on 🤘". -->
+    <string name="camp_mic_passed">Passing the mic to %1$s 🎤 %1$s hosts now</string>
+    <string name="camp_mic_bye">%1$s · %2$s</string>
+    <!-- "Auk dedicates this to you", "For Auk, from Wren", then the note: "…: this solo is yours 🎸". -->
+    <string name="camp_dedicates_you">%1$s dedicates this to you</string>
+    <string name="camp_dedicated">For %1$s, from %2$s</string>
+    <string name="camp_dedication_note">%1$s: %2$s</string>
+    <string name="camp_thanks">❤️ Thanks</string>
+    <string name="camp_thanked">%1$s: ❤️ Thanks</string>
+    <!-- Song requests (4.5, social): a member the host doesn't let add suggests one song. "Sent to Kit. Fingers crossed 🤘". -->
+    <string name="camp_suggest_song">Suggest a song</string>
+    <string name="camp_suggest_yes">%1$s added your song 🤘</string>
+    <string name="camp_suggest_no">%1$s says not now</string>
+    <!-- The Huddle page's card once a Camp ended or you left it, while its recap is here (4.5), and the toast as it ends. -->
+    <string name="camp_ended_card">Camp ended</string>
+    <string name="camp_left_card">You left the Camp</string>
+    <string name="camp_plays_on">The song plays on, just for you</string>
+    <string name="camp_mic_has">%1$s has the mic 🎤</string>
+    <string name="camp_recap_ready">Your recap is ready. Everything else from the Camp is deleted.</string>
+    <string name="camp_see_recap">See the recap</string>
+    <string name="camp_ended_recap">The Camp ended.</string>
+    <!-- A Camp recap's Save the setlist (4.5): the playlist's name ("Camp, 8 Dec"), what was saved, and what this phone lacks. -->
+    <string name="camp_recap_playlist">Camp, %1$s</string>
+    <plurals name="camp_recap_saved">
+        <item quantity="one">Saved as a playlist: %1$s (%2$s song)</item>
+        <item quantity="other">Saved as a playlist: %1$s (%2$s songs)</item>
+    </plurals>
+    <plurals name="camp_recap_missing">
+        <item quantity="one">%1$s song isn't on your phone</item>
+        <item quantity="other">%1$s songs aren't on your phone</item>
+    </plurals>
 </resources>

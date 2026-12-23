@@ -89,6 +89,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.flow.first
+import kotlinx.datetime.toKotlinLocalDate
 
 // Your time
 
@@ -378,14 +379,14 @@ internal fun EveryDay(days: DaysCard, period: PagePeriod) {
                 val whenLine = when {
                     ongoing -> stringResource(R.string.insights_run_ongoing)
                     period.kind == ListeningPeriod.YEAR || period.kind == ListeningPeriod.ALL_TIME -> stringResource(R.string.insights_run_in, monthText(java.time.YearMonth.from(run.from)))
-                    else -> stringResource(R.string.insights_run_from, dayText(run.from, weekday = true))
+                    else -> stringResource(R.string.insights_run_from, dayText(run.from.toKotlinLocalDate(), weekday = true))
                 }
                 DayFact(R.drawable.ic_emoji_events, stringResource(R.string.insights_run_longest), run.days, whenLine, Modifier.weight(1f))
             }
             Column(Modifier.weight(1f).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(18.dp)).padding(10.dp).semantics(mergeDescendants = true) {}) {
                 FactKicker(R.drawable.ic_auto_awesome, stringResource(R.string.insights_busiest), brand.highlight)
                 Counted(days.busiest.heardMs, FigureValue, MaterialTheme.colorScheme.onSurface) { AnnotatedString(heardText(it)) }
-                Text(dayText(days.busiest.day, weekday = true, year = period.kind == ListeningPeriod.YEAR || period.kind == ListeningPeriod.ALL_TIME), style = FigureLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(dayText(days.busiest.day.toKotlinLocalDate(), weekday = true, year = period.kind == ListeningPeriod.YEAR || period.kind == ListeningPeriod.ALL_TIME), style = FigureLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

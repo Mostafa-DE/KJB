@@ -2,8 +2,11 @@
 
 package app.lyrify.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -15,6 +18,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -25,6 +29,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -130,10 +135,31 @@ internal actual fun vectorOf(icon: Int): ImageVector {
     }
 }
 
-internal actual val REACTION_ART: List<Int> = List(Messages.CAMP_REACTIONS.size) { it + 1 }
+@HiddenFromObjC
+actual val REACTION_ART: List<Int> = List(Messages.CAMP_REACTIONS.size) { it + 1 }
 
-/** [art], as [REACTION_ART] numbers it, on its first frame; null when it does not decode. */
-internal fun reactionPicture(art: Int): ImageBitmap? = null
+/** Each reaction's art in iosFont/files, as [REACTION_ART] numbers them: :shared-ui's Android WebPs and the pig face's PNG. */
+private val reactionPictures = listOf(
+    "reaction_love.webp", "reaction_fire.webp", "reaction_laugh.webp", "reaction_wow.webp", "reaction_clap.webp", "reaction_rock.webp",
+    "reaction_pig_face.png", "reaction_pig.webp", "reaction_angry.webp", "reaction_guitar.webp", "reaction_dance.webp", "reaction_cry.webp",
+    "reaction_tear.webp", "reaction_drum.webp", "reaction_mindblown.webp", "reaction_hearthands.webp", "reaction_sleepy.webp", "reaction_cool.webp",
+).map { file -> lazy { runCatching { runBlocking { Res.readBytes("files/$file") }.decodeToImageBitmap() }.getOrNull() } }
+
+/** [art], as [REACTION_ART] numbers it, on its first frame, read once; null when it does not decode. */
+internal fun reactionPicture(art: Int): ImageBitmap? = reactionPictures.getOrNull(art - 1)?.value
+
+@Composable
+internal actual fun reactionStill(art: Int): Painter = remember(art) { reactionPicture(art)?.let(::BitmapPainter) ?: ColorPainter(Color.Transparent) }
+
+@Composable
+internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> Unit) {
+    val picture = remember(art) { reactionPicture(art) }
+    if (picture == null) {
+        LaunchedEffect(art) { onError() }
+        return
+    }
+    Image(BitmapPainter(picture), contentDescription = null, modifier = Modifier.size(size))
+}
 
 /** Decoded at each read, at full size: U2h owns the cache and the COVER_PX cap (Android's coverSample). */
 @HiddenFromObjC
