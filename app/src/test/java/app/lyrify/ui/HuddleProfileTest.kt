@@ -283,6 +283,9 @@ class HuddleProfileTest {
         compose.onNodeWithText(use).performClick()
         runCatching { compose.waitUntil(10_000) { toasts.current != null } }
         assertEquals(Toast("Couldn't use that photo"), toasts.current?.toast)
+        // The message has had its time: the crop is still open, so the owner can move it or cancel.
+        toasts.current?.dismiss()
+        compose.waitForIdle()
         compose.onNodeWithText(use).assertExists()
         compose.onNodeWithText(compose.activity.getString(R.string.huddle_save)).assertIsNotEnabled()
         assertNull(saved)
