@@ -360,7 +360,7 @@ class CampScreenTest {
         assertFalse(title.contains("R.drawable.ic_share"))
         assertFalse(title.contains("R.drawable.ic_send"))
         // fx5 (items 1 and 14): the pill, the cover's faces and the Now bar's face.
-        val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        val everywhere = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText()
         assertEquals(3, Regex("friendsOn\\(state, now, title, artist, campMemberIds\\(rememberCampView\\(\\), state\\)\\)").findAll(everywhere).count())
     }
 
@@ -425,7 +425,7 @@ class CampScreenTest {
         assertTrue(File("src/main/java/app/lyrify/ui/PlayerChips.kt").readText().contains("val pill = !camp && "))
         assertTrue(player.contains("CampfireButton("))
         // The Library card sits above the friends row, the bars above the Now bar.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))
         assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("CampBars("))
         // Every list's tap goes through PlaybackCommands.play: in a Camp it waits there for the Camp's sheet.
         val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
@@ -553,7 +553,7 @@ class CampScreenTest {
             "huddle_privacy_camp_requests" to "Friend requests in a Camp go through its host.",
         )
         for ((key, text) in words) assertTrue(key, """<string name="$key">${text.replace("'", "\\'")}</string>""" in strings || """<string name="$key">$text</string>""" in strings)
-        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
-        assertTrue(page.contains("HelpSheet(stringResource(R.string.huddle_privacy_title), stringResource(R.string.huddle_privacy), stringResource(R.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })"))
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText()
+        assertTrue(page.contains("HelpSheet(stringResource(Res.string.huddle_privacy_title), stringResource(Res.string.huddle_privacy), stringResource(Res.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })"))
     }
 }

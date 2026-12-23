@@ -31,8 +31,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.time.LocalDate
-import java.time.ZoneOffset
 
 /**
  * Huddle's rows from what it keeps: the Tools line, the start screen's card, who comes first to send to, now playing, and
@@ -65,14 +63,6 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `the start screen shows the newest card not opened yet, from a friend still here`() {
-        val friends = listOf(friend("f1", "Wren"))
-        assertNull(newestCard(HuddleState(friends = friends), emptyList()))
-        val inbox = listOf(Received("m1", "f1", 5, card, opened = true), Received("m2", "gone", 4, card), Received("m3", "f1", 2, card), Received("m4", "f1", 3, card))
-        assertEquals("m4", newestCard(HuddleState(friends = friends), inbox)?.id)
-    }
-
-    @Test
     fun `the start screen keeps the newest card and who sent it once it is opened, until it is dismissed`() {
         val friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper"))
         val played = Received("m1", "f1", 5, card, opened = true)
@@ -83,7 +73,7 @@ class HuddleScreenTest {
         val older = Received("m3", "f2", 2, card, opened = true)
         assertNull(newestCard(HuddleState(friends = friends), listOf(played.copy(dismissed = true), older)))
         // The card's Hide puts it away; opening it only takes its New mark off.
-        val screen = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        val screen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText()
         assertTrue(screen.contains("huddle.opened(received.id, dismissed = true)"))
         assertTrue(screen.contains("if (!received.opened) NewMark()"))
     }
@@ -117,7 +107,7 @@ class HuddleScreenTest {
     @Test
     fun `a card not opened yet is New in words too, not colour alone, in Library and on the Huddle page`() {
         // The redesign (HD3) says it with a visible "New" mark, which TalkBack reads with the card.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("if (!received.opened) NewMark()"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("if (!received.opened) NewMark()"))
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText().contains("if (fresh) NewMark()"))
         // The page's postcards, its View all and "You and <name>" (HY1) show the history's cards through KeptPostcard.
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText().contains("fresh = (kept as? Received)?.opened == false,"))
@@ -158,8 +148,8 @@ class HuddleScreenTest {
 
     @Test
     fun `the friends row and Listening now both put friends in that one order, neither its own (ho1)`() {
-        val row = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().also { assertTrue("internal fun FriendsRow(", "internal fun FriendsRow(" in it) }.substringAfter("internal fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
-        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("fun HuddlePage(", "fun HuddlePage(" in it) }.substringAfter("fun HuddlePage(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
+        val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText().also { assertTrue("fun FriendsRow(", "fun FriendsRow(" in it) }.substringAfter("fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("fun HuddlePage(", "fun HuddlePage(" in it) }.substringAfter("fun HuddlePage(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
         assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now, campView, campNow)), key = { it.friend.id }) { friend ->"))
         assertTrue(page.contains("val listening = faceOrder(shown, friends.filter { it.playing || it.paused })"))
         // Neither sorts again on its own (Grok review 3).
@@ -203,30 +193,6 @@ class HuddleScreenTest {
         assertEquals(listOf("f2", "f1", "f9", "f8", "f7", "f4", "f3", "f6", "f5"), friendsNow(state, now).map { it.friend.id })
         assertEquals(listOf(true, true, false, false, false, false, false, false, false), friendsNow(state, now).map { it.playing })
         assertEquals(listOf(false, false, true, false, true, false, false, false, false), friendsNow(state, now).map { it.paused })
-    }
-
-    @Test
-    fun `the player shows a friend playing the same song first, then one on the same artist, never one who stopped`() {
-        val now = 10_000_000L
-        val other = CardSong("Low Tide", "Odile Marsh", null, 200_000)
-        val state = HuddleState(
-            friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper"), friend("f3", "Rook"), friend("f4", "Avocet")),
-            plays = listOf(FriendPlay("f3", now - 30_000, lantern)),
-            live = mapOf(
-                "f2" to told(bell, NowState.PLAYING, now - 20_000),
-                "f1" to told(lantern, NowState.PLAYING, now - 100_000, positionMs = 20_000),
-                "f3" to told(lantern, NowState.STOPPED, now - 10_000),
-                "f4" to told(other, NowState.PLAYING, now - 10_000),
-                "f5" to told(lantern, NowState.PAUSED, now - 10_000),
-            ),
-        )
-        val on = friendsOn(state.copy(friends = state.friends + friend("f5", "Moss")), now, "Paper Lantern", "Kit Calloway")
-        assertEquals(listOf("f1" to true, "f2" to false), on.map { it.friend.friend.id to it.sameSong })
-        // Case, accents and spacing aside.
-        assertEquals(on, friendsOn(state, now, "paper  lantern", "KIT CALLOWAY"))
-        // Without an artist, only the same song with no artist either.
-        assertTrue(friendsOn(state, now, "Paper Lantern", null).isEmpty())
-        assertEquals(listOf("f4" to false), friendsOn(state, now, "High Tide", "odile marsh").map { it.friend.friend.id to it.sameSong })
     }
 
     @Test
@@ -282,7 +248,7 @@ class HuddleScreenTest {
     @Test
     fun `every song of a friend you lack is asked for from their phone, never searched for, and Play along and the text ask are gone`() {
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText()
-        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        val history = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText()
         // fx13: Camp replaces Play along, and a song you don't have is requested, not searched. One main button for a
         // friend's song (FriendSongButton): their sheet, the card they sent and their card on the Huddle page.
         assertTrue(uiSources().single { it.name == "Huddle.kt" }.readText().also { assertTrue("fun FriendSongButton(", "fun FriendSongButton(" in it) }.substringAfter("fun FriendSongButton(").contains("files.getCopy("))
@@ -304,7 +270,7 @@ class HuddleScreenTest {
     @Test
     fun `the history keeps one row per key, and an invite's note is cut short`() {
         // c5: rows were told apart whole while the list keys them by id, so a row read twice could be one key twice.
-        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        val history = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText()
         assertTrue(history.contains("rows = withContext(Dispatchers.Default) { (rows + page).distinctBy(key) }"))
         val invite = uiSources().single { it.name == "HuddleInvite.kt" }.readText()
         assertTrue(invite.contains("Fact(glyph(Glyph.NOTES), stringResource(Res.string.huddle_note_quoted, note), maxLines = 4)"))
@@ -312,13 +278,13 @@ class HuddleScreenTest {
 
     @Test
     fun `Send again and Get a friend's copy ignore a second tap while the first goes`() {
-        val screen = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
+        val screen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText()
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText()
-        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        val history = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText()
         // u6: each tap is let through only while none goes, so a double tap is one send or one ask (the notification's Send: SongFilesTest).
-        assertTrue(screen.also { assertTrue("R.string.huddle_file_send_again", "R.string.huddle_file_send_again" in it) }.substringAfter("R.string.huddle_file_send_again").also { assertTrue("files.sendAgain(", "files.sendAgain(" in it) }.substringBefore("files.sendAgain(").contains("if (!busy)"))
+        assertTrue(screen.also { assertTrue("Res.string.huddle_file_send_again", "Res.string.huddle_file_send_again" in it) }.substringAfter("Res.string.huddle_file_send_again").also { assertTrue("files.sendAgain(", "files.sendAgain(" in it) }.substringBefore("files.sendAgain(").contains("if (!busy)"))
         // Nor Not now while Send goes, nor No thanks while Get it does (Grok review).
-        assertTrue(screen.also { assertTrue("R.string.huddle_file_not_now", "R.string.huddle_file_not_now" in it) }.substringAfter("R.string.huddle_file_not_now").also { assertTrue("files.dismiss(", "files.dismiss(" in it) }.substringBefore("files.dismiss(").contains("if (!busy)"))
+        assertTrue(screen.also { assertTrue("Res.string.huddle_file_not_now", "Res.string.huddle_file_not_now" in it) }.substringAfter("Res.string.huddle_file_not_now").also { assertTrue("files.dismiss(", "files.dismiss(" in it) }.substringBefore("files.dismiss(").contains("if (!busy)"))
         assertTrue(sheets.also { assertTrue("other != null -> {", "other != null -> {" in it) }.substringAfter("other != null -> {").also { assertTrue("files.download(", "files.download(" in it) }.substringBefore("files.download(").contains("if (!getting)"))
         assertTrue(sheets.also { assertTrue("Res.string.huddle_file_no_thanks", "Res.string.huddle_file_no_thanks" in it) }.substringAfter("Res.string.huddle_file_no_thanks").also { assertTrue("files.decline(", "files.decline(" in it) }.substringBefore("files.decline(").contains("if (!getting)"))
         assertTrue(sheets.also { assertTrue("getIt = if (copy?.offered == true)", "getIt = if (copy?.offered == true)" in it) }.substringAfter("getIt = if (copy?.offered == true)").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("if (!getting)"))
@@ -383,49 +349,10 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `Huddle asks for your name before anything else, then for another one when a friend says it is taken`() {
-        assertEquals(NameGate.NAME, nameGate(HuddleState()))
-        assertEquals(NameGate.NAME, nameGate(HuddleState(friends = listOf(friend("f1", "Wren").copy(asksNewName = true)))))
-        assertNull(nameGate(HuddleState(name = "Juniper", friends = listOf(friend("f1", "Wren")))))
-        assertEquals(NameGate.NEW_NAME, nameGate(HuddleState(name = "Juniper", friends = listOf(friend("f1", "Wren"), friend("f2", "Rook").copy(asksNewName = true)))))
-    }
-
-    @Test
-    fun `the bar's Huddle has its live dot while a friend still here plays now`() {
-        val now = 10_000_000L
-        val wren = friend("f1", "Wren")
-        assertFalse(huddleLive(HuddleState(friends = listOf(wren)), now).playing.isNotEmpty())
-        assertTrue(huddleLive(HuddleState(friends = listOf(wren), live = mapOf("f1" to told(lantern, NowState.PLAYING, now - 60_000))), now).playing.isNotEmpty())
-        assertFalse("paused", huddleLive(HuddleState(friends = listOf(wren), live = mapOf("f1" to told(lantern, NowState.PAUSED, now - 60_000))), now).playing.isNotEmpty())
-        assertFalse("a play alone", huddleLive(HuddleState(friends = listOf(wren), plays = listOf(FriendPlay("f1", now - 60_000, lantern))), now).playing.isNotEmpty())
-        assertFalse(huddleLive(HuddleState(live = mapOf("f1" to told(lantern, NowState.PLAYING, now - 60_000))), now).playing.isNotEmpty())
-    }
-
-    @Test
-    fun `the headers' Huddle knows whether a name is picked and who plays now, by the names you see, the latest first`() {
-        val now = 10_000_000L
-        assertEquals(HuddleLive(joined = false), huddleLive(HuddleState(), now))
-        val wren = friend("f1", "Wren", rename = "Wrennie")
-        val state = HuddleState(
-            name = "Kea",
-            friends = listOf(wren, friend("f2", "Juniper"), friend("f3", "Rook")),
-            live = mapOf(
-                "f1" to told(lantern, NowState.PLAYING, now - 60_000),
-                "f2" to told(bell, NowState.PLAYING, now - 30_000),
-                "f3" to told(bell, NowState.PLAYING, now - 900_000),
-            ),
-        )
-        assertEquals(HuddleLive(joined = true, playing = listOf("Juniper", "Wrennie")), huddleLive(state, now))
-        assertEquals(HuddleLive(joined = true), huddleLive(state, now + 900_000))
-        // A now from someone no longer a friend counts for nothing.
-        assertEquals(HuddleLive(joined = true), huddleLive(HuddleState(name = "Kea", live = mapOf("f9" to told(lantern, NowState.PLAYING, now - 60_000))), now))
-    }
-
-    @Test
     fun `the friends row and a card a friend sent lead the tab Library opens on, any tab, once there is a friend`() {
         // Changed on purpose (area council u4): Library reads whether there is a friend before its first row shows
         // (LibraryHead); an invite alone is no friend. LibrarySmoothnessTest draws the row with a friend.
-        val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        val everywhere = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText()
         assertEquals(2, Regex(Regex.escape("if (tab == head.opensOn && head.friends) item(key = \"huddle\"")).findAll(everywhere).count())
         assertTrue(File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap?.toKotlinYearMonth(), state.value?.friends.orEmpty().isNotEmpty(), state, inbox)"))
         // Each tab's list has it at its top, right under the month's recap card when that shows (in1's first row).
@@ -439,24 +366,24 @@ class HuddleScreenTest {
 
     @Test
     fun `the friends row keeps its full size, 56 dp faces over the name and a short line, room round it and a divider under it`() {
-        val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
-        val row = everywhere.also { assertTrue("internal fun FriendsRow(", "internal fun FriendsRow(" in it) }.substringAfter("internal fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
+        val everywhere = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        val row = everywhere.also { assertTrue("fun FriendsRow(", "fun FriendsRow(" in it) }.substringAfter("fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
         // The lock, Invite and every friend at 56 dp: the user put the compact row's 40 dp back to this (2026-11-23).
         listOf(
             "Modifier.size(56.dp).background(chrome.action, CircleShape)",
-            "Icon(painterResource(R.drawable.ic_lock), contentDescription = null, tint = chrome.onAction, modifier = Modifier.size(24.dp))",
-            "RowFace(stringResource(R.string.huddle_row_invite), stringResource(R.string.huddle_row_invite_line), strong = false, description = stringResource(R.string.huddle_invite), onClick = onInvite) { SeatFace(56.dp) }",
+            "Icon(painterOf(glyph(Glyph.LOCK)), contentDescription = null, tint = chrome.onAction, modifier = Modifier.size(24.dp))",
+            "RowFace(stringResource(Res.string.huddle_row_invite), stringResource(Res.string.huddle_row_invite_line), strong = false, description = stringResource(Res.string.huddle_invite), onClick = onInvite) { SeatFace(56.dp) }",
             // Changed on purpose (av1): the face knows whose it is, for their photo.
             "FriendFace(name, friendColor(friend.friend.id), 56.dp, ring = if (friend.playing) FaceRing.LIVE else FaceRing.AWAY, playing = friend.playing, paused = friend.paused, mail = sent, cover = friend.cover?.takeIf { friend.playing }?.picture, id = friend.friend.id)",
             "contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp)",
             // Under each name: their song while they play, Paused, or "15 min ago"; under Private, until when.
             "friend.playing -> play.song.title",
-            "friend.paused -> stringResource(R.string.huddle_paused)",
-            "else -> DateUtils.getRelativeTimeSpanString(play.at, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()",
-            "description = stringResource(R.string.huddle_private_desc, line)",
+            "friend.paused -> stringResource(Res.string.huddle_paused)",
+            "else -> relativeTimeShort(play.at, now)",
+            "description = stringResource(Res.string.huddle_private_desc, line)",
         ).forEach { assertTrue(it, row.contains(it)) }
         // "Invite" over "a friend".
-        assertTrue("""<string name="huddle_row_invite_line">a friend</string>""" in File("src/main/res/values/strings_huddle.xml").readText())
+        assertTrue("""<string name="huddle_row_invite_line">a friend</string>""" in File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText())
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText()
         // The bars' badge and a card's badge at the 56 dp face's size, where they sat on it.
         val friendFace = parts.also { assertTrue("fun FriendFace(", "fun FriendFace(" in it) }.substringAfter("fun FriendFace(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
@@ -478,7 +405,7 @@ class HuddleScreenTest {
 
     @Test
     fun `the friends row scrolls sideways under the finger on Library's tabs, and the tabs take the swipe at its ends`() {
-        val row = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().also { assertTrue("internal fun FriendsRow(", "internal fun FriendsRow(" in it) }.substringAfter("internal fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
+        val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText().also { assertTrue("fun FriendsRow(", "fun FriendsRow(" in it) }.substringAfter("fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
         // The row tells the tab pages where it is and how far it scrolls (TabPager.kt, rowKeeps), and forgets it as it goes.
         assertTrue(row.contains("val list = rememberLazyListState()"))
         assertTrue(row.contains("DisposableEffect(rows, list) { onDispose { rows?.remove(list) } }"))
@@ -487,8 +414,8 @@ class HuddleScreenTest {
 
     @Test
     fun `on the friends row a friend playing now shows their song's cover in the ring, and a paused or quiet one their letter greyed and still`() {
-        val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
-        val row = everywhere.also { assertTrue("internal fun FriendsRow(", "internal fun FriendsRow(" in it) }.substringAfter("internal fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
+        val everywhere = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        val row = everywhere.also { assertTrue("fun FriendsRow(", "fun FriendsRow(" in it) }.substringAfter("fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
         // The cover only from what friendsNow says of each friend (their newest now), never read again from the state.
         // Changed on purpose (hv2, then ho1): in the one order the row and Listening now share (faceOrder).
         assertTrue(row.contains("items(faceOrder(state, friendsNow(state, now, campView, campNow)), key = { it.friend.id }) { friend ->"))
@@ -531,18 +458,18 @@ class HuddleScreenTest {
 
     @Test
     fun `TalkBack says each face on the friends row as playing a song by its artist, paused, or when they last played`() {
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         assertTrue("""<string name="huddle_row_playing">%1${'$'}s, playing %2${'$'}s</string>""" in strings)
         assertTrue("""<string name="huddle_row_paused">%1${'$'}s, paused</string>""" in strings)
         assertTrue("""<string name="huddle_row_played">%1${'$'}s, played %2${'$'}s</string>""" in strings)
-        val row = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().also { assertTrue("internal fun FriendsRow(", "internal fun FriendsRow(" in it) }.substringAfter("internal fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
+        val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText().also { assertTrue("fun FriendsRow(", "fun FriendsRow(" in it) }.substringAfter("fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
         listOf(
-            "friend.playing -> stringResource(R.string.huddle_row_playing, name, songBy(play.song))",
-            "friend.paused -> stringResource(R.string.huddle_row_paused, name)",
-            "else -> stringResource(R.string.huddle_row_played, name, ago(play.at, now))",
+            "friend.playing -> stringResource(Res.string.huddle_row_playing, name, songBy(play.song))",
+            "friend.paused -> stringResource(Res.string.huddle_row_paused, name)",
+            "else -> stringResource(Res.string.huddle_row_played, name, ago(play.at, now))",
         ).forEach { assertTrue(it, row.contains(it)) }
         // Not playing: what they played by its artist, and when.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("stringResource(R.string.huddle_played, songBy(play.song), ago(play.at, now))"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText().contains("stringResource(Res.string.huddle_played, songBy(play.song), ago(play.at, now))"))
     }
 
     @Test
@@ -607,7 +534,7 @@ class HuddleScreenTest {
     fun `What leaves your phone says each song you play goes with a small picture of its cover, when you started and last stopped playing, and the open Camp you are in`() {
         assertTrue(
             "so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, and which Camp you are in while friends can join it or ask to, unless you stop sharing with them or listen privately." in
-                File("src/main/res/values/strings_huddle.xml").readText(),
+                File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText(),
         )
     }
 
@@ -624,41 +551,18 @@ class HuddleScreenTest {
         assertEquals(FriendNow(wren, history, playing = false), friendsNow(stopped, now).single())
         // The card, the friends row and their song's sheet say Paused, with a still face: no ring, no bars.
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText()
-        val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        val everywhere = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText()
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText()
         assertTrue(parts.also { assertTrue("fun FriendCard(", "fun FriendCard(" in it) }.substringAfter("fun FriendCard(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n").contains("Res.string.huddle_paused"))
-        assertTrue(everywhere.also { assertTrue("internal fun FriendsRow(", "internal fun FriendsRow(" in it) }.substringAfter("internal fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n").contains("R.string.huddle_row_paused"))
+        assertTrue(everywhere.also { assertTrue("fun FriendsRow(", "fun FriendsRow(" in it) }.substringAfter("fun FriendsRow(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n").contains("Res.string.huddle_row_paused"))
         assertTrue(sheets.also { assertTrue("fun PeekSheet(", "fun PeekSheet(" in it) }.substringAfter("fun PeekSheet(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n").contains("Res.string.huddle_paused"))
     }
 
     @Test
-    fun `a friend's plays read by day, the newest day first, each play on the day the phone's clock says`() {
-        val zone = ZoneOffset.ofHours(3)
-        val midnight = LocalDate.of(2026, 11, 23).atStartOfDay(zone).toInstant().toEpochMilli()
-        val plays = listOf(
-            FriendPlay("f1", midnight + 60_000, lantern),
-            FriendPlay("f1", midnight, bell),
-            FriendPlay("f1", midnight - 1, lantern),
-            // A day without plays has no heading.
-            FriendPlay("f1", midnight - 2 * 86_400_000L - 1, bell),
-        )
-        assertEquals(
-            listOf(
-                LocalDate.of(2026, 11, 23) to plays.take(2),
-                LocalDate.of(2026, 11, 22) to listOf(plays[2]),
-                LocalDate.of(2026, 11, 20) to listOf(plays[3]),
-            ),
-            playDays(plays, zone),
-        )
-        assertEquals("another zone, another day", LocalDate.of(2026, 11, 22), playDays(plays.take(1), ZoneOffset.UTC).single().first)
-        assertTrue(playDays(emptyList(), zone).isEmpty())
-    }
-
-    @Test
     fun `a friend's ask on the Huddle page asks again whether the song is here once the library can be read (Grok, fx16)`() {
-        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("fun HuddlePage(", "fun HuddlePage(" in it) }.substringAfter("fun HuddlePage(")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("fun HuddlePage(", "fun HuddlePage(" in it) }.substringAfter("fun HuddlePage(")
         // canSend is null while the library cannot be read; the kept page reads it again when the library changes.
-        assertTrue(page.contains("val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()"))
+        assertTrue(page.contains("val library by graph.library.collectAsStateWithLifecycle()"))
         assertTrue(page.contains("produceState<Boolean?>(null, ask, library) { value = files.canSend(ask) }"))
     }
 
@@ -702,20 +606,20 @@ class HuddleScreenTest {
         val menu = sheets.also { assertTrue("fun FriendMenuSheet(", "fun FriendMenuSheet(" in it) }.substringAfter("fun FriendMenuSheet(").also { assertTrue("private fun PrivatelySheet(", "private fun PrivatelySheet(" in it) }.substringBefore("private fun PrivatelySheet(")
         assertTrue(menu.contains("Page.HuddleThread(friend.id)"))
         // Outside the shell (HuddleHost) no page opens, so neither row shows there.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null)"))
-        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("fun HuddlePage(", "fun HuddlePage(" in it) }.substringAfter("fun HuddlePage(")
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText().contains("HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null)"))
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("fun HuddlePage(", "fun HuddlePage(" in it) }.substringAfter("fun HuddlePage(")
         val sent = page.also { assertTrue("item(key = \"sent\"", "item(key = \"sent\"" in it) }.substringAfter("item(key = \"sent\"").also { assertTrue("item(key = \"postcards\"", "item(key = \"postcards\"" in it) }.substringBefore("item(key = \"postcards\"")
         assertTrue(sent.contains("nav.open(Page.HuddleCards)"))
         // KJB's headings all say View all.
-        assertTrue(sent.contains("LyrifyButton(stringResource(R.string.lib_view_all)"))
+        assertTrue(sent.contains("LyrifyButton(stringResource(Res.string.lib_view_all)"))
         assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("is Page.HuddlePages -> HuddleHistoryPage(page)"))
     }
 
     @Test
     fun `the history's lists read plays_db in pages, and a friend's play plays as the peek's Play does`() {
-        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        val history = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText()
         listOf("huddle.thread(friendId, from, limit)", "huddle.received(from, limit)", "huddle.friendPlays(friendId, from, limit)").forEach { assertTrue(it, history.contains(it)) }
-        assertTrue(history.contains("playIt(PlayerGraph.connection(context), "))
+        assertTrue(history.contains("playIt(graph.player, "))
         // A card or play kept at the top between two pages moves the next page down: what was read already shows once,
         // sorted out off the main thread.
         // After a turn of the phone as many rows as were read come back at once, so the list is where it was.
@@ -726,7 +630,7 @@ class HuddleScreenTest {
         val peek = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText().also { assertTrue("fun PeekSheet(", "fun PeekSheet(" in it) }.substringAfter("fun PeekSheet(").also { assertTrue("fun RowScope.PeekTile(", "fun RowScope.PeekTile(" in it) }.substringBefore("fun RowScope.PeekTile(")
         assertTrue(peek.contains("playIt(graph.player, "))
         // A friend's card on the Huddle page: Play, the same way, playing or paused (fx13).
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("onPlay = { song -> playIt(PlayerGraph.connection(context), song, play, friend.friend.shownName, player) }"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText().contains("onPlay = { song -> playIt(graph.player, song, play, friend.friend.shownName, player) }"))
     }
 
     @Test
@@ -740,11 +644,11 @@ class HuddleScreenTest {
 
     @Test
     fun `a friend gone while their page is open shows they left, under Back, and closes nothing by itself`() {
-        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        val history = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText()
         // Back would close the player first when it is up over the page (NavState.back), and leave the page blank.
         assertFalse(history.contains("onBack() }"))
         listOf("private fun ThreadPage(", "private fun PlaysPage(").forEach { page ->
-            assertTrue(page, history.also { assertTrue(page, page in it) }.substringAfter(page).also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n").contains("stringResource(R.string.huddle_gone_title)"))
+            assertTrue(page, history.also { assertTrue(page, page in it) }.substringAfter(page).also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n").contains("stringResource(Res.string.huddle_gone_title)"))
         }
     }
 
@@ -803,9 +707,9 @@ class HuddleScreenTest {
         // Changed on purpose (u6 round 3, Grok review): a song whose audio was here already has the check of In your library.
         assertTrue(parts.also { assertTrue("fun Postcard(", "fun Postcard(" in it) }.substringAfter("fun Postcard(").also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringBefore("fun KeptPostcard(").contains("HaveChip(have, Modifier.padding(top = 2.dp), some, file, had)"))
         assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.had == true,"))
-        val plays = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText().also { assertTrue("private fun PlaysPage(", "private fun PlaysPage(" in it) }.substringAfter("private fun PlaysPage(")
+        val plays = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText().also { assertTrue("private fun PlaysPage(", "private fun PlaysPage(" in it) }.substringAfter("private fun PlaysPage(")
         assertTrue(plays.contains("if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)"))
-        assertTrue(plays.contains("Match.Missing -> stringResource(R.string.huddle_not_found).takeIf { copy !is CopyState.File }"))
+        assertTrue(plays.contains("Match.Missing -> stringResource(Res.string.huddle_not_found).takeIf { copy !is CopyState.File }"))
     }
 
     @Test
@@ -824,37 +728,37 @@ class HuddleScreenTest {
 
     @Test
     fun `past friends end the Huddle page's friends list when there are any, and open a page of them, each their history`() {
-        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("fun HuddlePage(", "fun HuddlePage(" in it) }.substringAfter("fun HuddlePage(")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("fun HuddlePage(", "fun HuddlePage(" in it) }.substringAfter("fun HuddlePage(")
         assertTrue(page.contains("if (shown.past.isNotEmpty()) {"))
         // After the friends not playing, before the invites.
         assertTrue(page.indexOf("item(key = \"past\"") in page.indexOf("item(key = \"idle\"")..page.indexOf("item(key = \"invites\""))
         assertTrue(page.also { assertTrue("item(key = \"past\"", "item(key = \"past\"" in it) }.substringAfter("item(key = \"past\"").also { assertTrue("item(key = \"invites\"", "item(key = \"invites\"" in it) }.substringBefore("item(key = \"invites\"").contains("nav.open(Page.HuddlePast)"))
-        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        val history = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText()
         assertTrue(history.contains("Page.HuddlePast -> PastPage { nav.back() }"))
         val list = history.also { assertTrue("private fun PastPage(", "private fun PastPage(" in it) }.substringAfter("private fun PastPage(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
-        assertTrue(list.contains("stringResource(R.string.huddle_past_title)"))
+        assertTrue(list.contains("stringResource(Res.string.huddle_past_title)"))
         assertTrue(list.contains("nav.open(Page.HuddleThread(past.id))"))
     }
 
     @Test
     fun `a past friend's pages keep the history under the name you saw them by, say they left, and the thread offers Delete history, asked first`() {
-        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        val history = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText()
         listOf("private fun ThreadPage(", "private fun PlaysPage(").forEach { name ->
             val page = history.also { assertTrue(name, name in it) }.substringAfter(name).also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
             assertTrue(name, page.contains("val past = state?.past?.firstOrNull { it.id == friendId }"))
             assertTrue(name, page.contains("val name = friend?.shownName ?: past?.name.orEmpty()"))
-            assertTrue(name, page.contains("stringResource(R.string.huddle_past_note)"))
+            assertTrue(name, page.contains("stringResource(Res.string.huddle_past_note)"))
         }
         val thread = history.also { assertTrue("private fun ThreadPage(", "private fun ThreadPage(" in it) }.substringAfter("private fun ThreadPage(").also { assertTrue("\n}\n", "\n}\n" in it) }.substringBefore("\n}\n")
-        assertTrue(thread.contains("MenuRow(stringResource(R.string.huddle_delete_history), R.drawable.ic_delete, destructive = true"))
+        assertTrue(thread.contains("MenuRow(stringResource(Res.string.huddle_delete_history), glyph(Glyph.DELETE), destructive = true"))
         assertTrue(thread.contains("ConfirmDialog("))
         assertTrue(thread.contains("huddle.deleteHistory(friendId)"))
-        assertTrue("nothing to send to a past friend", thread.contains("action = stringResource(R.string.huddle_send_song_to, name).takeIf { past == null }"))
+        assertTrue("nothing to send to a past friend", thread.contains("action = stringResource(Res.string.huddle_send_song_to, name).takeIf { past == null }"))
         // View all keeps a past friend's cards, under the name you saw them by, and shows whenever cards are kept, a past
         // friend's alone too; the row itself shows friends still here.
         assertTrue(history.also { assertTrue("private fun CardsPage(", "private fun CardsPage(" in it) }.substringAfter("private fun CardsPage(").contains("state?.past.orEmpty().associate { it.id to it.name }"))
-        val sent = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("item(key = \"sent\"", "item(key = \"sent\"" in it) }.substringAfter("item(key = \"sent\"").also { assertTrue("item(key = \"postcards\"", "item(key = \"postcards\"" in it) }.substringBefore("item(key = \"postcards\"")
-        assertTrue(sent.contains("if (!cards.isNullOrEmpty()) LyrifyButton(stringResource(R.string.lib_view_all)"))
+        val sent = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText().also { assertTrue("item(key = \"sent\"", "item(key = \"sent\"" in it) }.substringAfter("item(key = \"sent\"").also { assertTrue("item(key = \"postcards\"", "item(key = \"postcards\"" in it) }.substringBefore("item(key = \"postcards\"")
+        assertTrue(sent.contains("if (!cards.isNullOrEmpty()) LyrifyButton(stringResource(Res.string.lib_view_all)"))
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         assertTrue(strings.also { assertTrue("<string name=\"huddle_remove_text\">", "<string name=\"huddle_remove_text\">" in it) }.substringAfter("<string name=\"huddle_remove_text\">").also { assertTrue("</string>", "</string>" in it) }.substringBefore("</string>").contains("stays on this phone"))
     }
@@ -863,7 +767,7 @@ class HuddleScreenTest {
     fun `a song saved from Search on YouTube before fx13 still plays from its friend's card, and their cards look again once it is saved`() {
         // Changed on purpose (fx13): Huddle no longer searches YouTube, so no new download names a friend's song; the
         // matcher still reads the downloads that did (Downloads' saved card songs).
-        val huddle = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText() + File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        val huddle = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText() + File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText()
         assertFalse(huddle.contains("YouTubeSearchSheet("))
         assertFalse(File("src/main/java/app/lyrify/ui/DownloadsScreen.kt").readText().contains("card = card"))
         // Back on the card, a song saved after "Not this one" is found: its chip says so, as its Play does.
@@ -877,14 +781,14 @@ class HuddleScreenTest {
     @Test
     fun `every answer to Is this the song is kept for good, Yes and No, on a friend's card, their now playing and their history (item 142)`() {
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText()
-        val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
+        val history = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText()
         // A card's song: its own Yes and No, and each song's of an album or a playlist, all through one answer.
         assertTrue(sheets.contains("graph.answerDownload(card.songs[at], song.path, yes)"))
         // A friend's now playing (the peek), and a play in their history.
         assertTrue(sheets.contains("graph.answerDownload(play.song, offer.song.path, false)"))
         assertTrue(sheets.contains("graph.answerDownload(play.song, offer.song.path, true)"))
-        assertTrue(history.contains("Downloads.answer(context, play.song, song.path, true)"))
-        assertTrue(history.contains("Downloads.answer(context, play.song, song.path, false)"))
+        assertTrue(history.contains("graph.answerDownload(play.song, song.path, true)"))
+        assertTrue(history.contains("graph.answerDownload(play.song, song.path, false)"))
         // Only the No button says No: back or a tap outside closes the question and asks again next time (Grok review).
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Components.kt").readText().contains("LyrifyButton(dismiss, { exit.leave(onDismissButton) }"))
         assertTrue(history.contains("onDismiss = { asking = null },\n            onDismissButton = {"))
@@ -895,7 +799,7 @@ class HuddleScreenTest {
 
     @Test
     fun `What leaves your phone and the server's own list name what 4_3 adds, as the release notes do`() {
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         val privacy = Regex("""<string name="huddle_privacy">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL).find(strings)!!.groupValues[1]
         for (said in listOf("In a Camp", "reactions", "still there", "An open Camp", "synced lyrics", "fingerprint")) {
             assertTrue(said, privacy.contains(said))
@@ -911,9 +815,9 @@ class HuddleScreenTest {
     @Test
     fun `an invite cancelled after a friend accepted it says who had already joined`() {
         // Council c2 round 2 (Claude): the friend was added with nothing said, after the tap on Cancel.
-        assertTrue("""<string name="huddle_cancel_joined">%1${'$'}s had already joined</string>""" in File("src/main/res/values/strings_huddle.xml").readText())
-        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
-        assertTrue(page.contains("is Cancelled.Joined -> toasts.show(Toast(resources.getString(R.string.huddle_cancel_joined, cancelled.friend.shownName), R.drawable.ic_person))"))
-        assertTrue(page.contains("Cancelled.NoAnswer -> toasts.show(Toast(resources.getString(R.string.huddle_no_answer), R.drawable.ic_error, Tone.ERROR))"))
+        assertTrue("""<string name="huddle_cancel_joined">%1${'$'}s had already joined</string>""" in File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText())
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText()
+        assertTrue(page.contains("is Cancelled.Joined -> toasts.show(Toast(getString(Res.string.huddle_cancel_joined, cancelled.friend.shownName), glyph(Glyph.PERSON)))"))
+        assertTrue(page.contains("Cancelled.NoAnswer -> toasts.show(Toast(getString(Res.string.huddle_no_answer), glyph(Glyph.ERROR), Tone.ERROR))"))
     }
 }

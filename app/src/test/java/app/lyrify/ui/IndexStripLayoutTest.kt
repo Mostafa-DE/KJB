@@ -798,7 +798,7 @@ class IndexStripLayoutTest {
         val chip = compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().single { it.layoutInfo.isPlaced }.boundsInRoot.center
         fun row(n: Int) = compose.onNode(hasText("Made-up note %03d".format(n), substring = true) and hasClickAction())
         assertNull("not picking: a button, no selected", row(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
-        val select = hasContentDescription(activity.getString(R.string.huddle_select_cards)) and isEnabled()
+        val select = hasContentDescription(sharedWords("huddle_select_cards")) and isEnabled()
         compose.waitUntil(10_000) { compose.onAllNodes(select).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(select).performClick()
         row(1).performClick()
@@ -821,7 +821,7 @@ class IndexStripLayoutTest {
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
         awaitRow("Made-up note 001")
         fun row(n: Int) = compose.onNode(hasText("Made-up note %03d".format(n), substring = true) and hasClickAction())
-        val select = hasContentDescription(compose.activity.getString(R.string.huddle_select_cards)) and isEnabled()
+        val select = hasContentDescription(sharedWords("huddle_select_cards")) and isEnabled()
         compose.waitUntil(10_000) { compose.onAllNodes(select).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(select).performClick()
         row(1).performClick()

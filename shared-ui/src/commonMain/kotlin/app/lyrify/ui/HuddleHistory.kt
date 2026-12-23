@@ -1,7 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import android.text.format.DateFormat
-import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,32 +34,65 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import app.lyrify.R
-import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.FriendPlay
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Sent
 import app.lyrify.library.Song
-import app.lyrify.player.PlayerGraph
-import app.lyrify.stats.dayOf
-import java.time.LocalDate
-import java.time.ZoneId
-import java.util.Date
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.header_today
+import app.lyrify.sharedui.header_yesterday
+import app.lyrify.sharedui.huddle_cards_empty
+import app.lyrify.sharedui.huddle_cards_empty_text
+import app.lyrify.sharedui.huddle_copy_asked
+import app.lyrify.sharedui.huddle_delete_history
+import app.lyrify.sharedui.huddle_delete_history_text
+import app.lyrify.sharedui.huddle_delete_history_title
+import app.lyrify.sharedui.huddle_friends_until
+import app.lyrify.sharedui.huddle_get_copy
+import app.lyrify.sharedui.huddle_gone
+import app.lyrify.sharedui.huddle_gone_title
+import app.lyrify.sharedui.huddle_history_deleted
+import app.lyrify.sharedui.huddle_inbox_title
+import app.lyrify.sharedui.huddle_maybe
+import app.lyrify.sharedui.huddle_maybe_no
+import app.lyrify.sharedui.huddle_maybe_title
+import app.lyrify.sharedui.huddle_no_answer
+import app.lyrify.sharedui.huddle_not_found
+import app.lyrify.sharedui.huddle_past_empty
+import app.lyrify.sharedui.huddle_past_note
+import app.lyrify.sharedui.huddle_past_title
+import app.lyrify.sharedui.huddle_played_empty
+import app.lyrify.sharedui.huddle_played_empty_text
+import app.lyrify.sharedui.huddle_played_title
+import app.lyrify.sharedui.huddle_select_cards
+import app.lyrify.sharedui.huddle_send_song_to
+import app.lyrify.sharedui.huddle_their_favourite
+import app.lyrify.sharedui.huddle_thread_empty
+import app.lyrify.sharedui.huddle_thread_empty_text
+import app.lyrify.sharedui.huddle_thread_title
+import app.lyrify.sharedui.huddle_yes
+import app.lyrify.sharedui.lib_delete
+import app.lyrify.sharedui.lib_not_saved
+import app.lyrify.sharedui.menu_more
+import app.lyrify.sharedui.remove_cancel
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.minus
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
 
 // Huddle's history, kept on the phone (user 2026-11-23, item 55; lane HY1): what went between you and a friend ("You
 // and <name>"), every card friends sent (Sent to you's View all), and what a friend played in the last year, each read
@@ -80,7 +113,8 @@ fun HuddleHistoryPage(page: Page.HuddlePages) {
 }
 
 /** [plays] (the newest first) by the day each began on the phone's clock ([zone]), the newest day first. */
-fun playDays(plays: List<FriendPlay>, zone: ZoneId): List<Pair<LocalDate, List<FriendPlay>>> =
+@HiddenFromObjC
+fun playDays(plays: List<FriendPlay>, zone: TimeZone): List<Pair<LocalDate, List<FriendPlay>>> =
     plays.groupBy { dayOf(it.at, zone).date }.toList()
 
 /**
@@ -94,7 +128,6 @@ fun playDays(plays: List<FriendPlay>, zone: ZoneId): List<Pair<LocalDate, List<F
 @Composable
 private fun ThreadPage(friendId: String, onBack: () -> Unit) {
     val nav = LocalNavigator.current
-    val resources = LocalResources.current
     val toasts = LocalToasts.current
     // Delete history leaves the page first: it runs on the activity's scope, and its toast outlives the page.
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
@@ -115,20 +148,20 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
     PageFrame(
         topBar = { under, backdrop ->
             BackTopBar(
-                if (friend == null && past == null) "" else stringResource(R.string.huddle_thread_title, name),
+                if (friend == null && past == null) "" else stringResource(Res.string.huddle_thread_title, name),
                 under,
                 backdrop,
                 actions = {
                     if (past != null) {
                         var open by remember { mutableStateOf(false) }
                         Box {
-                            ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.menu_more), { open = true })
+                            ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.menu_more), { open = true })
                             LyrifyMenu(expanded = open, onDismiss = { open = false }) {
-                                MenuRow(stringResource(R.string.huddle_played_title, name), R.drawable.ic_history, onClick = {
+                                MenuRow(stringResource(Res.string.huddle_played_title, name), glyph(Glyph.HISTORY), onClick = {
                                     open = false
                                     nav.open(Page.HuddlePlays(friendId))
                                 })
-                                MenuRow(stringResource(R.string.huddle_delete_history), R.drawable.ic_delete, destructive = true, onClick = {
+                                MenuRow(stringResource(Res.string.huddle_delete_history), glyph(Glyph.DELETE), destructive = true, onClick = {
                                     open = false
                                     deleting = true
                                 })
@@ -143,7 +176,7 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
         if (state != null && friend == null && past == null) {
             // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage).
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                EmptyState(EmptyArt.Icon(R.drawable.ic_person_off), stringResource(R.string.huddle_gone_title), text = stringResource(R.string.huddle_gone))
+                EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_gone_title), text = stringResource(Res.string.huddle_gone))
             }
         } else {
             IndexedList(rememberListIndex(cards.orEmpty()) { IndexKey.Added(it.at) }, list, padding) {
@@ -153,16 +186,16 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
                     contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
                 ) {
                     if (past != null) {
-                        item(key = "past", contentType = "past") { Fact(R.drawable.ic_person_off, stringResource(R.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
+                        item(key = "past", contentType = "past") { Fact(glyph(Glyph.PERSON_OFF), stringResource(Res.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
                     }
                     if (cards?.isEmpty() == true) {
                         item(key = "empty", contentType = "empty") {
                             EmptyState(
-                                EmptyArt.Icon(R.drawable.ic_swap_horiz),
-                                stringResource(R.string.huddle_thread_empty),
-                                text = stringResource(R.string.huddle_thread_empty_text, name),
+                                EmptyArt.Icon(glyph(Glyph.SWAP_HORIZ)),
+                                stringResource(Res.string.huddle_thread_empty),
+                                text = stringResource(Res.string.huddle_thread_empty_text, name),
                                 // Nothing goes to a past friend.
-                                action = stringResource(R.string.huddle_send_song_to, name).takeIf { past == null },
+                                action = stringResource(Res.string.huddle_send_song_to, name).takeIf { past == null },
                             ) { sheet = HuddleSheet.SendTo(friendId) }
                         }
                     }
@@ -194,18 +227,18 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
     ReceivedHost(opened, player, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = playNow) { opened = null }
     if (deleting && past != null) {
         ConfirmDialog(
-            title = stringResource(R.string.huddle_delete_history_title, name),
-            text = stringResource(R.string.huddle_delete_history_text),
-            confirm = stringResource(R.string.lib_delete),
-            dismiss = stringResource(R.string.remove_cancel),
+            title = stringResource(Res.string.huddle_delete_history_title, name),
+            text = stringResource(Res.string.huddle_delete_history_text),
+            confirm = stringResource(Res.string.lib_delete),
+            dismiss = stringResource(Res.string.remove_cancel),
             onConfirm = {
                 deleting = false
                 onBack()
                 lifecycle.launch {
                     if (withContext(NonCancellable) { huddle.deleteHistory(friendId) }) {
-                        toasts.show(Toast(resources.getString(R.string.huddle_history_deleted, name), R.drawable.ic_delete))
+                        toasts.show(Toast(getString(Res.string.huddle_history_deleted, name), glyph(Glyph.DELETE)))
                     } else {
-                        toasts.show(Toast(resources.getString(R.string.lib_not_saved), R.drawable.ic_error, Tone.ERROR))
+                        toasts.show(Toast(getString(Res.string.lib_not_saved), glyph(Glyph.ERROR), Tone.ERROR))
                     }
                 }
             },
@@ -242,8 +275,8 @@ private fun CardsPage(onBack: () -> Unit) {
             if (sent.selecting) {
                 SentToYouSelectionBar(sent, under, backdrop)
             } else {
-                BackTopBar(stringResource(R.string.huddle_inbox_title), under, backdrop, actions = {
-                    if (sent.canPick) ChromeIconButton(R.drawable.ic_checklist, stringResource(R.string.huddle_select_cards), { sent.startPicking() }, enabled = sent.pickReady)
+                BackTopBar(stringResource(Res.string.huddle_inbox_title), under, backdrop, actions = {
+                    if (sent.canPick) ChromeIconButton(glyph(Glyph.CHECKLIST), stringResource(Res.string.huddle_select_cards), { sent.startPicking() }, enabled = sent.pickReady)
                 }, onBack = onBack)
             }
         },
@@ -262,11 +295,11 @@ private fun CardsPage(onBack: () -> Unit) {
                     item(key = SENT_HEADER_KEY, contentType = "sent header") { SentToYouHeader(sent, shown.size, names, sent.notRead(pages)) }
                 }
                 if (filter != null && state?.past.orEmpty().any { it.id == filter } && sent.headed(shown.size, pages, list)) {
-                    item(key = SENT_PAST_KEY, contentType = "past") { Fact(R.drawable.ic_person_off, stringResource(R.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
+                    item(key = SENT_PAST_KEY, contentType = "past") { Fact(glyph(Glyph.PERSON_OFF), stringResource(Res.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
                 }
                 if (filter == null && !sent.emptyWaits(pages) && cards?.isEmpty() == true) {
                     item(key = "empty", contentType = "empty") {
-                        EmptyState(EmptyArt.Icon(R.drawable.ic_send), stringResource(R.string.huddle_cards_empty), text = stringResource(R.string.huddle_cards_empty_text))
+                        EmptyState(EmptyArt.Icon(glyph(Glyph.SEND)), stringResource(Res.string.huddle_cards_empty), text = stringResource(Res.string.huddle_cards_empty_text))
                     }
                 }
                 itemsIndexed(shown, key = { _, it -> it.id }, contentType = { _, _ -> "card" }) { at, received ->
@@ -313,22 +346,21 @@ private fun CardsPage(onBack: () -> Unit) {
  */
 @Composable
 private fun PlaysPage(friendId: String, onBack: () -> Unit) {
-    val context = LocalContext.current
+    val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
     val huddle = rememberHuddle()
     val state = rememberHuddleState()
     val matcher = rememberCardMatcher()
     val list = rememberLazyListState()
-    val today = rememberToday().toJavaLocalDate()
+    val today = rememberToday()
     val written by huddle.playsWritten.collectAsStateWithLifecycle()
     val plays = rememberPages(list, written, { play -> "play ${play.at} ${play.song} ${play.favourite}" }) { from, limit -> huddle.friendPlays(friendId, from, limit) }.rows
-    val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
-    val files = remember(context) { HuddleGraph.files(context) }
+    val files = graph.songFiles
     val wants by files.wants.collectAsStateWithLifecycle()
     val incoming by files.cards.collectAsStateWithLifecycle()
-    val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
+    val wifiOnly = rememberSettings().huddle.wifiOnly && !graph.unmetered.collectAsState().value
     // "Is this the song?" for a loose match: the play and the song it may be; not kept across a turn of the phone.
     var asking by remember { mutableStateOf<Pair<FriendPlay, Song>?>(null) }
     // One ask for a friend's copy at a time: a second tap while it goes is not a second ask (u6).
@@ -338,12 +370,12 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val past = state?.past?.firstOrNull { it.id == friendId }
     val name = friend?.shownName ?: past?.name.orEmpty()
     val color = friendColor(friendId)
-    val zone = ZoneId.systemDefault()
-    PageFrame(topBar = { under, backdrop -> BackTopBar(if (friend == null && past == null) "" else stringResource(R.string.huddle_played_title, name), under, backdrop, onBack = onBack) }) { padding ->
+    val zone = TimeZone.currentSystemDefault()
+    PageFrame(topBar = { under, backdrop -> BackTopBar(if (friend == null && past == null) "" else stringResource(Res.string.huddle_played_title, name), under, backdrop, onBack = onBack) }) { padding ->
         if (state != null && friend == null && past == null) {
             // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage).
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                EmptyState(EmptyArt.Icon(R.drawable.ic_person_off), stringResource(R.string.huddle_gone_title), text = stringResource(R.string.huddle_gone))
+                EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_gone_title), text = stringResource(Res.string.huddle_gone))
             }
         } else {
             // A day's heading over its first play, as playDays groups them.
@@ -355,27 +387,27 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                     contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
                 ) {
                     if (past != null) {
-                        item(key = "past", contentType = "past") { Fact(R.drawable.ic_person_off, stringResource(R.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
+                        item(key = "past", contentType = "past") { Fact(glyph(Glyph.PERSON_OFF), stringResource(Res.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
                     }
                     if (plays?.isEmpty() == true) {
                         item(key = "empty", contentType = "empty") {
-                            EmptyState(EmptyArt.Icon(R.drawable.ic_history), stringResource(R.string.huddle_played_empty), text = stringResource(R.string.huddle_played_empty_text, name))
+                            EmptyState(EmptyArt.Icon(glyph(Glyph.HISTORY)), stringResource(Res.string.huddle_played_empty), text = stringResource(Res.string.huddle_played_empty_text, name))
                         }
                     }
                     playDays(rows, zone).forEach { (day, onDay) ->
                         stickyHeader(key = "day $day", contentType = "day") {
                             SectionChip(
                                 when (day) {
-                                    today -> stringResource(R.string.header_today)
-                                    today.minusDays(1) -> stringResource(R.string.header_yesterday)
-                                    else -> dateText(day.atStartOfDay(zone).toInstant().toEpochMilli())
+                                    today -> stringResource(Res.string.header_today)
+                                    today.minus(1, DateTimeUnit.DAY) -> stringResource(Res.string.header_yesterday)
+                                    else -> dateText(day.atStartOfDayIn(zone).toEpochMilliseconds())
                                 },
                             )
                         }
                         // A play is one of its kind: two with all the same values are kept once (the history).
                         items(onDay, key = { play -> "play ${play.at} ${play.song} ${play.favourite}" }, contentType = { "play" }) { play ->
                             val match = remember(matcher, play.song) { matcher?.match(play.song) }
-                            val time = DateFormat.getTimeFormat(context).format(Date(play.at))
+                            val time = clockTime(play.at)
                             // Get <name>'s copy of a song not here (item 140), from a friend here on KJB 4.2 or later.
                             val copy = friend?.takeIf { match == Match.Missing }?.let { copyState(it, play.song, wants, incoming.values) }
                             val status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, name, wifiOnly) }
@@ -388,34 +420,34 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                     play.song.artist,
                                     time,
                                     lengthWords(play.song.durationMs).ifEmpty { null },
-                                    stringResource(R.string.huddle_their_favourite, name).takeIf { play.favourite },
+                                    stringResource(Res.string.huddle_their_favourite, name).takeIf { play.favourite },
                                     when (match) {
-                                        is Match.Maybe -> stringResource(R.string.huddle_maybe)
-                                        Match.Missing -> stringResource(R.string.huddle_not_found).takeIf { copy !is CopyState.File }
+                                        is Match.Maybe -> stringResource(Res.string.huddle_maybe)
+                                        Match.Missing -> stringResource(Res.string.huddle_not_found).takeIf { copy !is CopyState.File }
                                         is Match.Found, null -> null
                                     },
                                     status,
                                     // What a tap does: their phone's copy.
-                                    stringResource(R.string.huddle_get_copy, name).takeIf { match == Match.Missing && copy?.offered == true },
+                                    stringResource(Res.string.huddle_get_copy, name).takeIf { match == Match.Missing && copy?.offered == true },
                                 ).joinToString(", "),
                                 lead = { FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, 48.dp, RoundedCornerShape(12.dp)) },
                                 trailing = {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (play.favourite) Icon(painterResource(R.drawable.ic_favorite_fill), contentDescription = null, tint = lerp(color, MaterialTheme.colorScheme.onSurface, 0.3f), modifier = Modifier.size(16.dp))
+                                        if (play.favourite) Icon(painterOf(glyph(Glyph.FAVORITE_FILL)), contentDescription = null, tint = lerp(color, MaterialTheme.colorScheme.onSurface, 0.3f), modifier = Modifier.size(16.dp))
                                         // Their copy on its way or come: the line under the title says where, never Not in your library (fx8).
                                         if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)
                                     }
                                 },
                             ) {
                                 when (match) {
-                                    is Match.Found -> playIt(PlayerGraph.connection(context), match.song, play, name, player)
+                                    is Match.Found -> playIt(graph.player, match.song, play, name, player)
                                     is Match.Maybe -> asking = play to match.song
                                     // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
                                     // its line says so.
                                     Match.Missing -> if (copy?.offered == true && !getting) {
                                         getting = true
                                         scope.launch {
-                                            if (files.getCopy(friendId, play.song)) toasts.show(resources.getString(R.string.huddle_copy_asked, name)) else toasts.say(resources, R.string.huddle_no_answer)
+                                            if (files.getCopy(friendId, play.song)) toasts.show(getString(Res.string.huddle_copy_asked, name)) else toasts.say(Res.string.huddle_no_answer)
                                             getting = false
                                         }
                                     }
@@ -431,21 +463,21 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     }
     asking?.let { (play, song) ->
         ConfirmDialog(
-            title = stringResource(R.string.huddle_maybe_title),
+            title = stringResource(Res.string.huddle_maybe_title),
             text = localSong(song),
-            confirm = stringResource(R.string.huddle_yes),
-            dismiss = stringResource(R.string.huddle_maybe_no),
-            icon = R.drawable.ic_help,
+            confirm = stringResource(Res.string.huddle_yes),
+            dismiss = stringResource(Res.string.huddle_maybe_no),
+            icon = glyph(Glyph.HELP),
             destructive = false,
             onConfirm = {
                 asking = null
-                Downloads.answer(context, play.song, song.path, true)
-                playIt(PlayerGraph.connection(context), song, play, name, player)
+                graph.answerDownload(play.song, song.path, true)
+                playIt(graph.player, song, play, name, player)
             },
             onDismiss = { asking = null },
             onDismissButton = {
                 asking = null
-                Downloads.answer(context, play.song, song.path, false)
+                graph.answerDownload(play.song, song.path, false)
             },
         )
     }
@@ -458,21 +490,21 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
  */
 @Composable
 private fun PastPage(onBack: () -> Unit) {
-    val context = LocalContext.current
+    val now by rememberNow()
     val nav = LocalNavigator.current
     val state = rememberHuddleState()
-    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.huddle_past_title), under, backdrop, onBack = onBack) }) { padding ->
+    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(Res.string.huddle_past_title), under, backdrop, onBack = onBack) }) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
         ) {
             if (state?.past?.isEmpty() == true) {
-                item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_person_off), stringResource(R.string.huddle_past_empty)) }
+                item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_past_empty)) }
             }
             items(state?.past.orEmpty().sortedByDescending { it.leftAt }, key = { it.id }, contentType = { "friend" }) { past ->
                 NavRow(
                     title = past.name,
-                    sub = stringResource(R.string.huddle_friends_until, DateUtils.formatDateTime(context, past.leftAt, DateUtils.FORMAT_SHOW_DATE)),
+                    sub = stringResource(Res.string.huddle_friends_until, fullDate(past.leftAt, now)),
                     lead = { FriendFace(past.name, friendColor(past.id), 44.dp, ring = FaceRing.IDLE) },
                 ) { nav.open(Page.HuddleThread(past.id)) }
             }

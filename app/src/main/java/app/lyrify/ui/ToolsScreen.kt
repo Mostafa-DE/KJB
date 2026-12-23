@@ -42,6 +42,8 @@ import app.lyrify.addon.AddonState
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.dupes.TrashedSong
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Received
 import app.lyrify.overnight.NightStatus
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.launch
@@ -135,6 +137,27 @@ private fun aiLine(ai: AiState, waiting: Int?): ToolLine? {
         night == NightStatus.AllDone -> ToolLine.Text(R.string.ai_all_done)
         else -> ToolLine.Ai(tile.value, tile.label)
     }
+}
+
+/**
+ * Huddle's line on Tools: how many friends, with the cards not opened yet among the newest friends sent ([inbox],
+ * [Huddle.inbox]) as its badge; what it is for before the first.
+ */
+fun huddleEntry(state: HuddleState, inbox: List<Received>): EntryRow = when {
+    state.friends.isNotEmpty() -> {
+        val here = state.friends.mapTo(HashSet()) { it.id }
+        EntryRow(ToolLine.Count(R.plurals.huddle_friends, state.friends.size), inbox.count { !it.opened && it.friend in here }.takeIf { it > 0 })
+    }
+    // A friend request in a Camp (F2) is not one of yours waiting.
+    state.invites.any { it.forSelf == null } -> EntryRow(ToolLine.Text(R.string.huddle_tool_waiting), null)
+    else -> EntryRow(ToolLine.Text(R.string.huddle_tool_none), null)
+}
+
+/** The Tools row's state ([huddleEntry]); null until Huddle is read. */
+@Composable
+fun huddleRow(): EntryRow? {
+    val inbox = rememberHuddleInbox()
+    return rememberHuddleState()?.let { huddleEntry(it, inbox.orEmpty()) }
 }
 
 @Composable

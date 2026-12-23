@@ -650,4 +650,104 @@
         <item quantity="one">1 song isn't here yet. Its card shows why.</item>
         <item quantity="other">%1$s songs aren't here yet. Their cards show why.</item>
     </plurals>
+    <string name="huddle_tool_waiting">Waiting for a friend</string>
+    <string name="huddle_paste_none">No invite on your clipboard. Copy the link your friend sent, then try again.</string>
+    <string name="huddle_inbox_title">Sent to you</string>
+    <string name="huddle_waiting_title">Invites waiting</string>
+    <!-- An invite no friend has joined yet: when it was sent ("Sent 2 hours ago"). -->
+    <string name="huddle_waiting_row">Sent %1$s</string>
+    <string name="huddle_cancel_invite">Cancel invite</string>
+    <string name="huddle_cancel_joined">%1$s had already joined</string>
+    <!-- A friend not playing now: what they played last ("Played Paper Lantern by Kit Calloway, 2 hours ago"). -->
+    <string name="huddle_played">Played %1$s, %2$s</string>
+    <!-- The backup passphrase: backups always hold your friends; it locks them. -->
+    <string name="huddle_backup_off">Off. Anyone with your backup file can read your friends and keys</string>
+    <string name="huddle_backup_on">On. Backups lock your friends and keys</string>
+    <string name="huddle_passphrase_title">Backup passphrase</string>
+    <string name="huddle_passphrase_text">Locks your friends and their keys in your backups. Without one, anyone with the backup file can read them. You need it to bring them back on a new phone. KJB can't show it to you again.</string>
+    <string name="huddle_passphrase_field">Passphrase</string>
+    <string name="huddle_passphrase_again">Passphrase again</string>
+    <string name="huddle_passphrase_short">At least 8 characters</string>
+    <string name="huddle_passphrase_differ">The two don't match</string>
+    <string name="huddle_passphrase_set">Set</string>
+    <string name="huddle_passphrase_saved">Your backups now lock your friends</string>
+    <!-- What leaves your phone. -->
+    <string name="huddle_privacy_title">What leaves your phone</string>
+    <string name="huddle_privacy">What you send goes through Huddle's server sealed, so only your friend's phone can read it: each song's title, artist, album and length, your note, your name and a random number that tells their KJB it is you; never the file, unless you send the song file too. Your photo, if you add one, goes to your friends the same way, with your name. A song file you send is locked on your phone with a key only your friends get, kept on KJB's storage for 3 days at most, and deleted once your friends have it. The storage sees its size, never the song. When a friend asks for your copy of a song, your phone sends it the same way at once, unless Ask me before sending is on in Settings. Share what I play is on for each friend from the moment they join, so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, and which Camp you are in while friends can join it or ask to, unless you stop sharing with them or listen privately. The server keeps no names, accounts or phone numbers. It sees that two phones exchange messages, and when. KJB uses Google's Firebase to wake your phone when a friend sends you something: Google delivers an empty wake-up and sees that one came, never from whom or what, and KJB then fetches the message from its own server, sealed. Your friends' KJB knows your phone's Firebase address, sealed. In a Camp, the song playing and where it is, the queue with who added each song and whether it is in their Favourites, who is in it, who may control and who can join go sealed to the friends in it, with your reactions, the songs you add or pick, and your answer to a friend who asks to join. A member's phone tells the host every 30 to 90 seconds that it is still there, and which song it is getting. An open Camp tells all your friends that it is on and what is playing. A song file you send takes its synced lyrics with it, sealed, to friends whose KJB reads them. Once you have read a friend's answer to your invite, the server keeps only a fingerprint of it until the invite expires, so the link can say it was used.</string>
+    <string name="huddle_privacy_camp_requests">Friend requests in a Camp go through its host.</string>
+    <!-- Restore: the backup's friends, with the passphrase when they were locked with one. -->
+    <string name="huddle_restore_row">Huddle friends</string>
+    <string name="huddle_restore_wrong">That passphrase doesn't open your Huddle friends. Try again, or untick Huddle friends.</string>
+    <string name="huddle_restore_failed">Couldn't bring back your Huddle friends. Try again, or untick Huddle friends.</string>
+    <string name="huddle_restore_one_phone">Bring them back on one phone only: two phones with the same friends would take each other's songs.</string>
+    <!-- Your name, asked before anything else the first time; never removed, only changed. -->
+    <string name="huddle_gate_title">Pick your name</string>
+    <string name="huddle_gate_text">Friends in your Huddle see this name. You can change it later, but not remove it.</string>
+    <!-- A friend already has a friend with your name ("Wren already has a friend called Juniper..."). -->
+    <string name="huddle_new_name_title">Pick another name</string>
+    <string name="huddle_new_name_text">%1$s already has a friend called %2$s. Pick another name so they can tell you apart.</string>
+    <string name="huddle_new_name_action">Pick a name</string>
+    <!-- The Huddle page: Listening now, Sent to you, Not playing. -->
+    <string name="huddle_listening_now">Listening now</string>
+    <string name="huddle_not_playing">Not playing</string>
+    <string name="huddle_nobody_playing">Nobody's playing right now</string>
+    <string name="huddle_nobody_playing_text">When a friend plays music, they show up here.</string>
+    <string name="huddle_invite_card_text">They show up here when they play</string>
+    <!-- The faded example postcard, before anyone sent a song. -->
+    <string name="huddle_example">What it looks like</string>
+    <string name="huddle_example_note">For your walk home</string>
+    <string name="huddle_example_friend">a friend</string>
+    <string name="huddle_example_song">A song · Its artist</string>
+    <!-- Listen privately, on the page and in its sheet. -->
+    <plurals name="huddle_private_sees">
+        <item quantity="one">%1$s friend sees what you play</item>
+        <item quantity="other">%1$s friends see what you play</item>
+    </plurals>
+    <string name="huddle_private_nobody">Nobody sees what you play</string>
+    <string name="huddle_private_row_until">On until %1$s. Friends see nothing you play</string>
+    <string name="huddle_private_row_forever">On until you turn it off. Friends see nothing you play</string>
+    <!-- Library's friends row (each word fits under a face). -->
+    <string name="huddle_row_invite">Invite</string>
+    <string name="huddle_row_invite_line">a friend</string>
+    <string name="huddle_row_private">Private</string>
+    <string name="huddle_row_private_until">Until %1$s</string>
+    <string name="huddle_row_private_on">On</string>
+    <string name="huddle_private_desc">Listening privately, %1$s</string>
+    <!-- What TalkBack reads for a face: "Wren, playing Paper Lantern by Kit Calloway", "Wren, paused", "Wren, played 15 minutes ago". -->
+    <string name="huddle_row_playing">%1$s, playing %2$s</string>
+    <string name="huddle_row_played">%1$s, played %2$s</string>
+    <string name="huddle_row_paused">%1$s, paused</string>
+    <string name="huddle_sent_you">sent you a song</string>
+    <string name="huddle_open_card">Open</string>
+    <string name="huddle_hide">Hide</string>
+    <!-- A friend playing what you play: the player's line and the Now bar's face ("Wren is playing this too"). -->
+    <string name="huddle_on_song">%1$s is playing this too</string>
+    <!-- "Ouzel is playing Kestrel too": the same artist. -->
+    <string name="huddle_on_artist">%1$s is playing %2$s too</string>
+    <!-- Huddle's history (HY1): what went between you and a friend, every card friends sent, a friend's plays of the year. -->
+    <string name="huddle_thread_title">You and %1$s</string>
+    <string name="huddle_thread_empty">Nothing between you yet</string>
+    <string name="huddle_thread_empty_text">Songs and notes you and %1$s send each other stay here.</string>
+    <string name="huddle_cards_empty">No songs yet</string>
+    <string name="huddle_cards_empty_text">Songs and notes friends send you stay here.</string>
+    <string name="huddle_played_empty">Nothing played yet</string>
+    <string name="huddle_played_empty_text">What %1$s plays shows here for a year.</string>
+    <string name="huddle_gone_title">No longer friends</string>
+    <string name="huddle_gone">Their songs, notes and plays went with them.</string>
+    <string name="huddle_past_empty">No past friends</string>
+    <string name="huddle_past_note">No longer friends. Nothing new comes from them.</string>
+    <!-- "Friends until 4 Nov 2026". -->
+    <string name="huddle_friends_until">Friends until %1$s</string>
+    <string name="huddle_delete_history">Delete history</string>
+    <string name="huddle_delete_history_title">Delete your history with %1$s?</string>
+    <string name="huddle_delete_history_text">Every song and note between you, and what they played, goes from this phone. You can't undo this.</string>
+    <string name="huddle_history_deleted">Deleted your history with %1$s</string>
+    <!-- On the Huddle page: "Auk asks for Paper Lantern again". -->
+    <string name="huddle_file_asks">%1$s asks for %2$s again</string>
+    <string name="huddle_file_wants">%1$s wants your copy of %2$s</string>
+    <string name="huddle_file_send_again">Send</string>
+    <string name="huddle_file_not_now">Not now</string>
+    <string name="huddle_file_gone">The song isn't on your phone any more.</string>
+    <!-- Sent to you: filter by sender, and play several cards at once. -->
+    <string name="huddle_select_cards">Select cards</string>
 </resources>
