@@ -188,6 +188,19 @@ internal fun aSignedNumberMatchesAndroid() {
     assertEquals("+6", signedNumber(6), "high")
 }
 
+/** DateUtils' date with the month abbreviated, its weekday and year as asked, on the day as it starts in New York. */
+internal fun aDayMatchesAndroid() {
+    pin()
+    val monday = LocalDate(2026, 11, 23)
+    assertEquals("Nov 23", dayText(monday), "day")
+    assertEquals("Mon, Nov 23", dayText(monday, weekday = true), "weekday")
+    assertEquals("Nov 23, 2026", dayText(monday, year = true), "year")
+    assertEquals("Mon, Nov 23, 2026", dayText(monday, weekday = true, year = true), "weekday and year")
+    // The day clocks go forward in New York, which starts at midnight all the same.
+    assertEquals("Sun, Mar 8", dayText(LocalDate(2026, 3, 8), weekday = true), "spring forward")
+    assertEquals("Jan 1, 2027", dayText(LocalDate(2027, 1, 1), year = true), "new year")
+}
+
 internal fun aMonthAndYearMatchesAndroid() {
     pin()
     assertEquals("Nov 2026", monthYear(at(2026, 11, 15, 12, 0)), "november")

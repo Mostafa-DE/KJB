@@ -58,7 +58,6 @@ import kotlinx.coroutines.CompletableDeferred
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import app.lyrify.huddle.Huddle
-import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleServer
@@ -214,6 +213,8 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.player.PlayerUiPort
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
+import app.lyrify.huddle.CampLog
+import app.lyrify.huddle.CampRecap
 
 /**
  * The Camp's player as the owner's two-phone test on 4.2 r4 asked (fx5): the Campfire header is one compact bar (the
@@ -2858,6 +2859,47 @@ class CampPlayerLayoutTest {
         incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.RECEIVING, got = 50)))
         compose.onNodeWithText(words, useUnmergedTree = true).assertExists()
         assertEquals(50f / 62, bar.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, 0.01f)
+    }
+
+    @Test
+    fun theGettingBarReadsTheSongComingThroughTheGraphsSongFiles() {
+        camp(member.copy(state = state.copy(serverMs = System.currentTimeMillis(), autoSend = false), filling = true))
+        try {
+            val file = SongFile("h-lantern", "mp3", "file-9", "huddle.example", 62L * FileSeal.RECORD_BYTES, parts = 4, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
+            val coming = MutableStateFlow(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.RECEIVING, got = 31)))
+            compose.setContent {
+                Shell(1f, graph = { app -> object : UiGraph by app { override val songFiles = object : SongFilesPort by app.songFiles { override val incoming = coming } } }) {
+                    Box(Modifier.width(360.dp)) { CampBars() }
+                }
+            }
+            val words = compose.activity.getString(R.string.camp_getting, lantern.title, "Kit")
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodesWithText(words, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNodeWithText(words, useUnmergedTree = true).assertExists()
+        } finally {
+            camp(CampView())
+        }
+    }
+
+    @Test
+    fun theCampEndedCardFindsTheRecapThroughTheGraphsCampLog() {
+        val activity = compose.activity
+        camp(CampView(CampPhase.ENDED, "camp-graph", "f-kit", "Kit"))
+        try {
+            compose.setContent {
+                Shell(1f, graph = { app ->
+                    object : UiGraph by app {
+                        override val campLog = object : CampLog by app.campLog {
+                            override suspend fun recapOf(campId: String): CampRecap? = CampRecap(campId, 1, 2, hosted = false).takeIf { campId == "camp-graph" }
+                        }
+                    }
+                }) { CampCardHost(Modifier) }
+            }
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodesWithText("CAMP ENDED").fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNodeWithText("CAMP ENDED").assertExists()
+            compose.onNode(hasText(activity.getString(R.string.camp_see_recap)) and hasClickAction()).assertExists()
+        } finally {
+            camp(CampView())
+        }
     }
 
     @Test

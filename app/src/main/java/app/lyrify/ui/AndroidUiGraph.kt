@@ -9,6 +9,7 @@ import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
@@ -56,6 +57,8 @@ class AndroidUiGraph(
     override val huddle: Huddle get() = HuddleGraph.huddle(context)
 
     override val camp: Camp get() = HuddleGraph.camp(context)
+
+    override val campLog: CampLog get() = HuddleGraph.campLog(context)
 
     override val cardMatcher: StateFlow<CardMatcher?> get() = HuddleGraph.matcher(context)
 

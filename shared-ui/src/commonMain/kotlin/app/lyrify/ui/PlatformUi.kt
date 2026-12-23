@@ -97,6 +97,12 @@ internal expect fun painterOf(icon: Int): Painter
 @Composable
 internal expect fun vectorOf(icon: Int): ImageVector
 
+/**
+ * Each of [app.lyrify.huddle.Messages.CAMP_REACTIONS]' art (Google's Noto Animated Emoji, credited in NOTICE): on Android
+ * its raw WebP's id, or the pig face's still PNG's; on the iPhone, 1 plus its place.
+ */
+internal expect val REACTION_ART: List<Int>
+
 /** A friend's cover or photo to draw, decoded; null when it does not decode. */
 @HiddenFromObjC
 expect val NowCover.picture: ImageBitmap?

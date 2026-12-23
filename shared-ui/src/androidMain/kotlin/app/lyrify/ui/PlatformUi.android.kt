@@ -280,3 +280,5 @@ actual fun PlainDialogWindow(platformDim: Boolean) {
 }
 
 internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+
+internal actual val REACTION_ART: List<Int> = emptyList()

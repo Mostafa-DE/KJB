@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import app.lyrify.huddle.CampRecap
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CampVisit
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddleGraph
@@ -25,13 +26,17 @@ import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.RecapDedication
 import app.lyrify.huddle.RecapSong
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.CampCard
 import app.lyrify.stats.FriendName
 import app.lyrify.stats.fakeInsightsPage
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -294,10 +299,40 @@ class CampRecapTest {
         compose.onNodeWithText(LOCK).assertDoesNotExist()
     }
 
-    /** [view] as the shell draws it, over [nav]. */
+    @Test
+    fun theRouteReadsItsRecapAndSavesTheSetlistThroughTheGraph() {
+        val saved = mutableListOf<Pair<List<SongRef>, String>>()
+        val view = FullScreen.CampRecap("camp-graph")
+        val nav = Navigator(NavState.start(DockTab.TOOLS).show(view))
+        compose.setContent {
+            Route(nav, view) { app ->
+                object : UiGraph by app {
+                    override val campLog = object : CampLog by app.campLog {
+                        override suspend fun recapOf(campId: String): CampRecap? = quiet.copy(campId = campId).takeIf { campId == view.campId }
+                    }
+                    override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(this@CampRecapTest.library))
+                    override val player = object : PlayerUiPort by app.player {
+                        override fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) {
+                            saved += songs to name
+                            done(name)
+                        }
+                    }
+                }
+            }
+        }
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodesWithText(LOCK).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(LOCK).assertExists()
+        compose.onNodeWithText("Save the setlist 🎸").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(listOf(here.ref)), saved.map { it.first }) }
+        assertTrue(saved.single().second, saved.single().second.startsWith("Camp, "))
+    }
+
+    /** [view] as the shell draws it, over [nav], on the app's graph as [graph] changes it. */
     @Composable
-    private fun Route(nav: Navigator, view: FullScreen.CampRecap) {
-        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }, LocalLedger provides remember { mutableStateOf(LedgerState()) }) {
+    private fun Route(nav: Navigator, view: FullScreen.CampRecap, graph: (UiGraph) -> UiGraph = { it }) {
+        val toasts = remember { ToastState() }
+        val app = rememberAndroidUiGraph(toasts)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides toasts, LocalLedger provides remember { mutableStateOf(LedgerState()) }, LocalUiGraph provides remember(app) { graph(app) }) {
             LyrifyTheme { CampRecapView(view) }
         }
     }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
@@ -48,6 +49,9 @@ interface UiGraph {
 
     /** The Camp ([rememberCamp]). */
     val camp: Camp
+
+    /** The Camp log: whether a Camp's recap is here, and the recap (the Camp's ended card, CampRecap.kt). */
+    val campLog: CampLog
 
     /** This library's matcher for friends' songs ([rememberCardMatcher]); null until the first is made. */
     val cardMatcher: StateFlow<CardMatcher?>

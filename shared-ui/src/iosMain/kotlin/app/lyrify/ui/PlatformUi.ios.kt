@@ -32,6 +32,7 @@ import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.sharedui.Res
 import kotlinx.coroutines.CancellationException
@@ -128,6 +129,11 @@ internal actual fun vectorOf(icon: Int): ImageVector {
             ?: ImageVector.Builder(defaultWidth = 0.dp, defaultHeight = 0.dp, viewportWidth = 1f, viewportHeight = 1f).build()
     }
 }
+
+internal actual val REACTION_ART: List<Int> = List(Messages.CAMP_REACTIONS.size) { it + 1 }
+
+/** [art], as [REACTION_ART] numbers it, on its first frame; null when it does not decode. */
+internal fun reactionPicture(art: Int): ImageBitmap? = null
 
 /** Decoded at each read, at full size: U2h owns the cache and the COVER_PX cap (Android's coverSample). */
 @HiddenFromObjC

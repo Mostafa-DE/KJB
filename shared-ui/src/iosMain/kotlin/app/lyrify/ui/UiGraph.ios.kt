@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
@@ -51,6 +52,9 @@ internal object IosUiGraph : UiGraph {
 
     override val camp: Camp
         get() = error("No Camp on the iPhone's screens yet: IosUiGraph gets I2c's Camp at U2h (u-plan.md D4).")
+
+    override val campLog: CampLog
+        get() = error("No Camp log on the iPhone's screens yet: IosUiGraph gets I2c's at U2h (u-plan.md D4).")
 
     override val cardMatcher: StateFlow<CardMatcher?> = MutableStateFlow(null)
 

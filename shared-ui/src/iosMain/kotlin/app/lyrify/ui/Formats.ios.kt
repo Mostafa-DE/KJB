@@ -30,6 +30,7 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlin.native.HiddenFromObjC
+import kotlinx.datetime.LocalDate
 
 /**
  * Set by FormatsTest. Like Android, every call reads the phone's settings as they are now: the auto-updating locale
@@ -275,3 +276,6 @@ actual fun monthYear(timeMillis: Long): String {
     formatter.setLocalizedDateFormatFromTemplate("yMMM")
     return formatter.stringFromDate(nsDate(timeMillis))
 }
+
+@HiddenFromObjC
+actual fun dayText(day: LocalDate, weekday: Boolean, year: Boolean): String = ""

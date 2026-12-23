@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
@@ -626,6 +627,7 @@ class ChromeTest {
         }
         override val huddle: Huddle get() = error("ChromeTest reads no Huddle")
         override val camp: Camp get() = error("ChromeTest reads no Camp")
+        override val campLog: CampLog get() = error("ChromeTest reads no Camp log")
         override val shareSheet: ShareSheet get() = error("ChromeTest shares nothing")
 
         override fun copyText(label: String, text: String): Boolean = error("ChromeTest copies nothing")
