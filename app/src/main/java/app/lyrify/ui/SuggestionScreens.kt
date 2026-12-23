@@ -205,7 +205,7 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val picks = rememberForYou(ui.library, settings).orEmpty()
     val weekly = rememberWeekly(ui.library, settings)
     val repeat = rememberOnRepeat(ui.library)
-    val today = rememberToday()
+    val today = rememberToday().toJavaLocalDate()
     val now = System.currentTimeMillis()
     val forYouSource = forYouSource()
     val weeklySource = weeklySource()
