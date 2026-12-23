@@ -4520,6 +4520,9 @@ class SongFilesTest {
         private val landingOpen = AtomicBoolean(true)
         private val landings = AtomicInteger()
 
+        /** The pending end's song: its landing is held at its finish ack, inside the landing lock (S:1340), and nowhere else. */
+        @Volatile private var landingFor: String? = null
+
         /** What runs in the scope for as long as it lives (the book's flow): not the run's work. */
         private var idle = 0
 
@@ -4607,7 +4610,7 @@ class SongFilesTest {
                 }
             }
             server.beforeAck = { token ->
-                if (landingArmed.compareAndSet(true, false)) {
+                if (landingFor.let { it == null || campGrants[it] == token } && landingArmed.compareAndSet(true, false)) {
                     landings.incrementAndGet()
                     try {
                         while (!landingOpen.get()) delay(5)
@@ -4624,7 +4627,8 @@ class SongFilesTest {
             idle = scope.coroutineContext[Job]!!.children.count { it.isActive }
             runBlocking {
                 tellTags()
-                files.received(auk, Message.Share("c-auk", time.get(), Card(CardKind.SONG, listOf(lantern), file = grant(other).copy(campId = null))))
+                // Half the runs without Auk's card, so a Camp's copy of the other version is no card's (writer-b, council r9).
+                if (random.nextBoolean()) files.received(auk, Message.Share("c-auk", time.get(), Card(CardKind.SONG, listOf(lantern), file = grant(other).copy(campId = null))))
                 files.received(kit, Message.Share("c-kit", time.get(), Card(CardKind.SONG, listOf(songs.getValue(plain.fileId)), file = grant(plain).copy(campId = null, onRequest = true))))
             }
             files.incoming.value.values.forEach { cards[it.fileId] = it.file.token!! to it.at }
@@ -4636,7 +4640,7 @@ class SongFilesTest {
         }
 
         private fun atLanding() {
-            if (!landingArmed.compareAndSet(true, false)) return
+            if (landingFor != null || !landingArmed.compareAndSet(true, false)) return
             landings.incrementAndGet()
             val until = System.nanoTime() + 10_000_000_000
             while (!landingOpen.get() && !killed && System.nanoTime() < until) Thread.sleep(5)
@@ -4703,10 +4707,10 @@ class SongFilesTest {
         /** The live Camp's ops: its end, one under a held landing, a fetch, a play, a readiness check, a song let go, or one of them inside the next change. */
         private fun campOp(roll: Int, file: SongFile, name: String): String = when (roll) {
             in 0 until 10 -> "end".also { synchronized(this) { end() } }
-            in 10 until 18 -> pendingEnd()
+            in 10 until 22 -> pendingEnd()
             else -> synchronized(this) {
                 when (roll) {
-                    in 18 until 40 -> "fetch $name ${fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)])}"
+                    in 22 until 40 -> "fetch $name ${fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)])}"
                     in 40 until 52 -> "play $name ${play(file)}"
                     in 52 until 58 -> "playableNow $name ${play(file, now = true)}"
                     in 58 until 66 -> "ready $name ${ready(file)}"
@@ -4756,14 +4760,18 @@ class SongFilesTest {
          */
         private fun pendingEnd(): String {
             val log = ArrayList<String>()
-            val first = pick()
+            // The other version most often: a KEEP copy of it lands temporary once the next Camp plays it (writer-b's order).
+            val first = if (random.nextBoolean()) other else pick()
             open += first.fileId
+            landingFor = first.fileId
             landingOpen.set(false)
             landingArmed.set(true)
             log += "hold landing"
             log += "fetch ${name(first)} " + synchronized(this) { fetch(first, if (random.nextBoolean()) CampFetch.TEMPORARY else CampFetch.KEEP) }
+            // A fetch whose row never shows with its token (K2, a dead one) lands nothing to hold.
             val until = System.nanoTime() + 1_000_000_000
-            while (landings.get() == 0 && System.nanoTime() < until) Thread.sleep(5)
+            val shown = System.nanoTime() + 100_000_000
+            while (landings.get() == 0 && System.nanoTime() < until && (System.nanoTime() < shown || files.incoming.value[first.fileId]?.file?.token == campGrants[first.fileId])) Thread.sleep(5)
             log += "held ${landings.get()}"
             val late = pick()
             if (random.nextBoolean()) open += late.fileId
@@ -4776,18 +4784,26 @@ class SongFilesTest {
             snapshot()
             begin()
             log += "begin"
-            repeat(3 + random.nextInt(3)) {
+            val fetched = ArrayList<Pair<String, String>>()
+            log += "play ${name(first)} ${playSoon(first, now = random.nextBoolean())}"
+            repeat(2 + random.nextInt(3)) {
                 val file = pick()
                 log += when (random.nextInt(4)) {
                     0 -> "play ${name(file)} ${playSoon(file, now = false)}"
                     1 -> "playableNow ${name(file)} ${playSoon(file, now = true)}"
                     2 -> "ready ${name(file)} " + synchronized(this) { ready(file) }
-                    else -> "fetch ${name(file)} " + synchronized(this) { fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)]) } + ", play ${playSoon(file, now = false)}"
+                    else -> "fetch ${name(file)} " + synchronized(this) { fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)]).also { fetched += file.fileId to campGrants.getValue(file.fileId) } } + ", play ${playSoon(file, now = false)}"
                 }
             }
+            // Invariant 6: a row the next Camp's fetch wrote before the earlier end's write is that Camp's, never the earlier end's.
+            quiet()
+            val claimed = fetched.filter { (fileId, token) -> files.incoming.value[fileId]?.file?.token == token }.map { it.first }
             landingArmed.set(false)
             landingOpen.set(true)
             log += "release landing"
+            quiet()
+            landingFor = null
+            claimed.firstOrNull { files.incoming.value[it] == null && live }?.let { broken.compareAndSet(null, "6: the next Camp's row of $it taken by an earlier Camp's end") }
             return "pending end: " + log.joinToString("; ")
         }
 
