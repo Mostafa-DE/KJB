@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Resources
 import android.net.Uri
@@ -287,12 +288,12 @@ suspend fun shareLyricsText(context: Context, song: Song, title: String, entry: 
 }
 
 /**
- * Huddle's [text] for any chat app (an invite link, an ask for a song, HuddleSheets.kt): ACTION_SEND text/plain. From the
- * Application (the app-start graph) the sheet opens in a new task, as Android requires outside an Activity.
+ * Huddle's [text] for any chat app (an invite link): ACTION_SEND text/plain. From the Application (the app-start graph)
+ * the sheet opens in a new task, as Android requires outside an Activity; a context wrapping an Activity starts it there.
  */
 fun shareMessage(context: Context, text: String): Shared = launchShare(1) {
     val sheet = shareSheet(ShareRequest(Intent.ACTION_SEND, TEXT_TYPE, text = text), context.packageName)
-    context.startActivity(if (context is Activity) sheet else sheet.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    context.startActivity(if (generateSequence(context) { (it as? ContextWrapper)?.baseContext }.none { it is Activity }) sheet.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else sheet)
 }
 
 /** "Lyrics file": the song's synced `.lrc` as it is on disk, through a copy in KJB's cache ([lrcCopy]). */
