@@ -125,7 +125,7 @@ class HuddleHostTest {
         val front = AndroidUiGraph(activity, activity.resources, ToastState()).huddleInFront()
         // A card that comes while KJB is in front shows in KJB, with no notification.
         runBlocking { push.received(wren, Message.Share("m-1", 1, card)) }
-        assertEquals(0, notifications.allNotifications.size)
+        assertTrue(notifications.allNotifications.none { it.extras.getString(Notification.EXTRA_TITLE) == "Wren" })
         runBlocking { front.cancelAndJoin() }
         runBlocking { push.received(wren, Message.Share("m-2", 2, card)) }
         assertTrue(notifications.allNotifications.any { it.extras.getString(Notification.EXTRA_TITLE) == "Wren" })

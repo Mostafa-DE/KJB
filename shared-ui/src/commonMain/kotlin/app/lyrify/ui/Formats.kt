@@ -105,6 +105,7 @@ fun dateText(at: Long): String = dayText(dayOf(at).date, year = true)
 
 /** The phone's date, turning just after its midnight ([dayOf]): Insights' figures, the recap card's month, Huddle's days. */
 @Composable
+@HiddenFromObjC
 fun rememberToday(): LocalDate {
     val today by produceState(dayOf(Clock.System.now().toEpochMilliseconds()).date) {
         while (true) {

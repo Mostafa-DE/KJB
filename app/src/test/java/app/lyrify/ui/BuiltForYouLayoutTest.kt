@@ -42,7 +42,11 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.suggestions.Suggestions
+import app.lyrify.suggestions.SuggestionsGraph
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.toKotlinDayOfWeek
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -265,6 +269,11 @@ class BuiltForYouLayoutTest {
         } finally {
             kept.delete()
             runBlocking { Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) } }
+            // The shelf reads the app's one Suggestions, which keeps this week's mix in memory: forget the made-up one,
+            // under its lock, so a later test on a mix day does not read it. No seam gives the shelf another instance.
+            val suggestions = SuggestionsGraph.suggestions(app)
+            fun field(name: String) = Suggestions::class.java.getDeclaredField(name).apply { isAccessible = true }
+            runBlocking { (field("lock").get(suggestions) as Mutex).withLock { field("thisWeek").set(suggestions, null) } }
         }
     }
 
