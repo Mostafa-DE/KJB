@@ -65,12 +65,16 @@ import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.ClockSample
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleLog
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.Received
+import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
 import app.lyrify.library.Library
@@ -854,6 +858,55 @@ class ReorderHandleTest {
         }
         val refs = songsOf(cards).map { it.ref }
         compose.runOnIdle { assertEquals(listOf(refs to false, refs to true), played) }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSentToYouPlayWithNoCampClearsNewOnTheGraphsHuddle() {
+        // With no Camp to ask, the play takes New off its cards at once.
+        val activity = compose.activity
+        val app = AndroidUiGraph(activity, activity.resources, toasts)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(app.huddle) as HuddleLog
+        val graph = object : UiGraph by app {
+            override val player = object : PlayerUiPort by app.player {
+                override fun play(songs: List<SongRef>, start: Int, source: QueueSource) = Unit
+            }
+        }
+        val cards = (1..2).map { ReadCard("c-ember-$it", "f-auk", opened = false, songs = listOf(song("Music/Made up/Ember $it.mp3"))) }
+        runBlocking { assertTrue(history.keep(cards.mapIndexed { at, card -> Received(card.id, card.friend, 1_000L - at, Card(CardKind.SONG, listOf(CardSong("Ember ${at + 1}", "Made-up Band", null, 600_000)))) }, playsFrom = 0)) }
+        try {
+            compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+            val opened = { runBlocking { history.received("f-auk", 0, 20) }.orEmpty().filter { it.opened }.map { it.id } }
+            // Bounded, so cards left New fail by the set below.
+            runCatching {
+                compose.waitUntil(10_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    opened().size == 2
+                }
+            }
+            assertEquals(cards.map { it.id }.toSet(), opened().toSet())
+        } finally {
+            runBlocking { history.forget("f-auk") }
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSentToYouPlaysNoteCountsTheSongComingThroughTheGraphsSongFiles() {
+        val activity = compose.activity
+        val app = AndroidUiGraph(activity, activity.resources, toasts)
+        val ember = CardSong("Made-up Ember", "Made-up Band", null, 200_000)
+        val file = SongFile("audio:mp3:" + "e1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 327_680, 1, 9_000_000)
+        val graph = object : UiGraph by app {
+            override val player = object : PlayerUiPort by app.player {
+                override fun play(songs: List<SongRef>, start: Int, source: QueueSource) = Unit
+            }
+            override val songFiles = object : SongFilesPort by app.songFiles {
+                override val cards = MutableStateFlow(mapOf(file.fileId to IncomingFile(file.fileId, "f-auk", ember, file, FileStage.WAITING)))
+            }
+        }
+        val cards = listOf(ReadCard("c-ember", "f-auk", opened = true, songs = listOf(song("Music/Made up/Birch Moss.mp3")), missing = listOf(ember)))
+        compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals(sharedPlural("huddle_cards_coming", 1), toasts.current?.toast?.text)
     }
 
     @Test(timeout = TIMEOUT_MS)

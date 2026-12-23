@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -8,19 +9,27 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
+import app.lyrify.downloads.CardAnswer
+import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
+import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
@@ -32,8 +41,11 @@ import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.PlayerUiPort
@@ -49,6 +61,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -120,6 +133,13 @@ class PeekSheetTest {
         compose.onNodeWithText("Send Wren a song").assertExists()
         compose.onNodeWithText("Shared between you").assertExists()
         assertEquals(0, count("Find on YouTube"))
+    }
+
+    @Test
+    fun theFriendsMenuSaysSinceWhenInTheSharedFullDate() {
+        val added = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        compose.setContent { Shell { FriendMenuSheet(wren.copy(addedAt = added), onPage = {}, onCamp = null, onSheet = {}) } }
+        assertEquals(1, compose.onAllNodes(hasText("Friends since ${fullDate(added, System.currentTimeMillis())}", substring = true)).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -333,10 +353,60 @@ class PeekSheetTest {
         compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet) }
     }
 
+    @Test
+    fun aSongSentToWrenWithItsFileGoesThroughTheGraphsSongFilesOnceItsToastGoes() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        val sent = mutableListOf<Pair<String, List<String>>>()
+        val toasts = ToastState()
+        compose.setContent {
+            Shell(toasts = toasts, graph = { app ->
+                object : UiGraph by app {
+                    override val songFiles = object : SongFilesPort by app.songFiles {
+                        override suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer = SendAnswer.SENT.also { sent += song.path to friendIds }
+                    }
+                }
+            }) {
+                SendToFriendSheet(listOf(tide), CardKind.SONG, null, onDismiss = {})
+            }
+        }
+        // The row's description replaces its words for TalkBack.
+        val row = hasContentDescription(sharedWords("huddle_send_to", "Wren"))
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNode(row).performSemanticsAction(SemanticsActions.OnClick)
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals(sharedWords("huddle_sent", "Wren"), toasts.current?.toast?.text)
+        compose.runOnIdle { toasts.current?.dismiss() }
+        runCatching {
+            compose.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                sent.isNotEmpty()
+            }
+        }
+        assertEquals(listOf(tide.path to listOf(wren.id)), sent)
+    }
+
+    @Test
+    fun androidsSongPickerIsTodaysPickerAndGivesThePickedSongsPath() {
+        val picked = mutableListOf<String>()
+        val ledger = LedgerState(entries = mapOf(tide.path to LedgerEntry(tide.path, "Made-up Tide", "Made-up Band", durationMs = 300_000, status = LyricsStatus.SYNCED, updatedAt = 0)))
+        compose.setContent { Shell { LocalUiGraph.current.SongPicker(ledger, onDismiss = {}) { picked += it } } }
+        runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
+        compose.onNodeWithText("Made-up Tide").performClick()
+        compose.runOnIdle { assertEquals(listOf(tide.path), picked) }
+    }
+
+    @Test
+    fun androidsAnswerDownloadKeepsTheAnswerWithDownloads() {
+        val ember = CardSong("Made-up Ember", "Made-up Band", null, 200_000)
+        AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).answerDownload(ember, "Music/Made up/Made-up Ember.mp3", yes = true)
+        val kept = { Downloads.state.value.answers.filter { it.song == ember } }
+        runCatching { compose.waitUntil(5_000) { kept().isNotEmpty() } }
+        assertEquals(listOf(CardAnswer(ember, "Music/Made up/Made-up Ember.mp3", yes = true)), kept())
+    }
+
     @Composable
-    private fun Shell(graph: (UiGraph) -> UiGraph = { it }, content: @Composable () -> Unit) {
+    private fun Shell(graph: (UiGraph) -> UiGraph = { it }, toasts: ToastState = remember { ToastState() }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        val toasts = remember { ToastState() }
         val app = rememberAndroidUiGraph(toasts)
         CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides toasts, LocalUiGraph provides remember(app) { graph(app) }) { LyrifyTheme(content = content) }
     }

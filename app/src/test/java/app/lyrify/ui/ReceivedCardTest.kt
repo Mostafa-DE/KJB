@@ -250,10 +250,92 @@ class ReceivedCardTest {
         }
     }
 
+    @Test
+    fun anotherCopysGetItAndNoThanksGoThroughTheGraphsSongFiles() {
+        // The card's file with another version here (u6): Get it downloads it, No thanks declines it, each through UiGraph.
+        val activity = compose.activity
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleLog
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) }
+            assertTrue(history.keep(listOf(Received("c-lantern", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(lantern), file = file))), playsFrom = 0))
+        }
+        val asked = mutableListOf<String>()
+        val toasts = ToastState()
+        try {
+            compose.setContent {
+                Shell(toasts = toasts, graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow<CardMatcher?>(cardMatcher(emptyList()))
+                        override val songFiles = object : SongFilesPort by app.songFiles {
+                            override val cards = MutableStateFlow(mapOf(file.fileId to IncomingFile(file.fileId, wren.id, lantern, file, FileStage.OTHER_COPY)))
+                            override suspend fun download(fileId: String) {
+                                asked += "download $fileId"
+                            }
+
+                            override suspend fun decline(fileId: String): Boolean = true.also { asked += "decline $fileId" }
+                        }
+                    }
+                }) {
+                    ReceivedHost("c-lantern", onPlayer = {}, onSendBack = {}, onClose = {})
+                }
+            }
+            // Bounded, so a card that never opens fails by the count below.
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("No thanks")).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNodeWithText("Get it").performClick()
+            runCatching { compose.waitUntil(5_000) { asked.size == 1 } }
+            compose.onNodeWithText("No thanks").performClick()
+            runCatching { compose.waitUntil(5_000) { asked.size == 2 } }
+            compose.runOnIdle { assertEquals(listOf("download ${file.fileId}", "decline ${file.fileId}"), asked) }
+            // Declined, so no "no answer" toast.
+            compose.runOnIdle { assertNull(toasts.current) }
+        } finally {
+            runBlocking { history.forget(wren.id) }
+        }
+    }
+
+    @Test
+    fun anOpenedCardsFileWaitsForWiFiOnlyWhileTheGraphSaysItIsMetered() {
+        val activity = compose.activity
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleLog
+        runBlocking {
+            Lyrify.settings(activity).update { it.copy(huddle = it.huddle.copy(wifiOnly = true)) }
+            HuddleFiles.of(activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) }
+            assertTrue(history.keep(listOf(Received("c-lantern", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(lantern), file = file))), playsFrom = 0))
+        }
+        val onWiFi = MutableStateFlow(false)
+        try {
+            compose.setContent {
+                Shell(graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow<CardMatcher?>(cardMatcher(emptyList()))
+                        override val unmetered = onWiFi
+                        override val songFiles = object : SongFilesPort by app.songFiles {
+                            override val cards = MutableStateFlow(mapOf(file.fileId to IncomingFile(file.fileId, wren.id, lantern, file, FileStage.WAITING)))
+                        }
+                    }
+                }) {
+                    ReceivedHost("c-lantern", onPlayer = {}, onSendBack = {}, onClose = {})
+                }
+            }
+            // The chip and the friend's song button both say it.
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().isNotEmpty() } }
+            assertEquals(2, compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().size)
+            onWiFi.value = true
+            compose.waitForIdle()
+            assertEquals(0, compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().size)
+        } finally {
+            runBlocking {
+                history.forget(wren.id)
+                Lyrify.settings(activity).update { it.copy(huddle = it.huddle.copy(wifiOnly = false)) }
+            }
+        }
+    }
+
     @Composable
-    private fun Shell(graph: (UiGraph) -> UiGraph = { it }, content: @Composable () -> Unit) {
+    private fun Shell(graph: (UiGraph) -> UiGraph = { it }, toasts: ToastState = remember { ToastState() }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        val toasts = remember { ToastState() }
         val app = rememberAndroidUiGraph(toasts)
         CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides toasts, LocalUiGraph provides remember(app) { graph(app) }) { LyrifyTheme(content = content) }
     }
