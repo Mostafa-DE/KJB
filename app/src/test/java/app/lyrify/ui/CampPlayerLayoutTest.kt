@@ -4844,13 +4844,23 @@ class CampPlayerLayoutTest {
         }
     }
 
-    /** A member's Camp whose host's copy of its song is saved here, with this library's other version of it: the version's sheet shows under [graph], then [check]. */
+    /**
+     * A member's Camp whose host's copies of two songs are saved here, with this library's other version of each: the first
+     * version's sheet shows under [graph], then [check].
+     */
     private fun anotherVersion(graph: (UiGraph) -> UiGraph, check: () -> Unit) {
         val saved = File(compose.activity.filesDir, "Paper Lantern.mp3").apply { writeBytes(ByteArray(16)) }
+        val savedBell = File(compose.activity.filesDir, "Brass Bell.mp3").apply { writeBytes(ByteArray(16)) }
         val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 16, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
+        val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 180_000)
         try {
-            incoming(mapOf("file-1" to IncomingFile("file-1", null, lantern, file, FileStage.SAVED, saved = saved.path)))
-            camp(member.copy(keep = true, duplicates = mapOf("h-lantern" to SongRef(own))))
+            incoming(
+                mapOf(
+                    "file-1" to IncomingFile("file-1", null, lantern, file, FileStage.SAVED, saved = saved.path),
+                    "file-2" to IncomingFile("file-2", null, bell, file.copy(hash = "h-bell", fileId = "file-2"), FileStage.SAVED, saved = savedBell.path),
+                ),
+            )
+            camp(member.copy(keep = true, duplicates = mapOf("h-lantern" to SongRef(own), "h-bell" to SongRef("/storage/emulated/0/Music/Made up/Brass Bell.mp3"))))
             compose.setContent { Shell(1f, graph) { CampAnswerSheets(rememberCampView()) } }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(sharedWords("camp_copies_title"))).fetchSemanticsNodes().isNotEmpty() }
             check()
@@ -4858,6 +4868,28 @@ class CampPlayerLayoutTest {
             camp(CampView())
             incoming(emptyMap())
             saved.delete()
+            savedBell.delete()
+        }
+    }
+
+    @Test
+    fun theCampQueuesSongPlayingSaysWhyItsTemporaryCopyHasNoHeartThroughTheGraphsSongFiles() {
+        // The app's song files, read through UiGraph (U2g): a temporary copy of the song playing, which the host keeps temporary.
+        val copper = CardSong("Copper Sky", "Kestrel", null, 187_000)
+        val file = SongFile("h-copper", "mp3", "file-1", "huddle.example", 16, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
+        val playing = ui("kjbfile://file-1")
+        try {
+            incoming(mapOf("file-1" to IncomingFile("file-1", null, copper, file, FileStage.SAVED, temporary = true)))
+            camp(member.copy(state = state.copy(playing = false, song = copper, hash = "h-copper", membersKeep = false)))
+            compose.setContent {
+                Shell(1f, graph = { app -> object : UiGraph by app { override val player = object : PlayerUiPort by app.player { override val ui = MutableStateFlow<PlayerUi?>(playing) } } }) { CampQueue(onClose = {}) }
+            }
+            val why = sharedWords("camp_temp_host")
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(why)).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onAllNodes(hasContentDescription(why) and hasClickAction()).onFirst().assertExists()
+        } finally {
+            camp(CampView())
+            incoming(emptyMap())
         }
     }
 
