@@ -215,14 +215,17 @@ internal fun aFullDateMatchesAndroid() {
     assertEquals("December 31", fullDate(at(2026, 12, 31, 23, 30), now), "still this year in New York, the next in UTC")
 }
 
-/** Song info's date: DateUtils' date with the month abbreviated and the year, on the day as it is in New York. */
+/**
+ * Song info's date: DateUtils' date with the month abbreviated and the year, on the phone's clock. Its zone is
+ * kotlinx-datetime's, which pinFormats does not pin on the iPhone, so the times are the phone's own.
+ */
 internal fun aSongInfoDateMatchesAndroid() {
     pin()
-    assertEquals("Nov 4, 2026", dateText(at(2026, 11, 4, 12, 0)), "a day")
-    assertEquals("Jan 1, 2027", dateText(at(2027, 1, 1, 0, 0)), "new year's midnight")
-    assertEquals("Dec 31, 2025", dateText(at(2025, 12, 31, 23, 59)), "a minute before")
-    assertEquals("Mar 8, 2026", dateText(at(2026, 3, 8, 3, 30)), "the morning clocks go forward")
-    assertEquals("Nov 4, 2026", dateText(at(2026, 11, 5, 3, 0, TimeZone.UTC)), "still the 4th in New York")
+    val here = TimeZone.currentSystemDefault()
+    assertEquals("Nov 4, 2026", dateText(at(2026, 11, 4, 12, 0, here)), "a day")
+    assertEquals("Jan 1, 2027", dateText(at(2027, 1, 1, 0, 0, here)), "new year's midnight")
+    assertEquals("Dec 31, 2025", dateText(at(2025, 12, 31, 23, 59, here)), "a minute before")
+    assertEquals("Mar 8, 2026", dateText(at(2026, 3, 8, 3, 30, here)), "the morning New York's clocks go forward")
 }
 
 /** The day turns as Your listening's does (stats/Listening.kt's dayOf, ListeningTest): at the next day's first moment. */
