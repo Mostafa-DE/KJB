@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -39,6 +41,7 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Invite
 import app.lyrify.huddle.Invites
+import app.lyrify.huddle.PastFriend
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
@@ -56,6 +59,9 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Date
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -101,15 +107,18 @@ class HuddleHostTest {
     private fun nows(): MutableStateFlow<Map<String, Message.Now>> =
         Huddle::class.java.getDeclaredField("live").apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity)) as MutableStateFlow<Map<String, Message.Now>>
 
-    /** Wren on KJB [level] with one play of [song] an hour ago, then their recent plays drawn through [graph]. */
-    private fun plays(song: CardSong, level: Int = 1, graph: (UiGraph) -> UiGraph) {
+    /** Wren on KJB [level] with one play of [song] [at] (an hour ago), then their recent plays drawn through [graph]. */
+    private fun plays(song: CardSong, level: Int = 1, at: Long = System.currentTimeMillis() - 3_600_000, graph: (UiGraph) -> UiGraph = { it }) {
         runBlocking {
             HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = level))) }
-            assertTrue(history().keep(emptyList(), listOf(FriendPlay(wren.id, System.currentTimeMillis() - 3_600_000, song)), 0))
+            assertTrue(history().keep(emptyList(), listOf(FriendPlay(wren.id, at, song)), 0))
         }
         compose.setContent { Shell(graph) { HuddleHistoryPage(Page.HuddlePlays(wren.id)) } }
         waitFor(song.title)
     }
+
+    /** [at]'s time as Android's own clock words put it: "3:04 PM". */
+    private fun timeWords(at: Long) = DateFormat.getTimeFormat(compose.activity).format(Date(at))
 
     /** A row or button saying [words], in its text or, merged, in its description. */
     private fun says(words: String) = hasText(words, substring = true) or hasContentDescription(words, substring = true)
@@ -252,6 +261,48 @@ class HuddleHostTest {
         waitFor(send)
         assertEquals(2, asked.get())
         compose.onNodeWithText(send).assertExists()
+    }
+
+    @Test
+    fun aRecentPlaySaysTheTimeItWasPlayed() {
+        val at = System.currentTimeMillis() - 2 * 3_600_000
+        plays(tideCard, at = at)
+        // The row's TalkBack words, which carry its time as the line under the title does.
+        val line = "${tideCard.title}, ${tideCard.artist}, ${timeWords(at)}"
+        waitFor(line)
+        compose.onAllNodes(says(line)).onFirst().assertExists()
+    }
+
+    @Test
+    fun pastFriendsSayUntilWhenWithTheYearOnlyWhenItIsNotThisYear() {
+        val zone = ZoneId.systemDefault()
+        val year = LocalDate.now(zone).year
+        fun at(date: LocalDate) = date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val auk = PastFriend("f-auk", "Auk", at(LocalDate.of(year, 1, 1)))
+        val rook = PastFriend("f-rook", "Rook", at(LocalDate.of(year - 1, 6, 15)))
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", past = listOf(auk, rook)) } }
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePast) } }
+        val thisYear = sharedWords("huddle_friends_until", "January 1")
+        val lastYear = sharedWords("huddle_friends_until", "June 15, ${year - 1}")
+        waitFor(lastYear)
+        compose.onAllNodes(says(thisYear)).onFirst().assertExists()
+        compose.onAllNodes(says(lastYear)).onFirst().assertExists()
+    }
+
+    @Test
+    fun listeningPrivatelySaysUntilWhenOnTheHuddlePageAndTheFriendsRow() {
+        val until = System.currentTimeMillis() + 2 * 3_600_000
+        val state = HuddleState(name = "Kit", friends = listOf(wren), privateUntil = until)
+        runBlocking { HuddleFiles.of(compose.activity).change { state } }
+        var row by mutableStateOf(false)
+        compose.setContent { Shell { if (row) FriendsRow(state, System.currentTimeMillis(), Modifier, {}, {}, {}) else HuddlePage(onBack = {}) } }
+        val page = sharedWords("huddle_private_row_until", timeWords(until))
+        waitFor(page)
+        compose.onAllNodes(says(page)).onFirst().assertExists()
+        row = true
+        val line = sharedWords("huddle_row_private_until", timeWords(until))
+        waitFor(line)
+        compose.onAllNodes(says(line)).onFirst().assertExists()
     }
 
     @Test
