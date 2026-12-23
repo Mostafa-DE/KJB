@@ -76,7 +76,7 @@ class CampScreenTest {
         // The pill: Getting while it comes, else the member's own music.
         assertEquals(CampSync.Getting, campSync(filling, me, missing = false, getting = true))
         assertEquals(CampSync.Filling, campSync(filling, me, missing = true))
-        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         assertTrue(">Getting %1\$s from %2\$s<" in strings)
         assertFalse("no more Filling in", "Filling in" in strings)
     }
@@ -113,9 +113,13 @@ class CampScreenTest {
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_WORDS.distinct().size)
         assertEquals(Messages.CAMP_REACTIONS.size, REACTION_ART.distinct().size)
         // Each emoji's own art in Messages.CAMP_REACTIONS' order, on both phones: the iPhone reads the same files by name.
-        val names = listOf("love", "fire", "laugh", "wow", "clap", "rock", "pig_face", "pig", "angry", "guitar", "dance", "cry", "tear", "drum", "mindblown", "hearthands", "sleepy", "cool")
-        assertEquals("pig_face", names[Messages.CAMP_REACTIONS.indexOf("🐷")])
-        assertEquals("fire", names[Messages.CAMP_REACTIONS.indexOf("🔥")])
+        val artOf = mapOf(
+            "❤️" to "love", "🔥" to "fire", "😂" to "laugh", "😮" to "wow", "👏" to "clap", "🤘" to "rock",
+            "🐷" to "pig_face", "🐖" to "pig", "😡" to "angry", "🎸" to "guitar", "💃" to "dance", "😭" to "cry",
+            "😢" to "tear", "🥁" to "drum", "🤯" to "mindblown", "🫶" to "hearthands", "😴" to "sleepy", "😎" to "cool",
+        )
+        assertEquals(Messages.CAMP_REACTIONS.toSet(), artOf.keys)
+        val names = Messages.CAMP_REACTIONS.map { artOf.getValue(it) }
         assertEquals(names.map { if (it == "pig_face") app.lyrify.sharedui.R.drawable.reaction_pig_face else app.lyrify.sharedui.R.raw::class.java.getField("reaction_$it").getInt(null) }, REACTION_ART)
         val iosArt = File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/PlatformUi.ios.kt").readText().substringAfter("private val reactionPictures = listOf(").substringBefore(")")
         assertEquals(names.map { "reaction_$it" }, Regex("\"(reaction_\\w+)\\.(?:webp|png)\"").findAll(iosArt).map { it.groupValues[1] }.toList())

@@ -315,6 +315,7 @@ import org.jetbrains.compose.resources.stringResource
 // What shows
 
 /** The pill under the Camp's title: live for the host, with how many listen; else where this phone is with the Camp. */
+@HiddenFromObjC
 sealed interface CampSync {
     /** The host's: "Live · 3 in Camp", the host counted ([count]); "Live · with Auk" for one guest ([with]). */
     data class Live(val count: Int, val with: String? = null) : CampSync
@@ -395,6 +396,7 @@ fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boo
  * ([from], the host, who sends a Camp's songs), and how much of it came ([progress], 0 to 1; null before its download began,
  * or for one that only streams).
  */
+@HiddenFromObjC
 data class CampGetting(val song: CardSong, val from: String, val progress: Float?)
 
 /**
@@ -412,7 +414,7 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
 }
 
 /** Where Next, Previous and a seek go: the host's own player, the Camp's timeline, or, a member's under Only I control, an ask. */
-enum class CampTap { PLAYER, CAMP, ASK }
+internal enum class CampTap { PLAYER, CAMP, ASK }
 
 internal fun campTap(view: CampView, self: String?): CampTap = when {
     view.phase == CampPhase.HOSTING -> if (view.ownQueue && view.away == null) CampTap.PLAYER else CampTap.CAMP
@@ -424,7 +426,7 @@ internal fun campTap(view: CampView, self: String?): CampTap = when {
  * Library's card ([campCard]): a friend's invite (Rejoin, [again], after you left it; one this phone [joins] only with its
  * host on KJB 4.4, [campJoins]), your own Camp, or the Camp you are in.
  */
-sealed interface CampCard {
+internal sealed interface CampCard {
     data class Invited(val invite: CampInvite, val again: Boolean, val joins: Boolean = true) : CampCard
 
     data class Hosting(val song: CardSong?, val live: CampSync.Live) : CampCard
@@ -488,6 +490,7 @@ internal fun campAdder(playing: Message.CampState, view: CampView, huddle: Huddl
  * [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks). A [loud] swear line glows red, a [dedication]
  * gold.
  */
+@HiddenFromObjC
 data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false)
 
 /**
