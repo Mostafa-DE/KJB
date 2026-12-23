@@ -23,6 +23,7 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPicked
+import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.pickedSource
@@ -265,5 +266,36 @@ class CampStateTest {
         assertEquals(CampWait.TEMP_HOST, campWaitWords(arriving, entry(FileStage.SAVED, temporary = true), emptyMap(), member(state = state().copy(membersKeep = false))))
         assertEquals(CampWait.NO_ROOM, campWaitWords(arriving, emptyMap(), mapOf("file-1" to "h-lantern"), member()), "it only streams")
         assertEquals(CampWait.DOWNLOAD, campWaitWords(arriving, emptyMap(), mapOf("file-2" to "h-bell"), member()))
+    }
+
+    @Test
+    fun aCampQueuesRowSaysWhoAddedItsSongYouAFriendByTheNameYouCallThemElseTheHostsNameAHeartOnlyBesideOneKnown() {
+        val members = listOf(CampMember("Quill", CampMemberState.LISTENING, "s-quill"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
+        val view = member(state = state(members = members))
+        val you = me.copy(friends = me.friends + friend("quill", rename = "Quillon"))
+        fun row(by: String?, favourite: Boolean = true) = campQueueRow(CampSong(bell, "h-bell", by, favourite), view, you, now = false, local = null)
+        assertEquals(CampQueueRow(bell, null, now = false, local = null, you = true, favourite = true), row("s-wren"))
+        assertEquals(CampQueueRow(bell, "kit", now = false, local = null, favourite = true), row("s-kit"), "the host, your friend")
+        assertEquals("Quillon", row("s-quill").by, "a friend you renamed")
+        assertEquals("moss", row("s-moss").by, "a member who is not your friend, by the host's name")
+        assertEquals(CampQueueRow(bell, null, now = false, local = null), row("s-gone"), "one who left and is not your friend")
+        assertEquals(CampQueueRow(bell, null, now = false, local = null), row(null), "a 4.2 host's state")
+        assertFalse(row("s-kit", favourite = false).favourite)
+        // The host's own queue's rows: the song in it, playing now.
+        val item = QueueItem(7, SongRef("/storage/emulated/0/Music/Brass Bell.mp3"))
+        assertEquals(CampQueueRow(bell, null, now = true, local = null, item = item, you = true), campQueueRow(CampSong(bell, "", "s-wren"), host(), me, now = true, local = null, item))
+    }
+
+    @Test
+    fun aCampQueuesRowSaysWhoItsSongIsForYouOrAFriendByTheNameYouCallThemNoneForOneThisPhoneDoesNotKnow() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.LISTENING, "s-moss"))
+        val view = member(state = state(members = members))
+        fun to(self: String?) = campQueueRow(CampSong(bell, "h-bell", "s-kit", dedication = self?.let { CampDedication(it, "this solo is yours 🎸") }), view, me, now = false, local = null).to
+        assertEquals("Auk B", to("s-auk")?.name)
+        assertEquals("moss", to("s-moss")?.name)
+        assertTrue(to("s-wren")!!.you)
+        assertEquals("kit", to("s-kit")?.name, "the host")
+        assertNull(to("s-gone"), "one who left")
+        assertNull(to(null))
     }
 }

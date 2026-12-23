@@ -30,7 +30,6 @@ import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPicked
-import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.pickedSource
@@ -190,24 +189,6 @@ class CampScreenTest {
         assertFalse(campFaces(host(state(members = listOf(auk), control = CampControl.EVERYONE)), me)[1].controls)
         assertFalse(campFaces(member(state = state(members = listOf(auk), control = CampControl.EVERYONE)), me)[1].controls)
         assertTrue(campFaces(member(state = state(members = listOf(auk))), me)[1].controls)
-    }
-
-    @Test
-    fun `a Camp queue's row says who added its song, you, a friend by the name you call them, else the host's name, a heart only beside one known (4_3)`() {
-        val members = listOf(CampMember("Quill", CampMemberState.LISTENING, "s-quill"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
-        val view = member(state = state(members = members))
-        val you = me.copy(friends = me.friends + friend("quill", rename = "Quillon"))
-        fun row(by: String?, favourite: Boolean = true) = campQueueRow(CampSong(bell, "h-bell", by, favourite), view, you, now = false, local = null)
-        assertEquals(CampQueueRow(bell, null, now = false, local = null, you = true, favourite = true), row("s-wren"))
-        assertEquals("the host, your friend", CampQueueRow(bell, "kit", now = false, local = null, favourite = true), row("s-kit"))
-        assertEquals("a friend you renamed", "Quillon", row("s-quill").by)
-        assertEquals("a member who is not your friend, by the host's name", "moss", row("s-moss").by)
-        assertEquals("one who left and is not your friend", CampQueueRow(bell, null, now = false, local = null), row("s-gone"))
-        assertEquals("a 4.2 host's state", CampQueueRow(bell, null, now = false, local = null), row(null))
-        assertFalse(row("s-kit", favourite = false).favourite)
-        // The host's own queue's rows: the song in it, playing now.
-        val item = QueueItem(7, SongRef("/storage/emulated/0/Music/Brass Bell.mp3"))
-        assertEquals(CampQueueRow(bell, null, now = true, local = null, item = item, you = true), campQueueRow(CampSong(bell, "", "s-wren"), host(), me, now = true, local = null, item))
     }
 
     @Test
@@ -465,7 +446,7 @@ class CampScreenTest {
         )
         assertNull(cueWords("zap", clean = false))
         assertNull(cueWords("zap", clean = true))
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(
             ">This riff! 🎸<", ">Solo time 🔥<", ">Turn it up 🔊<", ">Wait for it…<", ">Play it again<", ">Who\\'s this?<",
             ">Shiiiit 🤯<", ">Fuuuuck 🔥<", ">Fuck yeah 🤘<", ">Holy shit 😱<", ">Damn! 🔥<", ">Whoa 🤯<", ">Hell yeah 🤘<", ">No way 😱<", ">Skip?<",
@@ -526,7 +507,7 @@ class CampScreenTest {
         val screen = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText()
         assertTrue(screen.contains("val playing = place?.hash\n    val missing = campMissing(view, playing, camp.files)"))
         assertTrue(screen.contains("sync = campSync(view, huddle, missing,"))
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText()
         assertTrue(sheets.contains("val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }"))
         assertTrue(sheets.contains("getting = campMissing(view, playing, camp.files),"))
     }
@@ -536,11 +517,11 @@ class CampScreenTest {
         assertEquals(listOf(CampPick.ADD, CampPick.NOW), campPicks(host(), null))
         assertEquals(listOf(CampPick.ADD, CampPick.NOW, CampPick.JUST_ME), campPicks(host(ownQueue = false), null))
         // A Timeline host's Play it now goes to the Camp (tl3), its false said as an add that could not be.
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
         assertTrue(
             sheets.contains(
-                "if (camp.playNow(refs)) { nav.show(FullScreen.Player) gone?.ahead?.invoke(taken) gone?.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) } } " +
-                    "else { toasts.show(Toast(campAddedWords(false, refs.size, title), R.drawable.ic_local_fire_department)) }",
+                "if (camp.playNow(refs)) { nav.show(FullScreen.Player) gone?.ahead?.invoke(taken) gone?.note?.let { toasts.show(Toast(it, glyph(Glyph.INFO))) } } " +
+                    "else { toasts.show(Toast(campAddedWords(false, refs.size, title), glyph(Glyph.LOCAL_FIRE_DEPARTMENT))) }",
             ),
         )
         assertEquals(listOf(CampPick.JUST_ME), campPicks(member(), null))
@@ -692,7 +673,7 @@ class CampScreenTest {
     /** Sense audit M-11: only a friend on 4.4 sees or joins an open Camp (ss1), as camp_invite_none says. */
     @Test
     fun `Who can join's lines name KJB 4_4, the KJB a friend needs to see and join Wren's Camp`() {
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         fun words(name: String) = strings.substringAfter("name=\"$name\">").substringBefore("</string>")
         assertEquals("Friends with KJB 4.4 or newer see your Camp in KJB and ask to join. You let them in.", words("camp_join_ask_text"))
         assertEquals("Friends with KJB 4.4 or newer see your Camp in KJB and join right away, up to 10 people.", words("camp_join_free_text"))
@@ -701,7 +682,7 @@ class CampScreenTest {
     @Test
     fun `the host's Friends can keep the songs is kept for the next Camp, as its other start choices are`() {
         // fx14: stored at the start and at each change in Camp settings.
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText()
         assertEquals(2, Regex("autoSend = rules.autoSend, membersKeep = rules.membersKeep, join = rules.join, membersInvite = rules.membersInvite\\)").findAll(sheets).count())
     }
 
@@ -776,7 +757,7 @@ class CampScreenTest {
 
     @Test
     fun `the host's copy's page adds and saves the Camp queue's songs as it shows them, not the copy's (u3-24)`() {
-        // The songs themselves: campSongs (the Camp queue page's test below), a member's copy's page too (PR #5).
+        // The songs themselves: campSongs (:shared-ui's CampSheetsTest), a member's copy's page too (PR #5).
         val page = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun OneQueuePage(").substringBefore("\n}\n")
         assertTrue(page.contains("val shown = queue?.let { if (campCopy(view, it, playing = id == book.currentId)) it.copy(items = rememberCampSongs()"))
         assertTrue(page.contains("onAddAll = { sheets.show(OpenSheet.AddTo(shown.items.map { it.song }"))
@@ -794,11 +775,11 @@ class CampScreenTest {
 
     @Test
     fun `the Camp's words are in strings_huddle, its own block, with the names the mockup uses`() {
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(
             ">Start a Camp<", ">Your Camp<", ">Camp with %1\$s<", ">Rejoin<", ">Ask to skip<", ">Listen on my own<", ">Add to the Camp<", ">Play just for me<",
             ">Playing your music. You\\'ll rejoin Camp at the next song you have.<", ">Or pass the mic and leave<", ">End for everyone<",
-            ">Send only songs you\\'re allowed to share.<", ">My speaker is late<", ">Delete mine<", ">Keep both<", ">added by %1\$s<", ">added by you<",
+            ">Send only songs you're allowed to share.<", ">My speaker is late<", ">Delete mine<", ">Keep both<", ">added by %1\$s<", ">added by you<",
         )) {
             assertTrue(words, words in strings)
         }
@@ -851,13 +832,13 @@ class CampScreenTest {
         assertEquals(CampSync.RanOut, campSync(host(ownQueue = false), me, missing = false, ranOut = true))
         assertEquals(CampSync.Live(1), campSync(host(ownQueue = false), me, missing = false))
         assertEquals(CampSync.Waiting, campSync(member().copy(waiting = true), me, missing = false))
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(">No songs left<", ">Add a song to keep the Camp going.<", "name=\"camp_everyone_text\">Anyone can skip, go back, pick a song, or add songs.<")) assertTrue(words, words in strings)
     }
 
     @Test
     fun `the Camp's sheets act on the Camp as it is when tapped`() {
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText()
         // Seeks go through campSeek from the Camp's place.
         assertTrue(File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().contains("campSeek(state, camp.serverNow() ?: System.currentTimeMillis(), ui.positionAt(SystemClock.elapsedRealtime()), at)"))
         // The Camp queue is the host's Camp queue while it hosts on its Timeline, paused just for itself too (tl3).
@@ -871,22 +852,22 @@ class CampScreenTest {
         // Opened file, the copy playing meanwhile, and a split then would leave it in Recent for Rejoin to pass by.
         val justMe = sheets.substringAfter("} else if (chosen == CampPick.JUST_ME) {").substringBefore("\n                } else {").replace(Regex("\\s+"), " ")
         assertEquals(1, justMe.split("connection.ownCopy()").size - 1)
-        assertTrue(justMe, justMe.endsWith("if (played != null) { played.ahead?.invoke(played.songs) played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) } } else { connection.ownCopy() } }"))
+        assertTrue(justMe, justMe.endsWith("if (played != null) { played.ahead?.invoke(played.songs) played.note?.let { toasts.show(Toast(it, glyph(Glyph.INFO))) } } else { connection.ownCopy() } }"))
         // Delete mine settles only once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
         // Camp ends, and is remembered above the other sheets' early returns.
-        val answers = sheets.substringAfter("internal fun CampAnswerSheets(")
-        assertTrue(answers.contains("onActed = { trashing?.let(camp::settled) }"))
-        assertFalse(answers.contains("camp.settled(hash)\n            sheets.show("))
+        val answers = sheets.substringAfter("fun CampAnswerSheets(")
+        assertTrue(answers.contains("graph.rememberTrashSheets { trashing?.let(camp::settled) }"))
+        assertFalse(answers.contains("camp.settled(hash)\n                sheets.show("))
         assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("view.knocks.firstOrNull()"))
     }
 
     @Test
     fun `the first send's note is Huddle's own setting, so it shows once for a sent song file and a Camp alike, past a restart`() {
         // 4.2 integration (a4's seam): A2's settings.huddle.sendNoteSeen, read before a start and set by its Got it.
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText()
         assertFalse(sheets.contains("private var noteSeen"))
         assertTrue(sheets.contains("if (rules.autoSend && !read.huddle.sendNoteSeen) noted = ids to rules else start(ids, rules)"))
-        val confirm = sheets.substringAfter("title = stringResource(R.string.camp_note_title),").substringBefore("onDismiss")
+        val confirm = sheets.substringAfter("title = stringResource(Res.string.camp_note_title),").substringBefore("onDismiss")
         assertTrue(confirm.contains("store.update { it.copy(huddle = it.huddle.copy(sendNoteSeen = true)) }"))
     }
 
@@ -894,8 +875,8 @@ class CampScreenTest {
     fun `Delete mine or Keep both waits until the host's copy is saved, never while it streams or only plays from memory`() {
         // 4.2 integration (a4's seam on A2's SongFiles.playable; spec 2.6 "once the host's copy is saved"): playable also
         // answers a song still arriving, or one a full disk only streams, by its kjbfile:// address.
-        val answers = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("internal fun CampAnswerSheets(")
-        assertTrue(answers.contains("camp.files.playable(it)?.path?.startsWith(\"\${SongFiles.SCHEME}://\") == false"))
+        val answers = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("fun CampAnswerSheets(")
+        assertTrue(answers.contains("camp.files.playable(it)?.path?.startsWith(\"\$SONG_FILE_SCHEME://\") == false"))
     }
 
     @Test
@@ -929,42 +910,6 @@ class CampScreenTest {
         assertEquals(words.getValue("camp_control_host"), campControlWords(led.copy(state = state(members = listOf(moss))), "s-moss"))
         assertEquals(words.getValue("camp_control_all"), campControlWords(led.copy(state = state(members = listOf(kit, moss), control = CampControl.EVERYONE)), "s-moss"))
         assertEquals(words.getValue("camp_control_all"), campControlWords(host(state(control = CampControl.EVERYONE)), "s-wren"))
-    }
-
-    @Test
-    fun `the Camp queue page's Add all and Save as playlist take the Camp's songs on this phone, never the copy's two`() {
-        val card = { at: Int -> CardSong("Lantern Moss $at", "Made-up Band", null, 600_000) }
-        val ref = { at: Int -> SongRef("/storage/emulated/0/Music/KJB test/Made up/Lantern Moss $at.mp3") }
-        val state = Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, true, card(1), "h-1", next = (2..4).map { CampSong(card(it), "h-$it") })
-        // Lantern Moss 3 is not on this phone.
-        val match = { song: CardSong -> song.title.removePrefix("Lantern Moss ").toInt().takeIf { it != 3 }?.let(ref) }
-        val member = CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state)
-        assertEquals(listOf(ref(1), ref(2), ref(4)), campSongs(member, 1_000, { error("a member has no host rows") }, match))
-        assertEquals(listOf(ref(1), ref(2), ref(4)), campSongs(member.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN), 1_000, { error("no host rows") }, match))
-        assertEquals(emptyList<SongRef>(), campSongs(member.copy(state = null), 1_000, { error("no host rows") }, match))
-        // A host on its Timeline: every song to come, those not on this phone left out.
-        val host = CampView(CampPhase.HOSTING, "camp-1", state = state)
-        assertEquals(listOf(ref(1), ref(2), ref(4)), campSongs(host, 1_000, { listOf(ref(1), ref(2), null, ref(4), SongRef(""), ref(2)) }) { error("a host reads its own rows") })
-        // A member's verified copy of a song (the one its player plays) counts though its tags find nothing, and each song once.
-        val copy3 = SongRef("/storage/emulated/0/Download/KJB/Lantern Moss 3 (copy).mp3")
-        val twice = member.copy(state = state.copy(next = state.next + CampSong(card(2), "h-2")), copies = mapOf("h-3" to copy3))
-        assertEquals(listOf(ref(1), ref(2), copy3, ref(4)), campSongs(twice, 1_000, { error("no host rows") }, match))
-    }
-
-    @Test
-    fun `a dedication's note is cut at 60 characters where a grapheme ends, so a ZWJ emoji is never split (4_5, design 2_3)`() {
-        // Man, woman and girl joined by ZWJs: one emoji of 8 characters.
-        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
-        assertEquals(8, family.length)
-        assertEquals("a".repeat(52) + family, campNoteCut("a".repeat(52) + family))
-        assertEquals("the family would end past 60", "a".repeat(53), campNoteCut("a".repeat(53) + family))
-        assertEquals("a".repeat(59), campNoteCut("a".repeat(59) + family + "b"))
-        // A flag is two letters of 2 characters each.
-        val flag = "\uD83C\uDDEF\uD83C\uDDF4"
-        assertEquals("a".repeat(56) + flag, campNoteCut("a".repeat(56) + flag + "b"))
-        assertEquals("a".repeat(57), campNoteCut("a".repeat(57) + flag + "b"))
-        assertEquals("a".repeat(Messages.CAMP_NOTE_MAX), campNoteCut("a".repeat(61)))
-        assertEquals("this solo is yours 🎸", campNoteCut("this solo is yours 🎸"))
     }
 
     @Test
@@ -1002,28 +947,15 @@ class CampScreenTest {
     }
 
     @Test
-    fun `a Camp queue's row says who its song is for, you or a friend by the name you call them, none for one this phone does not know (4_5, design 3_2)`() {
-        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.LISTENING, "s-moss"))
-        val view = member(state = state(members = members))
-        fun to(self: String?) = campQueueRow(CampSong(bell, "h-bell", "s-kit", dedication = self?.let { CampDedication(it, "this solo is yours 🎸") }), view, me, now = false, local = null).to
-        assertEquals("Auk B", to("s-auk")?.name)
-        assertEquals("moss", to("s-moss")?.name)
-        assertTrue(to("s-wren")!!.you)
-        assertEquals("the host", "kit", to("s-kit")?.name)
-        assertNull("one who left", to("s-gone"))
-        assertNull(to(null))
-    }
-
-    @Test
     fun `a hand-over that does not go says so in a toast, one that goes says it was handed`() {
-        val sheet = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
-        assertTrue(sheet.substringBefore("} else {").contains("R.string.camp_handed"))
-        assertTrue(sheet.substringAfter("} else {").contains("Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info)"))
+        val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
+        assertTrue(sheet.substringBefore("} else {").contains("Res.string.camp_handed"))
+        assertTrue(sheet.substringAfter("} else {").contains("Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO))"))
     }
 
     @Test
     fun `the Camp's rules are kept for the next Camp only when the Camp took them T-A11-4`() {
-        val sheet = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("onRules = { rules ->").substringBefore("\n                },")
+        val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("onRules = { rules ->").substringBefore("\n                },")
         assertTrue(sheet.contains("if (camp.changeRules(rules)) store.update"))
     }
 
@@ -1053,7 +985,7 @@ class CampScreenTest {
 
     @Test
     fun `the F2 words are design 4_2's, and What leaves your phone says a Camp's friend requests go through its host (design 5_1)`() {
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("src/main/res/values/strings_huddle.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         val words = mapOf(
             "camp_add_friend" to "Add friend",
             "camp_requested" to "Requested",
@@ -1070,7 +1002,7 @@ class CampScreenTest {
             "camp_request_taken" to "Someone else took this request",
             "huddle_privacy_camp_requests" to "Friend requests in a Camp go through its host.",
         )
-        for ((key, text) in words) assertTrue(key, """<string name="$key">${text.replace("'", "\\'")}</string>""" in strings)
+        for ((key, text) in words) assertTrue(key, """<string name="$key">${text.replace("'", "\\'")}</string>""" in strings || """<string name="$key">$text</string>""" in strings)
         val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
         assertTrue(page.contains("HelpSheet(stringResource(R.string.huddle_privacy_title), stringResource(R.string.huddle_privacy), stringResource(R.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })"))
     }

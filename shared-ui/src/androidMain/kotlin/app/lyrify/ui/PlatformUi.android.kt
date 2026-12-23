@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.BreakIterator
 
 internal actual fun font(file: FontFile, weight: FontWeight, settings: FontVariation.Settings): Font = Font(
     when (file) {
@@ -152,6 +153,14 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.VISIBILITY -> R.drawable.ic_visibility
     Glyph.PHOTO_LIBRARY -> R.drawable.ic_photo_library
     Glyph.HIDE_IMAGE -> R.drawable.ic_hide_image
+    Glyph.BLUETOOTH -> R.drawable.ic_bluetooth
+    Glyph.DRAG_INDICATOR -> R.drawable.ic_drag_indicator
+    Glyph.HEADPHONES -> R.drawable.ic_headphones
+    Glyph.LOCAL_FIRE_DEPARTMENT -> R.drawable.ic_local_fire_department
+    Glyph.LOGOUT -> R.drawable.ic_logout
+    Glyph.PERSON -> R.drawable.ic_person
+    Glyph.SKIP_NEXT_FILL -> R.drawable.ic_skip_next_fill
+    Glyph.STOP_CIRCLE -> R.drawable.ic_stop_circle
 }
 
 @Composable
@@ -217,7 +226,11 @@ internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
     return ByteArrayOutputStream().also { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray()
 }
 
-internal actual fun graphemeCut(text: String, max: Int): String = text.take(max)
+internal actual fun graphemeCut(text: String, max: Int): String {
+    if (text.length <= max) return text
+    val graphemes = BreakIterator.getCharacterInstance().apply { setText(text) }
+    return text.substring(0, graphemes.preceding(max + 1))
+}
 
 internal actual fun nameScript(letter: String): NameScript = when (Character.UnicodeScript.of(letter.codePointAt(0))) {
     Character.UnicodeScript.GREEK -> NameScript.GREEK

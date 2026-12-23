@@ -61,6 +61,10 @@ import platform.UIKit.UIAccessibilityIsVoiceOverRunning
 import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIAccessibilityReduceTransparencyStatusDidChangeNotification
 import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
+import platform.Foundation.NSString
+import platform.Foundation.rangeOfComposedCharacterSequenceAtIndex
 
 /** Each font's file, read once for all its weights and sizes. */
 private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocking { Res.readBytes("font/${file.name.lowercase()}.ttf") } } }
@@ -147,7 +151,13 @@ internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
     }
 }
 
-internal actual fun graphemeCut(text: String, max: Int): String = text.take(max)
+@OptIn(ExperimentalForeignApi::class)
+@Suppress("CAST_NEVER_SUCCEEDS") // a Kotlin String is an NSString on Apple targets
+internal actual fun graphemeCut(text: String, max: Int): String {
+    if (text.length <= max) return text
+    // The cut goes where the grapheme holding the character at max starts.
+    return text.substring(0, (text as NSString).rangeOfComposedCharacterSequenceAtIndex(max.toULong()).useContents { location.toInt() })
+}
 
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
 

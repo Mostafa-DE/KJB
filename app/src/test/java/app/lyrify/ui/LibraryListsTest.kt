@@ -427,8 +427,8 @@ class LibraryListsTest {
         assertEquals(1, Regex("""SongLength\(""").findAll(row).count())
         // The handle keeps its 48 dp, at the row's start since fx15; since v4.3 it is QueueHandle, which the Camp queue shares.
         assertTrue(row.contains("QueueHandle(queue, item.uid, title, "))
-        val handle = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("internal fun QueueHandle(").substringBefore("\n}\n")
-        assertTrue(handle.substringBefore("R.string.queue_move, title").substringAfterLast("Box(").contains(".size(48.dp)"))
+        val handle = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText().substringAfter("fun QueueHandle(").substringBefore("\n}\n")
+        assertTrue(handle.substringBefore("contentDescription = label").substringAfterLast("Box(").contains(".size(48.dp)"))
         // Books keep where they stand, and no length.
         val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
         assertTrue(books.contains("StatusLines(status)"))

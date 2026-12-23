@@ -65,14 +65,14 @@ class CampScreenDeviceTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
-    /** :shared-ui's words for [name], as OnboardingScreenDeviceTest reads them: its Res is internal. */
-    private fun sharedWords(name: String): String {
+    /** :shared-ui's words for [name], filled with [args], as OnboardingScreenDeviceTest reads them: its Res is internal. */
+    private fun sharedWords(name: String, vararg args: Any): String {
         val res = Class.forName("app.lyrify.sharedui.Res")
         val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
         check(all is Map<*, *>)
         val words = all[name]
         check(words is StringResource) { name }
-        return runBlocking { getString(words) }
+        return runBlocking { getString(words, *args) }
     }
     private var shown by mutableStateOf(Shown(360.dp, 4, 1f))
 
@@ -158,18 +158,18 @@ class CampScreenDeviceTest {
                 StartCampSheet(able, listOf(friend("Rook", level = 1)), "Paper Lantern", CampSettings(), null, onDismiss = {}) { ids, rules -> started = ids to rules }
             }
         }
-        compose.onNodeWithText(context.getString(R.string.camp_invite_count, 10)).assertExists()
+        compose.onNodeWithText(sharedWords("camp_invite_count", 10)).assertExists()
         compose.onNodeWithText(context.getString(R.string.camp_invite_old)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.camp_start_text, "Paper Lantern")).assertExists()
+        compose.onNodeWithText(sharedWords("camp_start_text", "Paper Lantern")).assertExists()
         // Untick Auk: 9 of 10; Everyone controls; no sending.
         compose.onNodeWithText("Auk").performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_invite_count, 9)).assertExists()
+        compose.onNodeWithText(sharedWords("camp_invite_count", 9)).assertExists()
         // Friends can add songs only while only the host controls.
-        assertWhole(context.getString(R.string.camp_members_add), context.getString(R.string.camp_members_add))
+        assertWhole(sharedWords("camp_members_add"), sharedWords("camp_members_add"))
         compose.onNodeWithText(context.getString(R.string.camp_everyone)).performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_members_add)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.camp_auto_send)).performClick()
-        for (words in listOf(context.getString(R.string.camp_auto_send), context.getString(R.string.camp_who_controls))) assertWhole(words, words)
+        compose.onNodeWithText(sharedWords("camp_members_add")).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("camp_auto_send")).performClick()
+        for (words in listOf(sharedWords("camp_auto_send"), sharedWords("camp_who_controls"))) assertWhole(words, words)
         compose.onNodeWithText(context.getString(R.string.camp_start), useUnmergedTree = true).assertExists()
         compose.onNode(androidx.compose.ui.test.hasText(context.getString(R.string.camp_start)) and androidx.compose.ui.test.hasClickAction()).performClick()
         compose.runOnIdle {
@@ -181,7 +181,7 @@ class CampScreenDeviceTest {
     @Test
     fun startACampWithNothingPlayingAsksForASongFirst() {
         compose.setContent { Shell(1f) { StartCampSheet(listOf(friend("Auk")), emptyList(), null, CampSettings(), null, onDismiss = {}) { _, _ -> } } }
-        compose.onNodeWithText(context.getString(R.string.camp_start_nothing)).assertExists()
+        compose.onNodeWithText(sharedWords("camp_start_nothing")).assertExists()
         compose.onNode(androidx.compose.ui.test.hasText(context.getString(R.string.camp_start)) and androidx.compose.ui.test.hasClickAction()).assertIsNotEnabled()
     }
 
@@ -209,10 +209,10 @@ class CampScreenDeviceTest {
                 )
             }
         }
-        compose.onNodeWithText(context.getString(R.string.camp_late_ms, 120)).assertExists()
-        compose.onNodeWithContentDescription(context.getString(R.string.camp_late)).assertExists()
+        compose.onNodeWithText(sharedWords("camp_late_ms", 120)).assertExists()
+        compose.onNodeWithContentDescription(sharedWords("camp_late")).assertExists()
         compose.onNodeWithText(context.getString(R.string.camp_everyone)).performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_end_camp)).performClick()
+        compose.onNodeWithText(sharedWords("camp_end_camp")).performClick()
         compose.runOnIdle {
             assertEquals(CampControl.EVERYONE, rules?.control)
             assertEquals(1, ended)
@@ -227,9 +227,9 @@ class CampScreenDeviceTest {
                 CampSettingsSheet(false, who = sharedWords("camp_control_host"), rules = CampSettings(), lateMs = 0, keep = true, hostName = "Kit", cleanWords = false, onRules = {}, onKeep = {}, onLate = {}, onCleanWords = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
             }
         }
-        compose.onNodeWithText(context.getString(R.string.camp_settings_member)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.camp_who_controls)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.camp_leave_camp)).performClick()
+        compose.onNodeWithText(sharedWords("camp_settings_member")).assertExists()
+        compose.onNodeWithText(sharedWords("camp_who_controls")).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("camp_leave_camp")).performClick()
         compose.runOnIdle { assertEquals(1, left) }
     }
 
@@ -246,7 +246,7 @@ class CampScreenDeviceTest {
             Shell(1f) {
                 CampQueueSheet(
                     rows,
-                    context.getString(R.string.camp_queue_you),
+                    sharedWords("camp_queue_you"),
                     onAdd = { done += "add" },
                     onPlay = { done += "play ${rows[it].item!!.uid}" },
                     onOut = { done += "out ${it.uid}" },
@@ -260,10 +260,10 @@ class CampScreenDeviceTest {
         compose.onNodeWithText("· " + context.getString(R.string.camp_added_by, "Juniper"), useUnmergedTree = true).assertExists()
         // The song playing has no handle and no controls; each next song starts with its handle.
         compose.onNodeWithContentDescription("Move Paper Lantern").assertDoesNotExist()
-        compose.onNodeWithContentDescription(context.getString(R.string.camp_take_out, "Paper Lantern")).assertDoesNotExist()
+        compose.onNodeWithContentDescription(sharedWords("camp_take_out", "Paper Lantern")).assertDoesNotExist()
         compose.onNodeWithContentDescription("Move Copper Sky").assertExists()
         compose.onNodeWithText("Harbour Bells").performClick()
-        compose.onNodeWithContentDescription(context.getString(R.string.camp_take_out, "Copper Sky")).performClick()
+        compose.onNodeWithContentDescription(sharedWords("camp_take_out", "Copper Sky")).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_add_song)).performClick()
         compose.runOnIdle { assertEquals(listOf("play 3", "out 2", "add"), done) }
     }
@@ -272,9 +272,9 @@ class CampScreenDeviceTest {
     fun aMembersNextOffersAskToSkipListenOnMyOwnAndCancel() {
         val done = mutableListOf<String>()
         compose.setContent { Shell(2f) { MemberNextSheet("Korrimandel", "Paper Lantern", onAsk = { done += "ask" }, onOwn = { done += "own" }, onDismiss = { done += "cancel" }) } }
-        assertWhole(context.getString(R.string.camp_controls_title, "Korrimandel"), "the title")
-        compose.onNodeWithText(context.getString(R.string.camp_ask_skip)).performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_own)).performClick()
+        assertWhole(sharedWords("camp_controls_title", "Korrimandel"), "the title")
+        compose.onNodeWithText(sharedWords("camp_ask_skip")).performClick()
+        compose.onNodeWithText(sharedWords("camp_own")).performClick()
         compose.onNodeWithText(context.getString(R.string.remove_cancel)).performClick()
         compose.runOnIdle { assertEquals(listOf("ask", "own", "cancel"), done) }
     }
@@ -284,11 +284,11 @@ class CampScreenDeviceTest {
         var ended: String? = null
         var passed: Pair<String, String?>? = null
         compose.setContent { Shell(2f) { EndCampSheet(listOf(friend("Auk"), friend("Ouzel")), onEnd = { ended = it }, onPass = { heir, bye -> passed = heir.id to bye }, onDismiss = {}) } }
-        assertWhole(context.getString(R.string.camp_end_line), "the closing line's ask")
-        compose.onNodeWithText(context.getString(R.string.camp_end_all)).performScrollTo().performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_pass_pick)).performScrollTo().assertIsNotEnabled()
+        assertWhole(sharedWords("camp_end_line"), "the closing line's ask")
+        compose.onNodeWithText(sharedWords("camp_end_all")).performScrollTo().performClick()
+        compose.onNodeWithText(sharedWords("camp_pass_pick")).performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Ouzel").performScrollTo().performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_pass_to, "Ouzel")).performScrollTo().performClick()
+        compose.onNodeWithText(sharedWords("camp_pass_to", "Ouzel")).performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals("show", ended)
             assertEquals("f-Ouzel" to "rock", passed)
@@ -298,8 +298,8 @@ class CampScreenDeviceTest {
     @Test
     fun theEndSheetWithNobodyInTheCampCanOnlyEnd() {
         compose.setContent { Shell(1f) { EndCampSheet(emptyList(), onEnd = {}, onPass = { _, _ -> }, onDismiss = {}) } }
-        compose.onNodeWithText(context.getString(R.string.camp_pass_or)).assertDoesNotExist()
-        compose.onNodeWithText(context.getString(R.string.camp_end_all)).assertIsEnabled()
+        compose.onNodeWithText(sharedWords("camp_pass_or")).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("camp_end_all")).assertIsEnabled()
     }
 
     @Test
@@ -307,11 +307,11 @@ class CampScreenDeviceTest {
         val done = mutableListOf<String>()
         compose.setContent {
             Shell(2f) {
-                AskAnswerSheet(context.getString(R.string.camp_asks_join, "Kit"), context.getString(R.string.camp_asks_join_text), context.getString(R.string.camp_not_now), context.getString(R.string.camp_let_in), R.drawable.ic_check, onNo = { done += "no" }, onYes = { done += "in" })
+                AskAnswerSheet(sharedWords("camp_asks_join", "Kit"), sharedWords("camp_asks_join_text"), context.getString(R.string.camp_not_now), sharedWords("camp_let_in"), R.drawable.ic_check, onNo = { done += "no" }, onYes = { done += "in" })
             }
         }
-        assertWhole(context.getString(R.string.camp_asks_join, "Kit"), "the ask")
-        compose.onNodeWithText(context.getString(R.string.camp_let_in)).performClick()
+        assertWhole(sharedWords("camp_asks_join", "Kit"), "the ask")
+        compose.onNodeWithText(sharedWords("camp_let_in")).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_not_now)).performClick()
         compose.runOnIdle { assertEquals(listOf("in", "no"), done) }
     }
@@ -323,11 +323,11 @@ class CampScreenDeviceTest {
         var picks by mutableStateOf(listOf(CampPick.ADD, CampPick.JUST_ME))
         compose.setContent { Shell(2f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Korrimandel", onPick = { pick, _ -> picked += pick }, onDismiss = { cancelled++ }) } }
         compose.onNodeWithText(context.getString(R.string.camp_add)).performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_just_me)).performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_no_adding, "Korrimandel")).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("camp_just_me")).performClick()
+        compose.onNodeWithText(sharedWords("camp_no_adding", "Korrimandel")).assertDoesNotExist()
         picks = listOf(CampPick.JUST_ME)
         compose.onNodeWithText(context.getString(R.string.camp_add)).assertDoesNotExist()
-        assertWhole(context.getString(R.string.camp_no_adding, "Korrimandel"), "why not")
+        assertWhole(sharedWords("camp_no_adding", "Korrimandel"), "why not")
         compose.onNodeWithText(context.getString(R.string.remove_cancel)).performClick()
         compose.runOnIdle {
             assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), picked)
@@ -339,9 +339,9 @@ class CampScreenDeviceTest {
     fun anotherVersionAsksDeleteMineOrKeepBoth() {
         val done = mutableListOf<String>()
         compose.setContent { Shell(2f) { CampCopiesSheet("Tidewater", "Korrimandel", onDelete = { done += "delete" }, onKeep = { done += "keep" }, onDismiss = {}) } }
-        compose.onNodeWithText(context.getString(R.string.camp_copies_text, "Korrimandel")).assertExists()
-        compose.onNodeWithText(context.getString(R.string.camp_delete_mine)).performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_keep_both)).performClick()
+        compose.onNodeWithText(sharedWords("camp_copies_text", "Korrimandel")).assertExists()
+        compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
+        compose.onNodeWithText(sharedWords("camp_keep_both")).performClick()
         compose.runOnIdle { assertEquals(listOf("delete", "keep"), done) }
     }
 

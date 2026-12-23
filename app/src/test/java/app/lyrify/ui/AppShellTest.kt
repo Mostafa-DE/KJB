@@ -107,6 +107,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
+import app.lyrify.player.PlayerGraph
+import app.lyrify.audio.LiveEq
 
 /**
  * The shell's kept roots and the tab it opens on next time (area council u1, 2026-12-02): a dock destination's root
@@ -160,6 +162,9 @@ class AppShellTest {
         assertFalse(graph.features.toString(), "=false" in graph.features.toString())
         // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
         assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
+        // The Camp's sheets play and read "My speaker is late" through the app's own player and output (U2g).
+        assertSame(PlayerGraph.connection(compose.activity), graph.player)
+        assertSame(LiveEq.of(compose.activity).output, graph.output)
     }
 
     @Test

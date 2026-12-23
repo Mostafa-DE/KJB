@@ -1706,7 +1706,7 @@ class CampPartTest {
         assertEquals("$shown 2", made.book.value.current!!.name)
         assertEquals(shown, made.book.value.queue(id)!!.name)
         // The tap's sheet splits before it moves on; the app names it as the Camp's copy read ("Wren's Camp · 21:30").
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
         assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) { connection.ownCopy() connection.next()"))
         val graph = File("src/main/java/app/lyrify/player/PlayerGraph.kt").readText()
         assertTrue(graph.contains("{ queueLabel(app, core?.book?.value ?: QueueBook(), it) } },"))

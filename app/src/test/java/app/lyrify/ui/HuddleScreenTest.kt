@@ -665,7 +665,7 @@ class HuddleScreenTest {
         assertTrue(host.contains("CampSheet.Start(friend.id)"))
         assertTrue(host.contains("if (onPage != null) CampSheetsHost(campSheet)"))
         assertTrue(host.contains("!campPlayer(campView) && !campRejoin(campView)"))
-        assertTrue(File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().contains("read.camp, sheet.friend, onDismiss = close"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().contains("read.camp, sheet.friend, onDismiss = close"))
     }
 
     /** Sense audit M-15: nothing is shared while listening privately (Huddle.listening), whatever a friend's switch says. */

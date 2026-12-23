@@ -56,4 +56,14 @@
     <string name="lib_source_album">Album · %1$s</string>
     <string name="lib_source_playlist">Playlist · %1$s</string>
     <string name="lib_select">Select</string>
+    <string name="insights_close">Close</string>
+    <plurals name="lib_songs">
+        <item quantity="one">%1$s song</item>
+        <item quantity="other">%1$s songs</item>
+    </plurals>
+    <string name="player_not_on_phone">Not on your phone</string>
+    <string name="queue_move">Move %1$s</string>
+    <string name="queue_move_up">Move up</string>
+    <string name="queue_move_down">Move down</string>
+    <string name="launch_unreadable">KJB can't read your music yet</string>
 </resources>

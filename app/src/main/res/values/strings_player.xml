@@ -137,7 +137,6 @@
     <string name="queue_removed">Removed from queue</string>
     <string name="queue_remove_swipe">Remove</string>
     <string name="queue_remove">Remove from queue</string>
-    <string name="queue_move">Move %1$s</string>
     <string name="queue_move_up">Move up</string>
     <string name="queue_move_down">Move down</string>
     <string name="queue_song_more">More for %1$s</string>
