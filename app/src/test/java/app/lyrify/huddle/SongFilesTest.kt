@@ -4823,9 +4823,11 @@ class SongFilesTest {
 
         private fun play(file: SongFile, now: Boolean = false): SongRef? {
             val before = files.incoming.value[file.fileId]
+            val streamed = file.fileId in files.streaming.value
             val ref = (if (now) runBlocking { files.playableNow(file.hash) } else files.playable(file.hash)) ?: return null
             if (ref.path == "kjbfile://${file.fileId}") {
-                if (before?.temporary == true && (file.fileId to before.at) in ledger) broken.compareAndSet(null, "5: an ended Camp's temporary copy of ${file.fileId} handed to a later Camp")
+                // One streaming throughout plays from its window ([SongFiles.source] reads it first), never the ended Camp's copy: as in ready.
+                if (before?.temporary == true && (file.fileId to before.at) in ledger && !(streamed && file.fileId in files.streaming.value)) broken.compareAndSet(null, "5: an ended Camp's temporary copy of ${file.fileId} handed to a later Camp")
                 handed += file.fileId
             }
             return ref
