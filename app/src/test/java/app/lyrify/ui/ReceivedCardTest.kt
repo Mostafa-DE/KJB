@@ -24,11 +24,11 @@ import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
-import app.lyrify.huddle.FriendPlay
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleFiles
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleLog
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
@@ -39,18 +39,18 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.cardMatcher
 import app.lyrify.settings.DockTab
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.Assert.assertTrue
 
 /**
  * A friend's card opened (fx8, the owner's r5: a friend's card said Not in your library while its file came): the chip says

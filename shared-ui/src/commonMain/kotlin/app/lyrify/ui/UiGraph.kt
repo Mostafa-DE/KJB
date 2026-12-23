@@ -58,10 +58,10 @@ interface UiGraph {
     /** This library's matcher for friends' songs ([rememberCardMatcher]); null until the first is made. */
     val cardMatcher: StateFlow<CardMatcher?>
 
-    /** Friends' song files ([FriendSongButton], the Camp's sheets). */
+    /** Friends' song files ([FriendSongButton], the Camp's sheets, Huddle's sheets and Sent to you). */
     val songFiles: SongFilesPort
 
-    /** KJB's player (the Camp's sheets). */
+    /** KJB's player (the Camp's sheets, Huddle's sheets and Sent to you). */
     val player: PlayerUiPort
 
     /** The output music plays on, for its own "My speaker is late" (Camp settings). */

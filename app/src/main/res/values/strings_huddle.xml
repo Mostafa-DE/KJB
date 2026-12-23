@@ -177,7 +177,6 @@
     <!-- Camp (lane A3, KJB 4.2): a member's queue of the Camp they listen along to, "Wren's Camp". -->
     <string name="camp_queue">%1$s\'s Camp</string>
     <!-- Song files (4.2, lane A2): sending a song's own file, receiving it, the Wi-Fi switch. -->
-    <!-- "Send the song file too (8.4 MB)". -->
     <string name="huddle_file_not_sent">Couldn\'t send the song file. Try again later</string>
     <!-- On the Huddle page: "Auk asks for Paper Lantern again". -->
     <string name="huddle_file_asks">%1$s asks for %2$s again</string>
@@ -222,7 +221,6 @@
     <string name="camp_added_by_you">added by you</string>
     <!-- A song tapped in a Camp. -->
     <string name="camp_add">Add to the Camp</string>
-    <!-- Under a selection's count past what a Camp takes at once ("12 selected"). -->
     <string name="camp_add_to_text">Plays for everyone in the Camp</string>
     <!-- Leaving and ending. -->
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>

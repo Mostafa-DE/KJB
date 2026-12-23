@@ -1,6 +1,9 @@
 package app.lyrify.ui
 
 import android.os.Looper
+import android.text.format.DateFormat
+import android.text.format.DateUtils
+import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -34,6 +37,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
@@ -52,6 +56,8 @@ import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import java.util.Calendar
+import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -136,10 +142,20 @@ class PeekSheetTest {
     }
 
     @Test
-    fun theFriendsMenuSaysSinceWhenInTheSharedFullDate() {
-        val added = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-        compose.setContent { Shell { FriendMenuSheet(wren.copy(addedAt = added), onPage = {}, onCamp = null, onSheet = {}) } }
-        assertEquals(1, compose.onAllNodes(hasText("Friends since ${fullDate(added, System.currentTimeMillis())}", substring = true)).fetchSemanticsNodes().size)
+    fun theFriendsMenuSaysSinceWhenAsTheAppDidBeforeTheMove() {
+        // The line before U2e: DateUtils' FORMAT_SHOW_DATE, which on a phone adds the year only for another year's day.
+        // Robolectric's DateUtils reads its own clock, not today, so this year's leaves the year out by asking for it.
+        val thisYear = System.currentTimeMillis() - 60_000
+        val lastYear = Calendar.getInstance().apply { add(Calendar.YEAR, -1); set(Calendar.MONTH, Calendar.JUNE); set(Calendar.DAY_OF_MONTH, 15) }.timeInMillis
+        var friend by mutableStateOf(wren.copy(addedAt = thisYear, sharePlays = false))
+        compose.setContent { Shell { FriendMenuSheet(friend, onPage = {}, onCamp = null, onSheet = {}) } }
+        for (added in listOf(thisYear, lastYear)) {
+            friend = friend.copy(addedAt = added)
+            compose.waitForIdle()
+            val flags = DateUtils.FORMAT_SHOW_DATE or (if (added == thisYear) DateUtils.FORMAT_NO_YEAR else 0)
+            val line = "Friends since ${DateUtils.formatDateTime(compose.activity, added, flags)}"
+            assertEquals(line, 1, compose.onAllNodes(hasText(line)).fetchSemanticsNodes().size)
+        }
     }
 
     @Test
@@ -383,6 +399,28 @@ class PeekSheetTest {
             }
         }
         assertEquals(listOf(tide.path to listOf(wren.id)), sent)
+    }
+
+    @Test
+    fun sendToSaysTheFilesSizeAsTheAppDidBeforeTheMove() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        val big = tide.copy(sizeBytes = 5_400_000)
+        compose.setContent { Shell { SendToFriendSheet(listOf(big), CardKind.SONG, null, onDismiss = {}) } }
+        val row = "Send the song file too (${Formatter.formatShortFileSize(compose.activity, big.sizeBytes)})"
+        runCatching { compose.waitUntil(5_000) { count(row) > 0 } }
+        assertEquals(row, 1, count(row))
+    }
+
+    @Test
+    fun listenPrivatelySaysWhenAnHourEndsAsTheAppDidBeforeTheMove() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        fun until() = "Until ${DateFormat.getTimeFormat(compose.activity).format(Date(System.currentTimeMillis() + Huddle.HOUR_MS))}"
+        val before = until()
+        compose.setContent { Shell { HuddleSheetsHost(HuddleSheet.Privately, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) {} } }
+        runCatching { compose.waitUntil(5_000) { count("For an hour") > 0 } }
+        // A minute may turn while the sheet opens.
+        val words = setOf(before, until())
+        assertEquals(words.toString(), 1, words.sumOf { count(it) })
     }
 
     @Test

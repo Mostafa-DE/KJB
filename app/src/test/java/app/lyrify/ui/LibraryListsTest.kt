@@ -437,7 +437,8 @@ class LibraryListsTest {
 
     @Test
     fun `Huddle's song cards and rows show the song's length under the song's line or after its artist, said in words (read from the source)`() {
-        fun body(file: String, start: String, end: String = "\n}\n") = uiSources().single { it.name == file }.readText().substringAfter(start).substringBefore(end)
+        fun body(file: String, start: String, end: String = "\n}\n") =
+            uiSources().single { it.name == file }.readText().also { assertTrue(start, start in it) }.substringAfter(start).also { assertTrue(end, end in it) }.substringBefore(end)
         // Where the song's name is one line ("title · artist"), that line keeps its whole width: the length is the next
         // line of the same column, never beside it in a row (Grok review: beside it, it cut the song's name short).
         fun under(body: String, line: String, length: String) {
@@ -463,7 +464,7 @@ class LibraryListsTest {
         // Changed on purpose (item 140): where the friend's copy is follows, for a song not here.
         assertTrue(cardRow.contains("listOfNotNull(line, lengthWords(song.durationMs).ifEmpty { null }, words, status?.takeIf { match != null && !here })"))
         // A friend's song: after the artist; while they play, the bar under it ends with it instead.
-        assertTrue(body("HuddleSheets.kt", "private fun PeekSheet(", "fun RowScope.PeekTile(").contains("if (!playing) SongLength(play.song.durationMs)"))
+        assertTrue(body("HuddleSheets.kt", "fun PeekSheet(", "fun RowScope.PeekTile(").contains("if (!playing) SongLength(play.song.durationMs)"))
         // What <name> played: each play's line ends with it.
         val plays = body("HuddleHistory.kt", "private fun PlaysPage(")
         assertTrue(plays.contains("lengthMs = play.song.durationMs,"))

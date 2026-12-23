@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -514,6 +515,18 @@ class ChromeTest {
             runCatching { compose.waitUntil { heart?.first == stores } }
             assertEquals("$stores", stores, heart?.first)
         }
+    }
+
+    @Test
+    fun `a selection's bar says how many are selected and what a Camp takes, and All selects all`() {
+        var all = 0
+        compose.runOnUiThread {
+            compose.activity.setContent { LyrifyTheme { SelectionTopBar(12, all = false, under = false, backdrop = null, cap = 10, onLeave = {}) { all++ } } }
+        }
+        compose.onNodeWithText("12 selected").assertExists()
+        compose.onNodeWithText("Camp takes 10").assertExists()
+        compose.onNodeWithText("All").performClick()
+        compose.runOnIdle { assertEquals(1, all) }
     }
 
     @Test

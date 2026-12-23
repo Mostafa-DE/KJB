@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +32,15 @@ class HuddleSheetsIosTest {
         onNodeWithText("Wren").performClick()
         waitForIdle()
         assertEquals(listOf<String?>("f-wren"), picked)
+    }
+
+    @Test
+    fun theSixGlyphsU2eAddsDrawFromTheirOwnVectors() = runComposeUiTest {
+        val added = listOf(Glyph.ALBUM, Glyph.CHECK_CIRCLE, Glyph.EDIT, Glyph.HISTORY, Glyph.SWAP_HORIZ, Glyph.VISIBILITY_OFF)
+        var paths = emptyMap<Glyph, Int>()
+        setContent { paths = added.associateWith { vectorOf(glyph(it)).root.filterIsInstance<VectorPath>().size } }
+        waitForIdle()
+        assertEquals(emptyList(), added.filter { (paths[it] ?: 0) == 0 })
     }
 
     @Test

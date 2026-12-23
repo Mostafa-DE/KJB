@@ -83,7 +83,7 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = Unit
 
-    /** No downloads on the iPhone (UiFeatures.downloads off), so no answer to keep. */
+    /** None till U2h: Huddle is off on the iPhone; U2h keeps the answer for the iPhone's matcher. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit
 
     /** None until U2h/I2d brings UIActivityViewController (u-plan.md D4): Share link says it could not share. */

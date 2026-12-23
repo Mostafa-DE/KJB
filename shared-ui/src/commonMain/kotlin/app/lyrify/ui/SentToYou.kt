@@ -149,8 +149,7 @@ fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
 }
 
 /** Each song once, COMING as the card's own chip says. */
-@HiddenFromObjC
-fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>): Pair<Int, Int> {
+internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>): Pair<Int, Int> {
     val (coming, skipped) = cards.flatMap { card -> card.missing.map { card.friend to it } }
         .partition { (friend, song) -> haveOf(Match.Missing, null, incoming.values.filter { it.friendId == friend && it.song == song }.maxByOrNull { it.at }?.stage) == Have.COMING }
     val on = coming.mapTo(HashSet()) { it.second }
@@ -161,8 +160,8 @@ fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>): Pair<
 fun songsOf(cards: List<ReadCard>): List<Song> = cards.flatMap { it.songs }.distinctBy { it.path }
 
 /**
- * In [lifecycle] (the activity's scope, on the main thread at once), so the opened write and the note outlive the page.
- * The note's words are read first: a play with nothing to say waits on nothing.
+ * In [lifecycle] (the activity's scope, on the main thread), so the opened write and the note outlive the page. With
+ * nothing to say it plays at once; with a note it plays once the note's words are read.
  */
 @HiddenFromObjC
 fun playCards(graph: UiGraph, lifecycle: CoroutineScope, toasts: ToastState, cards: List<ReadCard>, source: QueueSource, shuffle: Boolean) {
@@ -188,8 +187,7 @@ fun playCards(graph: UiGraph, lifecycle: CoroutineScope, toasts: ToastState, car
 }
 
 /** The unopened cards with a song among those that [went]: the Camp takes only the first [app.lyrify.huddle.Messages.CAMP_ADD_MAX]. */
-@HiddenFromObjC
-fun openedOnPlay(cards: List<ReadCard>, went: List<SongRef>): List<String> {
+internal fun openedOnPlay(cards: List<ReadCard>, went: List<SongRef>): List<String> {
     val paths = went.mapTo(HashSet()) { it.path }
     return cards.filter { card -> !card.opened && card.songs.any { it.path in paths } }.map { it.id }
 }

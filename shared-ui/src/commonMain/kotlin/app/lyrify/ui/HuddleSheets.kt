@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,8 +50,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -672,6 +669,7 @@ private fun CardSongRow(song: CardSong, match: Match?, said: Boolean?, status: S
 }
 
 /** A Huddle sheet asked for from the page, Library's friends row or the host ([HuddleSheetsHost]); kept across a turn of the phone. */
+@HiddenFromObjC
 @Serializable
 sealed interface HuddleSheet {
     /** A friend's song, from their face or their card: Play, or Get <name>'s copy ([PeekSheet]). */
