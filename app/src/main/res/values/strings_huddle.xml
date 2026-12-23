@@ -16,26 +16,17 @@
     <!-- The Huddle page -->
     <string name="huddle_invite">Invite a friend</string>
     <string name="huddle_paste">Paste invite</string>
-    <!-- An invite no friend has joined yet: when it was sent ("Sent 2 hours ago"). -->
     <string name="huddle_no_answer">Couldn\'t reach Huddle. Check your connection and try again.</string>
-    <!-- A friend not playing now: what they played last ("Played Paper Lantern by Kit Calloway, 2 hours ago"). -->
-
-    <!-- Listen privately: no play is shared for a while. -->
-
-    <!-- Your name, typed once; friends see it. -->
     <string name="huddle_save">Save</string>
 
     <!-- Your photo and name (4.3): the Huddle page's header opens them in a sheet. -->
     <string name="huddle_profile_title">Your photo and name</string>
-
-
 
     <!-- Send to a friend: the song sheet, the player, an album's and a playlist's menu. -->
     <string name="huddle_send">Send to a friend</string>
 
     <!-- The start screen's row, and a card sent to you. -->
     <string name="huddle_from">From %1$s</string>
-    <!-- Get <name>'s copy (item 140): their phone sends the song file it has. -->
     <string name="huddle_not_found">Not in your library</string>
 
     <!-- Opening an invite link. -->
@@ -48,23 +39,11 @@
     <!-- Restore: the backup's friends, with the passphrase when they were locked with one. -->
     <string name="huddle_restore_row">Huddle friends</string>
 
-
-    <!-- The Huddle page: Listening now, Sent to you, Not playing. -->
-    <!-- A note a friend wrote, in quotes. -->
-
-
-
     <!-- A card a friend sent. -->
     <string name="huddle_sent_song">%1$s sent you a song</string>
     <string name="huddle_sent_album">%1$s sent you an album</string>
     <string name="huddle_sent_playlist">%1$s sent you a playlist</string>
 
-    <!-- A friend's song, from their face or card. -->
-
-    <!-- A friend's menu. -->
-
-    <!-- "Auk's recent plays". -->
-    <!-- Past friends (HY2): friends who left Huddle or whom you removed, their history kept on the phone. -->
     <!-- Camp (lane A3, KJB 4.2): a member's queue of the Camp they listen along to, "Wren's Camp". -->
     <string name="camp_queue">%1$s\'s Camp</string>
     <!-- Song files (4.2, lane A2): sending a song's own file, receiving it, the Wi-Fi switch. -->

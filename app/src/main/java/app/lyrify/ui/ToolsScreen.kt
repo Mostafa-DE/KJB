@@ -141,7 +141,7 @@ private fun aiLine(ai: AiState, waiting: Int?): ToolLine? {
 
 /**
  * Huddle's line on Tools: how many friends, with the cards not opened yet among the newest friends sent ([inbox],
- * [Huddle.inbox]) as its badge; what it is for before the first.
+ * [app.lyrify.huddle.Huddle.inbox]) as its badge; what it is for before the first.
  */
 fun huddleEntry(state: HuddleState, inbox: List<Received>): EntryRow = when {
     state.friends.isNotEmpty() -> {

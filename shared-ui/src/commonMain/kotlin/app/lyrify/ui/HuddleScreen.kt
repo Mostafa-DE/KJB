@@ -80,7 +80,6 @@ import app.lyrify.huddle.Invites
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.PendingInvite
 import app.lyrify.huddle.Received
-import app.lyrify.library.Song
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.settings.DockTab
 import app.lyrify.sharedui.Res
@@ -158,14 +157,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // Huddle's page (Mix 2 of the approved mockup, handoff/huddle/preview-huddle-v4.html: friends playing now as big cards,
-// what they sent as postcards, the others below), its Tools row, Library's friends row with the newest card a friend
+// what they sent as postcards, the others below), Library's friends row with the newest card a friend
 // sent, and Huddle's host in the app (plan part 3 and 3b, user decisions 2026-11-22).
 
 /**
@@ -589,7 +587,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                         item(key = "example") {
                             val example = stringResource(Res.string.huddle_example)
                             Column(Modifier.alpha(EXAMPLE_ALPHA).clearAndSetSemantics { contentDescription = example }) {
-                                Text(stringResource(Res.string.huddle_example).uppercase(), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
+                                Text(example.uppercase(), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
                                 Postcard(
                                     stringResource(Res.string.huddle_example_note),
                                     stringResource(Res.string.huddle_example_friend),
@@ -790,7 +788,7 @@ private fun PassphraseDialog(onDismiss: () -> Unit) {
 
 /** A passphrase field: hidden as it is typed, the keyboard's password layout, no suggestions. */
 @Composable
-fun PassphraseField(value: String, onValue: (String) -> Unit, label: String, isError: Boolean = false) {
+internal fun PassphraseField(value: String, onValue: (String) -> Unit, label: String, isError: Boolean = false) {
     LyrifyField(
         value,
         onValue,

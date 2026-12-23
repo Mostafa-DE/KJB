@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalObjCRefinement::class)
-
 package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -79,8 +77,6 @@ import app.lyrify.sharedui.lib_delete
 import app.lyrify.sharedui.lib_not_saved
 import app.lyrify.sharedui.menu_more
 import app.lyrify.sharedui.remove_cancel
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
@@ -113,8 +109,7 @@ fun HuddleHistoryPage(page: Page.HuddlePages) {
 }
 
 /** [plays] (the newest first) by the day each began on the phone's clock ([zone]), the newest day first. */
-@HiddenFromObjC
-fun playDays(plays: List<FriendPlay>, zone: TimeZone): List<Pair<LocalDate, List<FriendPlay>>> =
+internal fun playDays(plays: List<FriendPlay>, zone: TimeZone): List<Pair<LocalDate, List<FriendPlay>>> =
     plays.groupBy { dayOf(it.at, zone).date }.toList()
 
 /**

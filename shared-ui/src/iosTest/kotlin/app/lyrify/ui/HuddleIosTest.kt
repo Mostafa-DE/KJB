@@ -60,11 +60,12 @@ class HuddleIosTest {
     }
 
     @Test
-    fun theChecklistGlyphDrawsPaths() = runComposeUiTest {
-        var paths = 0
-        // Its paths sit in one group, which moves them into the 960 viewport.
-        setContent { paths = vectorOf(glyph(Glyph.CHECKLIST)).root.flatMap { (it as? VectorGroup)?.toList() ?: listOf(it) }.filterIsInstance<VectorPath>().size }
+    fun theChecklistGlyphDrawsPathsMovedIntoItsViewport() = runComposeUiTest {
+        var group: VectorGroup? = null
+        // Its paths sit in one group, which moves them down into the 960 viewport; without the move they draw above it.
+        setContent { group = vectorOf(glyph(Glyph.CHECKLIST)).root.filterIsInstance<VectorGroup>().single() }
         waitForIdle()
-        assertTrue(paths > 0)
+        assertEquals(960f, group?.translationY)
+        assertTrue(group!!.filterIsInstance<VectorPath>().isNotEmpty())
     }
 }
