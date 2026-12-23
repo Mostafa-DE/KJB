@@ -2,9 +2,18 @@ package app.lyrify.ui
 
 import android.content.Context
 import android.content.res.Resources
+import android.os.Build
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import app.lyrify.Lyrify
+import app.lyrify.audio.LiveEq
+import app.lyrify.audio.OutputKey
+import app.lyrify.data.LedgerState
+import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFilesPort
@@ -12,6 +21,9 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,7 +38,7 @@ class AndroidUiGraph(
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true,
+        huddle = true, photos = true,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) {
@@ -49,9 +61,43 @@ class AndroidUiGraph(
 
     override val camp: Camp get() = HuddleGraph.camp(context)
 
+    override val campLog: CampLog get() = HuddleGraph.campLog(context)
+
     override val cardMatcher: StateFlow<CardMatcher?> get() = HuddleGraph.matcher(context)
 
     override val songFiles: SongFilesPort get() = HuddleGraph.files(context)
 
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
+
+    override val player: PlayerUiPort get() = PlayerGraph.connection(context)
+
+    override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
+
+    @Composable
+    override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets {
+        val sheets = rememberSongSheets()
+        rememberLibraryUi()?.let { SongSheetsHost(sheets, it, onActed = onActed) }
+        return remember(sheets) {
+            object : TrashSheets {
+                override val open: Boolean get() = sheets.open != null
+
+                override fun show(songs: List<SongRef>) = sheets.show(OpenSheet.Trash(songs))
+            }
+        }
+    }
+
+    @Composable
+    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = SongPickerScreen(ledger, onDismiss) { onPick(it.path) }
+
+    override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Downloads.answer(context, song, path, yes)
+
+    override val shareSheet: ShareSheet = object : ShareSheet {
+        override fun shareText(text: String): Boolean = shareMessage(context, text) == Shared.Opened
+    }
+
+    override fun copyText(label: String, text: String): Boolean {
+        copy(context.applicationContext, label, text)
+        // Android 13 and later say so themselves.
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    }
 }

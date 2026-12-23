@@ -17,12 +17,17 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import app.lyrify.audio.OutputKey
+import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.FavouritesPort
@@ -31,6 +36,7 @@ import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
@@ -512,6 +518,18 @@ class ChromeTest {
     }
 
     @Test
+    fun `a selection's bar says how many are selected and what a Camp takes, and All selects all`() {
+        var all = 0
+        compose.runOnUiThread {
+            compose.activity.setContent { LyrifyTheme { SelectionTopBar(12, all = false, under = false, backdrop = null, cap = 10, onLeave = {}) { all++ } } }
+        }
+        compose.onNodeWithText("12 selected").assertExists()
+        compose.onNodeWithText("Camp takes 10").assertExists()
+        compose.onNodeWithText("All").performClick()
+        compose.runOnIdle { assertEquals(1, all) }
+    }
+
+    @Test
     fun `a main page's header ends with Huddle, opening its page, only where the phone has Huddle`() {
         listOf(true, false).forEach { huddle ->
             val nav = Navigator(NavState.start(DockTab.LIBRARY))
@@ -603,7 +621,7 @@ class ChromeTest {
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle,
+            insights = false, huddle = huddle, photos = false,
         )
 
         override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -624,9 +642,23 @@ class ChromeTest {
         }
         override val huddle: Huddle get() = error("ChromeTest reads no Huddle")
         override val camp: Camp get() = error("ChromeTest reads no Camp")
+        override val campLog: CampLog get() = error("ChromeTest reads no Camp log")
+        override val shareSheet: ShareSheet get() = error("ChromeTest shares nothing")
+
+        override fun copyText(label: String, text: String): Boolean = error("ChromeTest copies nothing")
         override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
+        override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
+        override val output = MutableStateFlow(OutputKey.SPEAKER)
+
+        @Composable
+        override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = error("ChromeTest trashes nothing")
+
+        @Composable
+        override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = error("ChromeTest picks no song")
+
+        override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
     }
 
     private class FakeCovers : CoverPort {

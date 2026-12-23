@@ -211,8 +211,6 @@
         <item quantity="one">%d selected</item>
         <item quantity="other">%d selected</item>
     </plurals>
-    <string name="lib_leave_selection">Leave selection</string>
-    <string name="lib_all">All</string>
     <string name="lib_add">Add</string>
     <string name="lib_more">More</string>
 

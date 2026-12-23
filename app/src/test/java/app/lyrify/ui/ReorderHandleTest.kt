@@ -65,12 +65,16 @@ import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.ClockSample
+import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleLog
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.Received
+import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
 import app.lyrify.library.Library
@@ -82,6 +86,7 @@ import app.lyrify.library.song
 import app.lyrify.library.arranged
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
@@ -154,6 +159,10 @@ class ReorderHandleTest {
 
     @Test(timeout = TIMEOUT_MS) fun aSecondDragStartedWhileAQueuePagesFirstSongSettlesMovesItsSongToo() = queueQuickSecondDrag(page = true)
 
+    @Test(timeout = TIMEOUT_MS) fun aSongTakenOutAboveWhileTheQueueSheetsSongIsDraggedStillLandsItWhereItWasDropped() = queueTakenOutMidDrag(page = false)
+
+    @Test(timeout = TIMEOUT_MS) fun aSongTakenOutAboveWhileAQueuePagesSongIsDraggedStillLandsItWhereItWasDropped() = queueTakenOutMidDrag(page = true)
+
     @Test(timeout = TIMEOUT_MS) fun aLongPressAndMoveOnAQueueSheetRowMovesNoSong() = queueBodyHold(page = false)
 
     @Test(timeout = TIMEOUT_MS) fun aLongPressAndMoveOnAQueuePageRowMovesNoSong() = queueBodyHold(page = true)
@@ -213,6 +222,25 @@ class ReorderHandleTest {
         assertEquals(before.items.map { it.uid }.toMutableList().apply { add(3, removeAt(1)) }.apply { add(4, removeAt(5)) }, uids())
     }
 
+    private fun queueTakenOutMidDrag(page: Boolean) {
+        val before = queue(6, page)
+        // Lantern Moss 5 two rows up, then Lantern Moss 2 goes before a frame draws the list again: the drop reads the queue
+        // as it is now, not the rows last drawn.
+        compose.mainClock.autoAdvance = false
+        try {
+            handle("Lantern Moss 5.mp3").performTouchInput {
+                down(center)
+                repeat(20) { moveBy(Offset(0f, -QUEUE_ROW.toPx() / 10)) }
+            }
+            compose.runOnUiThread { PlayerGraph.connection(compose.activity).remove(before.id, before.items[1].uid) }
+            handle("Lantern Moss 5.mp3").performTouchInput { up() }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        settle()
+        assertEquals(before.items.map { it.uid }.let { listOf(it[0], it[4], it[2], it[3], it[5]) }, uids())
+    }
+
     private fun queueBodyHold(page: Boolean) {
         val before = queue(6, page)
         compose.onNodeWithText("Lantern Moss 2.mp3").performTouchInput {
@@ -257,7 +285,7 @@ class ReorderHandleTest {
     }
 
     /** The handle of [title]'s queue row, which TalkBack calls "Move [title]". */
-    private fun handle(title: String) = compose.onNodeWithContentDescription(compose.activity.getString(R.string.queue_move, title))
+    private fun handle(title: String) = compose.onNodeWithContentDescription(sharedWords("queue_move", title))
 
     /** [count] made-up songs playing from the first, in the Queue sheet or ([page]) the queue's own page. */
     private fun queue(count: Int, page: Boolean): Queue {
@@ -307,7 +335,7 @@ class ReorderHandleTest {
         val results = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(LONG, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         assertEquals(1, results.single().lineCount)
-        compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("camp_ran_out_text")).assertDoesNotExist()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -329,10 +357,10 @@ class ReorderHandleTest {
     fun aCampMemberSeesTheCampQueueInTheHostsOrderWithNoHandleAndNoControls() {
         campQueue(host = false, next = listOf(3, 2, 4))
         assertTrue(compose.onAllNodes(hasContentDescriptionPrefix("Move ")).fetchSemanticsNodes().isEmpty())
-        for (title in listOf("Lantern Moss 1", "Lantern Moss 2")) compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, title)).assertDoesNotExist()
+        for (title in listOf("Lantern Moss 1", "Lantern Moss 2")) compose.onNodeWithContentDescription(sharedWords("camp_take_out", title)).assertDoesNotExist()
         val tops = listOf("Lantern Moss 1", "Lantern Moss 3", "Lantern Moss 2", "Lantern Moss 4").map { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
         assertEquals(tops.sorted(), tops)
-        compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("camp_ran_out_text")).assertDoesNotExist()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -347,7 +375,7 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun theHostTakesTheSongPlayingOutOfItsCampQueueAndTheNextOnePlaysForEveryone() {
         campQueue(host = true)
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, "Lantern Moss 1")).performClick()
+        compose.onNodeWithContentDescription(sharedWords("camp_take_out", "Lantern Moss 1")).performClick()
         settle()
         assertEquals(listOf(2L, 3L, 4L, 5L, 6L), ids())
     }
@@ -380,7 +408,7 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun aDragDownOnACampQueueRowsWordsStillDragsTheSheetAndMovesNoSong() {
         campQueue(host = true)
-        val title = { compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).getUnclippedBoundsInRoot().top }
+        val title = { compose.onNodeWithText(sharedWords("camp_queue_title")).getUnclippedBoundsInRoot().top }
         val top = title()
         compose.onNodeWithText("Lantern Moss 3").performTouchInput {
             down(center)
@@ -419,7 +447,7 @@ class ReorderHandleTest {
         runBlocking { assertTrue(HuddleGraph.camp(compose.activity).pick(2L)) }
         compose.waitForIdle()
         // Lantern Moss 2 shows as the song playing at once, the drag still held: no handle and no tap that plays it.
-        val plays = { title: String -> compose.onAllNodes(SemanticsMatcher("plays $title") { it.config.getOrNull(SemanticsActions.OnClick)?.label == compose.activity.getString(R.string.camp_play_row, title) }).fetchSemanticsNodes().isNotEmpty() }
+        val plays = { title: String -> compose.onAllNodes(SemanticsMatcher("plays $title") { it.config.getOrNull(SemanticsActions.OnClick)?.label == sharedWords("camp_play_row", title) }).fetchSemanticsNodes().isNotEmpty() }
         handle("Lantern Moss 2").assertDoesNotExist()
         assertFalse("Lantern Moss 2 plays on a tap", plays("Lantern Moss 2"))
         assertTrue(plays("Lantern Moss 4"))
@@ -458,11 +486,11 @@ class ReorderHandleTest {
         campQueue(host = true)
         val density = compose.activity.resources.displayMetrics.density
         // Fingers placed from the sheet's title, which stays where it is.
-        val title = compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).getUnclippedBoundsInRoot()
+        val title = compose.onNodeWithText(sharedWords("camp_queue_title")).getUnclippedBoundsInRoot()
         fun from(bounds: androidx.compose.ui.unit.DpRect) = Offset(((bounds.left + bounds.right) / 2 - title.left).value * density, ((bounds.top + bounds.bottom) / 2 - title.top).value * density)
         val grip = from(handle("Lantern Moss 3").getUnclippedBoundsInRoot())
-        val out = from(compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, "Lantern Moss 2")).getUnclippedBoundsInRoot())
-        compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).performTouchInput {
+        val out = from(compose.onNodeWithContentDescription(sharedWords("camp_take_out", "Lantern Moss 2")).getUnclippedBoundsInRoot())
+        compose.onNodeWithText(sharedWords("camp_queue_title")).performTouchInput {
             // Lantern Moss 3 held a row and a half down (shown under Lantern Moss 4), and another finger takes Lantern Moss 2,
             // above it, out: every place under it moves up one.
             down(0, grip)
@@ -483,7 +511,7 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun aCampQueueTakeOutOnASongDraggedAboveTheOneThatCameToPlayTakesThatSongOut() {
         campQueue(host = true)
-        val takeOut = { title: String -> compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, title)) }
+        val takeOut = { title: String -> compose.onNodeWithContentDescription(sharedWords("camp_take_out", title)) }
         // Lantern Moss 4 held and dragged above Lantern Moss 2; meanwhile Lantern Moss 2 comes to play.
         handle("Lantern Moss 4").performTouchInput {
             down(center)
@@ -497,7 +525,7 @@ class ReorderHandleTest {
         takeOut("Lantern Moss 4").performSemanticsAction(SemanticsActions.OnClick)
         settle()
         assertEquals(listOf(2L, 3L, 5L, 6L), ids())
-        compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).performTouchInput { up() }
+        compose.onNodeWithText(sharedWords("camp_queue_title")).performTouchInput { up() }
         // The song playing's Take out plays the next one for everyone.
         takeOut("Lantern Moss 2").performSemanticsAction(SemanticsActions.OnClick)
         settle()
@@ -514,7 +542,7 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun theHostsCampQueueThatRanOutSaysToAddASongUnderItsLastOne() {
         campQueue(host = true, count = 1, ranOut = true)
-        val line = compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).getUnclippedBoundsInRoot()
+        val line = compose.onNodeWithText(sharedWords("camp_ran_out_text")).getUnclippedBoundsInRoot()
         assertTrue(compose.onNodeWithText("Lantern Moss 1").getUnclippedBoundsInRoot().bottom <= line.top)
         assertTrue(line.bottom <= compose.onNodeWithText(compose.activity.getString(R.string.camp_add_song)).getUnclippedBoundsInRoot().top)
     }
@@ -541,7 +569,7 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun theHostsCampQueueSaysItRanOutOnceItsLastSongEndedOnItsOwn() {
         campQueue(host = true, count = 1, positionMs = 600_500)
-        compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).assertExists()
+        compose.onNodeWithText(sharedWords("camp_ran_out_text")).assertExists()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -557,7 +585,7 @@ class ReorderHandleTest {
         // Answered just now: said.
         camp(hosting.copy(answer = Timeline.Answer(now, Timeline.Outcome.LAST)))
         compose.waitUntil { toasts.current != null }
-        assertEquals(compose.activity.getString(R.string.camp_tap_last, "Wren"), toasts.current?.toast?.text)
+        assertEquals(sharedWords("camp_tap_last", "Wren"), toasts.current?.toast?.text)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -636,7 +664,7 @@ class ReorderHandleTest {
         fun absent(text: String) = assertTrue(text, compose.onAllNodes(hasText(text) or hasContentDescription(text)).fetchSemanticsNodes().isEmpty())
         fun campRows() {
             compose.onNodeWithText("Lantern Moss 3").assertExists()
-            compose.onNodeWithContentDescription(activity.getString(R.string.camp_take_out, "Lantern Moss 2")).assertExists()
+            compose.onNodeWithContentDescription(sharedWords("camp_take_out", "Lantern Moss 2")).assertExists()
         }
         // A song tapped elsewhere waits for the Camp's sheet with the songs the Camp would take, the player as it was.
         fun asks(songs: List<SongRef>, tap: () -> Unit) {
@@ -758,7 +786,7 @@ class ReorderHandleTest {
             },
             "A2, A1 the Queue sheet's X and tap are the Camp's commands" to {
                 state(null, null)
-                compose.onNodeWithContentDescription(activity.getString(R.string.camp_take_out, "Lantern Moss 2")).performClick()
+                compose.onNodeWithContentDescription(sharedWords("camp_take_out", "Lantern Moss 2")).performClick()
                 settle()
                 assertEquals(listOf(1L, 3L, 4L, 5L, 6L), ids())
                 compose.onNodeWithText("Lantern Moss 4").performClick()
@@ -781,15 +809,15 @@ class ReorderHandleTest {
             ReadCard("c1", "f-wren", opened = false, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))),
             ReadCard("c2", "f-wren", opened = false, songs = emptyList(), missing = listOf(CardSong("Cedar Moss", "Made-up Band", null, 600_000))),
         )
-        val note = activity.resources.getQuantityString(R.plurals.huddle_cards_skipped, 1, 1)
+        val note = sharedPlural("huddle_cards_skipped", 1, "1")
         campQueue(host = true) { CampAnswerSheets(rememberCampView()) }
         HuddleGraph.camp(activity).attach(CampPlayerFake)
         try {
-            for ((pick, said) in listOf(R.string.camp_add to "Added 2 songs to the Camp" + ". " + note, R.string.camp_play_now to note)) {
+            for ((pick, said) in listOf(sharedWords("camp_add") to "Added 2 songs to the Camp" + ". " + note, sharedWords("camp_play_now") to note)) {
                 val written = huddle.cardsWritten.value
-                compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
-                compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(pick))).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText(activity.getString(pick)).performClick()
+                compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(pick)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(pick).performClick()
                 compose.waitUntil(10_000) {
                     shadowOf(Looper.getMainLooper()).idle()
                     toasts.current?.toast?.text == said && huddle.cardsWritten.value == written + 1
@@ -797,12 +825,88 @@ class ReorderHandleTest {
                 val shown = toasts.current
                 compose.mainClock.advanceTimeBy(2_000)
                 settle()
-                assertSame("one toast after ${activity.getString(pick)}", shown, toasts.current)
-                assertEquals("one opened write after ${activity.getString(pick)}", written + 1, huddle.cardsWritten.value)
+                assertSame("one toast after $pick", shown, toasts.current)
+                assertEquals("one opened write after $pick", written + 1, huddle.cardsWritten.value)
             }
         } finally {
             HuddleGraph.camp(activity).attach(null)
         }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSentToYouPlayAndShufflePlayOnTheGraphsPlayer() {
+        // u-plan.md U2e: Sent to you plays its cards on UiGraph's player, so the iPhone's page plays on its own.
+        val activity = compose.activity
+        val played = mutableListOf<Pair<List<SongRef>, Boolean>>()
+        val app = AndroidUiGraph(activity, activity.resources, toasts)
+        val graph = object : UiGraph by app {
+            override val player = object : PlayerUiPort by app.player {
+                override fun play(songs: List<SongRef>, start: Int, source: QueueSource) {
+                    played += songs to false
+                }
+
+                override fun shuffle(songs: List<SongRef>, source: QueueSource) {
+                    played += songs to true
+                }
+            }
+        }
+        val cards = listOf(ReadCard("c-moss", "f-wren", opened = true, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))))
+        val source = cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle")
+        compose.runOnIdle {
+            playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = false)
+            playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = true)
+        }
+        val refs = songsOf(cards).map { it.ref }
+        compose.runOnIdle { assertEquals(listOf(refs to false, refs to true), played) }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSentToYouPlayWithNoCampClearsNewOnTheGraphsHuddle() {
+        // With no Camp to ask, the play takes New off its cards at once.
+        val activity = compose.activity
+        val app = AndroidUiGraph(activity, activity.resources, toasts)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(app.huddle) as HuddleLog
+        val graph = object : UiGraph by app {
+            override val player = object : PlayerUiPort by app.player {
+                override fun play(songs: List<SongRef>, start: Int, source: QueueSource) = Unit
+            }
+        }
+        val cards = (1..2).map { ReadCard("c-ember-$it", "f-auk", opened = false, songs = listOf(song("Music/Made up/Ember $it.mp3"))) }
+        runBlocking { assertTrue(history.keep(cards.mapIndexed { at, card -> Received(card.id, card.friend, 1_000L - at, Card(CardKind.SONG, listOf(CardSong("Ember ${at + 1}", "Made-up Band", null, 600_000)))) }, playsFrom = 0)) }
+        try {
+            compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+            val opened = { runBlocking { history.received("f-auk", 0, 20) }.orEmpty().filter { it.opened }.map { it.id } }
+            // Bounded, so cards left New fail by the set below.
+            runCatching {
+                compose.waitUntil(10_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    opened().size == 2
+                }
+            }
+            assertEquals(cards.map { it.id }.toSet(), opened().toSet())
+        } finally {
+            runBlocking { history.forget("f-auk") }
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSentToYouPlaysNoteCountsTheSongComingThroughTheGraphsSongFiles() {
+        val activity = compose.activity
+        val app = AndroidUiGraph(activity, activity.resources, toasts)
+        val ember = CardSong("Made-up Ember", "Made-up Band", null, 200_000)
+        val file = SongFile("audio:mp3:" + "e1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 327_680, 1, 9_000_000)
+        val graph = object : UiGraph by app {
+            override val player = object : PlayerUiPort by app.player {
+                override fun play(songs: List<SongRef>, start: Int, source: QueueSource) = Unit
+            }
+            override val songFiles = object : SongFilesPort by app.songFiles {
+                override val cards = MutableStateFlow(mapOf(file.fileId to IncomingFile(file.fileId, "f-auk", ember, file, FileStage.WAITING)))
+            }
+        }
+        val cards = listOf(ReadCard("c-ember", "f-auk", opened = true, songs = listOf(song("Music/Made up/Birch Moss.mp3")), missing = listOf(ember)))
+        compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals(sharedPlural("huddle_cards_coming", 1), toasts.current?.toast?.text)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -816,9 +920,9 @@ class ReorderHandleTest {
         campQueue(host = true) { CampAnswerSheets(rememberCampView()) }
         HuddleGraph.camp(activity).attach(CampPlayerFake)
         try {
-            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
-            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_play_now))).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(activity.getString(R.string.camp_play_now)).performClick()
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(sharedWords("camp_play_now"))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(sharedWords("camp_play_now")).performClick()
             // From the history itself: Huddle's read may wait on its move into the history, which a write from the main
             // thread holds while it resumes there, so blocking the main thread on it never ends.
             val opened = { runBlocking { history.received("f-wren", 0, 20) }.orEmpty().filter { it.opened }.map { it.id } }
@@ -844,7 +948,7 @@ class ReorderHandleTest {
         compose.runOnIdle {
             connection.play(songsOf(cards).map { it.ref }, 0, source)
             val first = connection.campPick.value
-            playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, source, shuffle = false)
+            playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, source, shuffle = false)
             assertNotSame(first, connection.campPick.value)
             assertTrue("held for the sheet", connection.campPick.value?.ahead != null)
             connection.picked(play = false)
@@ -921,7 +1025,7 @@ class ReorderHandleTest {
         fun memberRows(vararg titles: String) {
             titles.forEach { compose.onNodeWithText(it).assertExists() }
             titles.forEach { handle(it).assertDoesNotExist() }
-            titles.forEach { compose.onNodeWithContentDescription(activity.getString(R.string.camp_take_out, it)).assertDoesNotExist() }
+            titles.forEach { compose.onNodeWithContentDescription(sharedWords("camp_take_out", it)).assertDoesNotExist() }
         }
         fun refused(book: QueueBook) {
             val next = book.queue(copy)!!.items.last().uid

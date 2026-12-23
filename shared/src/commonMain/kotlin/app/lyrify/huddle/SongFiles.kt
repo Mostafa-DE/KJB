@@ -2,6 +2,7 @@
 
 package app.lyrify.huddle
 
+import app.lyrify.library.Song
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -162,6 +163,24 @@ interface SongFilesPort {
 
     /** Friends' files by id, as their cards say them (a kept postcard's file words). */
     val cards: StateFlow<Map<String, IncomingFile>>
+
+    /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
+    val incoming: StateFlow<Map<String, IncomingFile>>
+
+    /** A full disk's Camp songs: their audio's hash by file id, while they only play, never saved (fx12). */
+    val streaming: StateFlow<Map<String, String>>
+
+    /** Save on the Camp song [fileId]'s temporary copy (fx14); Get it ([other]) saves it beside another version here (u6). */
+    suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer
+
+    /** Send to a friend's "Send the song file too": [song]'s file to [friendIds] with the card's [note]. */
+    suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer
+
+    /** No thanks to the friend's file [fileId] with another version of its song here (u6); false when that did not go. */
+    suspend fun decline(fileId: String): Boolean
+
+    /** "Get <name>'s copy" asks waiting on a friend's phone ([Want]). */
+    val wants: StateFlow<List<Want>>
 }
 
 /** No friend's song files: nothing goes, nothing comes. */
@@ -175,6 +194,18 @@ object NoSongFiles : SongFilesPort {
     override suspend fun onDisk(path: String): Boolean = false
 
     override val cards: StateFlow<Map<String, IncomingFile>> = MutableStateFlow(emptyMap<String, IncomingFile>()).asStateFlow()
+
+    override val incoming: StateFlow<Map<String, IncomingFile>> = MutableStateFlow(emptyMap<String, IncomingFile>()).asStateFlow()
+
+    override val streaming: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap<String, String>()).asStateFlow()
+
+    override suspend fun keep(fileId: String, other: Boolean): KeepAnswer = KeepAnswer.NOT_SAVED
+
+    override suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer = SendAnswer.NO_ANSWER
+
+    override suspend fun decline(fileId: String): Boolean = false
+
+    override val wants: StateFlow<List<Want>> = MutableStateFlow(emptyList<Want>()).asStateFlow()
 }
 
 /** What a bucket's link answered: its status and its bytes. */

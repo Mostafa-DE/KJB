@@ -30,6 +30,9 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlin.native.HiddenFromObjC
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.atStartOfDayIn
+import platform.Foundation.timeZoneForSecondsFromGMT
 
 /**
  * Set by FormatsTest. Like Android, every call reads the phone's settings as they are now: the auto-updating locale
@@ -274,4 +277,23 @@ actual fun monthYear(timeMillis: Long): String {
     formatter.timeZone = zone()
     formatter.setLocalizedDateFormatFromTemplate("yMMM")
     return formatter.stringFromDate(nsDate(timeMillis))
+}
+
+@HiddenFromObjC
+actual fun fullDate(timeMillis: Long, nowMillis: Long): String {
+    val formatter = NSDateFormatter()
+    formatter.locale = locale()
+    formatter.timeZone = zone()
+    formatter.setLocalizedDateFormatFromTemplate(if (differentYear(timeMillis, nowMillis, zone())) "yMMMMd" else "MMMMd")
+    return formatter.stringFromDate(nsDate(timeMillis))
+}
+
+@HiddenFromObjC
+actual fun dayText(day: LocalDate, weekday: Boolean, year: Boolean): String {
+    val formatter = NSDateFormatter()
+    formatter.locale = locale()
+    // A day has no zone: its midnight in UTC, read in UTC.
+    formatter.timeZone = NSTimeZone.timeZoneForSecondsFromGMT(0)
+    formatter.setLocalizedDateFormatFromTemplate((if (year) "y" else "") + (if (weekday) "EEE" else "") + "MMMd")
+    return formatter.stringFromDate(nsDate(day.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()))
 }

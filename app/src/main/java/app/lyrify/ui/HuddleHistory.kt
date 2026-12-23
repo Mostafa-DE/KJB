@@ -49,6 +49,7 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Sent
 import app.lyrify.library.Song
+import app.lyrify.player.PlayerGraph
 import app.lyrify.stats.dayOf
 import java.time.LocalDate
 import java.time.ZoneId
@@ -406,7 +407,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                 },
                             ) {
                                 when (match) {
-                                    is Match.Found -> playIt(context, match.song, play, name, player)
+                                    is Match.Found -> playIt(PlayerGraph.connection(context), match.song, play, name, player)
                                     is Match.Maybe -> asking = play to match.song
                                     // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
                                     // its line says so.
@@ -438,7 +439,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
             onConfirm = {
                 asking = null
                 Downloads.answer(context, play.song, song.path, true)
-                playIt(context, song, play, name, player)
+                playIt(PlayerGraph.connection(context), song, play, name, player)
             },
             onDismiss = { asking = null },
             onDismissButton = {

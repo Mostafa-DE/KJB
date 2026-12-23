@@ -2,14 +2,21 @@
 
 package app.lyrify.ui
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
+import app.lyrify.audio.OutputKey
+import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.Flow
@@ -45,14 +52,66 @@ interface UiGraph {
     /** The Camp ([rememberCamp]). */
     val camp: Camp
 
+    /** The Camp log: whether a Camp's recap is here, and the recap (the Camp's ended card, CampRecap.kt). */
+    val campLog: CampLog
+
     /** This library's matcher for friends' songs ([rememberCardMatcher]); null until the first is made. */
     val cardMatcher: StateFlow<CardMatcher?>
 
-    /** Friends' song files ([FriendSongButton]). */
+    /** Friends' song files ([FriendSongButton], the Camp's sheets, Huddle's sheets and Sent to you). */
     val songFiles: SongFilesPort
+
+    /** KJB's player (the Camp's sheets, Huddle's sheets and Sent to you). */
+    val player: PlayerUiPort
+
+    /** The output music plays on, for its own "My speaker is late" (Camp settings). */
+    val output: StateFlow<OutputKey>
+
+    /**
+     * Move to trash's sheets, placed once where a screen asks for them (the Camp's Delete mine); [onActed] once one went
+     * ahead. Asked only while [UiFeatures.trash] is on (u-plan.md 8.1's Slots rule): Android's are SongActions.kt's, till
+     * U4c moves them and drops this.
+     */
+    @Composable
+    fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
+
+    /**
+     * The song picker, full screen, for a song to send a friend (Huddle's Send <name> a song); [onPick] gets the song's
+     * path. A slot (u-plan.md 8.1's Slots rule): Android's is TonesScreen.kt's SongPickerScreen, till U4b moves it and
+     * drops this; the iPhone draws none.
+     */
+    @Composable
+    fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit)
+
+    /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
+    fun answerDownload(song: CardSong, path: String, yes: Boolean)
 
     /** Whether the phone's network is Wi-Fi or another unmetered one. */
     val unmetered: StateFlow<Boolean>
+
+    /** The phone's share sheet ([InviteTicketSheet]'s Share link). */
+    val shareSheet: ShareSheet
+
+    /**
+     * [text] on the clipboard under [label] ([InviteTicketSheet]'s Copy link); true when the phone itself says it copied,
+     * so the screen says nothing more.
+     */
+    fun copyText(label: String, text: String): Boolean
+}
+
+/** The phone's share sheet (u-plan.md section 3): it grows a member per screen that shares. */
+@HiddenFromObjC
+interface ShareSheet {
+    /** Opens the sheet with [text] for any chat app; false when it could not open. */
+    fun shareText(text: String): Boolean
+}
+
+/** The trash sheets [UiGraph.rememberTrashSheets] placed: [open] while one shows; [show] asks to move [songs] to the trash. */
+@HiddenFromObjC
+interface TrashSheets {
+    val open: Boolean
+
+    fun show(songs: List<SongRef>)
 }
 
 /**
@@ -75,6 +134,7 @@ data class UiFeatures(
     val trash: Boolean,
     val insights: Boolean,
     val huddle: Boolean,
+    val photos: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

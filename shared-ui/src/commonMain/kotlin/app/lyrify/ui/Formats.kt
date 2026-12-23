@@ -10,6 +10,7 @@ import app.lyrify.sharedui.lib_length_minutes
 import app.lyrify.sharedui.tones_seconds
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlinx.datetime.LocalDate
 import org.jetbrains.compose.resources.PluralStringResource
 
 /**
@@ -64,6 +65,14 @@ expect fun signedNumber(number: Int): String
 /** [timeMillis] as an abbreviated month and a year: "Nov 2026". */
 @HiddenFromObjC
 expect fun monthYear(timeMillis: Long): String
+
+/** A day as Insights' cards and a Camp's recap say it: "Nov 23", with its [weekday] "Mon, Nov 23", with its [year] "Nov 23, 2026". */
+@HiddenFromObjC
+expect fun dayText(day: LocalDate, weekday: Boolean = false, year: Boolean = false): String
+
+/** [timeMillis]'s day with its month in full, "November 23", and its year when it is not [nowMillis]'s: "November 23, 2025". */
+@HiddenFromObjC
+expect fun fullDate(timeMillis: Long, nowMillis: Long): String
 
 /** A time as the player shows it: "1:42", or "1:02:03" past an hour. */
 @HiddenFromObjC

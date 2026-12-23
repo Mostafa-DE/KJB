@@ -1,10 +1,13 @@
 package app.lyrify.ui
 
 import android.app.Application
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
+import android.view.ContextThemeWrapper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
@@ -20,6 +23,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,6 +32,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -96,9 +103,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
+import app.lyrify.player.PlayerGraph
+import app.lyrify.audio.LiveEq
 
 /**
  * The shell's kept roots and the tab it opens on next time (area council u1, 2026-12-02): a dock destination's root
@@ -152,6 +162,9 @@ class AppShellTest {
         assertFalse(graph.features.toString(), "=false" in graph.features.toString())
         // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
         assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
+        // The Camp's sheets play and read "My speaker is late" through the app's own player and output (U2g).
+        assertSame(PlayerGraph.connection(compose.activity), graph.player)
+        assertSame(LiveEq.of(compose.activity).output, graph.output)
     }
 
     @Test
@@ -456,6 +469,139 @@ class AppShellTest {
         unmetered.value = true
         compose.waitForIdle()
         compose.onNodeWithText("Waiting for the song file").assertExists()
+    }
+
+    @Test
+    fun anInviteSharesAndCopiesItsLinkThroughTheProvidedGraphAndSaysCopiedOnlyWhenThePhoneDoesNot() {
+        // Share link and Copy link go to the graph's share sheet and clipboard: a phone that says it copied (Android 13 and
+        // later) gets no second word, one that does not gets Link copied, and only a share sheet that could not open is
+        // said, as :app's say(resources, Shared) says it. Each wait ends in an assertion; a message that must not come is
+        // watched for until the button is enabled again, which the sheet does only after its message has gone.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
+        val copied = mutableListOf<Pair<String, String>>()
+        val shared = mutableListOf<String>()
+        var saysItself = true
+        var opens = true
+        val toasts = ToastState()
+        val saved = SaveableStateRegistry(null) { true }
+        try {
+            compose.setContent {
+                val app = rememberAndroidUiGraph(toasts)
+                val graph = remember(app) {
+                    object : UiGraph by app {
+                        override val huddle = huddle
+                        override val shareSheet = object : ShareSheet {
+                            override fun shareText(text: String): Boolean = opens.also { shared += text }
+                        }
+
+                        override fun copyText(label: String, text: String): Boolean = saysItself.also { copied += label to text }
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts, LocalSaveableStateRegistry provides saved) {
+                    LyrifyTheme { InviteTicketSheet(null, onDismiss = {}) }
+                }
+            }
+            compose.onNodeWithText("Copy link").performClick()
+            runCatching { compose.waitUntil(5_000) { copied.isNotEmpty() } }
+            runCatching { compose.waitUntil(5_000) { toasts.current != null || compose.onAllNodes(hasText("Copy link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
+            assertEquals(listOf("Huddle"), copied.map { it.first })
+            assertEquals(null, toasts.current)
+            saysItself = false
+            compose.onNodeWithText("Copy link").performClick()
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            assertEquals("Link copied", toasts.current?.toast?.text)
+            // One ticket, one link: the second Copy hands over the link the first made.
+            val link = copied.first().second
+            assertEquals(listOf(link, link), copied.map { it.second })
+            // The message sits over the sheet's buttons until it goes.
+            toasts.current?.dismiss()
+            runCatching { compose.waitUntil(5_000) { toasts.current == null } }
+            val message = "Join me on KJB, so we can send each other songs. This link is for one person: $link"
+            compose.onNodeWithText("Share link").performClick()
+            runCatching { compose.waitUntil(5_000) { shared.isNotEmpty() } }
+            runCatching { compose.waitUntil(5_000) { toasts.current != null || compose.onAllNodes(hasText("Share link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
+            assertEquals(listOf(message), shared)
+            assertEquals(null, toasts.current)
+            opens = false
+            compose.onNodeWithText("Share link").performClick()
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            assertEquals(listOf(message, message), shared)
+            val resources = compose.activity.resources
+            assertEquals(Toast(resources.getQuantityString(R.plurals.share_failed, 1, 1), R.drawable.ic_error, Tone.ERROR), toasts.current?.toast)
+            // The ticket kept across a turn of the phone is a random UUID: 36 characters, version 4.
+            val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+            assertEquals(1, saved.performSave().values.flatten().filterIsInstance<String>().count(uuid::matches))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun theAppsGraphCopiesToTheClipboardSayingItselfOnAndroid13AndLaterAndSharesTextInTheShareSheet() {
+        val app = compose.activity
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
+        assertTrue(graph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
+        assertEquals("Huddle", clip?.description?.label)
+        assertEquals("https://kjb-huddle.up.railway.app/i/abc", clip?.getItemAt(0)?.text)
+        assertTrue(graph.shareSheet.shareText("Join me"))
+        val chooser = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        // From an Activity (MainActivity's graph): in its task, no new one.
+        assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
+        val send = chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+        assertEquals(Intent.ACTION_SEND, send?.action)
+        assertEquals("Join me", send?.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    @Test
+    fun aGraphOnAWrappedActivitySharesInTheActivitysTask() {
+        // A themed or localized context around the Activity (a dialog's, a sheet's) still starts the chooser in its task.
+        val app = compose.activity
+        assertTrue(AndroidUiGraph(ContextThemeWrapper(app, app.theme), app.resources, ToastState()).shareSheet.shareText("Join me"))
+        val chooser = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    @Test
+    fun theComposedGraphSharesInItsActivitysTask() {
+        lateinit var graph: UiGraph
+        compose.setContent { graph = rememberAndroidUiGraph(ToastState()) }
+        compose.waitForIdle()
+        assertTrue(graph.shareSheet.shareText("Join me"))
+        val chooser = Shadows.shadowOf(compose.activity).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    @Test
+    fun theAppStartGraphSharesFromTheApplicationAndCopies() {
+        // The graph Lyrify.onCreate makes holds the Application, not an Activity: a screen with no graph provided shares
+        // through it, and Android 9+ refuses an Activity start from there without a new task.
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val graph = uiGraph
+        assertTrue(runCatching { graph.shareSheet.shareText("Join me") }.getOrElse { throw AssertionError("share threw $it") })
+        val chooser = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, (chooser?.flags ?: 0) and Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertEquals("Join me", chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.getStringExtra(Intent.EXTRA_TEXT))
+        assertTrue(graph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        assertEquals("Huddle", app.getSystemService(ClipboardManager::class.java)?.primaryClip?.description?.label)
+    }
+
+    // As PlayerViewTest's Android 11 test, so CI's one test JVM reuses that sandbox: each new SDK and graphics pair keeps
+    // another ~100 MB there (UpdatesTest ran out of memory).
+    @Test
+    @Config(sdk = [30])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun beforeAndroid13TheAppsGraphCopiesAndLeavesTheWordToTheScreen() {
+        val app = compose.activity
+        assertFalse(AndroidUiGraph(app, app.resources, ToastState()).copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
+        assertEquals("Huddle", clip?.description?.label)
+        assertEquals("https://kjb-huddle.up.railway.app/i/abc", clip?.getItemAt(0)?.text)
     }
 
     @Test

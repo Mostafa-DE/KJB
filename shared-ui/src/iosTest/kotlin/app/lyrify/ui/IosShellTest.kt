@@ -30,6 +30,13 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class IosShellTest {
     @Test
+    fun theIPhonesGraphLeavesTheWordOfACopyToTheScreenAndHasNoShareSheetUntilU2h() {
+        // The simulator's test binary has no pasteboard server (PBErrorDomain 7), so what was copied is not read back here.
+        assertFalse(IosUiGraph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        assertFalse(IosUiGraph.shareSheet.shareText("Join me"))
+    }
+
+    @Test
     fun theIphoneHasNoneOfTheDroppedOrLaterFeatures() {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.

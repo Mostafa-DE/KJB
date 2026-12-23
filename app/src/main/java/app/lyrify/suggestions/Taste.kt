@@ -13,7 +13,6 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -479,7 +478,7 @@ data class FriendLove(val friends: Int, val playsThisWeek: Int)
 
 /**
  * Friends' plays matched to the library's music by title and artist ([TrackNames.normalize]) and, when both are known,
- * a length within [LENGTH_SLACK_MS]: a friend loves a song that is a favourite on their phone or that they played
+ * a length close enough ([friendSong]): a friend loves a song that is a favourite on their phone or that they played
  * [FRIEND_LOVES_AT] times or more in the last [FRIENDS_MS].
  */
 private fun friendLove(plays: List<FriendPlay>, library: Library, now: Long): Map<String, FriendLove> {
@@ -498,20 +497,9 @@ private fun friendLove(plays: List<FriendPlay>, library: Library, now: Long): Ma
     }.filterValues { it.friends > 0 || it.playsThisWeek > 0 }
 }
 
-/** A song's title and artist as friends' plays are matched by (Insights' friends too, stats/InsightsFigures.kt). */
-internal fun nameKey(title: String, artist: String?): String = TrackNames.normalize(title) + "|" + TrackNames.normalize(artist.orEmpty())
-
-/**
- * A friend's song in the library, from its songs by [nameKey] ([byName], each list in the library's order): the first
- * titled [title] by [artist] whose length is within [LENGTH_SLACK_MS] of [durationMs] when that is known.
- */
-internal fun friendSong(byName: Map<String, List<Song>>, title: String, artist: String?, durationMs: Long?): Song? =
-    byName[nameKey(title, artist)]?.firstOrNull { durationMs == null || abs(it.durationMs - durationMs) <= LENGTH_SLACK_MS }
-
 internal const val FRIENDS_MS: Long = 30 * 86_400_000L
 private const val WEEK_MS: Long = 7 * 86_400_000L
 private const val FRIEND_LOVES_AT = 3
-private const val LENGTH_SLACK_MS: Long = 2_000
 
 /** [similar] with each list kept to the artists the library has, by the library's own name for them. */
 private fun inLibrary(similar: Map<String, List<SimilarArtist>>, library: Library): Map<String, List<SimilarArtist>> {

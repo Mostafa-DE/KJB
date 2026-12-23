@@ -104,4 +104,550 @@
     <string name="huddle_playing_now">Playing now</string>
     <!-- A friend's menu. -->
     <string name="huddle_send_song_to">Send %1$s a song</string>
+    <string name="huddle_accept_bad">This invite link doesn't work. It may have been cut short.</string>
+    <string name="huddle_accept_expired">This invite has expired. Ask %1$s for a new one.</string>
+    <string name="huddle_accept_own">This is your own invite. Send it to a friend.</string>
+    <string name="huddle_accept_sent">%1$s sent you</string>
+    <string name="huddle_accept_taken">Someone already used this invite. Ask %1$s for a new one.</string>
+    <string name="huddle_accept_text">Friends in a Huddle see what each other plays and send each other songs.</string>
+    <string name="huddle_accept_title">%1$s invites you to Huddle</string>
+    <string name="huddle_accept_used">This invite was already used. Ask %1$s for a new link.</string>
+    <string name="huddle_already">You're already friends with %1$s</string>
+    <string name="huddle_copy_link">Copy link</string>
+    <string name="huddle_done">Done</string>
+    <!-- What the chat app's message says with an invite link. -->
+    <string name="huddle_invite_message">Join me on KJB, so we can send each other songs. This link is for one person: %1$s</string>
+    <string name="huddle_invite_message_album">I'm sending you the album %1$s on KJB. This link is for one person: %2$s</string>
+    <string name="huddle_invite_message_playlist">I'm sending you my playlist %1$s on KJB. This link is for one person: %2$s</string>
+    <string name="huddle_invite_message_song">I'm sending you %1$s on KJB. This link is for one person: %2$s</string>
+    <string name="huddle_join">Join</string>
+    <string name="huddle_join_name_hint">%1$s sees this name. You can change it later.</string>
+    <!-- "Join and play Paper Lantern". -->
+    <string name="huddle_join_play">Join and play %1$s</string>
+    <string name="huddle_join_sees">%1$s will see what you play, and you'll see theirs.</string>
+    <string name="huddle_join_stop">Stop sharing with %1$s, or listen privately, any time.</string>
+    <string name="huddle_joined">%1$s is your friend now</string>
+    <string name="huddle_joined_sharing_off">Off. %1$s doesn't see what you play. Songs still go both ways</string>
+    <string name="huddle_joined_sharing_on">On. %1$s sees each song you play</string>
+    <!-- The same switch on while you listen privately: nothing is shared until that ends. -->
+    <string name="huddle_joined_sharing_paused">On, but paused: %1$s sees nothing while you listen privately</string>
+    <string name="huddle_joined_text">You see each other's music now, and can send each other songs.</string>
+    <!-- The same line while they see none of yours: you listen privately, or your sharing is off. -->
+    <string name="huddle_joined_text_private">You see their music now, and can send each other songs.</string>
+    <string name="huddle_joined_title">%1$s joined your Huddle!</string>
+    <string name="huddle_link_copied">Link copied</string>
+    <!-- Your name, typed once; friends see it. -->
+    <string name="huddle_name_title">Your name</string>
+    <string name="huddle_not_now">Not now</string>
+    <string name="huddle_share_link">Share link</string>
+    <string name="huddle_share_plays">Share what I play</string>
+    <string name="huddle_ticket_admit">Admit one</string>
+    <string name="huddle_ticket_details">Only song details travel, never the files.</string>
+    <string name="huddle_ticket_kicker">Huddle ticket</string>
+    <string name="huddle_ticket_once">Works once, for one friend. Ends in 7\u00A0days.</string>
+    <!-- "A seat in Kea's Huddle". -->
+    <string name="huddle_ticket_seat">A seat in %1$s's Huddle</string>
+    <string name="huddle_ticket_sees">Once they join, you see what each other plays. Sharing is on for both of you.</string>
+    <string name="huddle_ticket_song">Comes with</string>
+    <string name="huddle_ticket_stop">Stop sharing with anyone, or listen privately, whenever you like.</string>
+    <string name="huddle_ticket_text">Send this ticket in any chat.</string>
+    <!-- Your own empty seat on the join screen. -->
+    <string name="huddle_you">You</string>
+    <!-- Your photo and name (4.3): the Huddle page's header opens them in a sheet. -->
+    <string name="huddle_photo_add">Add a photo</string>
+    <string name="huddle_photo_change">Change photo</string>
+    <string name="huddle_photo_crop">Drag and pinch to fit the circle</string>
+    <string name="huddle_photo_note">Friends see your photo on KJB 4.3 or newer</string>
+    <string name="huddle_photo_remove">Remove photo</string>
+    <string name="huddle_photo_use">Use this photo</string>
+    <string name="huddle_profile_title">Your photo and name</string>
+    <string name="huddle_save">Save</string>
+    <!-- A friend's song file whose audio is on this phone already (u6): nothing was downloaded or saved. -->
+    <string name="huddle_file_had">Already in your library</string>
+    <string name="huddle_file_no_thanks">No thanks</string>
+    <!-- Camp (lane A4, KJB 4.2): the Campfire header and the Camp's row in the player, its sheets, the Library card, the Rejoin and Getting bars (handoff/camp/preview-camp-v1.html, header A, button B). -->
+    <string name="camp_start">Start a Camp</string>
+    <string name="camp_you">You</string>
+    <string name="camp_host">Host</string>
+    <string name="camp_away">Away</string>
+    <!-- Who's in the Camp (cm1, v4.3): the header's faces open it; each person's line says where they are. -->
+    <string name="camp_members">Who's in the Camp</string>
+    <string name="camp_listening">Listening</string>
+    <string name="camp_getting_song">Getting the song</string>
+    <string name="camp_settings">Camp settings</string>
+    <string name="camp_queue_title">Camp queue</string>
+    <string name="camp_add_song">Add song</string>
+    <string name="camp_leave">Leave</string>
+    <string name="camp_not_now">Not now</string>
+    <!-- Start a Camp. -->
+    <string name="camp_start_text">Everyone plays their own copy of each song, in sync with you. Starting with %1$s.</string>
+    <string name="camp_start_nothing">Play a song first, then start a Camp with it.</string>
+    <string name="camp_invite">Invite</string>
+    <!-- "4 of 10 people": you and the friends ticked. -->
+    <string name="camp_invite_count">%1$s of 10 people</string>
+    <string name="camp_invite_text">Up to 10 people, you included. Each gets a notification.</string>
+    <!-- ss1: a Camp's phones all start each song together, which KJB 4.4 does; a friend before it cannot join, nor host for you. -->
+    <string name="camp_invite_newer">Needs KJB 4.4</string>
+    <string name="camp_invite_none">None of your friends can join a Camp yet: their KJB needs version 4.4.</string>
+    <!-- cm1: who can join a Camp, chosen by its host. -->
+    <string name="camp_join_who">Who can join</string>
+    <string name="camp_join_invite">Invite only</string>
+    <string name="camp_join_ask">Ask to join</string>
+    <string name="camp_join_free">Free to join</string>
+    <string name="camp_join_invite_text">Only the friends you pick.</string>
+    <string name="camp_join_ask_text">Friends with KJB 4.4 or newer see your Camp in KJB and ask to join. You let them in.</string>
+    <string name="camp_join_free_text">Friends with KJB 4.4 or newer see your Camp in KJB and join right away, up to 10 people.</string>
+    <string name="camp_is_open">Your Camp is on. Friends can join from KJB.</string>
+    <!-- The host's answer to a friend asking to join an Ask to join Camp, and what the friend hears. -->
+    <string name="camp_asks_join">%1$s asks to join</string>
+    <string name="camp_asks_join_text">They'll hear what plays now, in sync with you.</string>
+    <string name="camp_let_in">Let in</string>
+    <!-- cm1: the host lets a member on KJB 4.3 skip and pick songs for everyone, from Who's in the Camp. -->
+    <string name="camp_let_control">Let them control</string>
+    <string name="camp_take_control">Take back</string>
+    <string name="camp_member_controls">Can control</string>
+    <!-- cj1: the host invites more friends while the Camp runs, from Who's in the Camp. -->
+    <string name="camp_invite_friend">Invite a friend</string>
+    <string name="camp_invited">Invited</string>
+    <string name="camp_invite_more_text">Each gets a notification and joins right away. Up to 10 people, you included.</string>
+    <string name="camp_invite_everyone">Every friend whose KJB can join is in your Camp or has an invite.</string>
+    <string name="camp_invite_full">Your Camp is full: 10 people, you included.</string>
+    <string name="camp_not_invited">Couldn't send the invite. Try again</string>
+    <plurals name="camp_invited_count">
+        <item quantity="one">%1$s friend invited</item>
+        <item quantity="other">%1$s friends invited</item>
+    </plurals>
+    <!-- F1: a member asks the host (%1$s) to invite friends; the host is never told more than who asked for whom. -->
+    <string name="camp_ask_invite_title">Ask %1$s to invite</string>
+    <string name="camp_ask_invite_text">%1$s decides who gets an invite. You won't hear back.</string>
+    <string name="camp_ask_invite_group">Asked</string>
+    <string name="camp_ask_invite_button">Ask</string>
+    <string name="camp_ask_invite_everyone">Every friend of yours who can join is here or was asked.</string>
+    <string name="camp_ask_invite_full">This Camp is full.</string>
+    <string name="camp_ask_invite_used">Your %1$s are on the list. The host can still bring in more.</string>
+    <!-- "Wren wants to invite Auk": a member's ask, to the host. -->
+    <string name="camp_wants_invite">%1$s wants to invite %2$s</string>
+    <!-- F2: a friend request from one member of a Camp to another, through its host. -->
+    <string name="camp_add_friend">Add friend</string>
+    <string name="camp_requested">Requested</string>
+    <string name="camp_request_accept">Accept</string>
+    <string name="camp_wants_friends">%1$s wants to be friends</string>
+    <string name="camp_also_asked">%1$s also asked to be friends</string>
+    <string name="camp_wants_friends_text">You'll see each other's music and can send songs.</string>
+    <string name="camp_decline">Decline</string>
+    <string name="camp_stop_requests">Stop requests from %1$s</string>
+    <string name="camp_request_left">%1$s left the Camp</string>
+    <string name="camp_request_ended">This request ended</string>
+    <string name="camp_who_controls">Who controls</string>
+    <string name="camp_only_me">Only me</string>
+    <string name="camp_everyone">Everyone</string>
+    <string name="camp_only_me_text">Friends can ask you to skip, pause just for themselves, or step out and rejoin.</string>
+    <string name="camp_everyone_text">Anyone can skip, go back, pick a song, or add songs.</string>
+    <string name="camp_members_add">Friends can add songs</string>
+    <string name="camp_members_add_text">They play next, after songs friends added before.</string>
+    <string name="camp_members_invite">Friends can invite</string>
+    <string name="camp_members_invite_text">When they ask for someone who's also your friend, your invite goes right away. Off: you choose.</string>
+    <string name="camp_auto_send">Send songs friends don't have</string>
+    <string name="camp_auto_send_text">Your copy goes to them through KJB, up to 150 MB a song, deleted once they have it or after 3 days.</string>
+    <!-- "Your Camp is on. 3 friends invited." -->
+    <plurals name="camp_is_on">
+        <item quantity="one">Your Camp is on. %1$s friend invited.</item>
+        <item quantity="other">Your Camp is on. %1$s friends invited.</item>
+    </plurals>
+    <string name="camp_not_started">Couldn't start the Camp. Try again</string>
+    <!-- The first send, once. -->
+    <string name="camp_note_title">Send only songs you're allowed to share.</string>
+    <string name="camp_note_text">Shown once, the first time your songs may go to friends.</string>
+    <string name="camp_note_ok">Got it, start</string>
+    <!-- fx14: whether the songs a host sends stay on friends' phones, or come as temporary copies (huddle/Camp.kt received). -->
+    <string name="camp_members_keep">Friends can keep the songs</string>
+    <string name="camp_members_keep_text">Off, they get temporary copies that play in sync and are removed after. A change applies to the next song.</string>
+    <!-- A member's question as they join, once per join, when the host lets them keep songs. -->
+    <string name="camp_keep_ask">Keep this Camp's songs on your phone?</string>
+    <string name="camp_keep_ask_text">Songs you don't have come from %1$s so you hear them in sync, even on mobile data. Kept, they stay in your library. Not kept, they're temporary copies, removed after.</string>
+    <string name="camp_keep_yes">Keep</string>
+    <string name="camp_keep_no">Don't keep</string>
+    <!-- A member's Camp settings. -->
+    <string name="camp_keep_songs">Keep this Camp's songs</string>
+    <string name="camp_keep_songs_text">Songs you don't have download so you hear them in sync, even on mobile data. Off, they're temporary copies, removed after. A change applies to the next song.</string>
+    <string name="camp_keep_host_off">%1$s keeps songs temporary. Songs your phone doesn't have play as temporary copies, even on mobile data, and are removed after.</string>
+    <string name="camp_save_ask_text">It downloads to your phone and stays in your library.</string>
+    <string name="camp_save">Save</string>
+    <!-- Camp settings. -->
+    <string name="camp_settings_host">Yours to change while the Camp runs.</string>
+    <string name="camp_settings_member">Just for your phone.</string>
+    <string name="camp_late">My speaker is late</string>
+    <!-- "120 ms". -->
+    <string name="camp_late_ms">%1$s ms</string>
+    <string name="camp_late_text">KJB already takes off the delay your phone reports for a Bluetooth speaker. Slide if it still sounds behind the others.</string>
+    <string name="camp_leave_camp">Leave the Camp</string>
+    <string name="camp_end_camp">End the Camp</string>
+    <!-- The Camp queue. -->
+    <string name="camp_queue_you">Shared by everyone in the Camp. You control it.</string>
+    <string name="camp_queue_all">Shared by everyone in the Camp. Everyone controls it.</string>
+    <string name="camp_queue_host">Shared by everyone in the Camp. %1$s controls it.</string>
+    <!-- cm1: the host and the members it lets control: "Wren and Kit", "You and Kit", "Wren, Kit and you". -->
+    <string name="camp_queue_with">Shared by everyone in the Camp. %1$s control it.</string>
+    <string name="camp_you_in_list">you</string>
+    <!-- After a song's artist in the Camp queue: who added it, by the name Huddle shows them. -->
+    <string name="camp_added_by">added by %1$s</string>
+    <string name="camp_added_by_you">added by you</string>
+    <!-- The heart after who added a song: it is one of their favourites (TalkBack). -->
+    <string name="camp_in_favourites">In %1$s's Favourites</string>
+    <string name="camp_in_your_favourites">In your Favourites</string>
+    <string name="camp_play_row">Play %1$s now</string>
+    <string name="camp_take_out">Take %1$s out</string>
+    <!-- A member's Next while only the host controls. -->
+    <string name="camp_controls_title">%1$s controls this Camp</string>
+    <string name="camp_controls_text">Ask %1$s to skip %2$s, or step out and listen on your own for a while.</string>
+    <string name="camp_ask_skip">Ask to skip</string>
+    <string name="camp_ask_skip_text">%1$s sees it and decides.</string>
+    <string name="camp_own">Listen on my own</string>
+    <string name="camp_own_text">Plays the next song just for you. Rejoin any time.</string>
+    <string name="camp_asked_skip">Asked %1$s to skip</string>
+    <string name="camp_stepped_out">You stepped out. Rejoin any time.</string>
+    <!-- tl3: the host's Camp queue, under the last song, while nothing is left to play. -->
+    <string name="camp_ran_out_text">Add a song to keep the Camp going.</string>
+    <!-- A song tapped in a Camp. -->
+    <string name="camp_add">Add to the Camp</string>
+    <string name="camp_add_text">Plays for everyone, after songs friends added before.</string>
+    <string name="camp_play_now">Play it now in the Camp</string>
+    <string name="camp_play_now_text">Everyone hears it now.</string>
+    <string name="camp_just_me">Play just for me</string>
+    <string name="camp_just_me_text">You step out. The Camp goes on and you can rejoin.</string>
+    <string name="camp_no_adding">%1$s hasn't let friends add songs.</string>
+    <!-- Two copies of a Camp song. -->
+    <string name="camp_copies_title">You have another version</string>
+    <string name="camp_copies_text">Delete yours or keep both? The Camp plays %1$s's copy so everyone hears the same version. It is saved in your kjb folder, which KJB plays first.</string>
+    <string name="camp_delete_mine">Delete mine</string>
+    <string name="camp_delete_mine_text">Keep only %1$s's copy, in your kjb folder.</string>
+    <string name="camp_keep_both">Keep both</string>
+    <string name="camp_keep_both_text">KJB plays the one in its folder first.</string>
+    <!-- Leaving and ending. -->
+    <string name="camp_end_all">End for everyone</string>
+    <string name="camp_ended">The Camp ended. The song plays on.</string>
+    <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
+    <string name="camp_handed">%1$s has the mic. You left the Camp.</string>
+    <string name="camp_not_handed">%1$s just left, so the Camp is still yours.</string>
+    <!-- Camp settings' personal part (4.5, social). -->
+    <string name="camp_just_you">Just you</string>
+    <string name="camp_clean_words">Clean words</string>
+    <string name="camp_clean_words_text">Swaps the swear lines for Whoa 🤯, Hell yeah 🤘 and No way 😱</string>
+    <!-- The host's End sheet (4.5, social): a closing line everyone sees, or pass the mic and leave with a goodbye. -->
+    <string name="camp_end_line">Close the show with one line. Everyone sees it.</string>
+    <string name="camp_closing_none">Just end</string>
+    <string name="camp_end_recap">You get a recap. Everything else from this Camp is deleted.</string>
+    <string name="camp_pass_or">Or pass the mic and leave</string>
+    <!-- "Pass the mic to Auk and leave". -->
+    <string name="camp_pass_to">Pass the mic to %1$s and leave</string>
+    <string name="camp_pass_pick">Pick who gets the mic</string>
+    <!-- Goodbyes, on the End sheet and a member's Leave sheet. -->
+    <string name="camp_say_goodbye">Say goodbye</string>
+    <string name="camp_bye_none">Just leave</string>
+    <!-- Who's in the Camp (4.5, social): a member's own drink toggle, and where each person is. -->
+    <string name="camp_drink">Grabbing a drink 🍺</string>
+    <string name="camp_drink_back">Back in the pit 🤘</string>
+    <string name="camp_lost">Lost connection</string>
+    <!-- A one-song Add's dedication on the pick sheet (4.5, social): a friend in the Camp, then a one-line note. -->
+    <string name="camp_dedicate_to">Dedicate to… (optional)</string>
+    <string name="camp_dedicate_note">Add a note, like: this solo is yours 🎸</string>
+    <string name="camp_dedicate_first">Pick a friend first</string>
+    <string name="camp_dedicate_hint">Everyone sees it when the song starts. It stays in the Camp recap.</string>
+    <!-- A second dedication while yours is still to come goes in without it: "One dedication at a time. Paper Lantern went in without it 🤘". -->
+    <string name="camp_dedicate_one">One dedication at a time. %1$s went in without it 🤘</string>
+    <!-- A Camp queue row's dedication, after who added it: "added by Wren · For Auk". -->
+    <string name="camp_queue_for">For %1$s</string>
+    <string name="camp_suggest">Suggest</string>
+    <string name="camp_suggest_text">%1$s adds it for everyone or says not now.</string>
+    <string name="camp_suggest_sent">Sent to %1$s. Fingers crossed 🤘</string>
+    <string name="camp_suggest_wait">One song at a time. Try again soon 🤘</string>
+    <string name="camp_suggest_lost">Your suggestion didn't get through. Hit it again 🤘</string>
+    <!-- Camp (lane A3, KJB 4.2): a member's queue of the Camp they listen along to, "Wren's Camp". -->
+    <string name="camp_queue">%1$s's Camp</string>
+    <string name="camp_yours">Your Camp</string>
+    <string name="camp_with">Camp with %1$s</string>
+    <!-- The host's sync pill: "Live · 3 in sync". -->
+    <string name="camp_sync_live">Live · %1$s in Camp</string>
+    <string name="camp_sync_in">In sync</string>
+    <!-- ss1: a song change or seek waits a moment so every phone starts it at the same time. -->
+    <string name="camp_sync_starting">Starting together</string>
+    <string name="camp_sync_joining">Joining</string>
+    <string name="camp_sync_asking">Asking %1$s to let you in</string>
+    <string name="camp_sync_paused_here">Paused here</string>
+    <string name="camp_sync_paused_all">Paused for everyone</string>
+    <string name="camp_sync_waiting">Waiting for %1$s</string>
+    <!-- tl3: the host's pill while its Camp has nothing left to play. -->
+    <string name="camp_sync_ran_out">No songs left</string>
+    <string name="camp_sync_weak">Weak connection, Camp may drift</string>
+    <string name="camp_sync_getting">Getting %1$s's copy</string>
+    <string name="camp_sync_filling">Playing your music</string>
+    <!-- fx12: a full phone plays the Camp's song as it comes, and keeps none of it. -->
+    <string name="camp_sync_streaming">Not saved, no room</string>
+    <!-- A face for TalkBack: "Auk, away". -->
+    <string name="camp_face">%1$s, %2$s</string>
+    <!-- Who's in the Camp (cm1, v4.3): the header's faces open it; each person's line says where they are. -->
+    <string name="camp_members_see">See who's in the Camp</string>
+    <string name="camp_end">End</string>
+    <string name="camp_rejoin_line">Camp with %1$s is playing</string>
+    <string name="camp_rejoin_yours">Your Camp is playing</string>
+    <string name="camp_rejoin">Rejoin</string>
+    <string name="camp_filling">Playing your music. You'll rejoin Camp at the next song you have.</string>
+    <!-- While other music plays on for the Camp's song (4.3): "Getting Paper Lantern from Kit", over how much of it came. -->
+    <string name="camp_getting">Getting %1$s from %2$s</string>
+    <string name="camp_back">Back in sync</string>
+    <!-- Library's card, and the Huddle page's. -->
+    <string name="camp_join">Join</string>
+    <string name="camp_open">Open</string>
+    <string name="camp_new">New in Huddle</string>
+    <string name="camp_card_text">Listen together. Each phone plays its own copy, in sync with yours.</string>
+    <string name="camp_not_joined">Couldn't join the Camp. Try again</string>
+    <string name="camp_host_newer">%1$s needs KJB 4.4 to Camp with you</string>
+    <!-- ss1: on a 4.4 phone, the button of a Camp whose host is on a KJB before 4.4: the host is the one who needs it. -->
+    <string name="camp_host_old">Host needs KJB 4.4</string>
+    <!-- cj1: the host invites more friends while the Camp runs, from Who's in the Camp. -->
+    <string name="camp_not_let_in">%1$s didn't let you in this time</string>
+    <!-- F1: a member asks the host (%1$s) to invite friends; the host is never told more than who asked for whom. -->
+    <string name="camp_bring_asked">Asked %1$s</string>
+    <!-- "Wren wants to invite Auk": a member's ask, to the host. -->
+    <string name="camp_brought">%1$s invited %2$s</string>
+    <!-- F2: a friend request from one member of a Camp to another, through its host. -->
+    <string name="camp_request_sent">Request sent to %1$s</string>
+    <string name="camp_requests_stopped">No more requests from %1$s</string>
+    <string name="camp_request_taken">Someone else took this request</string>
+    <string name="camp_requests_full">You have %1$s friend requests waiting. Add more when one ends.</string>
+    <!-- The pill, and the heart, Add to and the cover's double tap, on a temporary copy. -->
+    <string name="camp_sync_temporary">Temporary copy</string>
+    <string name="camp_sync_with">Live · with %1$s</string>
+    <string name="camp_on_count">Your Camp is on · %1$s in Camp</string>
+    <!-- A member's Next while only the host controls. -->
+    <string name="camp_host_controls">%1$s controls this Camp. Next lets you ask to skip.</string>
+    <!-- tl3: on the phone that tapped, when the Camp did nothing with its tap. -->
+    <string name="camp_tap_late">The song changed before your tap got there.</string>
+    <string name="camp_tap_gone">That song was taken out of the Camp.</string>
+    <string name="camp_tap_last">No more songs in the Camp queue.</string>
+    <string name="camp_tap_unread">Couldn't play that song.</string>
+    <!-- The host's skip banner (4.5): Keep or Skip. -->
+    <string name="camp_keep">Keep</string>
+    <string name="camp_skip">Skip</string>
+    <string name="camp_not_added_said">Couldn't add %1$s to the Camp</string>
+    <!-- Leaving and ending. -->
+    <string name="camp_ended_empty">Your Camp ended because no one was in it.</string>
+    <string name="camp_ended_by">%1$s ended the Camp. The song plays on, just for you.</string>
+    <!-- What the Camp says once. -->
+    <string name="camp_hosting_you">You're the host now</string>
+    <string name="camp_hosting">%1$s is hosting now</string>
+    <string name="camp_no_reach">Couldn't reach %1$s's Camp</string>
+    <string name="camp_added_said">%1$s added %2$s</string>
+    <plurals name="camp_added_said_more">
+        <item quantity="one">%1$s added %2$s and %3$s more</item>
+        <item quantity="other">%1$s added %2$s and %3$s more</item>
+    </plurals>
+    <string name="camp_not_sending">%1$s isn't sending songs</string>
+    <!-- Camp reactions (4.3, rx1; twelve in 4.4, rx2): the react button over the cover in a Camp, and what TalkBack says for each. -->
+    <string name="camp_react">React</string>
+    <string name="camp_react_close">Close reactions</string>
+    <string name="camp_react_love">Love</string>
+    <string name="camp_react_fire">Fire</string>
+    <string name="camp_react_laugh">Laugh</string>
+    <string name="camp_react_wow">Wow</string>
+    <string name="camp_react_clap">Clap</string>
+    <string name="camp_react_rock">Rock on</string>
+    <string name="camp_react_pig_face">Pig face</string>
+    <string name="camp_react_pig">Pig</string>
+    <string name="camp_react_angry">Angry</string>
+    <string name="camp_react_guitar">Guitar</string>
+    <string name="camp_react_dance">Dance</string>
+    <string name="camp_react_cry">Cry</string>
+    <string name="camp_react_tear">Tear</string>
+    <string name="camp_react_drum">Drum</string>
+    <string name="camp_react_mind_blown">Mind blown</string>
+    <string name="camp_react_heart_hands">Heart hands</string>
+    <string name="camp_react_sleepy">Sleepy</string>
+    <string name="camp_react_cool">Cool</string>
+    <!-- The picker's chevron (4.4, rx2): the other reactions, under this phone's six most sent. -->
+    <string name="camp_react_more">More reactions</string>
+    <string name="camp_react_fewer">Fewer reactions</string>
+    <!-- The picker's heart row (4.5, social, design 10): what TalkBack says for each. -->
+    <string name="camp_react_heart_eyes">Heart eyes</string>
+    <string name="camp_react_smiling_hearts">Smiling with hearts</string>
+    <string name="camp_react_purple_heart">Purple heart</string>
+    <string name="camp_react_black_heart">Black heart</string>
+    <string name="camp_react_broken_heart">Broken heart</string>
+    <string name="camp_react_holding_tears">Holding back tears</string>
+    <!-- The picker's phrases (4.5, social, design 10): one tap sends; with Clean words on, the swear lines read clean. -->
+    <string name="camp_cue_riff">This riff! 🎸</string>
+    <string name="camp_cue_solo">Solo time 🔥</string>
+    <string name="camp_cue_up">Turn it up 🔊</string>
+    <string name="camp_cue_wait">Wait for it…</string>
+    <string name="camp_cue_again">Play it again</string>
+    <string name="camp_cue_who">Who's this?</string>
+    <string name="camp_cue_shit">Shiiiit 🤯</string>
+    <string name="camp_cue_fuck">Fuuuuck 🔥</string>
+    <string name="camp_cue_fyeah">Fuck yeah 🤘</string>
+    <string name="camp_cue_holy">Holy shit 😱</string>
+    <string name="camp_cue_damn">Damn! 🔥</string>
+    <string name="camp_cue_whoa">Whoa 🤯</string>
+    <string name="camp_cue_hellyeah">Hell yeah 🤘</string>
+    <string name="camp_cue_noway">No way 😱</string>
+    <string name="camp_cue_skip">Skip?</string>
+    <!-- Skip? from the reaction picker when its ask did not reach the host: "Your skip didn't reach Kit. Hit it again 🤘". -->
+    <string name="camp_skip_lost">Your skip didn't reach %1$s. Hit it again 🤘</string>
+    <!-- The end of the phrase row: Celebrate, then 🍻 and 🤘 ("Celebrate 🍻" to TalkBack). -->
+    <string name="camp_celebrate">Celebrate</string>
+    <string name="camp_celebrate_with">Celebrate %1$s</string>
+    <!-- The host's banners (4.5, social): "2 of 4 want to skip", "Wren and Auk asked"; "Auk suggests: Orbit Song". -->
+    <string name="camp_skip_wants">%1$s of %2$s want to skip</string>
+    <string name="camp_skip_asked">%1$s asked</string>
+    <string name="camp_suggests">%1$s suggests: %2$s</string>
+    <!-- "Orbit Song is in the Camp queue". -->
+    <string name="camp_suggest_added">%1$s is in the Camp queue</string>
+    <!-- Camp moments (4.5, social): bubbles from the sender's face. "Auk's in 🤘", and Say hi sends "Let's rock 🤘". -->
+    <string name="camp_joined">%1$s's in 🤘</string>
+    <string name="camp_say_hi">Say hi 🤘</string>
+    <string name="camp_cue_hello">Let's rock 🤘</string>
+    <!-- "Auk left: Rock on 🤘", or with no goodbye "Auk left". -->
+    <string name="camp_left_bye">%1$s left: %2$s</string>
+    <string name="camp_left_said">%1$s left</string>
+    <string name="camp_drink_said">%1$s: Grabbing a drink 🍺</string>
+    <string name="camp_back_said">%1$s: Back in the pit 🤘</string>
+    <string name="camp_lost_said">%1$s lost connection. KJB brings them back.</string>
+    <string name="camp_found">%1$s is back in sync</string>
+    <string name="camp_celebrates">%1$s starts a celebration</string>
+    <string name="camp_celebrate_you">You start a celebration</string>
+    <!-- "Passing the mic to Auk 🎤 Auk hosts now", then the old host's goodbye: "… · Rock on 🤘". -->
+    <string name="camp_mic_passed">Passing the mic to %1$s 🎤 %1$s hosts now</string>
+    <string name="camp_mic_bye">%1$s · %2$s</string>
+    <!-- "Auk dedicates this to you", "For Auk, from Wren", then the note: "…: this solo is yours 🎸". -->
+    <string name="camp_dedicates_you">%1$s dedicates this to you</string>
+    <string name="camp_dedicated">For %1$s, from %2$s</string>
+    <string name="camp_dedication_note">%1$s: %2$s</string>
+    <string name="camp_thanks">❤️ Thanks</string>
+    <string name="camp_thanked">%1$s: ❤️ Thanks</string>
+    <!-- Song requests (4.5, social): a member the host doesn't let add suggests one song. "Sent to Kit. Fingers crossed 🤘". -->
+    <string name="camp_suggest_song">Suggest a song</string>
+    <string name="camp_suggest_yes">%1$s added your song 🤘</string>
+    <string name="camp_suggest_no">%1$s says not now</string>
+    <!-- The Huddle page's card once a Camp ended or you left it, while its recap is here (4.5), and the toast as it ends. -->
+    <string name="camp_ended_card">Camp ended</string>
+    <string name="camp_left_card">You left the Camp</string>
+    <string name="camp_plays_on">The song plays on, just for you</string>
+    <string name="camp_mic_has">%1$s has the mic 🎤</string>
+    <string name="camp_recap_ready">Your recap is ready. Everything else from the Camp is deleted.</string>
+    <string name="camp_see_recap">See the recap</string>
+    <string name="camp_ended_recap">The Camp ended.</string>
+    <!-- A Camp recap's Save the setlist (4.5): the playlist's name ("Camp, 8 Dec"), what was saved, and what this phone lacks. -->
+    <string name="camp_recap_playlist">Camp, %1$s</string>
+    <plurals name="camp_recap_saved">
+        <item quantity="one">Saved as a playlist: %1$s (%2$s song)</item>
+        <item quantity="other">Saved as a playlist: %1$s (%2$s songs)</item>
+    </plurals>
+    <plurals name="camp_recap_missing">
+        <item quantity="one">%1$s song isn't on your phone</item>
+        <item quantity="other">%1$s songs aren't on your phone</item>
+    </plurals>
+    <plurals name="huddle_friends">
+        <item quantity="one">%1$s friend</item>
+        <item quantity="other">%1$s friends</item>
+    </plurals>
+    <string name="huddle_rename_title">Rename %1$s</string>
+    <string name="huddle_share_plays_on">%1$s sees each song you play</string>
+    <string name="huddle_share_plays_off">%1$s doesn't see what you play</string>
+    <string name="huddle_remove">Remove from Huddle</string>
+    <string name="huddle_remove_title">Remove %1$s?</string>
+    <string name="huddle_remove_text">You stop sending each other songs, and their KJB removes you too. What you shared stays on this phone, under Past friends.</string>
+    <string name="huddle_removed">Removed %1$s</string>
+    <!-- Listen privately: no play is shared for a while. -->
+    <string name="huddle_private">Listen privately</string>
+    <string name="huddle_private_off">Friends you share with see what you play</string>
+    <string name="huddle_private_hour">For an hour</string>
+    <string name="huddle_private_always">Until I turn it off</string>
+    <string name="huddle_name_text">Friends see this name. You can change it here.</string>
+    <!-- Send to a friend: the song sheet, the player, an album's and a playlist's menu. -->
+    <string name="huddle_send">Send to a friend</string>
+    <string name="huddle_send_to">Send to %1$s</string>
+    <string name="huddle_note">Add a note</string>
+    <string name="huddle_sent">Sent to %1$s</string>
+    <string name="huddle_sent_no_file">Sent to %1$s, no file</string>
+    <string name="huddle_invite_gets_it">They get it when they open your link</string>
+    <plurals name="huddle_play_found">
+        <item quantity="one">Play the one you have</item>
+        <item quantity="other">Play the %1$s you have</item>
+    </plurals>
+    <string name="huddle_maybe_yes">Yes, play it</string>
+    <string name="huddle_maybe_no">No</string>
+    <string name="huddle_yes">Yes</string>
+    <plurals name="huddle_missing_some">
+        <item quantity="one">You don't have %1$s of these songs.</item>
+        <item quantity="other">You don't have %1$s of these songs.</item>
+    </plurals>
+    <!-- A friend shown under a stand-in name: "Shown as Juniper 2 until they pick another name than Juniper". -->
+    <string name="huddle_taken_note">Shown as %1$s until they pick another name than %2$s</string>
+    <string name="huddle_nothing_yet">Nothing shared yet</string>
+    <plurals name="huddle_new_count">
+        <item quantity="one">%1$s new</item>
+        <item quantity="other">%1$s new</item>
+    </plurals>
+    <string name="huddle_private_text">Friends stop seeing what you play. Songs they send still arrive.</string>
+    <string name="huddle_private_hour_until">Until %1$s</string>
+    <string name="huddle_private_always_text">Stays on until you switch it back</string>
+    <string name="huddle_private_stop">Share again now</string>
+    <!-- A card a friend sent. -->
+    <string name="huddle_sent_song">%1$s sent you a song</string>
+    <string name="huddle_sent_album">%1$s sent you an album</string>
+    <string name="huddle_sent_playlist">%1$s sent you a playlist</string>
+    <string name="huddle_send_back">Send back</string>
+    <!-- A friend's song, from their face or card. -->
+    <string name="huddle_their_favourite">One of %1$s's favourites</string>
+    <!-- Its rows into the history (fx13): the cards between you, the friend's plays. -->
+    <string name="huddle_shared_title">Shared between you</string>
+    <!-- "Friends since 3 November · sees what you play". -->
+    <string name="huddle_friends_since_sees">Friends since %1$s · sees what you play</string>
+    <string name="huddle_friends_since">Friends since %1$s</string>
+    <string name="huddle_stop_sharing">Stop sharing with %1$s</string>
+    <string name="huddle_stop_sharing_text">%1$s stops seeing what you play. Songs still go both ways.</string>
+    <string name="huddle_share_again">Share with %1$s again</string>
+    <string name="huddle_rename_text">Only on your phone</string>
+    <string name="huddle_remove_row_text">You stop sending each other songs, and %1$s's KJB removes you too.</string>
+    <string name="huddle_thread_row_text">Songs and notes you sent each other</string>
+    <string name="huddle_you_sent_song">You sent %1$s a song</string>
+    <string name="huddle_you_sent_album">You sent %1$s an album</string>
+    <string name="huddle_you_sent_playlist">You sent %1$s a playlist</string>
+    <!-- "Auk's recent plays". -->
+    <string name="huddle_played_title">%1$s's recent plays</string>
+    <string name="huddle_played_row_text">What %1$s listened to this past year</string>
+    <!-- Past friends (HY2): friends who left Huddle or whom you removed, their history kept on the phone. -->
+    <string name="huddle_past_title">Past friends</string>
+    <!-- "Send the song file too (8.4 MB)". -->
+    <string name="huddle_file_send">Send the song file too (%1$s)</string>
+    <string name="huddle_file_too_big">Too big to send (over 150 MB)</string>
+    <string name="huddle_file_note">Send only songs you are allowed to share.</string>
+    <string name="huddle_file_not_sent">Couldn't send the song file. Try again later</string>
+    <!-- A friend's "⋯" (fx16): the Camp's start sheet with that friend ticked. -->
+    <string name="camp_start_with">Start a Camp with %1$s</string>
+    <!-- Under a friend on a KJB older than 4.2: in Start a Camp they cannot join; in Send to the card goes without the song file. -->
+    <string name="camp_invite_old">Needs KJB 4.2</string>
+    <!-- Under a selection's count past what a Camp takes at once ("12 selected"). -->
+    <string name="camp_selected_cap">Camp takes %1$s</string>
+    <!-- Sent to you: filter by sender, and play several cards at once. -->
+    <plurals name="huddle_noun_cards">
+        <item quantity="one">card</item>
+        <item quantity="other">cards</item>
+    </plurals>
+    <plurals name="huddle_cards_count">
+        <item quantity="one">%1$s card</item>
+        <item quantity="other">%1$s cards</item>
+    </plurals>
+    <string name="huddle_everyone_line">%1$s from %2$s</string>
+    <string name="huddle_cards_from_title">Show cards from</string>
+    <string name="huddle_cards_from">Show cards from: %1$s</string>
+    <string name="huddle_find_friend">Find a friend</string>
+    <string name="huddle_cards_not_read">Couldn't read your cards</string>
+    <plurals name="huddle_cards_skipped">
+        <item quantity="one">1 song isn't in your library, so it was skipped.</item>
+        <item quantity="other">%1$s songs aren't in your library, so they were skipped.</item>
+    </plurals>
+    <plurals name="huddle_cards_coming">
+        <item quantity="one">1 song isn't here yet. Its card shows why.</item>
+        <item quantity="other">%1$s songs aren't here yet. Their cards show why.</item>
+    </plurals>
 </resources>

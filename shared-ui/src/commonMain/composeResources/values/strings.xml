@@ -56,4 +56,13 @@
     <string name="nav_search">Search</string>
     <string name="nav_tools">Tools</string>
     <string name="nav_attention">Something needs you</string>
+    <plurals name="share_failed">
+        <item quantity="one">Couldn't share that song</item>
+        <item quantity="other">Couldn't share those songs</item>
+    </plurals>
+    <string name="edit_photo_failed">Couldn't use that photo</string>
+    <!-- The dedication note's length against its most: "12/60". -->
+    <string name="sweep_count">%1$s/%2$s</string>
+    <string name="retry_failed">Retry</string>
+    <string name="songs_no_match">No matches</string>
 </resources>

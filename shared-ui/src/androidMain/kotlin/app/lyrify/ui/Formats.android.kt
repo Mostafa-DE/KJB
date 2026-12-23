@@ -11,6 +11,8 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.atStartOfDayIn
 
 /** The running app. The Android calls take a Context, and the shared functions do not. */
 private fun application(): Context {
@@ -48,3 +50,17 @@ actual fun monthYear(timeMillis: Long): String = DateUtils.formatDateTime(
     timeMillis,
     DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH,
 )
+
+// The year asked for, never DateUtils' own look at the clock, as on the iPhone.
+actual fun fullDate(timeMillis: Long, nowMillis: Long): String {
+    fun year(time: Long) = Instant.fromEpochMilliseconds(time).toLocalDateTime(TimeZone.currentSystemDefault()).year
+    val year = if (year(timeMillis) == year(nowMillis)) DateUtils.FORMAT_NO_YEAR else DateUtils.FORMAT_SHOW_YEAR
+    return DateUtils.formatDateTime(application(), timeMillis, DateUtils.FORMAT_SHOW_DATE or year)
+}
+
+actual fun dayText(day: LocalDate, weekday: Boolean, year: Boolean): String {
+    var flags = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH
+    flags = flags or if (year) DateUtils.FORMAT_SHOW_YEAR else DateUtils.FORMAT_NO_YEAR
+    if (weekday) flags = flags or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_WEEKDAY
+    return DateUtils.formatDateTime(application(), day.atStartOfDayIn(TimeZone.currentSystemDefault()).toEpochMilliseconds(), flags)
+}

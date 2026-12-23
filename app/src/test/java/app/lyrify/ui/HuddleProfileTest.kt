@@ -1,7 +1,15 @@
 package app.lyrify.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,7 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
@@ -25,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.HuddleFiles
@@ -32,7 +40,6 @@ import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.NowCover
 import app.lyrify.settings.DockTab
-import app.lyrify.widget.CropRect
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -46,6 +53,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 /**
  * Photos on faces (4.3, av1): a face draws the photo of whose it is, its letter without one; the crop's circle cuts the
@@ -111,30 +119,13 @@ class HuddleProfileTest {
     }
 
     @Test
-    fun theCirclesSquareIsThePicturesShorterSideAtFirstZoomedAndMovedWithinThePicture() {
-        // Wide: the middle square, the full height.
-        assertEquals(CropRect(100, 0, 200, 200), photoCrop(400, 200, 300f, 1f, Offset.Zero))
-        // Tall, zoomed twice: half the width, from the middle.
-        assertEquals(CropRect(50, 150, 100, 100), photoCrop(200, 400, 300f, 2f, Offset.Zero))
-        // Moved right as far as it goes, the picture's left edge comes under the circle; past it, held there.
-        val far = photoPan(400, 200, 300f, 1f, Offset(10_000f, 50f))
-        assertEquals(Offset(150f, 0f), far)
-        assertEquals(CropRect(0, 0, 200, 200), photoCrop(400, 200, 300f, 1f, far))
-        assertEquals(CropRect(200, 0, 200, 200), photoCrop(400, 200, 300f, 1f, photoPan(400, 200, 300f, 1f, Offset(-10_000f, 0f))))
-        // Zoomed in, it moves both ways, never past an edge.
-        val zoomed = photoPan(400, 400, 300f, 2f, Offset(-10_000f, 10_000f))
-        assertEquals(Offset(-150f, 150f), zoomed)
-        assertEquals(CropRect(200, 0, 200, 200), photoCrop(400, 400, 300f, 2f, zoomed))
-    }
-
-    @Test
     fun theSheetSavesANewNameAndARemovedPhotoAndNothingBeforeSomethingChanged() {
         val mine = photo(0xFF2244CC.toInt())
         var saved: Pair<String, NowCover?>? = null
         compose.setContent { Shell { ProfileSheet("Kestrel", mine, onDismiss = {}) { name, photo -> saved = name to photo } } }
         val activity = compose.activity
         compose.onNodeWithText(activity.getString(R.string.huddle_profile_title)).assertExists()
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_change)).assertExists()
+        compose.onNodeWithText("Change photo").assertExists()
         val save = compose.onNodeWithText(activity.getString(R.string.huddle_save))
         save.assertIsNotEnabled()
         compose.onNodeWithText("Kestrel").performTextReplacement("Kestrel Vale")
@@ -145,7 +136,7 @@ class HuddleProfileTest {
         saved = null
         compose.onNodeWithText("Kestrel Vale").performTextReplacement("Kestrel")
         save.assertIsNotEnabled()
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_remove)).performClick()
+        compose.onNodeWithText("Remove photo").performClick()
         save.assertIsEnabled().performClick()
         assertEquals("Kestrel", saved?.first)
         assertNull(saved?.second)
@@ -165,7 +156,7 @@ class HuddleProfileTest {
         val mine = photo(0xFF2244CC.toInt())
         photo = mine
         compose.waitForIdle()
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_remove)).assertExists()
+        compose.onNodeWithText("Remove photo").assertExists()
         save.assertIsNotEnabled()
         compose.onNodeWithText("Kestrel").performTextReplacement("Kestrel Vale")
         save.performClick()
@@ -197,9 +188,8 @@ class HuddleProfileTest {
     @Test
     fun withoutAPhotoTheSheetOffersToAddOneAndNothingToRemove() {
         compose.setContent { Shell { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } } }
-        val activity = compose.activity
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_add)).assertExists()
-        compose.onNodeWithText(activity.getString(R.string.huddle_photo_remove)).assertDoesNotExist()
+        compose.onNodeWithText("Add a photo").assertExists()
+        compose.onNodeWithText("Remove photo").assertDoesNotExist()
     }
 
     @Test
@@ -217,8 +207,131 @@ class HuddleProfileTest {
         }
     }
 
+    @Test
+    fun onAPhoneWithoutThePhotoPickerTheSheetDrawsNoPhotoRowsOnlyTheNameAlsoWithAPhoto() {
+        var photo by mutableStateOf<NowCover?>(null)
+        compose.setContent {
+            Shell {
+                val app = LocalUiGraph.current
+                val graph = remember(app) { object : UiGraph by app { override val features = app.features.copy(photos = false) } }
+                CompositionLocalProvider(LocalUiGraph provides graph) { ProfileSheet("Kestrel", photo, onDismiss = {}) { _, _ -> } }
+            }
+        }
+        for (shown in listOf(null, photo(0xFF2244CC.toInt()))) {
+            photo = shown
+            compose.waitForIdle()
+            compose.onNodeWithText("Kestrel").assertExists()
+            for (row in listOf("Add a photo", "Change photo", "Remove photo", "Friends see your photo on KJB 4.3 or newer")) {
+                compose.onNodeWithText(row).assertDoesNotExist()
+            }
+        }
+    }
+
+    /** The phone's photo picker answering [answer] (none when the owner backs out): the sheet's own launcher asks it. */
+    private fun picker(answer: Uri?, asked: MutableList<Any?> = mutableListOf()) = object : ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                asked += (input as? PickVisualMediaRequest)?.mediaType
+                dispatchResult(requestCode, answer)
+            }
+        }
+    }
+
+    @Test
+    fun aPickThatIsNotAPictureSaysSoAndOpensNoCrop() {
+        val file = File(compose.activity.cacheDir, "picked.jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4, 5)) }
+        val toasts = ToastState()
+        compose.setContent {
+            Shell(toasts) { CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(Uri.fromFile(file))) { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } } }
+        }
+        compose.onNodeWithText("Add a photo").performClick()
+        // A timeout here is the failure: the line after it says what was missing.
+        runCatching { compose.waitUntil(10_000) { toasts.current != null } }
+        assertEquals(Toast("Couldn't use that photo"), toasts.current?.toast)
+        compose.onNodeWithText("Use this photo").assertDoesNotExist()
+    }
+
+    @Test
+    fun backingOutOfThePickerChangesNothingAndSaysNothing() {
+        val toasts = ToastState()
+        val asked = mutableListOf<Any?>()
+        compose.setContent {
+            Shell(toasts) { CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(null, asked)) { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } } }
+        }
+        compose.onNodeWithText("Add a photo").performClick()
+        // Bounded: a toast, if one comes, comes well within this.
+        runCatching { compose.waitUntil(2_000) { toasts.current != null } }
+        assertNull(toasts.current?.toast)
+        assertEquals(listOf(ActivityResultContracts.PickVisualMedia.ImageOnly), asked)
+        compose.onNodeWithText("Add a photo").assertExists()
+        compose.onNodeWithText("Use this photo").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPhotoNoQualityFitsSaysSoAndKeepsTheCropOpen() {
+        // Pure noise: no JPEG of it fits the photo's cap at any size or quality.
+        val random = kotlin.random.Random(1)
+        val noise = Bitmap.createBitmap(IntArray(300 * 300) { 0xFF000000.toInt() or random.nextInt(0x1000000) }, 300, 300, Bitmap.Config.ARGB_8888)
+        val file = File(compose.activity.cacheDir, "picked.jpg").apply { outputStream().use { noise.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+        val toasts = ToastState()
+        var saved: Pair<String, NowCover?>? = null
+        compose.setContent {
+            Shell(toasts) { CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(Uri.fromFile(file))) { ProfileSheet("Kestrel", null, onDismiss = {}) { name, photo -> saved = name to photo } } }
+        }
+        compose.onNodeWithText("Add a photo").performClick()
+        val use = "Use this photo"
+        // A timeout here is the failure: the line after it says what was missing.
+        runCatching { compose.waitUntil(10_000) { compose.onAllNodes(hasText(use)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(use).performClick()
+        runCatching { compose.waitUntil(10_000) { toasts.current != null } }
+        assertEquals(Toast("Couldn't use that photo"), toasts.current?.toast)
+        // The message has had its time: the crop is still open, so the owner can move it or cancel.
+        toasts.current?.dismiss()
+        compose.waitForIdle()
+        compose.onNodeWithText(use).assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.huddle_save)).assertIsNotEnabled()
+        assertNull(saved)
+    }
+
+    @Test
+    fun aPickedPhotoIsReadCutToTheCirclesMiddleAndSavedAt128Px() {
+        // 400 by 200: green at both ends, red then blue in the middle, so the circle's square is half red, half blue.
+        val red = 0xFFDD2222.toInt()
+        val blue = 0xFF2244CC.toInt()
+        val wide = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF22AA44.toInt())
+            android.graphics.Canvas(this).apply {
+                drawRect(100f, 0f, 200f, 200f, android.graphics.Paint().apply { color = red })
+                drawRect(200f, 0f, 300f, 200f, android.graphics.Paint().apply { color = blue })
+            }
+        }
+        val file = File(compose.activity.cacheDir, "picked.jpg").apply { outputStream().use { wide.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+        val asked = mutableListOf<Any?>()
+        var saved: Pair<String, NowCover?>? = null
+        compose.setContent {
+            Shell {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(Uri.fromFile(file), asked)) { ProfileSheet("Kestrel", null, onDismiss = {}) { name, photo -> saved = name to photo } }
+            }
+        }
+        val activity = compose.activity
+        compose.onNodeWithText("Add a photo").performClick()
+        val use = "Use this photo"
+        // A timeout here is the failure: the line after it says what was missing.
+        runCatching { compose.waitUntil(10_000) { compose.onAllNodes(hasText(use)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(use).performClick()
+        val save = compose.onNodeWithText(activity.getString(R.string.huddle_save))
+        runCatching { compose.waitUntil(10_000) { runCatching { save.assertIsEnabled() }.isSuccess } }
+        save.performClick()
+        assertEquals(listOf(ActivityResultContracts.PickVisualMedia.ImageOnly), asked)
+        val jpeg = saved?.second?.jpeg ?: ByteArray(0)
+        val made = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+        assertEquals(128 to 128, made?.let { it.width to it.height })
+        assertTrue(Integer.toHexString(made.getPixel(16, 64)), near(red, made.getPixel(16, 64)))
+        assertTrue(Integer.toHexString(made.getPixel(112, 64)), near(blue, made.getPixel(112, 64)))
+    }
+
     @Composable
-    private fun Shell(content: @Composable () -> Unit) {
+    private fun Shell(toasts: ToastState = remember { ToastState() }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val lyrics = LyricsUi(
             ledger = LedgerState(),
@@ -230,6 +343,6 @@ class HuddleProfileTest {
             notWatching = false,
             onOpenNotificationAccess = {},
         )
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts) { LyrifyTheme(content = content) }
     }
 }

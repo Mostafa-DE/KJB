@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.lyrify.huddle.NowCover
@@ -66,7 +67,11 @@ internal enum class Glyph {
     FOLDER_OPEN, LIBRARY_MUSIC, HELP, ARROW_BACK, SMARTPHONE, LOCK, INFO,
     QUEUE_MUSIC, QUEUES, FAVORITE, DOWNLOAD, AUTO_STORIES, BAR_CHART, GROUP, HANDYMAN,
     LIBRARY_MUSIC_FILL, HANDYMAN_FILL, SHUFFLE, PLAYLIST_ADD, SORT, KEYBOARD_ARROW_DOWN,
-    HUDDLE, ADD, CLOSE, CONTENT_PASTE, ERROR, MORE_HORIZ, MUSIC_NOTE, SEND,
+    HUDDLE, ADD, CLOSE, CONTENT_PASTE, ERROR, MORE_HORIZ, MUSIC_NOTE, SEND, CONTENT_COPY, NOTES, SHARE, TUNE, VISIBILITY,
+    PHOTO_LIBRARY, HIDE_IMAGE,
+    BLUETOOTH, DRAG_INDICATOR, HEADPHONES, LOCAL_FIRE_DEPARTMENT, LOGOUT, PERSON, SKIP_NEXT_FILL, STOP_CIRCLE,
+    ADD_REACTION, EXPAND_LESS, EXPAND_MORE, MAIL, SETTINGS,
+    ALBUM, CHECK_CIRCLE, EDIT, HISTORY, SWAP_HORIZ, VISIBILITY_OFF,
 }
 
 /**
@@ -81,7 +86,7 @@ internal expect fun SheetWindowExit()
 @HiddenFromObjC
 expect fun PlainDialogWindow(platformDim: Boolean = true)
 
-/** ConfirmDialog's and FullScreen's window: both actuals keep KJB's own scrim edge to edge. */
+/** ConfirmDialog's, FullScreen's and JoinedDialog's window: both actuals keep KJB's own scrim edge to edge. */
 internal expect fun confirmDialogProperties(): DialogProperties
 
 /** [which] as an Android drawable id; on the iPhone, 1 plus its place in [Glyph], 0 meaning no icon. */
@@ -95,9 +100,47 @@ internal expect fun painterOf(icon: Int): Painter
 @Composable
 internal expect fun vectorOf(icon: Int): ImageVector
 
+/**
+ * Each of [app.lyrify.huddle.Messages.CAMP_REACTIONS]' art (Google's Noto Animated Emoji, credited in NOTICE): on Android
+ * its raw WebP's id, or the pig face's still PNG's; on the iPhone, 1 plus its place.
+ */
+@HiddenFromObjC
+expect val REACTION_ART: List<Int>
+
+/** [art] of [REACTION_ART] still, as its image is (the pig face, which [ReactionEmoji] bounces); null when it does not decode. */
+@Composable
+internal expect fun reactionStill(art: Int): Painter?
+
+/**
+ * [art] of [REACTION_ART] at [size], playing as [ReactionEmoji] says ([taps]): Coil's animated decoder on Android; on the
+ * iPhone its first frame, still, which Skia decodes (u-plan.md 3). [onError] once it cannot be drawn.
+ */
+@Composable
+internal expect fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> Unit)
+
 /** A friend's cover or photo to draw, decoded; null when it does not decode. */
 @HiddenFromObjC
 expect val NowCover.picture: ImageBitmap?
+
+/**
+ * The phone's photo picker, which needs no permission to the photos (ProfileSheet's Add photo): the function opens it,
+ * and [onPicked] gets the photo picked, turned as the camera held it, at the largest halving still [px] across, or null
+ * when it could not be read; nothing when none was picked. The iPhone's opens nothing until U2h ([UiFeatures.photos]).
+ */
+@Composable
+internal expect fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit
+
+/**
+ * This square picture as a JPEG at [quality], scaled down to [px] across when wider ([app.lyrify.huddle.photoOf]'s
+ * encoder); empty when the phone cannot encode it, which photoOf takes as no fit.
+ */
+internal expect fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray
+
+/**
+ * [text] cut to at most [max] characters where a grapheme ends, so an emoji of several (a ZWJ family, a flag) is never
+ * split: BreakIterator on Android, NSString's composed character sequences on the iPhone.
+ */
+internal expect fun graphemeCut(text: String, max: Int): String
 
 /** The scripts the index strip has a stop for, and every other. */
 internal enum class NameScript { GREEK, CYRILLIC, ARABIC, HANGUL, HIRAGANA, KATAKANA, HAN, OTHER }

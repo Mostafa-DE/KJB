@@ -2,8 +2,11 @@
 
 package app.lyrify.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -21,16 +25,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,10 +46,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,18 +73,27 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.displayTitle
+import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
+import app.lyrify.player.QueueItem
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.camp_selected_cap
 import app.lyrify.sharedui.check_back
 import app.lyrify.sharedui.lib_add_all
+import app.lyrify.sharedui.lib_all
+import app.lyrify.sharedui.lib_leave_selection
 import app.lyrify.sharedui.lib_play
+import app.lyrify.sharedui.lib_selected
 import app.lyrify.sharedui.lib_shuffle
 import app.lyrify.sharedui.lib_sort_by
+import app.lyrify.sharedui.queue_move
 import app.lyrify.sharedui.settings_not_saved
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.YearMonth
 import org.jetbrains.compose.resources.pluralStringResource
@@ -418,6 +442,270 @@ fun BackTopBar(title: String, under: Boolean, backdrop: GlassBackdrop, actions: 
     )
 }
 
+/** A list's selection, by song path: started by a long press, kept across a turn of the phone. */
+@Immutable
+@HiddenFromObjC
+data class SongSelection(val paths: Set<String> = emptySet()) {
+    /** Something is selected: the list shows its checkboxes and the selection bar. */
+    val active: Boolean get() = paths.isNotEmpty()
+
+    fun toggle(song: Song): SongSelection = copy(paths = if (song.path in paths) paths - song.path else paths + song.path)
+
+    /** Whether every song of [list] is selected: the "All" checkbox. */
+    fun allOf(list: List<Song>): Boolean = list.isNotEmpty() && list.all { it.path in paths }
+
+    /** "All": every song of [list], or none when every one already is. */
+    fun all(list: List<Song>): SongSelection = if (allOf(list)) SongSelection() else SongSelection(list.mapTo(HashSet()) { it.path })
+
+    /** The selected songs in [list]'s order, each once: what the four verbs act on. */
+    fun picked(list: List<Song>): List<Song> = list.filter { it.path in paths }.distinctBy { it.path }
+
+    /** Songs that left [list] (trashed, the list changed) leave the selection; a list still loading (null) keeps it as it is. */
+    fun within(list: List<Song>?): SongSelection =
+        list?.mapTo(HashSet()) { it.path }?.let { listed -> if (paths.all(listed::contains)) this else SongSelection(paths intersect listed) } ?: this
+
+    companion object {
+        private val large = InMemory<SongSelection>()
+
+        /** Its paths in the saved state, up to [SAVED_SONGS_MAX]; a larger one (a select-all) stays in memory only. */
+        val Saver: Saver<SongSelection, Any> = Saver(
+            save = { if (it.paths.size <= SAVED_SONGS_MAX) ArrayList(it.paths) else large.keep(it) },
+            restore = { saved -> if (saved is Long) large.find(saved) ?: SongSelection() else SongSelection((saved as List<*>).filterIsInstance<String>().toSet()) },
+        )
+    }
+}
+
+/**
+ * Songs a page keeps in its saved state, in a selection or an open sheet: that state has a size limit (about 1 MB for
+ * the whole app), so a select-all or Add all of a large library stays in memory ([InMemory]).
+ */
+@HiddenFromObjC
+const val SAVED_SONGS_MAX: Int = 500
+
+/**
+ * A page's state too large for the saved state, held in memory under a key the saved state keeps instead, so a turn of
+ * the phone finds it again. Only the latest one of each kind is held, and none after the process dies. Main thread only.
+ */
+@HiddenFromObjC
+class InMemory<T : Any> {
+    private var held: Pair<Long, T>? = null
+    private var keys = 0L
+
+    fun keep(value: T): Long = (++keys).also { held = it to value }
+
+    fun find(key: Long): T? = held?.takeIf { it.first == key }?.second
+}
+
+/**
+ * A page's top bar while it selects songs: Leave selection, "3 selected", and the All checkbox; in a Camp this phone may
+ * add to, past what it takes at once, "Camp takes 10" under "12 selected" (ma1).
+ */
+@Composable
+fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) {
+    val count = selection.picked(list).size
+    val cap = campSelectedCap(count, campAdds(rememberCampView(), rememberHuddleState()?.self))
+    SelectionTopBar(count, selection.allOf(list), under, backdrop, cap, onLeave = { onChange(SongSelection()) }) { onChange(selection.all(list)) }
+}
+
+/**
+ * A page's top bar while it selects (songs, or queues on Queues): Leave selection, "[count] selected", with what a Camp
+ * takes at once ([cap]) when given, and the All checkbox, ticked when [all].
+ */
+@Composable
+fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBackdrop?, cap: Int? = null, onLeave: () -> Unit, onAll: () -> Unit) {
+    LyrifyTopBar(
+        title = {
+            // What a Camp takes at once on a line of its own, so the count is never cut to show it.
+            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                Text(pluralStringResource(Res.plurals.lib_selected, count, plainNumber(count.toLong())), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                cap?.let { Text(stringResource(Res.string.camp_selected_cap, plainNumber(it.toLong())), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        },
+        under = under,
+        backdrop = backdrop,
+        navigation = { ChromeIconButton(glyph(Glyph.CLOSE), stringResource(Res.string.lib_leave_selection), onLeave) },
+        actions = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .toggleable(all, role = Role.Checkbox) { onAll() }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 8.dp),
+            ) {
+                LyrifyCheckbox(all)
+                Text(stringResource(Res.string.lib_all), style = MaterialTheme.typography.labelLarge)
+            }
+        },
+    )
+}
+
 /** A held row is lifted: a little larger, with a shadow (the queue's rows too). */
 const val LIFT_SCALE: Float = 0.03f
 val LIFT = 8.dp
+
+/**
+ * Where a row held [offset] px from its place at [index] (of [size] rows, each [row] px tall) belongs: past half a
+ * neighbour it takes that neighbour's place, as often as it has passed one; the offset left is from its new place. At
+ * either end it stays, the finger's offset with it.
+ */
+@HiddenFromObjC
+fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Float> {
+    var at = index
+    var left = offset
+    while (left > row / 2 && at < size - 1) {
+        at++
+        left -= row
+    }
+    while (left < -row / 2 && at > 0) {
+        at--
+        left += row
+    }
+    return at to left
+}
+
+/**
+ * A queue being reordered by a row's handle: while a row is [held] (by its uid) the list shows [order], in which the row
+ * takes its neighbours' places as it passes them ([reorderStep]) while they slide out of its way (their placement
+ * animates), within the places the queue as it is now gives it (the Camp queue's: under the song playing, even once
+ * another song plays); the held row follows the finger, [offset] px from its place, lifted. Let go, it settles into its
+ * place and the queue as it is then moves it after the song it was let go under, so a song added or taken out meanwhile
+ * (a friend's in a Camp, another row's Take out) moves no other; the order shown stays until the queue's own order is the
+ * same, or a moment has passed.
+ */
+@Stable
+@HiddenFromObjC
+class Reorder {
+    var order: List<QueueItem>? by mutableStateOf(null)
+        private set
+
+    var held: Long? by mutableStateOf(null)
+        private set
+
+    var offset: Float by mutableFloatStateOf(0f)
+        private set
+
+    private var places: (Queue) -> IntRange = { it.items.indices }
+
+    fun shown(queue: Queue): List<QueueItem> = order ?: queue.items
+
+    fun start(queue: Queue, uid: Long, places: (Queue) -> IntRange) {
+        order = queue.items
+        this.places = places
+        held = uid
+        offset = 0f
+    }
+
+    /** The held row moved [dy] px with the finger, each row [row] px tall, in [queue] as it is now. */
+    fun drag(queue: Queue, dy: Float, row: Float) {
+        val list = order ?: return
+        val at = list.indexOfFirst { it.uid == held }
+        // Within the rows shown too: a song added meanwhile joins them at the next layout.
+        val within = places(queue).let { it.first..minOf(it.last, list.lastIndex) }
+        if (at !in within) return
+        val (to, left) = reorderStep(at - within.first, within.last - within.first + 1, offset + dy, row)
+        if (to + within.first != at) order = list.toMutableList().apply { add(to + within.first, removeAt(at)) }
+        offset = left
+    }
+
+    /**
+     * The held row let go in the queue as it is [now]: it eases into its place and lands ([move], from and to), unless
+     * another row was taken meanwhile, which it then leaves held.
+     */
+    suspend fun drop(now: Queue, move: (Int, Int) -> Unit) {
+        val uid = held ?: return
+        val from = now.items.indexOfFirst { it.uid == uid }
+        val here = now.items.mapTo(HashSet()) { it.uid }
+        val shown = order.orEmpty().filter { it.uid in here }
+        val under = shown.getOrNull(shown.indexOfFirst { it.uid == uid } - 1)?.let { above -> now.items.indexOfFirst { it.uid == above.uid } } ?: -1
+        val within = places(now)
+        // A song the queue has come to meanwhile (the Camp's song playing) stays where it is, and none goes above it.
+        if (from in within) {
+            order = shown
+            move(from, (if (from > under) under + 1 else under).coerceIn(within))
+        } else {
+            order = null
+        }
+        try {
+            animate(offset, 0f, animationSpec = tween(Motion.SHORT_MS, easing = Motion.Standard)) { value, _ -> if (held == uid) offset = value }
+        } finally {
+            if (held == uid) held = null
+        }
+    }
+
+    /** The queue has caught up with the order shown, or will not: its own order shows again. */
+    fun settle() {
+        if (held == null) order = null
+    }
+}
+
+/** After a drop, the queue's own order shows again once it says the same, or after a moment if the move did not take. */
+@Composable
+fun SettleReorder(items: List<QueueItem>?, reorder: Reorder) {
+    LaunchedEffect(items, reorder.held) {
+        val shown = reorder.order ?: return@LaunchedEffect
+        if (reorder.held != null) return@LaunchedEffect
+        if (items?.map { it.uid } != shown.map { it.uid }) delay(CATCH_UP_MS)
+        reorder.settle()
+    }
+}
+
+/**
+ * A queue row's handle (fx15), a 48 dp target at the row's start that TalkBack calls "Move [title]": dragged any way, it
+ * lifts the song of [uid] at once with a tick and moves it through [reorder] within the [places] of [queue] it may take
+ * (read as the queue is at each move), [row] px a place; let go, it is moved ([move], from and to) in the queue as it is
+ * then ([now], [player]'s by default).
+ */
+@Composable
+fun QueueHandle(
+    queue: Queue,
+    uid: Long,
+    title: String,
+    reorder: Reorder,
+    player: PlayerUiPort,
+    tint: Color,
+    places: (Queue) -> IntRange,
+    // The queue as it is now, not as the list last drew it: a row taken out a moment ago is gone from it.
+    now: (Queue) -> Queue = { player.book.value.queue(it.id) ?: it },
+    move: (Queue, Int, Int) -> Unit,
+    row: () -> Float,
+) {
+    val label = stringResource(Res.string.queue_move, title)
+    val latest by rememberUpdatedState(queue)
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val fingers = LocalSheetFingers.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(48.dp)
+            .semantics { contentDescription = label }
+            // In a sheet (the Camp queue) a finger on the handle is the handle's, never the sheet's drag down.
+            .pointerInput(fingers) {
+                if (fingers != null) awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToDownIgnoreConsumed()) fingers += it.id } }
+            }
+            .pointerInput(queue.id, uid) {
+                // The gesture also ends when the row leaves the list, so it drops only a song it lifted.
+                var lifted = false
+                val drop = {
+                    if (lifted) {
+                        lifted = false
+                        scope.launch { now(latest).let { queue -> reorder.drop(queue) { from, to -> move(queue, from, to) } } }
+                    }
+                }
+                detectDragGestures(
+                    onDragStart = {
+                        lifted = true
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        reorder.start(latest, uid, places)
+                    },
+                    onDragEnd = { drop() },
+                    onDragCancel = { drop() },
+                ) { _, amount -> reorder.drag(latest, amount.y, row()) }
+            },
+    ) { Icon(painterOf(glyph(Glyph.DRAG_INDICATOR)), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp)) }
+}
+
+/** How long the order a drag left waits for the queue to say the same before the queue's own order shows. */
+private const val CATCH_UP_MS = 1_500L

@@ -124,7 +124,7 @@ class InsightsViewTest {
                 if ("rememberInfiniteTransition(" in line) assertTrue("${file.name}:${i + 1} moves on with animations off", "huddleMoves()" in line)
             }
         }
-        val cards = File(ui, "InsightsCards.kt").readText()
+        val cards = File(ui, "InsightsCards.kt").readText() + File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/InsightsParts.kt").readText()
         // A card is in place at once, its numbers final, its charts drawn whole.
         assertTrue(cards.contains("var shown by remember { mutableStateOf(reduced || key in arrived) }"))
         assertTrue(cards.contains("reduced -> count.snapTo(value.toFloat())"))
@@ -258,7 +258,7 @@ class InsightsViewTest {
 
     @Test
     fun `a count never flashes its final number first, and Remove animations turned on lands every card at once`() {
-        val cards = File("src/main/java/app/lyrify/ui/InsightsCards.kt").readText()
+        val cards = File("src/main/java/app/lyrify/ui/InsightsCards.kt").readText() + File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/InsightsParts.kt").readText()
         assertTrue(cards.contains("val shown = if (reduced || (!count.isRunning && count.value == value.toFloat())) value else count.value.roundToLong()"))
         assertTrue(cards.contains("LaunchedEffect(value, arrival.shown, reduced)"))
         assertTrue(cards.contains("LaunchedEffect(key, reduced)"))
@@ -338,8 +338,8 @@ class InsightsViewTest {
         assertFalse(slides.contains("clickable(enabled = !answered)"))
         assertTrue(slides.contains(".then(if (answered) Modifier else Modifier.clickable {"))
         // Every Insights time that may be under half a minute goes through heardText, never listenedText's "0 min".
-        val cards = File(ui, "InsightsCards.kt").readText()
-        assertTrue(cards.contains("if (ms in 1 until ROUNDS_TO_NOTHING_MS) stringResource(R.string.insights_under_a_minute) else listenedText(ms)"))
+        val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/InsightsParts.kt").readText()
+        assertTrue(parts.contains("if (ms in 1 until ROUNDS_TO_NOTHING_MS) stringResource(Res.string.insights_under_a_minute) else listenedText(ms)"))
         val time = File(ui, "InsightsTime.kt").readText()
         listOf("listenedText(totals.heardMs / days)", "listenedText(ms)", "listenedText(it)").forEach { assertFalse(it, time.contains(it)) }
         assertFalse(slides.contains("listenedText(time.totals.heardMs / days)"))

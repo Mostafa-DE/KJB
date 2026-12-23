@@ -188,6 +188,33 @@ internal fun aSignedNumberMatchesAndroid() {
     assertEquals("+6", signedNumber(6), "high")
 }
 
+/** DateUtils' date with the month abbreviated, its weekday and year as asked, on the day as it starts in New York. */
+internal fun aDayMatchesAndroid() {
+    pin()
+    val monday = LocalDate(2026, 11, 23)
+    assertEquals("Nov 23", dayText(monday), "day")
+    assertEquals("Mon, Nov 23", dayText(monday, weekday = true), "weekday")
+    assertEquals("Nov 23, 2026", dayText(monday, year = true), "year")
+    assertEquals("Mon, Nov 23, 2026", dayText(monday, weekday = true, year = true), "weekday and year")
+    // The day clocks go forward in New York, which starts at midnight all the same.
+    assertEquals("Sun, Mar 8", dayText(LocalDate(2026, 3, 8), weekday = true), "spring forward")
+    assertEquals("Jan 1, 2027", dayText(LocalDate(2027, 1, 1), year = true), "new year")
+    assertEquals("Nov 3", dayText(LocalDate(2026, 11, 3)), "one-digit day")
+    // FORMAT_NO_YEAR: a day of another year without its year when none is asked.
+    assertEquals("Nov 23", dayText(LocalDate(2025, 11, 23)), "a year before")
+}
+
+/** DateUtils' FORMAT_SHOW_DATE: the month in full, the year only for another year's day than now's, in New York. */
+internal fun aFullDateMatchesAndroid() {
+    pin()
+    assertEquals("June 15", fullDate(at(2026, 6, 15, 12, 0), now), "this year")
+    assertEquals("March 3", fullDate(at(2026, 3, 3, 0, 30), now), "one-digit day, just past midnight")
+    assertEquals("November 23, 2025", fullDate(at(2025, 11, 23, 12, 0), now), "a year before")
+    assertEquals("January 1, 2027", fullDate(at(2027, 1, 1, 12, 0), now), "a year after")
+    assertEquals("June 15", fullDate(at(2026, 6, 16, 2, 0, TimeZone.UTC), now), "still the 15th in New York")
+    assertEquals("December 31", fullDate(at(2026, 12, 31, 23, 30), now), "still this year in New York, the next in UTC")
+}
+
 internal fun aMonthAndYearMatchesAndroid() {
     pin()
     assertEquals("Nov 2026", monthYear(at(2026, 11, 15, 12, 0)), "november")

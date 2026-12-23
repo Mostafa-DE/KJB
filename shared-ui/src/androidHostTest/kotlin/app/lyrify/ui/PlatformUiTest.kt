@@ -1,6 +1,9 @@
 package app.lyrify.ui
 
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ColorSpace
 import android.os.PowerManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -9,6 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.platform.testTag
@@ -22,11 +27,18 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import app.lyrify.huddle.Messages
+import app.lyrify.huddle.photoOf
 import app.lyrify.sharedui.R
+import app.lyrify.widget.CropRect
 import kotlinx.coroutines.CancellationException
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,8 +48,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import kotlin.random.Random
 
 /** What KJB's theme takes from Android through PlatformUi: the fonts and the phone's own settings, as before it was shared. */
 @RunWith(RobolectricTestRunner::class)
@@ -59,12 +73,19 @@ class PlatformUiTest {
         )
     }
 
-    /** The iPhone reads the font and drawable folders (build.gradle.kts), linked from iosFont, and nothing else. */
+    /** The iPhone reads the font and drawable folders and the reactions' art (build.gradle.kts), linked from iosFont, and nothing else. */
     @Test
     fun `the iPhone reads the font and drawable folders and nothing else`() {
-        assertEquals(listOf("anim", "drawable", "font", "values"), File("src/androidMain/res").list()?.sorted())
+        assertEquals(listOf("anim", "drawable", "drawable-nodpi", "font", "raw", "values"), File("src/androidMain/res").list()?.sorted())
         assertEquals(listOf("bricolage_grotesque.ttf", "roboto_flex.ttf"), File("src/androidMain/res/font").list()?.sorted())
-        assertEquals(listOf("drawable", "font"), File("src/iosFont").list()?.sorted())
+        assertEquals(listOf("drawable", "files", "font"), File("src/iosFont").list()?.sorted())
+        // The reactions' art, each its own link to :shared-ui's Android copy (the Camp, U2f).
+        val art = File("src/androidMain/res/raw").listFiles().orEmpty().toList() + File("src/androidMain/res/drawable-nodpi/reaction_pig_face.png")
+        assertEquals(art.map { it.canonicalFile }.sortedBy { it.name }, File("src/iosFont/files").listFiles().orEmpty().map { it.canonicalFile }.sortedBy { it.name })
+        File("src/iosFont/files").listFiles().orEmpty().forEach { link ->
+            val folder = if (link.name == "reaction_pig_face.png") "drawable-nodpi" else "raw"
+            assertEquals("../../androidMain/res/$folder/${link.name}", Files.readSymbolicLink(link.toPath()).toString())
+        }
         assertEquals("../androidMain/res/font", Files.readSymbolicLink(File("src/iosFont/font").toPath()).toString())
         assertEquals("../androidMain/res/drawable", Files.readSymbolicLink(File("src/iosFont/drawable").toPath()).toString())
         listOf("font", "drawable").forEach { assertEquals(File("src/androidMain/res/$it").canonicalFile, File("src/iosFont/$it").canonicalFile) }
@@ -81,7 +102,7 @@ class PlatformUiTest {
         val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
         assertEquals(icons.map { it.nameWithoutExtension }.sorted(), Glyph.entries.map { compose.activity.resources.getResourceEntryName(glyph(it)) }.sorted())
         val kept = icons.filter { File("../app/src/main/res/drawable", it.name).isFile }
-        assertEquals(46, kept.size)
+        assertEquals(72, kept.size)
         kept.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
         Glyph.entries.forEach { which ->
             assertEquals(which.name, "ic_${which.name.lowercase()}", compose.activity.resources.getResourceEntryName(glyph(which)))
@@ -201,5 +222,86 @@ class PlatformUiTest {
 
     private fun animations(scale: Float) {
         ReflectionHelpers.callStaticMethod<Unit>(ValueAnimator::class.java, "setDurationScale", ClassParameter.from(Float::class.javaPrimitiveType, scale))
+    }
+
+    /** A [width] by [height] picture of noise, every pixel opaque. */
+    private fun noise(width: Int, height: Int, seed: Int = 1): Bitmap {
+        val random = Random(seed)
+        return Bitmap.createBitmap(IntArray(width * height) { 0xFF000000.toInt() or random.nextInt(0x1000000) }, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun Bitmap.pixels(): IntArray = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the circle's square is cut pixel for pixel as Bitmap createBitmap cut it, also from a photo read from a JPEG`() {
+        val jpeg = ByteArrayOutputStream().also { noise(64, 48, seed = 2).compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        // A Display P3 photo (a gallery's iPhone photos, several Android cameras) stays in its own colour space.
+        val p3 = Bitmap.createBitmap(37, 23, Bitmap.Config.ARGB_8888, true, ColorSpace.get(ColorSpace.Named.DISPLAY_P3)).apply { setPixels(noise(37, 23, seed = 3).pixels(), 0, 37, 0, 0, 37, 23) }
+        for (picture in listOf(noise(37, 23), BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size), p3)) {
+            for (square in listOf(CropRect(5, 3, 17, 17), CropRect(0, 0, 23, 23), CropRect(picture.width - 9, picture.height - 9, 9, 9))) {
+                val cut = picture.asImageBitmap().cropped(square).asAndroidBitmap()
+                val before = Bitmap.createBitmap(picture, square.x, square.y, square.width, square.height)
+                assertEquals("$square", before.width to before.height, cut.width to cut.height)
+                assertEquals("$square", before.colorSpace, cut.colorSpace)
+                assertArrayEquals("$square", before.pixels(), cut.pixels())
+            }
+        }
+        assertEquals(ColorSpace.get(ColorSpace.Named.DISPLAY_P3), p3.asImageBitmap().cropped(CropRect(1, 1, 9, 9)).asAndroidBitmap().colorSpace)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a square not inside the picture is refused, as Bitmap createBitmap refused it`() {
+        val picture = noise(37, 23).asImageBitmap()
+        // Also an empty square, and ones whose far edge is past Int.MAX_VALUE.
+        val outside = listOf(CropRect(-1, 0, 9, 9), CropRect(0, -1, 9, 9), CropRect(30, 0, 9, 9), CropRect(0, 15, 9, 9), CropRect(0, 0, 0, 9), CropRect(Int.MAX_VALUE, 0, 9, 9), CropRect(0, Int.MAX_VALUE, 9, 9))
+        for (square in outside) {
+            assertThrows("$square", IllegalArgumentException::class.java) { picture.cropped(square) }
+        }
+    }
+
+    /** The size a JPEG's header gives, or none when [bytes] are not one. */
+    private fun jpegSize(bytes: ByteArray): Pair<Int, Int>? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        return (bounds.outWidth to bounds.outHeight).takeIf { bounds.outMimeType == "image/jpeg" }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a square picture is a JPEG scaled down to px across only when wider`() {
+        assertEquals(128 to 128, jpegSize(noise(300, 300).asImageBitmap().jpeg(128, 90)))
+        assertEquals(100 to 100, jpegSize(noise(100, 100).asImageBitmap().jpeg(128, 90)))
+        // A lower quality is a smaller file.
+        val square = noise(128, 128).asImageBitmap()
+        assertTrue(square.jpeg(128, 50).size < square.jpeg(128, 95).size)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the photo made from the circle's square is 128 px within the cap, at the best quality that fits`() {
+        for (px in listOf(300, 1_000)) {
+            // A photo, not noise: gradients and blocks with a little grain, read back from a JPEG at 95.
+            val grain = Random(1)
+            val pixels = IntArray(px * px) { at ->
+                val (x, y) = at % px to at / px
+                val r = (x * 255 / px + grain.nextInt(16)).coerceAtMost(255)
+                val g = (y * 255 / px + grain.nextInt(16)).coerceAtMost(255)
+                val b = (if ((x / (px / 4 + 1) + y / (px / 4 + 1)) % 2 == 0) 200 else 60) + grain.nextInt(16)
+                (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+            val bytes = ByteArrayOutputStream().also { Bitmap.createBitmap(pixels, px, px, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+            val square = BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap()
+            val made = photoOf { side, quality -> square.jpeg(side, quality) }
+            assertNotNull(made)
+            assertTrue("${made!!.jpeg.size} bytes", made.jpeg.size in 1..Messages.PHOTO_MAX_BYTES)
+            assertEquals(Messages.PHOTO_PX to Messages.PHOTO_PX, jpegSize(made.jpeg))
+            assertNotNull(made.picture)
+            // The best quality that fits: every better one is over the cap.
+            val rung = Messages.COVER_QUALITIES.indexOfFirst { square.jpeg(Messages.PHOTO_PX, it).contentEquals(made.jpeg) }
+            assertTrue("rung $rung", rung >= 0)
+            Messages.COVER_QUALITIES.take(rung).forEach { better -> assertTrue("$better fits too", square.jpeg(Messages.PHOTO_PX, better).size > Messages.PHOTO_MAX_BYTES) }
+        }
     }
 }

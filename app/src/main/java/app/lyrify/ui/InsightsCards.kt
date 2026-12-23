@@ -1,7 +1,5 @@
 package app.lyrify.ui
 
-import android.text.format.DateUtils
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
@@ -10,8 +8,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,13 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -44,30 +38,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.lyrify.R
 import app.lyrify.stats.ListeningPeriod
 import app.lyrify.stats.PagePeriod
-import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -78,15 +61,6 @@ import kotlinx.coroutines.launch
 
 // The motion of the approved mockup: a card arrives as it scrolls into view, its numbers count up and its charts grow; a
 // new period swaps the cards in and starts them again. All of it is in place at once with Remove animations.
-
-/**
- * A card's arrival: whether it has arrived on screen ([shown]) and the [period] it shows. What moves in it starts as it
- * arrives, and again for a new period; a card that had arrived before it was drawn (scrolled away and back) is in place.
- */
-@Immutable
-internal data class Arrival(val shown: Boolean, val period: Any?)
-
-internal val LocalArrival = compositionLocalOf { Arrival(shown = true, period = null) }
 
 /**
  * Milliseconds since what is drawn arrived: its card ([Arriving]) or its story slide. Read it where it is drawn (a
@@ -179,51 +153,6 @@ internal fun Arriving(key: String, list: LazyListState, arrived: MutableSet<Stri
     }
 }
 
-/**
- * [value], as [text] says it, counting up over 900 ms (ease-out cubic) as its card arrives, from 0, and from the last
- * value when it changes (a new period); final at once with Remove animations and on a card already in place. Until the
- * count lands it shows the count (never the final number first); then [value] exactly. Shrinks to fit its line with
- * large text.
- */
-@Composable
-internal fun Counted(value: Long, style: TextStyle, color: Color, modifier: Modifier = Modifier, text: @Composable (Long) -> AnnotatedString) {
-    val arrival = LocalArrival.current
-    val reduced = LocalReducedMotion.current
-    val count = remember { Animatable(if (reduced || arrival.shown) value.toFloat() else 0f) }
-    LaunchedEffect(value, arrival.shown, reduced) {
-        when {
-            reduced -> count.snapTo(value.toFloat())
-            arrival.shown -> count.animateTo(value.toFloat(), tween(COUNT_MS, easing = Motion.Glide))
-        }
-    }
-    val shown = if (reduced || (!count.isRunning && count.value == value.toFloat())) value else count.value.roundToLong()
-    Text(text(shown), style = style.tabular(), color = color, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = SMALLEST_NUMBER, maxFontSize = style.fontSize), modifier = modifier)
-}
-
-/** [count] as a plain counted number ([Counted]'s usual words). */
-@Composable
-internal fun countText(count: Long): AnnotatedString = AnnotatedString(formatCount(count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
-
-/** Real minutes in big type, the units small: "41h 22min" ([unit]: the units' size). */
-@Composable
-internal fun bigTime(ms: Long, unit: SpanStyle): AnnotatedString {
-    val time = listenedTime(ms)
-    val h = stringResource(R.string.insights_unit_h)
-    val min = stringResource(R.string.insights_unit_min)
-    return buildAnnotatedString {
-        if (time.hours > 0) {
-            append(formatCount(time.hours))
-            withStyle(unit) { append(h) }
-        }
-        append(formatCount(time.minutes))
-        withStyle(unit) { append(min) }
-    }
-}
-
-/** Real minutes as [listenedText] says them, but a moment under half a minute (which it rounds to "0 min") reads "<1 min". */
-@Composable
-internal fun heardText(ms: Long): String = if (ms in 1 until ROUNDS_TO_NOTHING_MS) stringResource(R.string.insights_under_a_minute) else listenedText(ms)
-
 /** [part] of [whole] in whole percent; 0 of nothing. */
 fun percentOf(part: Long, whole: Long): Int = if (whole <= 0) 0 else (part * 100.0 / whole).roundToInt()
 
@@ -231,33 +160,6 @@ fun percentOf(part: Long, whole: Long): Int = if (whole <= 0) 0 else (part * 100
 internal fun percentChange(now: Long, before: Long): Long = if (before <= 0) 0 else ((now - before) * 100.0 / before).roundToInt().toLong()
 
 // The cards' frame
-
-/** One of Insights' cards: KJB's card 16 dp from the screen's edges, its [content] 18 dp in. */
-@Composable
-internal fun InsightsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    LyrifyCard(modifier.fillMaxWidth().padding(horizontal = ScreenPadding)) { Column(Modifier.padding(18.dp), content = content) }
-}
-
-/**
- * A card's head: its coral [icon] on a small tile (none for the top lists), its [title] (a heading for TalkBack) with a
- * [line] under it, and an [action] at its end.
- */
-@Composable
-internal fun CardHead(title: String, @DrawableRes icon: Int? = null, line: String? = null, action: (@Composable () -> Unit)? = null) {
-    val colors = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
-        if (icon != null) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp).background(colors.surface, RoundedCornerShape(12.dp))) {
-                Icon(painterResource(icon), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.size(20.dp))
-            }
-        }
-        Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
-            Text(title, style = CardTitle, color = colors.onSurface)
-            if (line != null) Text(line, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.onSurfaceVariant)
-        }
-        action?.invoke()
-    }
-}
 
 /** "View all" at a top list's end, when it has more than it shows. */
 @Composable
@@ -330,15 +232,6 @@ internal fun LegendItem(color: Color, name: String, value: String, modifier: Mod
     }
 }
 
-/** A small figure on the card's ground: [value] (counted up) over its [label]. */
-@Composable
-internal fun SmallFigure(value: Long, label: String, modifier: Modifier = Modifier, text: @Composable (Long) -> AnnotatedString = { countText(it) }) {
-    Column(modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)).padding(10.dp).semantics(mergeDescendants = true) {}) {
-        Counted(value, FigureValue, MaterialTheme.colorScheme.onSurface, text = text)
-        Text(label, style = FigureLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 // Words for periods and days
 
 /** "This week", "This month", "This year", "All time"; a month's recap: "October". */
@@ -367,39 +260,15 @@ internal fun storyName(period: PagePeriod): String = when {
     else -> stringResource(R.string.insights_story_all)
 }
 
-/** A day as the cards say it: "23 Nov", with its weekday "Mon 23 Nov", with its [year] "23 Nov 2026". */
-@Composable
-internal fun dayText(day: LocalDate, weekday: Boolean = false, year: Boolean = false): String {
-    val millis = day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    var flags = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH
-    flags = flags or if (year) DateUtils.FORMAT_SHOW_YEAR else DateUtils.FORMAT_NO_YEAR
-    if (weekday) flags = flags or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_WEEKDAY
-    return DateUtils.formatDateTime(LocalContext.current, millis, flags)
-}
-
 // The cards' type (the mockup's, on KJB's two families)
 
-private val CardTitle = display(20, 26, -0.01, weight = 650)
-
-internal val CardKicker = body(12f, 16, 700).copy(letterSpacing = 0.08.em)
-
 internal val AxisLabel = body(11.5f, 16, 500)
-
-internal val FigureValue = display(22, 26, -0.02, weight = 700)
-
-internal val FigureLabel = body(12f, 16, 500)
 
 private val PillWord = body(10.5f, 16, 650).copy(letterSpacing = 0.04.em)
 
 internal val PillNumber = body(12f, 16, 650)
 
 private val LegendValue = display(14, 18, weight = 700)
-
-/** Under this, [listenedText] rounds a time to 0 min. */
-internal const val ROUNDS_TO_NOTHING_MS = 30_000L
-
-/** The smallest a counted number shrinks to with large text. */
-private val SMALLEST_NUMBER = 12.sp
 
 // The motion's numbers (the mockup's CSS)
 
@@ -422,8 +291,6 @@ private const val SWAP_MS = 420
 private const val SWAP_FROM = 0.25f
 
 private val SWAP_DP = 8.dp
-
-private const val COUNT_MS = 900
 
 internal const val BAR_MS = 760
 

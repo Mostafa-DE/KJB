@@ -557,7 +557,7 @@ class SongFiles(
     private val _incoming = MutableStateFlow<Map<String, IncomingFile>>(emptyMap())
 
     /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
-    val incoming: StateFlow<Map<String, IncomingFile>> = _incoming.asStateFlow()
+    override val incoming: StateFlow<Map<String, IncomingFile>> = _incoming.asStateFlow()
 
     /**
      * The same, as friends' cards say it: one whose file a Camp holds as it was ([IncomingFile.card]); one under way whose
@@ -575,7 +575,7 @@ class SongFiles(
     private val _wants = MutableStateFlow<List<Want>>(emptyList())
 
     /** "Get <name>'s copy" asked of friends, not answered by a song's file yet. */
-    val wants: StateFlow<List<Want>> = _wants.asStateFlow()
+    override val wants: StateFlow<List<Want>> = _wants.asStateFlow()
 
     /** Song files sent, as the book has them: an upload waiting for answers hears each one (u6). */
     private val sentFiles = MutableStateFlow<List<SentFile>>(emptyList())
@@ -599,7 +599,7 @@ class SongFiles(
      * A full disk's Camp songs ([streams]): their audio's hash by file id, from their fetch till the Camp moves past them.
      * They only play, never saved, so the player says so instead of a download to wait for (fx12).
      */
-    val streaming: StateFlow<Map<String, String>> = _streaming.asStateFlow()
+    override val streaming: StateFlow<Map<String, String>> = _streaming.asStateFlow()
 
     /** A Camp song file lands as kept or temporary as the book says at that moment, and a Save changes it, one at a time (fx14). */
     private val landing = Mutex()
@@ -725,6 +725,8 @@ class SongFiles(
         if (answer == SendAnswer.SENT && asks.isNotEmpty()) change { book -> book.copy(asks = book.asks - asks.toSet()) }
         return answer
     }
+
+    override suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer = send(song, friendIds, note, campId = null)
 
     /** A Camp's send ([Camp]'s files): [song] of the library to [friendIds]; false when it did not go. */
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
@@ -1609,7 +1611,7 @@ class SongFiles(
      * the server lets it go, and its card asks no more; its token owed till that ack answers. False, still asked, when the book
      * could not be written.
      */
-    suspend fun decline(fileId: String): Boolean = pulling.getOrPut(fileId) { Mutex() }.withLock {
+    override suspend fun decline(fileId: String): Boolean = pulling.getOrPut(fileId) { Mutex() }.withLock {
         val row = book().incoming.firstOrNull { it.fileId == fileId }
         // On a friend's card a Camp holds (c5): that card goes, the Camp's copy and its download stay; its token once that copy
         // no longer acks it.
@@ -1866,7 +1868,7 @@ class SongFiles(
      * reads theirs on till it ends ([source], council P1); with another
      * version of the song here Save asks first, and Get it ([other]) saves theirs too (u6).
      */
-    suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer {
+    override suspend fun keep(fileId: String, other: Boolean): KeepAnswer {
         var dropped: OwedAck? = null
         val answer = landing.withLock {
             val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return@withLock KeepAnswer.NOT_SAVED

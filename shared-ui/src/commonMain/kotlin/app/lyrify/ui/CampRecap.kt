@@ -1,7 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import android.icu.text.ListFormatter
-import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,36 +24,66 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.lyrify.R
 import app.lyrify.huddle.CampRecap
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
-import app.lyrify.player.PlayerGraph
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.camp_recap_missing
+import app.lyrify.sharedui.camp_recap_playlist
+import app.lyrify.sharedui.camp_recap_saved
+import app.lyrify.sharedui.camp_you
+import app.lyrify.sharedui.insights_close
+import app.lyrify.sharedui.queue_playlist_failed
+import app.lyrify.sharedui.recap_a_camp
+import app.lyrify.sharedui.recap_breaks
+import app.lyrify.sharedui.recap_comings
+import app.lyrify.sharedui.recap_dedication
+import app.lyrify.sharedui.recap_dedications
+import app.lyrify.sharedui.recap_dedications_title
+import app.lyrify.sharedui.recap_hosts_camp
+import app.lyrify.sharedui.recap_in_favourites
+import app.lyrify.sharedui.recap_joined
+import app.lyrify.sharedui.recap_joins
+import app.lyrify.sharedui.recap_lock
+import app.lyrify.sharedui.recap_lost
+import app.lyrify.sharedui.recap_loved_reactions
+import app.lyrify.sharedui.recap_most_loved
+import app.lyrify.sharedui.recap_most_loved_line
+import app.lyrify.sharedui.recap_passed_mic
+import app.lyrify.sharedui.recap_people
+import app.lyrify.sharedui.recap_reactions
+import app.lyrify.sharedui.recap_save
+import app.lyrify.sharedui.recap_see_insights
+import app.lyrify.sharedui.recap_songs_played
+import app.lyrify.sharedui.recap_title
+import app.lyrify.sharedui.recap_top_reactions
+import app.lyrify.sharedui.recap_when
+import app.lyrify.sharedui.recap_your_camp
 import app.lyrify.stats.FriendName
 import app.lyrify.suggestions.friendSong
 import app.lyrify.suggestions.nameKey
-import java.time.Instant
-import java.time.ZoneId
-import java.util.Date
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
+import kotlin.time.Instant
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 // One Camp's recap (KJB 4.5, the owner's approved mockup): all a Camp leaves once it ends, on this phone only.
 
@@ -61,7 +91,8 @@ import kotlinx.coroutines.launch
  * The songs of [recap] this library holds, in the Camp's order and once each, found as Insights finds a friend's song
  * ([friendSong]), and how many of its songs it does not hold: what Save the setlist saves, and skips.
  */
-internal fun recapSongsHere(recap: CampRecap, library: Library): Pair<List<Song>, Int> {
+@HiddenFromObjC
+fun recapSongsHere(recap: CampRecap, library: Library): Pair<List<Song>, Int> {
     val byName = library.songs.filter { !it.isPodcast }.groupBy { nameKey(it.title, it.artist) }
     val found = recap.songs.distinctBy { it.hash }.map { friendSong(byName, it.song.title, it.song.artist, it.song.durationMs.takeIf { ms -> ms > 0 }) }
     return found.filterNotNull().distinct() to found.count { it == null }
@@ -74,14 +105,14 @@ internal fun recapSongsHere(recap: CampRecap, library: Library): Pair<List<Song>
  * Friends by [names], past ones too.
  */
 @Composable
-internal fun recapTitle(recap: CampRecap, names: Map<String, FriendName>): String {
+fun recapTitle(recap: CampRecap, names: Map<String, FriendName>): String {
     val with = recap.friends.keys.mapNotNull { names[it]?.name }
     val host = recap.host?.let { names[it]?.name }
     return when {
-        recap.hosted && with.isNotEmpty() -> stringResource(R.string.recap_your_camp, ListFormatter.getInstance().format(with))
-        !recap.hosted && host != null -> stringResource(R.string.recap_hosts_camp, host)
-        with.isNotEmpty() -> stringResource(R.string.recap_a_camp, ListFormatter.getInstance().format(with))
-        else -> stringResource(R.string.recap_title)
+        recap.hosted && with.isNotEmpty() -> stringResource(Res.string.recap_your_camp, nameList(with))
+        !recap.hosted && host != null -> stringResource(Res.string.recap_hosts_camp, host)
+        with.isNotEmpty() -> stringResource(Res.string.recap_a_camp, nameList(with))
+        else -> stringResource(Res.string.recap_title)
     }
 }
 
@@ -93,7 +124,7 @@ internal fun recapTitle(recap: CampRecap, names: Map<String, FriendName>): Strin
  * [friends] (past ones too); one no longer listed is left out. [favourites]: to say the most loved song is one.
  */
 @Composable
-internal fun CampRecapScreen(
+fun CampRecapScreen(
     recap: CampRecap,
     friends: List<FriendName>,
     library: Library?,
@@ -104,24 +135,21 @@ internal fun CampRecapScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val names = friends.associateBy { it.id }
-    val you = stringResource(R.string.camp_you)
+    val you = stringResource(Res.string.camp_you)
     val with = recap.friends.keys.mapNotNull { names[it] }
     val people = 1 + (recap.friends.keys + listOfNotNull(recap.host)).size + recap.others
     val byName = library?.songs.orEmpty().filter { !it.isPodcast }.groupBy { nameKey(it.title, it.artist) }
-    val context = LocalContext.current
     Column(Modifier.fillMaxSize().background(colors.background)) {
         LyrifyTopBar(
-            title = { Text(stringResource(R.string.recap_title)) },
-            navigation = { ChromeIconButton(R.drawable.ic_close, stringResource(R.string.insights_close), onClose) },
+            title = { Text(stringResource(Res.string.recap_title)) },
+            navigation = { ChromeIconButton(glyph(Glyph.CLOSE), stringResource(Res.string.insights_close), onClose) },
         )
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             InsightsCard {
-                val start = Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault())
-                val time = DateFormat.getTimeFormat(context)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(16.dp))
+                    Icon(painterOf(glyph(Glyph.LOCAL_FIRE_DEPARTMENT)), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(16.dp))
                     Text(
-                        stringResource(R.string.recap_when, dayText(start.toLocalDate(), weekday = true), time.format(Date(recap.startedAt)), time.format(Date(recap.endedAt ?: recap.startedAt))),
+                        stringResource(Res.string.recap_when, dayText(dayOf(recap.startedAt), weekday = true), clockTime(recap.startedAt), clockTime(recap.endedAt ?: recap.startedAt)),
                         style = CardKicker,
                         color = colors.onSurfaceVariant,
                     )
@@ -142,21 +170,21 @@ internal fun CampRecapScreen(
                             FriendFace(you, OwnFaceColor, 34.dp, id = HuddlePhotos.OWN)
                             with.take(FACES_SHOWN).forEach { FriendFace(it.name, friendColor(it.id), 34.dp, ring = if (it.past) FaceRing.IDLE else FaceRing.NONE, id = it.id) }
                         }
-                        Text(stringResource(R.string.recap_people, formatCount(people)), style = FigureLabel, color = colors.onSurfaceVariant)
+                        Text(stringResource(Res.string.recap_people, formatCount(people)), style = FigureLabel, color = colors.onSurfaceVariant)
                     }
                 }
             }
             InsightsCard {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallFigure(recap.songs.size.toLong(), pluralStringResource(R.plurals.recap_songs_played, recap.songs.size), Modifier.weight(1f))
-                    SmallFigure(people.toLong(), stringResource(R.string.recap_joined, ListFormatter.getInstance().format(listOf(you) + with.map { it.name })), Modifier.weight(1f))
+                    SmallFigure(recap.songs.size.toLong(), pluralStringResource(Res.plurals.recap_songs_played, recap.songs.size), Modifier.weight(1f))
+                    SmallFigure(people.toLong(), stringResource(Res.string.recap_joined, nameList(listOf(you) + with.map { it.name })), Modifier.weight(1f))
                 }
                 val reactions = recap.sent.values.sum() + recap.received.values.sum()
                 val dedications = recap.dedications.size + recap.otherDedications
                 if (reactions > 0 || dedications > 0) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        if (reactions > 0) SmallFigure(reactions.toLong(), pluralStringResource(R.plurals.recap_reactions, reactions), Modifier.weight(1f))
-                        if (dedications > 0) SmallFigure(dedications.toLong(), pluralStringResource(R.plurals.recap_dedications, dedications), Modifier.weight(1f))
+                        if (reactions > 0) SmallFigure(reactions.toLong(), pluralStringResource(Res.plurals.recap_reactions, reactions), Modifier.weight(1f))
+                        if (dedications > 0) SmallFigure(dedications.toLong(), pluralStringResource(Res.plurals.recap_dedications, dedications), Modifier.weight(1f))
                     }
                 }
             }
@@ -164,14 +192,14 @@ internal fun CampRecapScreen(
                 val loved = recap.songs.firstOrNull { it.hash == hash } ?: return@let
                 val here = friendSong(byName, loved.song.title, loved.song.artist, loved.song.durationMs.takeIf { it > 0 })
                 InsightsCard {
-                    CardHead(stringResource(R.string.recap_most_loved), R.drawable.ic_favorite_fill, stringResource(R.string.recap_most_loved_line))
+                    CardHead(stringResource(Res.string.recap_most_loved), glyph(Glyph.FAVORITE_FILL), stringResource(Res.string.recap_most_loved_line))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.semantics(mergeDescendants = true) {}) {
                         if (here != null) SongCover(SongArt(here.path, here.ref.mediaStoreId), size = 56.dp, shape = RoundedCornerShape(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(loved.song.title, style = RowTitle, color = colors.onSurface)
                             loved.song.artist?.let { Text(it, style = FigureLabel, color = colors.onSurfaceVariant) }
-                            Text(pluralStringResource(R.plurals.recap_loved_reactions, times, formatCount(times)), style = FigureLabel, color = colors.onSurfaceVariant)
-                            if (here != null && here.ref in favourites) Text(stringResource(R.string.recap_in_favourites), style = FigureLabel, color = colors.onSurfaceVariant)
+                            Text(pluralStringResource(Res.plurals.recap_loved_reactions, times, formatCount(times)), style = FigureLabel, color = colors.onSurfaceVariant)
+                            if (here != null && here.ref in favourites) Text(stringResource(Res.string.recap_in_favourites), style = FigureLabel, color = colors.onSurfaceVariant)
                         }
                     }
                 }
@@ -180,7 +208,7 @@ internal fun CampRecapScreen(
             val dedications = recap.dedications.filter { (it.from == HuddlePhotos.OWN || it.from in names) && (it.to == HuddlePhotos.OWN || it.to in names) }
             if (dedications.isNotEmpty()) {
                 InsightsCard {
-                    CardHead(stringResource(R.string.recap_dedications_title), R.drawable.ic_send)
+                    CardHead(stringResource(Res.string.recap_dedications_title), glyph(Glyph.SEND))
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         dedications.forEach { dedication ->
                             val from = if (dedication.from == HuddlePhotos.OWN) you else checkNotNull(names[dedication.from]).name
@@ -193,7 +221,7 @@ internal fun CampRecapScreen(
                                 }
                                 Column(Modifier.weight(1f)) {
                                     recap.songs.firstOrNull { it.hash == dedication.hash }?.let { Text(it.song.title, style = RowTitle, color = colors.onSurface) }
-                                    Text(stringResource(R.string.recap_dedication, from, to), style = FigureLabel, color = colors.onSurfaceVariant)
+                                    Text(stringResource(Res.string.recap_dedication, from, to), style = FigureLabel, color = colors.onSurfaceVariant)
                                     dedication.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface) }
                                 }
                             }
@@ -204,7 +232,7 @@ internal fun CampRecapScreen(
             val top = (recap.sent.keys + recap.received.keys).associateWith { (recap.sent[it] ?: 0) + (recap.received[it] ?: 0) }.entries.sortedByDescending { it.value }.take(TOP_REACTIONS)
             if (top.isNotEmpty()) {
                 InsightsCard {
-                    CardHead(stringResource(R.string.recap_top_reactions), R.drawable.ic_add_reaction)
+                    CardHead(stringResource(Res.string.recap_top_reactions), glyph(Glyph.ADD_REACTION))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         top.forEach { (emoji, times) ->
                             Row(
@@ -221,26 +249,26 @@ internal fun CampRecapScreen(
             }
             val heir = recap.newHost?.let { names[it]?.name }
             val counts = listOfNotNull(
-                recap.joins.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.recap_joins, it, formatCount(it)) },
-                recap.breaks.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.recap_breaks, it, formatCount(it)) },
-                recap.lost.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.recap_lost, it, formatCount(it)) },
+                recap.joins.takeIf { it > 0 }?.let { pluralStringResource(Res.plurals.recap_joins, it, formatCount(it)) },
+                recap.breaks.takeIf { it > 0 }?.let { pluralStringResource(Res.plurals.recap_breaks, it, formatCount(it)) },
+                recap.lost.takeIf { it > 0 }?.let { pluralStringResource(Res.plurals.recap_lost, it, formatCount(it)) },
             )
             if (heir != null || counts.isNotEmpty()) {
                 InsightsCard {
-                    CardHead(stringResource(R.string.recap_comings), R.drawable.ic_group)
-                    if (heir != null) Text(stringResource(R.string.recap_passed_mic, heir), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                    CardHead(stringResource(Res.string.recap_comings), glyph(Glyph.GROUP))
+                    if (heir != null) Text(stringResource(Res.string.recap_passed_mic, heir), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
                     if (counts.isNotEmpty()) Text(counts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding)) {
                 if (library != null && recap.songs.isNotEmpty()) {
-                    LyrifyButton(stringResource(R.string.recap_save), onClick = { recapSongsHere(recap, library).let { (songs, missing) -> onSave(songs, missing) } }, icon = R.drawable.ic_playlist_add, modifier = Modifier.fillMaxWidth())
+                    LyrifyButton(stringResource(Res.string.recap_save), onClick = { recapSongsHere(recap, library).let { (songs, missing) -> onSave(songs, missing) } }, icon = glyph(Glyph.PLAYLIST_ADD), modifier = Modifier.fillMaxWidth())
                 }
-                onInsights?.let { LyrifyButton(stringResource(R.string.recap_see_insights), onClick = it, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_bar_chart, modifier = Modifier.fillMaxWidth()) }
+                onInsights?.let { LyrifyButton(stringResource(Res.string.recap_see_insights), onClick = it, kind = ButtonKind.SECONDARY, icon = glyph(Glyph.BAR_CHART), modifier = Modifier.fillMaxWidth()) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = ScreenPadding + 4.dp)) {
-                Icon(painterResource(R.drawable.ic_lock), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                Text(stringResource(R.string.recap_lock), style = FigureLabel, color = colors.onSurfaceVariant)
+                Icon(painterOf(glyph(Glyph.LOCK)), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                Text(stringResource(Res.string.recap_lock), style = FigureLabel, color = colors.onSurfaceVariant)
             }
             Spacer(Modifier.size(8.dp))
         }
@@ -256,20 +284,18 @@ internal fun CampRecapScreen(
 @Composable
 fun CampRecapView(view: FullScreen.CampRecap) {
     val nav = LocalNavigator.current
-    val context = LocalContext.current
-    val resources = LocalResources.current
+    val graph = LocalUiGraph.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
-    val connection = remember(context) { PlayerGraph.connection(context) }
     val huddle = rememberHuddleState()
     val ui = rememberLibraryUi()
     val recap by produceState<CampRecap?>(null, view) {
-        value = HuddleGraph.campLog(context).recapOf(view.campId)
+        value = graph.campLog.recapOf(view.campId)
         if (value == null) nav.close(view)
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val shown = recap ?: return@Box
-        val name = stringResource(R.string.camp_recap_playlist, dayText(Instant.ofEpochMilli(shown.startedAt).atZone(ZoneId.systemDefault()).toLocalDate()))
+        val name = stringResource(Res.string.camp_recap_playlist, dayText(dayOf(shown.startedAt)))
         CampRecapScreen(
             shown,
             friends = huddle?.let { state -> state.friends.map { FriendName(it.id, it.shownName, past = false) } + state.past.map { FriendName(it.id, it.name, past = true) } }.orEmpty(),
@@ -277,14 +303,14 @@ fun CampRecapView(view: FullScreen.CampRecap) {
             favourites = ui?.playlists?.favouriteSongs.orEmpty().toSet(),
             onClose = { nav.close(view) },
             onSave = { songs, missing ->
-                connection.saveAsPlaylist(songs.map { it.ref }, name) { saved ->
+                graph.player.saveAsPlaylist(songs.map { it.ref }, name) { saved ->
                     scope.launch {
                         // None of its songs here: no empty playlist, only how many are missing.
                         when {
-                            saved != null -> toasts.show(Toast(resources.getQuantityString(R.plurals.camp_recap_saved, songs.size, saved, songs.size), R.drawable.ic_playlist_add))
-                            songs.isNotEmpty() -> toasts.show(Toast(resources.getString(R.string.queue_playlist_failed), R.drawable.ic_sync_problem, Tone.ERROR))
+                            saved != null -> toasts.show(Toast(getPluralString(Res.plurals.camp_recap_saved, songs.size, saved, plainNumber(songs.size.toLong())), glyph(Glyph.PLAYLIST_ADD)))
+                            songs.isNotEmpty() -> toasts.show(Toast(getString(Res.string.queue_playlist_failed), glyph(Glyph.SYNC_PROBLEM), Tone.ERROR))
                         }
-                        if (missing > 0) toasts.show(Toast(resources.getQuantityString(R.plurals.camp_recap_missing, missing, missing), R.drawable.ic_info))
+                        if (missing > 0) toasts.show(Toast(getPluralString(Res.plurals.camp_recap_missing, missing, plainNumber(missing.toLong())), glyph(Glyph.INFO)))
                     }
                 }
             },
@@ -296,3 +322,6 @@ fun CampRecapView(view: FullScreen.CampRecap) {
 /** The recap's hero shows this many friends' faces after yours; its top reactions this many emojis (the mockup's). */
 private const val FACES_SHOWN = 5
 private const val TOP_REACTIONS = 5
+
+/** The day [millis] (wall-clock) falls on, on this phone's clock. */
+private fun dayOf(millis: Long): LocalDate = Instant.fromEpochMilliseconds(millis).toLocalDateTime(TimeZone.currentSystemDefault()).date

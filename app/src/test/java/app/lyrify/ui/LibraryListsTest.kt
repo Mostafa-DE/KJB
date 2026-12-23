@@ -427,8 +427,8 @@ class LibraryListsTest {
         assertEquals(1, Regex("""SongLength\(""").findAll(row).count())
         // The handle keeps its 48 dp, at the row's start since fx15; since v4.3 it is QueueHandle, which the Camp queue shares.
         assertTrue(row.contains("QueueHandle(queue, item.uid, title, "))
-        val handle = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("internal fun QueueHandle(").substringBefore("\n}\n")
-        assertTrue(handle.substringBefore("R.string.queue_move, title").substringAfterLast("Box(").contains(".size(48.dp)"))
+        val handle = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText().substringAfter("fun QueueHandle(").substringBefore("\n}\n")
+        assertTrue(handle.substringBefore("contentDescription = label").substringAfterLast("Box(").contains(".size(48.dp)"))
         // Books keep where they stand, and no length.
         val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
         assertTrue(books.contains("StatusLines(status)"))
@@ -437,7 +437,8 @@ class LibraryListsTest {
 
     @Test
     fun `Huddle's song cards and rows show the song's length under the song's line or after its artist, said in words (read from the source)`() {
-        fun body(file: String, start: String, end: String = "\n}\n") = uiSources().single { it.name == file }.readText().substringAfter(start).substringBefore(end)
+        fun body(file: String, start: String, end: String = "\n}\n") =
+            uiSources().single { it.name == file }.readText().also { assertTrue(start, start in it) }.substringAfter(start).also { assertTrue(end, end in it) }.substringBefore(end)
         // Where the song's name is one line ("title · artist"), that line keeps its whole width: the length is the next
         // line of the same column, never beside it in a row (Grok review: beside it, it cut the song's name short).
         fun under(body: String, line: String, length: String) {
@@ -463,14 +464,14 @@ class LibraryListsTest {
         // Changed on purpose (item 140): where the friend's copy is follows, for a song not here.
         assertTrue(cardRow.contains("listOfNotNull(line, lengthWords(song.durationMs).ifEmpty { null }, words, status?.takeIf { match != null && !here })"))
         // A friend's song: after the artist; while they play, the bar under it ends with it instead.
-        assertTrue(body("HuddleSheets.kt", "private fun PeekSheet(", "internal fun RowScope.PeekTile(").contains("if (!playing) SongLength(play.song.durationMs)"))
+        assertTrue(body("HuddleSheets.kt", "fun PeekSheet(", "fun RowScope.PeekTile(").contains("if (!playing) SongLength(play.song.durationMs)"))
         // What <name> played: each play's line ends with it.
         val plays = body("HuddleHistory.kt", "private fun PlaysPage(")
         assertTrue(plays.contains("lengthMs = play.song.durationMs,"))
         assertTrue(plays.contains("lengthWords(play.song.durationMs).ifEmpty { null },"))
         // The song sent: Send to's head, the invite's ticket and the invite's card, each under the song's line.
         under(
-            body("HuddleSheets.kt", "internal fun SendToFriendSheet("),
+            body("HuddleSheets.kt", "fun SendToFriendSheet("),
             "CardKind.SONG -> listOfNotNull(first.title, first.artist).joinToString(\" · \")",
             "if (kind == CardKind.SONG) SongLength(first.durationMs)",
         )
@@ -479,7 +480,7 @@ class LibraryListsTest {
             "Text(cardLine(it), style = MaterialTheme.typography.bodyMedium",
             "if (it.kind == CardKind.SONG) SongLength(it.songs.first().durationMs, color = BrandLilac.copy(alpha = 0.8f))",
         )
-        under(body("HuddleInvite.kt", "internal fun AcceptInviteSheet("), "Text(cardLine(it), style = MaterialTheme.typography.bodyLarge", "if (it.kind == CardKind.SONG) SongLength(it.songs.first().durationMs)")
+        under(body("HuddleInvite.kt", "fun AcceptInviteSheet("), "Text(cardLine(it), style = MaterialTheme.typography.bodyLarge", "if (it.kind == CardKind.SONG) SongLength(it.songs.first().durationMs)")
     }
 
     @Test

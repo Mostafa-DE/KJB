@@ -1,8 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import android.content.Context
-import android.content.res.Resources
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Arrangement
@@ -41,11 +40,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -56,15 +50,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.LifecycleCoroutineScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import app.lyrify.Lyrify
-import app.lyrify.R
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Match
@@ -72,22 +62,51 @@ import app.lyrify.huddle.Received
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.lyrics.TrackNames
-import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.pickedSource
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.camp_everyone
+import app.lyrify.sharedui.huddle_cards_coming
+import app.lyrify.sharedui.huddle_cards_count
+import app.lyrify.sharedui.huddle_cards_from
+import app.lyrify.sharedui.huddle_cards_from_title
+import app.lyrify.sharedui.huddle_cards_not_read
+import app.lyrify.sharedui.huddle_cards_skipped
+import app.lyrify.sharedui.huddle_everyone_line
+import app.lyrify.sharedui.huddle_find_friend
+import app.lyrify.sharedui.huddle_friends
+import app.lyrify.sharedui.huddle_new_count
+import app.lyrify.sharedui.huddle_noun_cards
+import app.lyrify.sharedui.huddle_past_title
+import app.lyrify.sharedui.huddle_title
+import app.lyrify.sharedui.lib_play
+import app.lyrify.sharedui.lib_shuffle
+import app.lyrify.sharedui.retry_failed
+import app.lyrify.sharedui.songs_no_match
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
+import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
-internal data class ReadCard(val id: String, val friend: String, val opened: Boolean, val songs: List<Song>, val missing: List<CardSong> = emptyList())
+@HiddenFromObjC
+data class ReadCard(val id: String, val friend: String, val opened: Boolean, val songs: List<Song>, val missing: List<CardSong> = emptyList())
 
-internal data class ReadKey(val filter: String?, val written: Int, val matcher: CardMatcher?, val eligible: Set<String>, val retry: Int)
+@HiddenFromObjC
+data class ReadKey(val filter: String?, val written: Int, val matcher: CardMatcher?, val eligible: Set<String>, val retry: Int)
 
-internal class CardsRead(val key: ReadKey, val cards: List<ReadCard>)
+@HiddenFromObjC
+class CardsRead(val key: ReadKey, val cards: List<ReadCard>)
 
 /** Only a [ready] read is acted on; a stale one of the same sender only shows its count meanwhile. */
-internal data class CardsReadState(val result: CardsRead?, val ready: Boolean, private val filter: String?, val failed: Boolean = false) {
+@HiddenFromObjC
+data class CardsReadState(val result: CardsRead?, val ready: Boolean, private val filter: String?, val failed: Boolean = false) {
     val cards: List<ReadCard>? get() = result?.takeIf { ready }?.cards
 
     /** Cards are read before the library is, so Play and Shuffle wait for a read with the matcher. */
@@ -123,7 +142,8 @@ internal fun rememberCardsRead(filter: String?, enabled: Boolean, eligible: Set<
  * A Maybe answered yes is Found (the matcher keeps the answer); one not answered yet neither plays nor is missing, as
  * its card still asks.
  */
-internal fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
+@HiddenFromObjC
+fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
     val matches = matcher?.let { received.card.songs.map(it::match) }.orEmpty()
     return ReadCard(received.id, received.friend, received.opened, matches.mapNotNull { (it as? Match.Found)?.song }, received.card.songs.filterIndexed { at, _ -> matches.getOrNull(at) == Match.Missing })
 }
@@ -136,30 +156,33 @@ internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile
     return skipped.map { it.second }.filterNot(on::contains).distinct().size to on.size
 }
 
-internal fun songsOf(cards: List<ReadCard>): List<Song> = cards.flatMap { it.songs }.distinctBy { it.path }
+@HiddenFromObjC
+fun songsOf(cards: List<ReadCard>): List<Song> = cards.flatMap { it.songs }.distinctBy { it.path }
 
-/** In the activity's scope ([lifecycle]), so the opened write and the note outlive the page. */
-internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toasts: ToastState, resources: Resources, cards: List<ReadCard>, source: QueueSource, shuffle: Boolean) {
+/**
+ * In [lifecycle] (the activity's scope, on the main thread), so the opened write and the note outlive the page. With
+ * nothing to say it plays at once; with a note it plays once the note's words are read.
+ */
+@HiddenFromObjC
+fun playCards(graph: UiGraph, lifecycle: CoroutineScope, toasts: ToastState, cards: List<ReadCard>, source: QueueSource, shuffle: Boolean) {
     val songs = songsOf(cards)
     if (songs.isEmpty()) return
-    val playback = Lyrify.playback(context)
-    val connection = PlayerGraph.connection(context)
-    val before = connection.campPick.value
-    if (shuffle) playback.shuffle(songs.map { it.ref }, source) else playback.play(songs.map { it.ref }, 0, source)
-    // What the connection did, not a second look at the Camp, which may change in between: a tap held for its sheet is a new pick.
-    val asked = connection.campPick.value.let { it != null && it.tap !== before?.tap }
-    val huddle = HuddleGraph.huddle(context)
-    val (skipped, coming) = cardsNote(cards, HuddleGraph.files(context).cards.value)
-    val note = listOfNotNull(
-        resources.getQuantityString(R.plurals.huddle_cards_skipped, skipped, skipped).takeIf { skipped > 0 },
-        resources.getQuantityString(R.plurals.huddle_cards_coming, coming, coming).takeIf { coming > 0 },
-    ).joinToString(" ").ifEmpty { null }
-    // Play and Shuffle both wait for the Camp's sheet while this phone's Camp plays: only a play or add it lets through
-    // says the note and clears New, never a Cancel.
-    if (asked) return connection.campPickAhead(note) { went -> huddle.opened(openedOnPlay(cards, went)) }
     lifecycle.launch {
-        huddle.opened(openedOnPlay(cards, songs.map { it.ref }))
-        note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
+        val (skipped, coming) = cardsNote(cards, graph.songFiles.cards.value)
+        val note = listOfNotNull(
+            if (skipped > 0) getPluralString(Res.plurals.huddle_cards_skipped, skipped, plainNumber(skipped.toLong())) else null,
+            if (coming > 0) getPluralString(Res.plurals.huddle_cards_coming, coming, plainNumber(coming.toLong())) else null,
+        ).joinToString(" ").ifEmpty { null }
+        val player = graph.player
+        val before = player.campPick.value
+        if (shuffle) player.shuffle(songs.map { it.ref }, source) else player.play(songs.map { it.ref }, 0, source)
+        // What the player did, not a second look at the Camp, which may change in between: a tap held for its sheet is a new pick.
+        val asked = player.campPick.value.let { it != null && it.tap !== before?.tap }
+        // Play and Shuffle both wait for the Camp's sheet while this phone's Camp plays: only a play or add it lets through
+        // says the note and clears New, never a Cancel.
+        if (asked) return@launch player.campPickAhead(note) { went -> graph.huddle.opened(openedOnPlay(cards, went)) }
+        graph.huddle.opened(openedOnPlay(cards, songs.map { it.ref }))
+        note?.let { toasts.show(Toast(it, glyph(Glyph.INFO))) }
     }
 }
 
@@ -173,13 +196,15 @@ internal fun openedOnPlay(cards: List<ReadCard>, went: List<SongRef>): List<Stri
  * Always the picked-songs key: never read as playing along with a friend, and Add to the Camp takes every song
  * ([campPickSongs]).
  */
-internal fun cardsSource(cards: List<ReadCard>, names: Map<String, String>, huddle: String): QueueSource {
+@HiddenFromObjC
+fun cardsSource(cards: List<ReadCard>, names: Map<String, String>, huddle: String): QueueSource {
     val sender = cards.filter { it.songs.isNotEmpty() }.map { it.friend }.distinct().singleOrNull()
     return QueueSource(SourceKind.HUDDLE, pickedSource("").key, sender?.let(names::get) ?: huddle)
 }
 
 /** Made at each composition with that composition's [read] and [everyone] (the reads of every card, a sender's sheet's too). */
-internal class SentToYouState(
+@HiddenFromObjC
+class SentToYouState(
     filter: MutableState<String?>,
     picked: MutableState<List<String>?>,
     sheet: MutableState<Boolean>,
@@ -219,7 +244,7 @@ internal class SentToYouState(
 }
 
 @Composable
-internal fun rememberSentToYou(names: Map<String, String>?, matcher: CardMatcher?): SentToYouState {
+fun rememberSentToYou(names: Map<String, String>?, matcher: CardMatcher?): SentToYouState {
     val filter = rememberSaveable { mutableStateOf<String?>(null) }
     val picked = rememberSaveable(stateSaver = PickedCards) { mutableStateOf<List<String>?>(null) }
     val sheet = rememberSaveable { mutableStateOf(false) }
@@ -267,27 +292,33 @@ private val PickedCards: Saver<List<String>?, Any> = run {
  * The header stays while the cards can't be read or the two reads disagree, so its chip and Retry stay; else it is
  * added only at the list's top, so a list coming back scrolled after a turn of the phone keeps its place.
  */
-internal fun SentToYouState.headed(rows: Int, pages: Pages<Received>, list: LazyListState): Boolean =
+@HiddenFromObjC
+fun SentToYouState.headed(rows: Int, pages: Pages<Received>, list: LazyListState): Boolean =
     rows > 0 || emptyWaits(pages) || (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && (filter != null || (seen && !(filter == null && pages.rows?.isEmpty() == true))))
 
 /** Numbers, never a card's id (text), so they can't clash with a card's key. */
-internal const val SENT_HEADER_KEY: Int = -1
-internal const val SENT_PAST_KEY: Int = -2
-internal const val SENT_NOT_READ_KEY: Int = -3
+@HiddenFromObjC
+const val SENT_HEADER_KEY: Int = -1
+@HiddenFromObjC
+const val SENT_PAST_KEY: Int = -2
+@HiddenFromObjC
+const val SENT_NOT_READ_KEY: Int = -3
 
-internal fun SentToYouState.notRead(pages: Pages<Received>): Boolean = read.failed || pages.failed
+@HiddenFromObjC
+fun SentToYouState.notRead(pages: Pages<Received>): Boolean = read.failed || pages.failed
 
 /** The page never says there are no cards while the two reads disagree. */
-internal fun SentToYouState.emptyWaits(pages: Pages<Received>): Boolean =
+@HiddenFromObjC
+fun SentToYouState.emptyWaits(pages: Pages<Received>): Boolean =
     notRead(pages) || (pages.rows?.isEmpty() == true && read.shown?.isNotEmpty() == true)
 
 /** The chip sits beside the buttons when it fits, else on its own row above (a large font or a narrow phone). */
 @Composable
-internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String, String>, notRead: Boolean) = Column {
-    val context = LocalContext.current
-    val resources = LocalResources.current
+fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String, String>, notRead: Boolean) = Column {
+    val graph = LocalUiGraph.current
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    val title = stringResource(Res.string.huddle_title)
     val filter = state.filter
     val shown = state.read.shown
     val count = shown?.size ?: rows
@@ -297,21 +328,21 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
     val songs = if (state.selecting) 0 else playable
     val play = { shuffle: Boolean ->
         state.read.matched?.let { cards ->
-            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title)), shuffle)
+            playCards(graph, lifecycle, toasts, cards, cardsSource(cards, names, title), shuffle)
         }
         Unit
     }
     val chip = @Composable { beside: Boolean -> SenderChip(filter, filter?.let(names::get), hidden = state.selecting || (filter != null && filter !in names), beside) { state.sheet = true } }
     val header = @Composable { beside: Boolean ->
-        ListHeader(count, pluralStringResource(R.plurals.huddle_noun_cards, count), onShuffle = { play(true) }, onPlay = { play(false) }, songs = songs, besideSort = { if (beside) chip(true) })
+        ListHeader(count, pluralStringResource(Res.plurals.huddle_noun_cards, count), onShuffle = { play(true) }, onPlay = { play(false) }, songs = songs, besideSort = { if (beside) chip(true) })
     }
     SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val gap = 8.dp.roundToPx()
         fun width(slot: String, content: @Composable () -> Unit) = subcompose(slot, content).maxOfOrNull { it.measure(loose).width } ?: 0
-        val needed = width("count") { CountLabel(count, pluralStringResource(R.plurals.huddle_noun_cards, count)) } + width("chip") { chip(true) } + gap * 3 +
-            width("shuffle") { HeaderButton(R.drawable.ic_shuffle, stringResource(R.string.lib_shuffle), true, primary = false, label = false) {} } +
-            width("play") { HeaderButton(R.drawable.ic_play_arrow_fill, stringResource(R.string.lib_play), true, primary = true, label = false) {} }
+        val needed = width("count") { CountLabel(count, pluralStringResource(Res.plurals.huddle_noun_cards, count)) } + width("chip") { chip(true) } + gap * 3 +
+            width("shuffle") { HeaderButton(glyph(Glyph.SHUFFLE), stringResource(Res.string.lib_shuffle), true, primary = false, label = false) {} } +
+            width("play") { HeaderButton(glyph(Glyph.PLAY_ARROW_FILL), stringResource(Res.string.lib_play), true, primary = true, label = false) {} }
         val beside = needed <= constraints.maxWidth - 2 * ScreenPadding.roundToPx()
         val placeables = subcompose("header $beside") {
             if (beside) {
@@ -330,10 +361,10 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
 }
 
 @Composable
-internal fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
+fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier.fillMaxWidth()) {
-        Fact(R.drawable.ic_error, stringResource(R.string.huddle_cards_not_read), Modifier.weight(1f))
-        LyrifyButton(stringResource(R.string.retry_failed), onRetry, kind = ButtonKind.GHOST, compact = true)
+        Fact(glyph(Glyph.ERROR), stringResource(Res.string.huddle_cards_not_read), Modifier.weight(1f))
+        LyrifyButton(stringResource(Res.string.retry_failed), onRetry, kind = ButtonKind.GHOST, compact = true)
     }
 }
 
@@ -343,8 +374,8 @@ internal fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
  */
 @Composable
 private fun SenderChip(filter: String?, name: String?, hidden: Boolean, beside: Boolean, onOpen: () -> Unit) {
-    val label = if (filter == null || name == null) stringResource(R.string.camp_everyone) else name
-    val described = stringResource(R.string.huddle_cards_from, label)
+    val label = if (filter == null || name == null) stringResource(Res.string.camp_everyone) else name
+    val described = stringResource(Res.string.huddle_cards_from, label)
     val gap = MaterialTheme.colorScheme.surfaceContainerHigh
     LyrifyChip(
         selected = false,
@@ -363,7 +394,7 @@ private fun SenderChip(filter: String?, name: String?, hidden: Boolean, beside: 
                     }
                 },
             ),
-        icon = if (filter == null || name == null) R.drawable.ic_group else null,
+        icon = if (filter == null || name == null) glyph(Glyph.GROUP) else null,
         chevron = true,
         leading = if (filter != null && name != null) ({ FriendFace(name, friendColor(filter), 24.dp, gap = gap, id = filter) }) else null,
     ) {
@@ -390,23 +421,23 @@ internal fun SenderSheet(filter: String?, total: Int?, fresh: Int, friends: List
     val here = matching(friends)
     val gone = matching(past)
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp) {
-        Text(stringResource(R.string.huddle_cards_from_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(stringResource(Res.string.huddle_cards_from_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         if (failed) CardsNotRead(onRetry = onRetry)
         if (friends.size + past.size > SENDERS_FIND) {
-            LyrifySearchField(query, { query = it }, stringResource(R.string.huddle_find_friend), Modifier.fillMaxWidth())
+            LyrifySearchField(query, { query = it }, stringResource(Res.string.huddle_find_friend), Modifier.fillMaxWidth())
         }
         Column(Modifier.selectableGroup()) {
-            val senders = pluralStringResource(R.plurals.huddle_friends, friends.size + past.size, friends.size + past.size)
-            val line = total?.let { stringResource(R.string.huddle_everyone_line, pluralStringResource(R.plurals.huddle_cards_count, it, it), senders) }
-            SenderLine(null, stringResource(R.string.camp_everyone), line, fresh, filter == null) { onPick(null) }
-            here.forEach { row -> SenderLine(row.id, row.name, pluralStringResource(R.plurals.huddle_cards_count, row.cards, row.cards), row.fresh, filter == row.id) { onPick(row.id) } }
+            val senders = pluralStringResource(Res.plurals.huddle_friends, friends.size + past.size, plainNumber((friends.size + past.size).toLong()))
+            val line = total?.let { stringResource(Res.string.huddle_everyone_line, pluralStringResource(Res.plurals.huddle_cards_count, it, plainNumber(it.toLong())), senders) }
+            SenderLine(null, stringResource(Res.string.camp_everyone), line, fresh, filter == null) { onPick(null) }
+            here.forEach { row -> SenderLine(row.id, row.name, pluralStringResource(Res.plurals.huddle_cards_count, row.cards, plainNumber(row.cards.toLong())), row.fresh, filter == row.id) { onPick(row.id) } }
             if (gone.isNotEmpty()) {
-                Text(stringResource(R.string.huddle_past_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp).semantics { heading() })
-                gone.forEach { row -> SenderLine(row.id, row.name, pluralStringResource(R.plurals.huddle_cards_count, row.cards, row.cards), row.fresh, filter == row.id) { onPick(row.id) } }
+                Text(stringResource(Res.string.huddle_past_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp).semantics { heading() })
+                gone.forEach { row -> SenderLine(row.id, row.name, pluralStringResource(Res.plurals.huddle_cards_count, row.cards, plainNumber(row.cards.toLong())), row.fresh, filter == row.id) { onPick(row.id) } }
             }
         }
         if (here.isEmpty() && gone.isEmpty() && find.isNotEmpty()) {
-            Text(stringResource(R.string.songs_no_match), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
+            Text(stringResource(Res.string.songs_no_match), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
         }
     }
 }
@@ -428,7 +459,7 @@ private fun SenderLine(id: String?, name: String, line: String?, fresh: Int, cho
     ) {
         if (id == null) {
             Box(Modifier.size(36.dp).background(colors.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_group), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Icon(painterOf(glyph(Glyph.GROUP)), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
         } else {
             FriendFace(name, friendColor(id), 36.dp, gap = LocalChromeColors.current.sheet, id = id)
@@ -437,25 +468,25 @@ private fun SenderLine(id: String?, name: String, line: String?, fresh: Int, cho
             Text(name, style = MaterialTheme.typography.bodyLarge, color = if (chosen) brand.onHighlightContainer else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (line != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(line, style = MaterialTheme.typography.bodySmall, color = if (chosen) brand.onHighlightContainer else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (fresh > 0) NewMark(pluralStringResource(R.plurals.huddle_new_count, fresh, fresh))
+                if (fresh > 0) NewMark(pluralStringResource(Res.plurals.huddle_new_count, fresh, plainNumber(fresh.toLong())))
             }
         }
-        if (chosen) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = brand.highlight, modifier = Modifier.size(22.dp))
+        if (chosen) Icon(painterOf(glyph(Glyph.CHECK)), contentDescription = null, tint = brand.highlight, modifier = Modifier.size(22.dp))
     }
 }
 
 /** The sender sheet lists friends in the friends row's order, read once as the page opens. */
 @Composable
-internal fun SentToYouHosts(state: SentToYouState, huddle: HuddleState?, names: Map<String, String>) {
-    val context = LocalContext.current
-    val resources = LocalResources.current
+fun SentToYouHosts(state: SentToYouState, huddle: HuddleState?, names: Map<String, String>) {
+    val graph = LocalUiGraph.current
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    val title = stringResource(Res.string.huddle_title)
     val nav = LocalNavigator.current
     val camp = rememberCampView()
     val serverNow = rememberCamp().serverNow()
     val order = remember(huddle != null) {
-        huddle?.let { now -> System.currentTimeMillis().let { at -> faceOrder(now, friendsNow(now, at, camp, serverNow ?: at)).map { it.friend.id to it.friend.shownName } } }
+        huddle?.let { now -> Clock.System.now().toEpochMilliseconds().let { at -> faceOrder(now, friendsNow(now, at, camp, serverNow ?: at)).map { it.friend.id to it.friend.shownName } } }
     }
     if (state.sheet && !state.selecting) {
         val read = state.everyone.shown
@@ -488,7 +519,7 @@ internal fun SentToYouHosts(state: SentToYouState, huddle: HuddleState?, names: 
             val by = ready.associateBy { it.id }
             val cards = picked.mapNotNull(by::get)
             state.picked = null
-            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title)), shuffle)
+            playCards(graph, lifecycle, toasts, cards, cardsSource(cards, names, title), shuffle)
         }
         Unit
     }
@@ -496,8 +527,8 @@ internal fun SentToYouHosts(state: SentToYouState, huddle: HuddleState?, names: 
     val bar: @Composable () -> Unit = {
         GlassSurface(null, CircleShape, Modifier.fillMaxWidth().padding(horizontal = 12.dp), solid = true) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(8.dp)) {
-                LyrifyButton(stringResource(R.string.lib_shuffle), { play(true) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_shuffle, enabled = playable)
-                LyrifyButton(stringResource(R.string.lib_play), { play(false) }, Modifier.weight(1f), icon = R.drawable.ic_play_arrow_fill, enabled = playable)
+                LyrifyButton(stringResource(Res.string.lib_shuffle), { play(true) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SHUFFLE), enabled = playable)
+                LyrifyButton(stringResource(Res.string.lib_play), { play(false) }, Modifier.weight(1f), icon = glyph(Glyph.PLAY_ARROW_FILL), enabled = playable)
             }
         }
     }
@@ -511,7 +542,7 @@ internal fun SentToYouHosts(state: SentToYouState, huddle: HuddleState?, names: 
 }
 
 @Composable
-internal fun SentToYouSelectionBar(state: SentToYouState, under: Boolean, backdrop: GlassBackdrop) {
+fun SentToYouSelectionBar(state: SentToYouState, under: Boolean, backdrop: GlassBackdrop) {
     val picked = state.picked.orEmpty()
     // While a later read runs, All acts on the sender's last one (picking starts only from a ready read).
     val ready = state.read.shown

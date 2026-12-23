@@ -2,15 +2,23 @@
 
 package app.lyrify.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -21,14 +29,18 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.sharedui.Res
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -38,6 +50,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.decodeToImageVector
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import platform.Foundation.NSNotificationCenter
@@ -53,6 +67,10 @@ import platform.UIKit.UIAccessibilityIsVoiceOverRunning
 import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIAccessibilityReduceTransparencyStatusDidChangeNotification
 import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
+import platform.Foundation.NSString
+import platform.Foundation.rangeOfComposedCharacterSequenceAtIndex
 
 /** Each font's file, read once for all its weights and sizes. */
 private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocking { Res.readBytes("font/${file.name.lowercase()}.ttf") } } }
@@ -117,9 +135,61 @@ internal actual fun vectorOf(icon: Int): ImageVector {
     }
 }
 
+@HiddenFromObjC
+actual val REACTION_ART: List<Int> = List(Messages.CAMP_REACTIONS.size) { it + 1 }
+
+/** Each reaction's art in iosFont/files, as [REACTION_ART] numbers them: :shared-ui's Android WebPs and the pig face's PNG. */
+private val reactionPictures = listOf(
+    "reaction_love.webp", "reaction_fire.webp", "reaction_laugh.webp", "reaction_wow.webp", "reaction_clap.webp", "reaction_rock.webp",
+    "reaction_pig_face.png", "reaction_pig.webp", "reaction_angry.webp", "reaction_guitar.webp", "reaction_dance.webp", "reaction_cry.webp",
+    "reaction_tear.webp", "reaction_drum.webp", "reaction_mindblown.webp", "reaction_hearthands.webp", "reaction_sleepy.webp", "reaction_cool.webp",
+).map { file -> lazy { runCatching { runBlocking { Res.readBytes("files/$file") }.decodeToImageBitmap() }.getOrNull() } }
+
+/** [art], as [REACTION_ART] numbers it, on its first frame, read once; null when it does not decode. */
+internal fun reactionPicture(art: Int): ImageBitmap? = reactionPictures.getOrNull(art - 1)?.value
+
+@Composable
+internal actual fun reactionStill(art: Int): Painter? = remember(art) { reactionPicture(art)?.let(::BitmapPainter) }
+
+@Composable
+internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> Unit) {
+    val picture = remember(art) { reactionPicture(art) }
+    if (picture == null) {
+        LaunchedEffect(art) { onError() }
+        return
+    }
+    Image(remember(picture) { BitmapPainter(picture) }, contentDescription = null, modifier = Modifier.size(size))
+}
+
 /** Decoded at each read, at full size: U2h owns the cache and the COVER_PX cap (Android's coverSample). */
 @HiddenFromObjC
 actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
+
+/** None until U2h brings PHPickerViewController (u-plan.md D4): UiFeatures.photos keeps Add photo off the iPhone. */
+@Composable
+internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit = {}
+
+/** Skia's JPEG, scaled bilinear as Android's createScaledBitmap when wider; empty when Skia cannot make or encode it. */
+internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
+    val scaled = if (width > px) ImageBitmap(px, px).also { Canvas(it).drawImageRect(this, dstSize = IntSize(px, px), paint = Paint().apply { filterQuality = FilterQuality.Low }) } else this
+    val bitmap = scaled.asSkiaBitmap()
+    // makeFromBitmap throws a RuntimeException when Skia gives no image; encodeToData gives null when it cannot encode.
+    return try {
+        Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.JPEG, quality)?.bytes ?: ByteArray(0)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: RuntimeException) {
+        ByteArray(0)
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+@Suppress("CAST_NEVER_SUCCEEDS") // a Kotlin String is an NSString on Apple targets
+internal actual fun graphemeCut(text: String, max: Int): String {
+    if (text.length <= max) return text
+    // The cut goes where the grapheme holding the character at max starts.
+    return text.substring(0, (text as NSString).rangeOfComposedCharacterSequenceAtIndex(max.toULong()).useContents { location.toInt() })
+}
 
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
 

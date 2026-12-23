@@ -92,6 +92,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Date
+import kotlinx.datetime.toKotlinLocalDate
 
 // Insights, grown out of Your listening (S1; KJB 3.2; redone in v4 after the approved mockup): its page, the "View all"
 // of its top lists, Leave songs out of Insights, and what the library's screens show of plays (L1 places them): the
@@ -308,10 +309,10 @@ private fun PeriodSwitch(period: ListeningPeriod, shown: PagePeriod?, onPick: (L
 @Composable
 private fun rangeText(period: PagePeriod): String {
     val week = period.kind == ListeningPeriod.WEEK
-    if (period.bounds == null) return stringResource(R.string.insights_range_all, dayText(period.firstDay, year = true))
-    val days = stringResource(R.string.insights_range, dayText(period.firstDay, weekday = week), dayText(period.lastDay, weekday = week))
+    if (period.bounds == null) return stringResource(R.string.insights_range_all, dayText(period.firstDay.toKotlinLocalDate(), year = true))
+    val days = stringResource(R.string.insights_range, dayText(period.firstDay.toKotlinLocalDate(), weekday = week), dayText(period.lastDay.toKotlinLocalDate(), weekday = week))
     if (period.before == null) return days
-    val until = period.beforeUntil?.takeIf { period.going && !week }?.let { dayText(dayOf(it - 1, ZoneId.systemDefault()).date) }
+    val until = period.beforeUntil?.takeIf { period.going && !week }?.let { dayText(dayOf(it - 1, ZoneId.systemDefault()).date.toKotlinLocalDate()) }
     val against = when {
         until != null -> stringResource(R.string.insights_against_until, beforeName(period), until)
         period.going -> stringResource(R.string.insights_against_now, beforeName(period))
@@ -391,7 +392,7 @@ private fun RecapPage(month: String, onBack: () -> Unit, onOpen: (Page) -> Unit)
                 InsightsCard(rowMotion(reduced).padding(top = 12.dp)) {
                     CardHead(stringResource(R.string.insights_recap_facts))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxItemsInEachRow = 2) {
-                        cards.days?.busiest?.let { RecapFact(R.drawable.ic_auto_awesome, stringResource(R.string.insights_fact_day), dayText(it.day, weekday = true), heardText(it.heardMs)) }
+                        cards.days?.busiest?.let { RecapFact(R.drawable.ic_auto_awesome, stringResource(R.string.insights_fact_day), dayText(it.day.toKotlinLocalDate(), weekday = true), heardText(it.heardMs)) }
                         cards.clock?.let { RecapFact(R.drawable.ic_schedule, stringResource(R.string.insights_fact_hour), hourLabel(it.peak), stringResource(R.string.insights_fact_hour_line)) }
                         cards.found?.artists?.size?.takeIf { it > 0 }?.let { RecapFact(R.drawable.ic_explore, stringResource(R.string.insights_found_title), pluralStringResource(R.plurals.insights_fact_new_artists, it, it), stringResource(R.string.insights_fact_new_line)) }
                         cards.days?.longest?.let { RecapFact(R.drawable.ic_local_fire_department, stringResource(R.string.insights_fact_run), pluralStringResource(R.plurals.insights_fact_run_days, it.days, it.days), stringResource(R.string.insights_fact_run_line)) }
@@ -645,17 +646,6 @@ fun lastPlayedText(at: Long?): String = when (val played = whenPlayed(at, System
 fun dateText(at: Long): String =
     DateUtils.formatDateTime(LocalContext.current, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_YEAR)
 
-/** Listening time as the pages say it: "42 min", "3 h 20 min". */
-@Composable
-fun listenedText(ms: Long): String {
-    val time = listenedTime(ms)
-    return if (time.hours == 0) {
-        stringResource(R.string.stats_minutes, formatCount(time.minutes))
-    } else {
-        stringResource(R.string.stats_hours, formatCount(time.hours), formatCount(time.minutes))
-    }
-}
-
 // The data behind them
 
 /**
@@ -738,15 +728,6 @@ internal val ListeningPeriod.named: Int
         ListeningPeriod.ALL_TIME -> R.string.stats_all_time
     }
 
-/** Listening time in whole hours and minutes. */
-data class ListenedTime(val hours: Int, val minutes: Int)
-
-/** [ms] rounded to whole minutes, then split into hours and minutes. */
-fun listenedTime(ms: Long): ListenedTime {
-    val minutes = (ms.coerceIn(0, Long.MAX_VALUE / 2) + MINUTE_MS / 2) / MINUTE_MS
-    return ListenedTime((minutes / 60).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), (minutes % 60).toInt())
-}
-
 /** Insights read again at most this often while plays are written (one about every 15 s while music plays). */
 private const val REREAD_MS: Long = 3_000
 
@@ -755,8 +736,6 @@ const val TOP_SHOWN: Int = 5
 
 /** A top list's first [TOP_SHOWN] rows, and whether it has more ("View all"). */
 fun <T> topPreview(list: List<T>): Pair<List<T>, Boolean> = list.take(TOP_SHOWN) to (list.size > TOP_SHOWN)
-
-private const val MINUTE_MS: Long = 60_000
 
 /** A moment past midnight, so the new day is surely there. */
 private const val MIDNIGHT_MARGIN_MS: Long = 1_000

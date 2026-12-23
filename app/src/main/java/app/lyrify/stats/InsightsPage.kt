@@ -81,9 +81,6 @@ data class PageSources(
     val playlists: List<Playlist> = emptyList(),
 )
 
-/** A friend ([id]) by the [name] you see them by, [past] once they left. */
-data class FriendName(val id: String, val name: String, val past: Boolean)
-
 /** One song of the card [card] between you and [friend], [sent] by you or to you, [at] when; its length null when not known. */
 data class SharedSong(val card: String, val friend: String, val at: Long, val sent: Boolean, val title: String, val artist: String?, val durationMs: Long?)
 
