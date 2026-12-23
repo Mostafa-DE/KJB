@@ -114,6 +114,12 @@ internal expect fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?
  */
 internal expect fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray
 
+/**
+ * [text] cut to at most [max] characters where a grapheme ends, so an emoji of several (a ZWJ family, a flag) is never
+ * split: BreakIterator on Android, NSString's composed character sequences on the iPhone.
+ */
+internal expect fun graphemeCut(text: String, max: Int): String
+
 /** The scripts the index strip has a stop for, and every other. */
 internal enum class NameScript { GREEK, CYRILLIC, ARABIC, HANGUL, HIRAGANA, KATAKANA, HAN, OTHER }
 

@@ -2,7 +2,9 @@
 
 package app.lyrify.ui
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
+import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
@@ -10,6 +12,8 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.Flow
@@ -48,8 +52,22 @@ interface UiGraph {
     /** This library's matcher for friends' songs ([rememberCardMatcher]); null until the first is made. */
     val cardMatcher: StateFlow<CardMatcher?>
 
-    /** Friends' song files ([FriendSongButton]). */
+    /** Friends' song files ([FriendSongButton], the Camp's sheets). */
     val songFiles: SongFilesPort
+
+    /** KJB's player (the Camp's sheets). */
+    val player: PlayerUiPort
+
+    /** The output music plays on, for its own "My speaker is late" (Camp settings). */
+    val output: StateFlow<OutputKey>
+
+    /**
+     * Move to trash's sheets, placed once where a screen asks for them (the Camp's Delete mine); [onActed] once one went
+     * ahead. Asked only while [UiFeatures.trash] is on (u-plan.md 8.1's Slots rule): Android's are SongActions.kt's, till
+     * U4c moves them and drops this.
+     */
+    @Composable
+    fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
 
     /** Whether the phone's network is Wi-Fi or another unmetered one. */
     val unmetered: StateFlow<Boolean>
@@ -69,6 +87,14 @@ interface UiGraph {
 interface ShareSheet {
     /** Opens the sheet with [text] for any chat app; false when it could not open. */
     fun shareText(text: String): Boolean
+}
+
+/** The trash sheets [UiGraph.rememberTrashSheets] placed: [open] while one shows; [show] asks to move [songs] to the trash. */
+@HiddenFromObjC
+interface TrashSheets {
+    val open: Boolean
+
+    fun show(songs: List<SongRef>)
 }
 
 /**

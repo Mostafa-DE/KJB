@@ -217,6 +217,8 @@ internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
     return ByteArrayOutputStream().also { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray()
 }
 
+internal actual fun graphemeCut(text: String, max: Int): String = text.take(max)
+
 internal actual fun nameScript(letter: String): NameScript = when (Character.UnicodeScript.of(letter.codePointAt(0))) {
     Character.UnicodeScript.GREEK -> NameScript.GREEK
     Character.UnicodeScript.CYRILLIC -> NameScript.CYRILLIC

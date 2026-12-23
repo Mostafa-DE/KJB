@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
@@ -31,6 +32,7 @@ import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
@@ -630,6 +632,11 @@ class ChromeTest {
         override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
+        override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
+        override val output = MutableStateFlow(OutputKey.SPEAKER)
+
+        @Composable
+        override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = error("ChromeTest trashes nothing")
     }
 
     private class FakeCovers : CoverPort {

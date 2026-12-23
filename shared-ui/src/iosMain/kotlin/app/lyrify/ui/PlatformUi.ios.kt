@@ -147,6 +147,8 @@ internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
     }
 }
 
+internal actual fun graphemeCut(text: String, max: Int): String = text.take(max)
+
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = this

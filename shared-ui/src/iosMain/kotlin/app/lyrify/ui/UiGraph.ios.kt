@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
@@ -11,6 +12,8 @@ import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistsState
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +57,19 @@ internal object IosUiGraph : UiGraph {
     override val songFiles: SongFilesPort = NoSongFiles
 
     override val unmetered: StateFlow<Boolean> = MutableStateFlow(false)
+
+    override val player: PlayerUiPort
+        get() = error("No player on the iPhone's screens yet: IosUiGraph gets I3's engine at U3h (u-plan.md D4).")
+
+    override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
+
+    /** Never asked: no app trash on the iPhone (UiFeatures.trash off) till U4c, so it draws nothing. */
+    @Composable
+    override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = object : TrashSheets {
+        override val open: Boolean = false
+
+        override fun show(songs: List<SongRef>) = Unit
+    }
 
     /** None until U2h/I2d brings UIActivityViewController (u-plan.md D4): Share link says it could not share. */
     override val shareSheet: ShareSheet = object : ShareSheet {

@@ -208,6 +208,13 @@ import androidx.compose.ui.test.swipeDown
 import app.lyrify.huddle.CampMeet
 import app.lyrify.huddle.CampSaid
 import app.lyrify.huddle.MeetState
+import app.lyrify.audio.OutputKey
+import app.lyrify.audio.OutputKind
+import app.lyrify.huddle.KeepAnswer
+import app.lyrify.huddle.SongFilesPort
+import app.lyrify.player.PlayerUiPort
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
 
 /**
  * The Camp's player as the owner's two-phone test on 4.2 r4 asked (fx5): the Campfire header is one compact bar (the
@@ -4752,11 +4759,103 @@ class CampPlayerLayoutTest {
         override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
     }
 
+    @Test
+    fun startACampNamesTheSongTheGraphsPlayerPlays() {
+        // u-plan.md U2g: the Camp's sheets read KJB's player through UiGraph.
+        val playing = ui(own)
+        val title = shownTitle(playing, LibrarySettings())
+        compose.setContent {
+            Shell(1f, graph = { app -> object : UiGraph by app { override val player = object : PlayerUiPort by app.player { override val ui = MutableStateFlow<PlayerUi?>(playing) } } }) { CampSheetsHost(CampSheet.Start()) {} }
+        }
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(title, substring = true)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(compose.activity.getString(R.string.camp_start_text, title)).assertExists()
+    }
+
+    @Test
+    fun campSettingsLateSpeakerIsTheGraphsOutputsOwn() {
+        val settings = Lyrify.settings(compose.activity)
+        runBlocking { settings.update { it.copy(camp = it.camp.copy(lateMs = mapOf("bluetooth:Buds" to 120))) } }
+        try {
+            compose.setContent { Shell(1f, graph = { app -> object : UiGraph by app { override val output = MutableStateFlow(OutputKey(OutputKind.BLUETOOTH, "Buds")) } }) { CampSheetsHost(CampSheet.Settings) {} } }
+            val late = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, compose.activity.getString(R.string.camp_late_ms, 120))
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(late).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNode(late).assertExists()
+        } finally {
+            runBlocking { settings.update { it.copy(camp = it.camp.copy(lateMs = emptyMap())) } }
+        }
+    }
+
+    @Test
+    fun aSaveOnATemporaryCopyKeepsItThroughTheGraphsSongFiles() {
+        val asked = mutableListOf<Pair<String, Boolean>>()
+        compose.setContent {
+            Shell(1f, graph = { app ->
+                object : UiGraph by app {
+                    override val songFiles = object : SongFilesPort by app.songFiles {
+                        override suspend fun keep(fileId: String, other: Boolean): KeepAnswer = KeepAnswer.NOT_READ.also { asked += fileId to other }
+                    }
+                }
+            }) { CampSaveAsk(SongRef("${SongFiles.SCHEME}://file-9"), onDismiss = {}) {} }
+        }
+        compose.onNodeWithText(compose.activity.getString(R.string.camp_save)).performClick()
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals(listOf("file-9" to false), asked)
+        assertEquals(compose.activity.getString(R.string.launch_unreadable), toasts.current?.toast?.text)
+    }
+
+    @Test
+    fun deleteMineMovesTheOtherVersionToTheTrashThroughTheGraphsSheets() {
+        val trashed = mutableListOf<List<SongRef>>()
+        var open by mutableStateOf(false)
+        val sheets = object : TrashSheets {
+            override val open: Boolean get() = open
+
+            override fun show(songs: List<SongRef>) {
+                trashed += songs
+                open = true
+            }
+        }
+        anotherVersion({ app -> object : UiGraph by app { @Composable override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = sheets } }) {
+            compose.onNodeWithText(compose.activity.getString(R.string.camp_delete_mine)).performClick()
+            runCatching { compose.waitUntil(5_000) { trashed.isNotEmpty() } }
+            assertEquals(listOf(listOf(SongRef(own))), trashed)
+            // While the trash's sheet shows, the version's sheet waits under it.
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(compose.activity.getString(R.string.camp_copies_title))).fetchSemanticsNodes().isEmpty() }
+        }
+    }
+
+    @Test
+    fun withNoTrashTheOtherVersionsSheetHasNoDeleteMine() {
+        // u-plan.md D5 and 8.1: a row of a feature that is off is not drawn, and its slot is never asked.
+        anotherVersion({ app -> object : UiGraph by app { override val features = app.features.copy(trash = false) } }) {
+            compose.onNodeWithText(compose.activity.getString(R.string.camp_keep_both)).assertExists()
+            compose.onNodeWithText(compose.activity.getString(R.string.camp_delete_mine)).assertDoesNotExist()
+        }
+    }
+
+    /** A member's Camp whose host's copy of its song is saved here, with this library's other version of it: the version's sheet shows under [graph], then [check]. */
+    private fun anotherVersion(graph: (UiGraph) -> UiGraph, check: () -> Unit) {
+        val saved = File(compose.activity.filesDir, "Paper Lantern.mp3").apply { writeBytes(ByteArray(16)) }
+        val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 16, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
+        try {
+            incoming(mapOf("file-1" to IncomingFile("file-1", null, lantern, file, FileStage.SAVED, saved = saved.path)))
+            camp(member.copy(keep = true, duplicates = mapOf("h-lantern" to SongRef(own))))
+            compose.setContent { Shell(1f, graph) { CampAnswerSheets(rememberCampView()) } }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(compose.activity.getString(R.string.camp_copies_title))).fetchSemanticsNodes().isNotEmpty() }
+            check()
+        } finally {
+            camp(CampView())
+            incoming(emptyMap())
+            saved.delete()
+        }
+    }
+
     @Composable
-    private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
+    private fun Shell(fontScale: Float, graph: (UiGraph) -> UiGraph = { it }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+        val app = rememberAndroidUiGraph(toasts)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalUiGraph provides remember(app) { graph(app) }, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             // The shell's double taps, whose favourite a Camp's Save hands its love to (fx14).
             CompositionLocalProvider(LocalDoubleTaps provides rememberDoubleTaps()) {
                 LyrifyTheme(content = content)

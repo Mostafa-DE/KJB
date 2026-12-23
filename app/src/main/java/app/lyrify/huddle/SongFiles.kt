@@ -545,7 +545,7 @@ class SongFiles(
     private val _incoming = MutableStateFlow<Map<String, IncomingFile>>(emptyMap())
 
     /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
-    val incoming: StateFlow<Map<String, IncomingFile>> = _incoming.asStateFlow()
+    override val incoming: StateFlow<Map<String, IncomingFile>> = _incoming.asStateFlow()
 
     /**
      * The same, as friends' cards say it: one whose file a Camp holds as it was ([IncomingFile.card]); one under way whose
@@ -587,7 +587,7 @@ class SongFiles(
      * A full disk's Camp songs ([streams]): their audio's hash by file id, from their fetch till the Camp moves past them.
      * They only play, never saved, so the player says so instead of a download to wait for (fx12).
      */
-    val streaming: StateFlow<Map<String, String>> = _streaming.asStateFlow()
+    override val streaming: StateFlow<Map<String, String>> = _streaming.asStateFlow()
 
     /** A Camp song file lands as kept or temporary as the book says at that moment, and a Save changes it, one at a time (fx14). */
     private val landing = Mutex()
@@ -1766,7 +1766,7 @@ class SongFiles(
      * reads theirs on till it ends ([source], council P1); with another
      * version of the song here Save asks first, and Get it ([other]) saves theirs too (u6).
      */
-    suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer = landing.withLock {
+    override suspend fun keep(fileId: String, other: Boolean): KeepAnswer = landing.withLock {
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return KeepAnswer.NOT_SAVED
         // A library not read says nothing of a copy here, as in [finish] (council): not saved now, so no check undoes it later.
         if (phone.songs() == null) return KeepAnswer.NOT_READ

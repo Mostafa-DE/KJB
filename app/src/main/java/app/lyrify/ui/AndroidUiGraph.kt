@@ -3,7 +3,11 @@ package app.lyrify.ui
 import android.content.Context
 import android.content.res.Resources
 import android.os.Build
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import app.lyrify.Lyrify
+import app.lyrify.audio.LiveEq
+import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Huddle
@@ -13,6 +17,9 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,6 +62,23 @@ class AndroidUiGraph(
     override val songFiles: SongFilesPort get() = HuddleGraph.files(context)
 
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
+
+    override val player: PlayerUiPort get() = PlayerGraph.connection(context)
+
+    override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
+
+    @Composable
+    override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets {
+        val sheets = rememberSongSheets()
+        rememberLibraryUi()?.let { SongSheetsHost(sheets, it, onActed = onActed) }
+        return remember(sheets) {
+            object : TrashSheets {
+                override val open: Boolean get() = sheets.open != null
+
+                override fun show(songs: List<SongRef>) = sheets.show(OpenSheet.Trash(songs))
+            }
+        }
+    }
 
     override val shareSheet: ShareSheet = object : ShareSheet {
         override fun shareText(text: String): Boolean = shareMessage(context, text) == Shared.Opened
