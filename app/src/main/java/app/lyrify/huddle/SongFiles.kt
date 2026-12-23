@@ -1588,39 +1588,30 @@ class SongFiles(
      * could not be written.
      */
     suspend fun decline(fileId: String): Boolean = pulling.getOrPut(fileId) { Mutex() }.withLock {
-        var row = book().incoming.firstOrNull { it.fileId == fileId }
+        val row = book().incoming.firstOrNull { it.fileId == fileId }
         // On a friend's card a Camp holds (c5): that card goes, the Camp's copy and its download stay; its token once that copy
         // no longer acks it.
-        row?.card?.takeIf { it.stage == FileStage.OTHER_COPY }?.let { card ->
-            var dropped: OwedAck? = null
-            var cleared = false
-            change { book ->
-                // That card as the book has it then: one sent again meanwhile ([received] takes no lock here) is left as it is.
-                val now = book.incoming.firstOrNull { it.fileId == fileId && it.card?.let { held -> held.stage == FileStage.OTHER_COPY && held.at == card.at && held.file.token == card.file.token } == true } ?: run {
-                    // A Camp end meanwhile put that card in its row's place ([afterCamp]): No thanks on that row, below.
-                    row = book.incoming.firstOrNull { it.fileId == fileId && it.card == null && it.stage == FileStage.OTHER_COPY && it.at == card.at && it.file.token == card.file.token }
-                    return@change book
-                }
-                cleared = true
-                dropped = now.card?.file?.takeIf { it.token != now.file.token && it.expiresAt > clock() }?.let { held -> held.token?.let { OwedAck(fileId, it, held.expiresAt) } }
-                book.copy(incoming = book.incoming.map { if (it === now) it.copy(card = null) else it }, owed = book.owed.owing(listOfNotNull(dropped)))
-            } ?: return@withLock false
-            if (cleared) {
-                giveBack(listOfNotNull(dropped))
-                if (card.file.onRequest) card.friendId?.let { tell(it, card.song, fileId, have = true) }
-                return@withLock true
-            }
-        }
+        val card = row?.card?.takeIf { it.stage == FileStage.OTHER_COPY }
         // Get it first: theirs comes, and the server is told nothing. Get it tapped meanwhile waits for this ([download], c5).
-        if (row?.stage != FileStage.OTHER_COPY) return@withLock true
-        // A queue plays its part now (a Camp, c5): it stays for it as a temporary copy, which goes as the Camp ends.
-        val playing = "$SCHEME://$fileId" in _arriving.value
-        // The row as the book has it then, as the card's branch reads it: one taken again by a newer card meanwhile is left as it
-        // is. Written down before its ack (c5): No thanks stands once tapped, and Get it never meets a file the server let go.
+        if (card == null && row?.stage != FileStage.OTHER_COPY) return@withLock true
+        // A queue plays its part now (a Camp, c5): it stays for it as a temporary copy, which goes as the Camp ends. Never a card's,
+        // which only a Camp end puts in its row's place (below): that Camp is over.
+        val playing = card == null && "$SCHEME://$fileId" in _arriving.value
+        var dropped: OwedAck? = null
+        var cleared = false
         var entry: IncomingFile? = null
         var token: OwedAck? = null
         change { book ->
-            val now = book.incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY } ?: return@change book
+            // That card as the book has it then: one sent again meanwhile ([received] takes no lock here) is left as it is.
+            card?.let { asked -> book.incoming.firstOrNull { it.fileId == fileId && it.card?.let { held -> held.stage == FileStage.OTHER_COPY && held.at == asked.at && held.file.token == asked.file.token } == true } }?.let { now ->
+                cleared = true
+                dropped = now.card?.file?.takeIf { it.token != now.file.token && it.expiresAt > clock() }?.let { held -> held.token?.let { OwedAck(fileId, it, held.expiresAt) } }
+                return@change book.copy(incoming = book.incoming.map { if (it === now) it.copy(card = null) else it }, owed = book.owed.owing(listOfNotNull(dropped)))
+            }
+            // The row as the book has it then: one taken again by a newer card meanwhile is left as it is; for a card, only that
+            // card a Camp end put in its row's place meanwhile ([afterCamp]). Written down before its ack (c5): No thanks stands
+            // once tapped, and Get it never meets a file the server let go.
+            val now = book.incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY && (card == null || it.card == null && it.at == card.at && it.file.token == card.file.token) } ?: return@change book
             entry = now
             token = now.file.token?.takeIf { now.file.expiresAt > clock() }?.let { OwedAck(fileId, it, now.file.expiresAt) }
             book.copy(
@@ -1628,6 +1619,11 @@ class SongFiles(
                 owed = book.owed.owing(listOfNotNull(token)),
             )
         } ?: return@withLock false
+        if (cleared && card != null) {
+            giveBack(listOfNotNull(dropped))
+            if (card.file.onRequest) card.friendId?.let { tell(it, card.song, fileId, have = true) }
+            return@withLock true
+        }
         val declined = entry ?: return@withLock true
         giveBack(listOfNotNull(token))
         // No thanks to a card on request (u6): its sender hears this phone has the song, so it never goes up for it; once
@@ -1933,6 +1929,8 @@ class SongFiles(
                             arrival.delete()
                         }
                     }
+                    // Nor played as arriving from now on: a row a card took back never stays as a part a Camp plays ([decline]).
+                    _arriving.update { arriving -> arriving - stopped.mapTo(HashSet()) { "$SCHEME://$it" } }
                     after.incoming.filter { it.stage in UNDER_WAY && it.fileId in cards }.forEach { phone.receiveLater(it.fileId, phone.wifiOnly()) }
                     withContext(Dispatchers.IO) { temporaryDir.listFiles().orEmpty().forEach { it.delete() } }
                 }
