@@ -61,6 +61,6 @@
         <item quantity="other">Couldn't share those songs</item>
     </plurals>
     <string name="edit_photo_failed">Couldn't use that photo</string>
-    <!-- The queue line: "34/120"; TalkBack hears sweep_progress or sweep_paused. -->
+    <!-- The dedication note's length against its most: "12/60". -->
     <string name="sweep_count">%1$s/%2$s</string>
 </resources>

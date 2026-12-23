@@ -30,19 +30,44 @@ class CampSheetsTest {
     }
 
     @Test
+    fun aCutKeepsACombiningMarkASkinToneAKeycapAndAVariationWithTheirLetter() {
+        assertEquals("abcd", graphemeCut("abcde\u0301", 5))
+        // A thumbs up and its skin tone: 4 characters, one grapheme.
+        val thumb = "\uD83D\uDC4D\uD83C\uDFFD"
+        assertEquals("a", graphemeCut("a${thumb}b", 3))
+        assertEquals("a$thumb", graphemeCut("a${thumb}b", 5))
+        val keycap = "1\uFE0F\u20E3"
+        assertEquals("a", graphemeCut("a${keycap}b", 3))
+        assertEquals("a$keycap", graphemeCut("a${keycap}b", 4))
+        val heart = "\u2764\uFE0F"
+        assertEquals("a", graphemeCut("a${heart}b", 2))
+        assertEquals("a$heart", graphemeCut("a${heart}b", 3))
+    }
+
+    @Test
+    fun aCutAtNothingOrOfNothingIsEmpty() {
+        assertEquals("", graphemeCut("abc", 0))
+        assertEquals("", graphemeCut("\uD83C\uDDEF\uD83C\uDDF4", 0))
+        assertEquals("", graphemeCut("", 0))
+        assertEquals("", graphemeCut("", 5))
+    }
+
+    @Test
     fun aDedicationsNoteIsCutAt60CharactersWhereAGraphemeEndsSoAZwjEmojiIsNeverSplit() {
+        // The dedication's field (CampPickSheet) cuts at the note's most.
+        val noteCut = { note: String -> graphemeCut(note, Messages.CAMP_NOTE_MAX) }
         // Man, woman and girl joined by ZWJs: one emoji of 8 characters.
         val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
         assertEquals(8, family.length)
-        assertEquals("a".repeat(52) + family, campNoteCut("a".repeat(52) + family))
-        assertEquals("a".repeat(53), campNoteCut("a".repeat(53) + family), "the family would end past 60")
-        assertEquals("a".repeat(59), campNoteCut("a".repeat(59) + family + "b"))
+        assertEquals("a".repeat(52) + family, noteCut("a".repeat(52) + family))
+        assertEquals("a".repeat(53), noteCut("a".repeat(53) + family), "the family would end past 60")
+        assertEquals("a".repeat(59), noteCut("a".repeat(59) + family + "b"))
         // A flag is two letters of 2 characters each.
         val flag = "\uD83C\uDDEF\uD83C\uDDF4"
-        assertEquals("a".repeat(56) + flag, campNoteCut("a".repeat(56) + flag + "b"))
-        assertEquals("a".repeat(57), campNoteCut("a".repeat(57) + flag + "b"))
-        assertEquals("a".repeat(Messages.CAMP_NOTE_MAX), campNoteCut("a".repeat(61)))
-        assertEquals("this solo is yours 🎸", campNoteCut("this solo is yours 🎸"))
+        assertEquals("a".repeat(56) + flag, noteCut("a".repeat(56) + flag + "b"))
+        assertEquals("a".repeat(57), noteCut("a".repeat(57) + flag + "b"))
+        assertEquals("a".repeat(Messages.CAMP_NOTE_MAX), noteCut("a".repeat(61)))
+        assertEquals("this solo is yours 🎸", noteCut("this solo is yours 🎸"))
     }
 
     @Test

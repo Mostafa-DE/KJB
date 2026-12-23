@@ -64,11 +64,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampDedication
-import app.lyrify.huddle.CampSuggested
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampMeet
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSong
+import app.lyrify.huddle.CampSuggested
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
@@ -79,6 +79,7 @@ import app.lyrify.huddle.KeepAnswer
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.MeetState
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.SONG_FILE_SCHEME
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
 import app.lyrify.huddle.campBringRoom
@@ -96,16 +97,6 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.DockTab
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.launch
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-import kotlin.math.roundToInt
-import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.stringResource
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.camp_add
 import app.lyrify.sharedui.camp_add_friend
@@ -169,6 +160,8 @@ import app.lyrify.sharedui.camp_invite_newer
 import app.lyrify.sharedui.camp_invite_none
 import app.lyrify.sharedui.camp_invite_text
 import app.lyrify.sharedui.camp_invited
+import app.lyrify.sharedui.camp_invited_count
+import app.lyrify.sharedui.camp_is_on
 import app.lyrify.sharedui.camp_is_open
 import app.lyrify.sharedui.camp_join_ask
 import app.lyrify.sharedui.camp_join_ask_text
@@ -274,14 +267,21 @@ import app.lyrify.sharedui.queue_move_down
 import app.lyrify.sharedui.queue_move_up
 import app.lyrify.sharedui.remove_cancel
 import app.lyrify.sharedui.sweep_count
-import app.lyrify.huddle.SONG_FILE_SCHEME
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.math.roundToInt
+import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
-import app.lyrify.sharedui.camp_is_on
-import app.lyrify.sharedui.camp_invited_count
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.stringResource
 
 // The Camp's sheets (lane A4, the approved mockup's flows 1, 3, 4, 6, 7, 8, 9 and 10): Start a Camp with its invites and
 // switches and the first send's note, Camp settings with "My speaker is late", the Camp queue, a member's Next, the
@@ -927,6 +927,7 @@ fun CampSettingsSheet(
  * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone). Who it is dedicated [to]
  * (4.5, design 3.2; none when not known).
  */
+@HiddenFromObjC
 data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false, val wait: CampWait? = null, val to: CampFace? = null)
 
 /**
@@ -935,6 +936,7 @@ data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, v
  * 4.2 host's state, or one who left and is not your friend), and then no heart either. Who it is dedicated to as the
  * Camp's faces name them ([campReactor]; 4.5).
  */
+@HiddenFromObjC
 fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null, wait: CampWait? = null): CampQueueRow {
     val you = song.by != null && song.by == huddle.self
     val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.firstOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
@@ -1320,7 +1322,8 @@ fun CampRequestSheet(self: String, name: String, onClose: () -> Unit) {
  * them, or why these songs cannot go at once ([limit], [campAddLimit]); or Cancel. A member who may not add suggests it
  * to [host] instead ([CampPick.SUGGEST], 4.5, design 2.4). With someone to [dedicate] it to (one song added while the Camp
  * has its social side, [campDedicatees]), Dedicate to... first: nobody picked, a tap picks one or lets them go; then the
- * one-line note, which waits for a friend and is cut whole ([campNoteCut]); Add carries them (4.5, design 2.3 and 3.2).
+ * one-line note, which waits for a friend: at most [Messages.CAMP_NOTE_MAX] characters, cut where a grapheme ends
+ * ([graphemeCut]), so an emoji of several is never split; Add carries them (4.5, design 2.3 and 3.2).
  */
 @Composable
 fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: String, limit: String? = null, dedicate: Map<String, CampFace> = emptyMap(), onPick: (CampPick, CampDedication?) -> Unit, onDismiss: () -> Unit) {
@@ -1341,7 +1344,7 @@ fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: Str
             }
             LyrifyField(
                 if (to != null) note else "",
-                { note = campNoteCut(it) },
+                { note = graphemeCut(it, Messages.CAMP_NOTE_MAX) },
                 Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp),
                 placeholder = stringResource(if (to != null) Res.string.camp_dedicate_note else Res.string.camp_dedicate_first),
                 trailing = if (to != null) {
@@ -1369,12 +1372,6 @@ fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: Str
 }
 
 /**
- * A dedication's [note] as its field takes it (4.5, design 2.3): at most [Messages.CAMP_NOTE_MAX] characters, cut where
- * a grapheme ends ([graphemeCut]), so an emoji of several (a ZWJ family, a flag) is never split.
- */
-fun campNoteCut(note: String): String = graphemeCut(note, Messages.CAMP_NOTE_MAX)
-
-/**
  * Another version of a Camp song (flow 7, item 105), once [host]'s copy is here: Delete mine (KJB's Move to trash, none
  * with no [onDelete]) or Keep both; put away (Decide later), it asks again once the Camp ends.
  */
@@ -1394,7 +1391,7 @@ fun CampCopiesSheet(title: String, host: String, onDelete: (() -> Unit)?, onKeep
  * ([campKeepAsk], fx14, in place of fx5's one-time note: the card's Join and the notification's join at once, with no step
  * before, so it comes as the Camp is joined; its last answer is the filled button and back's, and is kept for the next
  * join), a member's friend request to this phone ([CampRequestSheet], F2), a song tapped in a Camp waiting in the player
- * ([app.lyrify.player.PlayerConnection.campPick]; one left once the Camp is gone just plays), and Delete mine or Keep
+ * ([app.lyrify.player.PlayerUiPort.campPick]; one left once the Camp is gone just plays), and Delete mine or Keep
  * both, one song at a time, once the host's copy of it is here.
  */
 @Composable

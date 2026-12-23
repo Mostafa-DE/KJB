@@ -4815,12 +4815,26 @@ class CampPlayerLayoutTest {
                 open = true
             }
         }
-        anotherVersion({ app -> object : UiGraph by app { @Composable override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = sheets } }) {
+        var acted: (() -> Unit)? = null
+        val graph = { app: UiGraph ->
+            object : UiGraph by app {
+                @Composable
+                override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = sheets.also { acted = onActed }
+            }
+        }
+        anotherVersion(graph) {
             compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
             runCatching { compose.waitUntil(5_000) { trashed.isNotEmpty() } }
             assertEquals(listOf(listOf(SongRef(own))), trashed)
             // While the trash's sheet shows, the version's sheet waits under it.
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(sharedWords("camp_copies_title"))).fetchSemanticsNodes().isEmpty() }
+            // Move to trash went ahead: the Camp no longer lists the song, and the next version's sheet shows.
+            compose.runOnIdle {
+                open = false
+                acted?.invoke()
+            }
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(sharedWords("camp_copies_title"))).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(setOf("h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
         }
     }
 
@@ -4833,14 +4847,27 @@ class CampPlayerLayoutTest {
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(sharedWords("camp_copies_title")).assertDoesNotExist()
         }
+        // SongSheetsHost settles only once MediaStore's trash request is asked, which Robolectric has no rows for: the slot
+        // hands the Camp's settle on as it is.
+        assertTrue(File("src/main/java/app/lyrify/ui/AndroidUiGraph.kt").readText().contains("SongSheetsHost(sheets, it, onActed = onActed)"))
     }
 
     @Test
     fun withNoTrashTheOtherVersionsSheetHasNoDeleteMine() {
         // u-plan.md D5 and 8.1: a row of a feature that is off is not drawn, and its slot is never asked.
-        anotherVersion({ app -> object : UiGraph by app { override val features = app.features.copy(trash = false) } }) {
+        var asked = 0
+        val graph = { app: UiGraph ->
+            object : UiGraph by app {
+                override val features = app.features.copy(trash = false)
+
+                @Composable
+                override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = app.rememberTrashSheets(onActed).also { asked++ }
+            }
+        }
+        anotherVersion(graph) {
             compose.onNodeWithText(sharedWords("camp_keep_both")).assertExists()
             compose.onNodeWithText(sharedWords("camp_delete_mine")).assertDoesNotExist()
+            assertEquals(0, asked)
         }
     }
 

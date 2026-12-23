@@ -5,6 +5,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.huddle.KeepAnswer
+import app.lyrify.huddle.NoSongFiles
+import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.SongRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,13 +33,20 @@ class CampSheetsIosTest {
     @Test
     fun aSaveOnATemporaryCopyAsksTheGraphsSongFilesAndClosesWhenNothingIsSaved() = runComposeUiTest {
         var closed = 0
+        val asked = mutableListOf<Pair<String, Boolean>>()
+        val graph = object : UiGraph by IosUiGraph {
+            override val songFiles = object : SongFilesPort by NoSongFiles {
+                override suspend fun keep(fileId: String, other: Boolean): KeepAnswer = NoSongFiles.keep(fileId, other).also { asked += fileId to other }
+            }
+        }
         setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
                 LyrifyTheme { CampSaveAsk(SongRef("kjbfile://file-9"), onDismiss = { closed++ }) {} }
             }
         }
         onNodeWithText("Save").performClick()
         waitUntil(timeoutMillis = 10_000) { closed == 1 }
+        assertEquals(listOf("file-9" to false), asked)
         assertEquals(1, closed)
     }
 }

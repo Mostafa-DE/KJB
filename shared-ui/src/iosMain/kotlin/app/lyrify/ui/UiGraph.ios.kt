@@ -65,7 +65,9 @@ internal object IosUiGraph : UiGraph {
 
     /** Never asked: no app trash on the iPhone (UiFeatures.trash off) till U4c, so it draws nothing. */
     @Composable
-    override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = object : TrashSheets {
+    override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = NoTrashSheets
+
+    private object NoTrashSheets : TrashSheets {
         override val open: Boolean = false
 
         override fun show(songs: List<SongRef>) = Unit

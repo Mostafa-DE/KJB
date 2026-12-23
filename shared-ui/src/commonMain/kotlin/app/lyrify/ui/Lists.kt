@@ -442,6 +442,7 @@ val LIFT = 8.dp
  * neighbour it takes that neighbour's place, as often as it has passed one; the offset left is from its new place. At
  * either end it stays, the finger's offset with it.
  */
+@HiddenFromObjC
 fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Float> {
     var at = index
     var left = offset
