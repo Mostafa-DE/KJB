@@ -2895,6 +2895,44 @@ class CampTest {
     }
 
     @Test
+    fun `a join that hears no state lets go of its Camp's songs council r8f`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.now = playing
+        net["wren"].camp.start(listOf("f-kit"), CampSettings())
+        runCurrent()
+        net["wren"].link.online = false
+        val kit = net["kit"]
+        kit.camp.join(camp(net))
+        advanceTimeBy(16_000)
+        runCurrent()
+        assertEquals(CampPhase.INVITED, kit.view.phase)
+        assertEquals(1, kit.files.ended)
+    }
+
+    @Test
+    fun `a join turned away or ended before it is in lets go of its Camp's songs council r8f`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "rook"), v43 = setOf("wren", "kit", "rook"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertTrue(net["rook"].camp.join(camp(net)))
+        assertTrue(net["kit"].camp.join(camp(net)))
+        runCurrent()
+        // Not now while Rook asks.
+        host.camp.letIn("f-rook", false)
+        runCurrent()
+        assertEquals(CampPhase.INVITED, net["rook"].view.phase)
+        assertEquals(1, net["rook"].files.ended)
+        // The End while Kit still asks.
+        assertEquals(CampPhase.JOINING, net["kit"].view.phase)
+        host.camp.end()
+        runCurrent()
+        assertTrue(net["kit"].view.phase != CampPhase.JOINING)
+        assertEquals(1, net["kit"].files.ended)
+    }
+
+    @Test
     fun `a state that got no answer goes again to that member alone the same state half a second on and once it goes no more rt1`() = runTest {
         // F1 (sim1): a state whose send never reached the server waited for the heartbeat, 15 s, so that member played the
         // old song, or a join answered by it gave up.
