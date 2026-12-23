@@ -811,6 +811,23 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun backWhilePickingSentToYouCardsEndsThePicking() {
+        history(cards = (1..3).map { card(it, juniper.id) })
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+        awaitRow("Made-up note 001")
+        fun row(n: Int) = compose.onNode(hasText("Made-up note %03d".format(n), substring = true) and hasClickAction())
+        val select = hasContentDescription(compose.activity.getString(R.string.huddle_select_cards)) and isEnabled()
+        compose.waitUntil(10_000) { compose.onAllNodes(select).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(select).performClick()
+        row(1).performClick()
+        compose.waitForIdle()
+        assertEquals(true, row(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertNull(row(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+    }
+
+    @Test
     fun sentToYouSaysALaterPageItCouldNotReadWhereTheListStopsWithItsRetry() {
         // The first page of 60 reads and the next fails (P-43): Couldn't read and Retry where the list stops too, the header
         // far above.

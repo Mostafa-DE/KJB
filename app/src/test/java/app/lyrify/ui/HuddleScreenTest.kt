@@ -100,6 +100,10 @@ class HuddleScreenTest {
         // A card you sent ("You and <name>") plays as yours: From and your name.
         assertTrue(sheets.contains("graph.player.play(songs.map { it.ref }, 0, QueueSource(SourceKind.HUDDLE, kept.id, sender))"))
         assertTrue(sheets.contains("val sender = if (mine) state.name ?: from else from"))
+        // Sent to you's Play, in its header and its picks' bar: From the one sender, or From Huddle for several.
+        val sent = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SentToYou.kt").readText()
+        assertEquals(2, Regex("""playCards\(graph, lifecycle, toasts, cards, cardsSource\(cards, names, title\), shuffle\)""").findAll(sent).count())
+        assertEquals(2, Regex("""val title = stringResource\(Res\.string\.huddle_title\)""").findAll(sent).count())
         assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("SourceKind.HUDDLE -> return context.getString(R.string.huddle_from, source.name)"))
         assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("SourceKind.HUDDLE -> resources.getString(R.string.huddle_from, source.name)"))
         // The player's own line is "From <name>" already: the friend's name goes in it as it is.

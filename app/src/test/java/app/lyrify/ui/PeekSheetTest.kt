@@ -23,6 +23,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import app.lyrify.Lyrify
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
@@ -48,6 +49,7 @@ import app.lyrify.huddle.NowState
 import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
+import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -59,6 +61,7 @@ import app.lyrify.settings.DockTab
 import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -122,6 +125,18 @@ class PeekSheetTest {
         compose.onNodeWithText("Get Wren's copy").assertIsEnabled()
         noneOfTheOldButtons()
         assertEquals(0, count("Play"))
+    }
+
+    @Test
+    fun aCopyAlreadyAskedForInTheGraphsSongFilesSaysSo() {
+        val asked = Want(wren.id, tideCard, at = System.currentTimeMillis())
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val songFiles = object : SongFilesPort by app.songFiles { override val wants = MutableStateFlow(listOf(asked)) } } }) {
+                PeekSheet(wren, state(), cardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {})
+            }
+        }
+        compose.onNodeWithText("Asked Wren").assertExists()
+        assertEquals(0, count("Get Wren's copy"))
     }
 
     @Test
@@ -399,6 +414,8 @@ class PeekSheetTest {
             }
         }
         assertEquals(listOf(tide.path to listOf(wren.id)), sent)
+        // The file's note was seen with it, so the switch's note shows no more.
+        assertTrue(runBlocking { Lyrify.settings(compose.activity).settings.first().huddle.sendNoteSeen })
     }
 
     @Test
