@@ -32,6 +32,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
@@ -41,6 +42,8 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.toKotlinDayOfWeek
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,6 +54,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.time.LocalDate
 
 /**
  * Built for you on Library as compact cards (fx7, the owner after 4.2 r5: the section still took too much of the page):
@@ -242,6 +246,26 @@ class BuiltForYouLayoutTest {
         compose.waitForIdle()
         // Scrolled to its end: the last card's end 16 dp in from the edge.
         assertEquals(90f - 16f, card("Favourites").right.value, 1f)
+    }
+
+    @Test
+    fun onTheDayTheWeeklyMixIsMadeItsCardIsNewAndSaysSo() {
+        val app = compose.activity.application
+        val today = LocalDate.now()
+        val kept = File(app.filesDir, "weekly-mix.json")
+        // Today is the mix day and this week's mix is kept, as the day the mix is made reads it.
+        runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(forYouCard = false, weeklyDay = today.dayOfWeek.toKotlinDayOfWeek())) } }
+        kept.writeText("""{"day":"$today","songs":[]}""")
+        try {
+            compose.setContent { Shell { BuiltForYouShelf(ui(weeklyOn)) } }
+            val line = compose.activity.resources.getQuantityString(R.plurals.suggest_weekly_new, 0, 0)
+            fun words() = compose.onAllNodes(cardNode("Weekly mix")).fetchSemanticsNodes().firstOrNull()?.config?.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
+            runCatching { compose.waitUntil(10_000) { words()?.contains(line) == true } }
+            assertEquals("Weekly mix, ${compose.activity.getString(R.string.suggest_new)}, $line", words())
+        } finally {
+            kept.delete()
+            runBlocking { Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) } }
+        }
     }
 
     private fun ui(settings: Settings) = LibraryUi(LibraryState.Ready(Library.of(songs, settings)), settings, PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
