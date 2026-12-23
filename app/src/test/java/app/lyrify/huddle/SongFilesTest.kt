@@ -3889,12 +3889,14 @@ class SongFilesTest {
                 val files = receiver.files(scope, windowRecords = 8)
                 // Its download held, so the copy is still coming as the Camp end writes.
                 server.holdGet = { go.await() }
+                // The temporary folder's wipe is the Camp end's last step: once this mark goes, the end is done.
+                val mark = File(receiver.root, "camp/mark").apply { parentFile?.mkdirs() }.apply { writeText("") }
                 hook = { files.ended() }
                 armed.set(true)
                 files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
-                withTimeoutOrNull(10_000) { while (armed.get()) delay(10) }
+                withTimeoutOrNull(10_000) { while (mark.exists()) delay(10) }
                 assertFalse("the Camp ended in the fetch's change", armed.get())
-                withTimeoutOrNull(10_000) { while (files.incoming.value[camp.fileId] != null) delay(10) }
+                assertFalse("the Camp end ran", mark.exists())
                 assertNull("the copy goes with its Camp", files.incoming.value[camp.fileId])
             }
         } finally {
