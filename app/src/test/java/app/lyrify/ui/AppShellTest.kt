@@ -471,7 +471,7 @@ class AppShellTest {
         // Share link and Copy link go to the graph's share sheet and clipboard: a phone that says it copied (Android 13 and
         // later) gets no second word, one that does not gets Link copied, and only a share sheet that could not open is
         // said, as :app's say(resources, Shared) says it. Each wait ends in an assertion; a message that must not come is
-        // checked once the button is enabled again, which the sheet does only after saying what it says.
+        // watched for until the button is enabled again, which the sheet does only after its message has gone.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
         val copied = mutableListOf<Pair<String, String>>()
@@ -499,7 +499,7 @@ class AppShellTest {
             }
             compose.onNodeWithText("Copy link").performClick()
             runCatching { compose.waitUntil(5_000) { copied.isNotEmpty() } }
-            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Copy link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
+            runCatching { compose.waitUntil(5_000) { toasts.current != null || compose.onAllNodes(hasText("Copy link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
             assertEquals(listOf("Huddle"), copied.map { it.first })
             assertEquals(null, toasts.current)
             saysItself = false
@@ -515,7 +515,7 @@ class AppShellTest {
             val message = "Join me on KJB, so we can send each other songs. This link is for one person: $link"
             compose.onNodeWithText("Share link").performClick()
             runCatching { compose.waitUntil(5_000) { shared.isNotEmpty() } }
-            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Share link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
+            runCatching { compose.waitUntil(5_000) { toasts.current != null || compose.onAllNodes(hasText("Share link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
             assertEquals(listOf(message), shared)
             assertEquals(null, toasts.current)
             opens = false
