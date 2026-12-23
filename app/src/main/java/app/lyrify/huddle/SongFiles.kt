@@ -619,6 +619,9 @@ class SongFiles(
     /** The file ids a Camp end takes back ([ended]): not here for [playable] from its call till its book change and delete. */
     private val going: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** The file ids a Camp plays from their part here ([playable]) till that Camp ends ([ended]): [decline] keeps a part only for them (c5). */
+    private val campParts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** The last Camp end's book change ([ended]): a Camp's fetch after it waits for it. */
     @Volatile
     private var ending: Job? = null
@@ -1594,34 +1597,41 @@ class SongFiles(
         val card = row?.card?.takeIf { it.stage == FileStage.OTHER_COPY }
         // Get it first: theirs comes, and the server is told nothing. Get it tapped meanwhile waits for this ([download], c5).
         if (card == null && row?.stage != FileStage.OTHER_COPY) return@withLock true
-        // A queue plays its part now (a Camp, c5): it stays for it as a temporary copy, which goes as the Camp ends. Never a card's,
-        // which only a Camp end puts in its row's place (below): that Camp is over.
-        val playing = card == null && "$SCHEME://$fileId" in _arriving.value
+        var playing = false
         var dropped: OwedAck? = null
-        var cleared = false
+        var declinedCard: IncomingFile? = null
         var entry: IncomingFile? = null
         var token: OwedAck? = null
         change { book ->
             // That card as the book has it then: one sent again meanwhile ([received] takes no lock here) is left as it is.
-            card?.let { asked -> book.incoming.firstOrNull { it.fileId == fileId && it.card?.let { held -> held.stage == FileStage.OTHER_COPY && held.at == asked.at && held.file.token == asked.file.token } == true } }?.let { now ->
-                cleared = true
-                dropped = now.card?.file?.takeIf { it.token != now.file.token && it.expiresAt > clock() }?.let { held -> held.token?.let { OwedAck(fileId, it, held.expiresAt) } }
-                return@change book.copy(incoming = book.incoming.map { if (it === now) it.copy(card = null) else it }, owed = book.owed.owing(listOfNotNull(dropped)))
+            val holder = card?.let { asked ->
+                book.incoming.firstOrNull {
+                    val held = it.card
+                    it.fileId == fileId && held != null && held.stage == FileStage.OTHER_COPY && held.at == asked.at && held.file.token == asked.file.token
+                }
+            }
+            if (holder != null) {
+                declinedCard = holder.card
+                dropped = holder.card?.file?.takeIf { it.token != holder.file.token && it.expiresAt > clock() }?.let { held -> held.token?.let { OwedAck(fileId, it, held.expiresAt) } }
+                return@change book.copy(incoming = book.incoming.map { if (it === holder) it.copy(card = null) else it }, owed = book.owed.owing(listOfNotNull(dropped)))
             }
             // The row as the book has it then: one taken again by a newer card meanwhile is left as it is; for a card, only that
             // card a Camp end put in its row's place meanwhile ([afterCamp]). Written down before its ack (c5): No thanks stands
             // once tapped, and Get it never meets a file the server let go.
             val now = book.incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY && (card == null || it.card == null && it.at == card.at && it.file.token == card.file.token) } ?: return@change book
             entry = now
+            // A Camp plays its part now (c5): it stays for that Camp as a temporary copy, which goes as the Camp ends. Never once
+            // the Camp ended, nor while its end takes the row back ([going]).
+            playing = fileId !in going && fileId in campParts
             token = now.file.token?.takeIf { now.file.expiresAt > clock() }?.let { OwedAck(fileId, it, now.file.expiresAt) }
             book.copy(
                 incoming = if (playing) book.incoming.map { if (it === now) it.copy(friendId = null, temporary = true, file = it.file.copy(token = null)) else it } else book.incoming - now,
                 owed = book.owed.owing(listOfNotNull(token)),
             )
         } ?: return@withLock false
-        if (cleared && card != null) {
+        declinedCard?.let { held ->
             giveBack(listOfNotNull(dropped))
-            if (card.file.onRequest) card.friendId?.let { tell(it, card.song, fileId, have = true) }
+            if (held.file.onRequest) held.friendId?.let { tell(it, held.song, fileId, have = true) }
             return@withLock true
         }
         val declined = entry ?: return@withLock true
@@ -1766,6 +1776,7 @@ class SongFiles(
         // Its tags, for the player, the Now bar and the notification.
         val song = campSongs[fileId] ?: _incoming.value[fileId]?.song ?: CardSong("", null, null, 0)
         _arriving.update { it + (path to Song(SongRef(path), song.title, song.artist, song.album, null, song.durationMs, null, null, null, null, "", null, null, size, null)) }
+        campParts += fileId
         return SongRef(path)
     }
 
@@ -1894,6 +1905,8 @@ class SongFiles(
      * temporary copy (fx14), its download stopped.
      */
     override fun ended() {
+        // No part played for a Camp from now on ([decline]); a kept row keeps its tags in [arriving] for the player.
+        campParts.clear()
         streams.values.map { it.first.hash }.forEach(::played)
         // The Camp's lyrics waiting for a fetch go too: a friend's, never kept past their Camp (Grok review).
         campLyrics.clear()
@@ -1929,7 +1942,7 @@ class SongFiles(
                             arrival.delete()
                         }
                     }
-                    // Nor played as arriving from now on: a row a card took back never stays as a part a Camp plays ([decline]).
+                    // Nor played as arriving from now on: their tags go with them.
                     _arriving.update { arriving -> arriving - stopped.mapTo(HashSet()) { "$SCHEME://$it" } }
                     after.incoming.filter { it.stage in UNDER_WAY && it.fileId in cards }.forEach { phone.receiveLater(it.fileId, phone.wifiOnly()) }
                     withContext(Dispatchers.IO) { temporaryDir.listFiles().orEmpty().forEach { it.delete() } }
