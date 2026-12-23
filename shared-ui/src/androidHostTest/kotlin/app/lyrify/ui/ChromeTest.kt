@@ -46,6 +46,7 @@ import app.lyrify.sharedui.nav_downloads
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -649,6 +650,7 @@ class ChromeTest {
         override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
+        override fun huddleInFront(): Job = Job()
         override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 

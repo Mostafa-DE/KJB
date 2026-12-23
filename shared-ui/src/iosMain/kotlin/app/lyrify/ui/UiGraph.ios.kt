@@ -19,6 +19,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,6 +64,9 @@ internal object IosUiGraph : UiGraph {
     override val songFiles: SongFilesPort = NoSongFiles
 
     override val unmetered: StateFlow<Boolean> = MutableStateFlow(false)
+
+    /** None till U2h: Huddle is off on the iPhone, so nothing to keep quiet. */
+    override fun huddleInFront(): Job = Job()
 
     override val player: PlayerUiPort
         get() = error("No player on the iPhone's screens yet: IosUiGraph gets I3's engine at U3h (u-plan.md D4).")

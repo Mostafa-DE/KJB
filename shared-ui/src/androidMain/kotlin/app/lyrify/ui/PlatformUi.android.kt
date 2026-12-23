@@ -219,6 +219,11 @@ actual val NowCover.picture: ImageBitmap?
         }.value
     }
 
+actual fun clipText(): String? = null
+
+@Composable
+actual fun rememberNoticeAsk(): () -> Unit = {}
+
 @Composable
 internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
     val context = LocalContext.current

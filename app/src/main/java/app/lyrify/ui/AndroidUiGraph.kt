@@ -25,6 +25,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.SettingsStore
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -68,6 +69,8 @@ class AndroidUiGraph(
     override val songFiles: SongFilesPort get() = HuddleGraph.files(context)
 
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
+
+    override fun huddleInFront(): Job = Job()
 
     override val player: PlayerUiPort get() = PlayerGraph.connection(context)
 

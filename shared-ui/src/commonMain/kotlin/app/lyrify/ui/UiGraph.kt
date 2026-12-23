@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.Job
 
 /**
  * What a shared screen asks of the app, one member group per screen that needs it (lyrify-bench handoff/ios/u-plan.md,
@@ -88,6 +89,12 @@ interface UiGraph {
 
     /** Whether the phone's network is Wi-Fi or another unmetered one. */
     val unmetered: StateFlow<Boolean>
+
+    /**
+     * KJB in front for Huddle's notifications ([HuddleHost], from start to stop): friends' cards and invites show in KJB,
+     * not as notifications, until the job is cancelled.
+     */
+    fun huddleInFront(): Job
 
     /** The phone's share sheet ([InviteTicketSheet]'s Share link). */
     val shareSheet: ShareSheet

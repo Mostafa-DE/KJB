@@ -165,6 +165,11 @@ internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> 
 @HiddenFromObjC
 actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
 
+actual fun clipText(): String? = null
+
+@Composable
+actual fun rememberNoticeAsk(): () -> Unit = {}
+
 /** None until U2h brings PHPickerViewController (u-plan.md D4): UiFeatures.photos keeps Add photo off the iPhone. */
 @Composable
 internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit = {}

@@ -6,8 +6,11 @@ import android.content.ClipboardManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -17,13 +20,21 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SecureRandom
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleFiles
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddlePush
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invite
 import app.lyrify.huddle.Invites
+import app.lyrify.huddle.ResendAsk
+import app.lyrify.huddle.SongFilesPort
 import app.lyrify.settings.DockTab
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -83,9 +94,82 @@ class HuddleHostTest {
         assertTrue(runBlocking { Lyrify.settings(activity).settings.first().nav.huddleNotificationsAsked })
     }
 
+    @Test
+    fun huddleKeepsTheGraphsHuddleInFrontWhileItIsShown() {
+        val fronts = mutableListOf<Job>()
+        var shown by mutableStateOf(true)
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override fun huddleInFront(): Job = Job().also { fronts += it } } }) {
+                if (shown) HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState())
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, fronts.size)
+        assertTrue(fronts.single().isActive)
+        shown = false
+        compose.waitForIdle()
+        assertTrue(fronts.single().isCancelled)
+    }
+
+    @Test
+    fun androidsHuddleInFrontKeepsHuddlePushQuietTillItIsCancelled() {
+        val activity = compose.activity
+        val fronts = HuddlePush::class.java.getDeclaredField("fronts").apply { isAccessible = true }.get(HuddleGraph.push(activity)) as AtomicInteger
+        val before = fronts.get()
+        val front = AndroidUiGraph(activity, activity.resources, ToastState()).huddleInFront()
+        assertEquals(before + 1, fronts.get())
+        front.cancel()
+        runCatching { compose.waitUntil(5_000) { fronts.get() == before } }
+        assertEquals(before, fronts.get())
+    }
+
+    @Test
+    fun aFriendsResendAskSendsAndANotNowGoesThroughTheGraphsSongFiles() {
+        val activity = compose.activity
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        val again = ResendAsk(wren.id, lantern, "h-lantern", "file-lantern", 1)
+        val wants = ResendAsk(wren.id, lantern.copy(title = "Brass Bell"), null, null, 2)
+        val asks = MutableStateFlow(listOf(again))
+        val sent = mutableListOf<ResendAsk>()
+        val dismissed = mutableListOf<ResendAsk>()
+        runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    override val songFiles = object : SongFilesPort by app.songFiles {
+                        override val asks = asks
+                        override suspend fun canSend(ask: ResendAsk): Boolean = ask == again
+                        override suspend fun sendAgain(ask: ResendAsk): Boolean = true.also { sent += ask }
+                        override suspend fun dismiss(ask: ResendAsk): Boolean = true.also { dismissed += ask }
+                    }
+                }
+            }) { HuddlePage(onBack = {}) }
+        }
+        val asking = activity.getString(R.string.huddle_file_asks, "Wren", "Paper Lantern")
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(asking)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(asking).assertExists()
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(activity.getString(R.string.huddle_file_send_again))).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(activity.getString(R.string.huddle_file_send_again)).performClick()
+        runCatching { compose.waitUntil(5_000) { sent.isNotEmpty() } }
+        assertEquals(listOf(again), sent)
+        asks.value = listOf(wants)
+        val wanting = activity.getString(R.string.huddle_file_wants, "Wren", "Brass Bell")
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(wanting)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(activity.getString(R.string.huddle_file_not_now)).performClick()
+        runCatching { compose.waitUntil(5_000) { dismissed.isNotEmpty() } }
+        assertEquals(listOf(wants), dismissed)
+    }
+
     @Composable
-    private fun Shell(content: @Composable () -> Unit) {
+    private fun Shell(graph: (UiGraph) -> UiGraph = { it }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+        val toasts = remember { ToastState() }
+        val app = rememberAndroidUiGraph(toasts)
+        CompositionLocalProvider(
+            LocalNavigator provides nav,
+            LocalLedger provides rememberUpdatedState(LedgerState()),
+            LocalToasts provides toasts,
+            LocalUiGraph provides remember(app) { graph(app) },
+        ) { LyrifyTheme(content = content) }
     }
 }
