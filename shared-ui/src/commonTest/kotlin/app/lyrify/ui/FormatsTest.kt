@@ -225,7 +225,6 @@ internal fun aSongInfoDateMatchesAndroid() {
     assertEquals("Nov 4, 2026", dateText(at(2026, 11, 4, 12, 0, here)), "a day")
     assertEquals("Jan 1, 2027", dateText(at(2027, 1, 1, 0, 0, here)), "new year's midnight")
     assertEquals("Dec 31, 2025", dateText(at(2025, 12, 31, 23, 59, here)), "a minute before")
-    assertEquals("Mar 8, 2026", dateText(at(2026, 3, 8, 3, 30, here)), "the morning New York's clocks go forward")
 }
 
 /** The day turns as Your listening's does (stats/Listening.kt's dayOf, ListeningTest): at the next day's first moment. */

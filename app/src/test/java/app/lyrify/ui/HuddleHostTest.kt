@@ -1,6 +1,8 @@
 package app.lyrify.ui
 
 import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.ComponentActivity
@@ -23,6 +25,8 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SecureRandom
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
@@ -31,7 +35,6 @@ import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleLog
-import app.lyrify.huddle.HuddlePush
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Invite
@@ -55,6 +58,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -302,13 +306,17 @@ class HuddleHostTest {
     @Test
     fun androidsHuddleInFrontKeepsHuddlePushQuietTillItIsCancelled() {
         val activity = compose.activity
-        val fronts = HuddlePush::class.java.getDeclaredField("fronts").apply { isAccessible = true }.get(HuddleGraph.push(activity)) as AtomicInteger
-        val before = fronts.get()
+        shadowOf(activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notifications = shadowOf(activity.getSystemService(NotificationManager::class.java))
+        val push = HuddleGraph.push(activity)
+        val card = Card(CardKind.SONG, listOf(CardSong("Made-up Tide", "Made-up Band", "Made-up Album", 300_000)))
         val front = AndroidUiGraph(activity, activity.resources, ToastState()).huddleInFront()
-        assertEquals(before + 1, fronts.get())
-        front.cancel()
-        runCatching { compose.waitUntil(5_000) { fronts.get() == before } }
-        assertEquals(before, fronts.get())
+        // A card that comes while KJB is in front shows in KJB, with no notification.
+        runBlocking { push.received(wren, Message.Share("m-1", 1, card)) }
+        assertEquals(0, notifications.allNotifications.size)
+        runBlocking { front.cancelAndJoin() }
+        runBlocking { push.received(wren, Message.Share("m-2", 2, card)) }
+        assertTrue(notifications.allNotifications.any { it.extras.getString(Notification.EXTRA_TITLE) == "Wren" })
     }
 
     @Test
