@@ -215,7 +215,7 @@ internal fun photoCrop(width: Int, height: Int, circle: Float, zoom: Float, pan:
  * the picture is refused, as createBitmap refused it.
  */
 internal fun ImageBitmap.cropped(square: CropRect): ImageBitmap {
-    require(square.x >= 0 && square.y >= 0 && square.width > 0 && square.height > 0 && square.x + square.width <= width && square.y + square.height <= height) {
+    require(square.x >= 0 && square.y >= 0 && square.width > 0 && square.height > 0 && square.x <= width - square.width && square.y <= height - square.height) {
         "$square is not inside $width by $height"
     }
     return ImageBitmap(square.width, square.height, config, hasAlpha, colorSpace).also {

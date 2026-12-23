@@ -34,6 +34,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.huddle.NowCover
 import app.lyrify.sharedui.Res
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -135,9 +136,15 @@ internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?
 /** Skia's JPEG, scaled bilinear as Android's createScaledBitmap when wider; empty when Skia cannot make or encode it. */
 internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
     val scaled = if (width > px) ImageBitmap(px, px).also { Canvas(it).drawImageRect(this, dstSize = IntSize(px, px), paint = Paint().apply { filterQuality = FilterQuality.Low }) } else this
-    // makeFromBitmap throws a RuntimeException when Skia gives no image.
-    val image = try { Image.makeFromBitmap(scaled.asSkiaBitmap()) } catch (_: RuntimeException) { return ByteArray(0) }
-    return image.encodeToData(EncodedImageFormat.JPEG, quality)?.bytes ?: ByteArray(0)
+    val bitmap = scaled.asSkiaBitmap()
+    // makeFromBitmap throws a RuntimeException when Skia gives no image; encodeToData gives null when it cannot encode.
+    return try {
+        Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.JPEG, quality)?.bytes ?: ByteArray(0)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: RuntimeException) {
+        ByteArray(0)
+    }
 }
 
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
