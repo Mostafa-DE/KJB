@@ -154,14 +154,6 @@ interface FilePhone {
     suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?)
 }
 
-/**
- * A friend's ask for a song, kept until it is sent or let go: "Ask <name> to send it again" ([CampSignalType.RESEND]) for
- * the song file [fileId], [song] of [hash]; or "Get <name>'s copy" ([CampSignalType.WANT], item 140, neither [hash] nor
- * [fileId]) while "Song requests from friends" is on Ask me, or when the copy could not go at once.
- */
-@Serializable
-data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?, val fileId: String?, val at: Long)
-
 /** How a background job's run went: done, to be tried again, or over for good. */
 enum class FileStep { DONE, RETRY, FAILED }
 
@@ -558,7 +550,7 @@ class SongFiles(
     private val _asks = MutableStateFlow<List<ResendAsk>>(emptyList())
 
     /** Friends' asks to send a song again, the oldest first. */
-    val asks: StateFlow<List<ResendAsk>> = _asks.asStateFlow()
+    override val asks: StateFlow<List<ResendAsk>> = _asks.asStateFlow()
 
     private val _wants = MutableStateFlow<List<Want>>(emptyList())
 
@@ -1474,7 +1466,7 @@ class SongFiles(
      * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
      * Null while the library cannot be read, which says nothing either way (fx16).
      */
-    suspend fun canSend(ask: ResendAsk): Boolean? = if (ask.fileId == null) phone.songs()?.let { copyOf(ask.song, it) != null } else sentFor(ask) != null
+    override suspend fun canSend(ask: ResendAsk): Boolean? = if (ask.fileId == null) phone.songs()?.let { copyOf(ask.song, it) != null } else sentFor(ask) != null
 
     private suspend fun sentFor(ask: ResendAsk): SentFile? {
         val sent = book().sent.filter { it.fileId == ask.fileId || it.hash == ask.hash }
@@ -1485,7 +1477,7 @@ class SongFiles(
      * Sends [ask]'s song to its friend (a RESEND's: a grant of the file while it lasts, else a new one; a want's: this
      * phone's copy as the card names it); the ask goes. Null when it was answered already, so nothing is said.
      */
-    suspend fun sendAgain(ask: ResendAsk): Boolean? = answering.getOrPut(ask) { Mutex() }.withLock {
+    override suspend fun sendAgain(ask: ResendAsk): Boolean? = answering.getOrPut(ask) { Mutex() }.withLock {
         // A second tap, or the notification's Send or Not now, while the first went: that one answered it (u6). A book not
         // read: tried as before.
         if (lock.withLock { loaded() }?.asks?.contains(ask) == false) return@withLock null
@@ -1552,7 +1544,7 @@ class SongFiles(
      * Not now: [ask] goes; a friend's Get <name>'s copy hears it first, so their card says so (fx13). False, the ask kept,
      * when that could not reach them.
      */
-    suspend fun dismiss(ask: ResendAsk): Boolean = answering.getOrPut(ask) { Mutex() }.withLock {
+    override suspend fun dismiss(ask: ResendAsk): Boolean = answering.getOrPut(ask) { Mutex() }.withLock {
         // Sent meanwhile (Send again, or the notification's): nothing to tell them (Grok review).
         if (lock.withLock { loaded() }?.asks?.contains(ask) == false) return@withLock true
         if (ask.fileId == null) {
