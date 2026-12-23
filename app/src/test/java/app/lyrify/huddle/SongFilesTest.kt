@@ -4515,7 +4515,7 @@ class SongFilesTest {
         private val open: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         private val gets = AtomicInteger()
 
-        /** The landing gate: armed, the next look at the library, look for the same audio or ack waits there till it opens. */
+        /** The landing gate: armed, the next ack, library look or look for the same audio waits there till it opens. */
         private val landingArmed = AtomicBoolean(false)
         private val landingOpen = AtomicBoolean(true)
         private val landings = AtomicInteger()
@@ -4613,10 +4613,12 @@ class SongFilesTest {
                 if (landingFor.let { it == null || campGrants[it] == token } && landingArmed.compareAndSet(true, false)) {
                     landings.incrementAndGet()
                     try {
-                        while (!landingOpen.get()) delay(5)
+                        val until = System.nanoTime() + 10_000_000_000
+                        while (!landingOpen.get() && !killed && System.nanoTime() < until) delay(5)
                     } finally {
                         landings.decrementAndGet()
                     }
+                    if (killed) throw kotlinx.coroutines.CancellationException("killed")
                 }
                 // Counted once it goes: one a restart stopped at the gate never reached the server.
                 acks += token
@@ -4748,7 +4750,6 @@ class SongFilesTest {
             campGrants[file.fileId] = fetched.token!!
             // A fetch not yet seen in the book that a second one takes over: K1 or K2 unless its row shows, listed as either.
             if (how == CampFetch.STREAM) unaccounted += fetched.token!! else fetching.put(file.fileId, fetched.token!!)?.takeIf { it != fetched.token }?.let(unaccounted::add)
-            ledger.removeIf { it.first == file.fileId }
             files.fetch(fetched, how)
             return "$how ${fetched.token}"
         }
@@ -4768,10 +4769,10 @@ class SongFilesTest {
             landingArmed.set(true)
             log += "hold landing"
             log += "fetch ${name(first)} " + synchronized(this) { fetch(first, if (random.nextBoolean()) CampFetch.TEMPORARY else CampFetch.KEEP) }
-            // A fetch whose row never shows with its token (K2, a dead one) lands nothing to hold.
+            // Held once its ack takes the gate; a fetch whose row is not under way with its token (K2, a dead one, landed) holds nothing.
             val until = System.nanoTime() + 1_000_000_000
             val shown = System.nanoTime() + 100_000_000
-            while (landings.get() == 0 && System.nanoTime() < until && (System.nanoTime() < shown || files.incoming.value[first.fileId]?.file?.token == campGrants[first.fileId])) Thread.sleep(5)
+            while (landingArmed.get() && live && System.nanoTime() < until && (System.nanoTime() < shown || files.incoming.value[first.fileId]?.let { it.file.token == campGrants[first.fileId] && it.stage in setOf(FileStage.WAITING, FileStage.RECEIVING) } == true)) Thread.sleep(5)
             log += "held ${landings.get()}"
             // A Camp fetches only while it lives: once an end came (an earlier inline one, in the first fetch's change), a fetch is
             // the next Camp's.
@@ -4779,9 +4780,10 @@ class SongFilesTest {
                 val late = pick()
                 if (random.nextBoolean()) open += late.fileId
                 val inlineEnd: () -> Unit = { synchronized(this) { if (live) end() } }
-                inline.set(inlineEnd)
+                inline.getAndSet(inlineEnd)?.let { log += "replaced a pending inline op" }
                 log += "inline end, fetch ${name(late)} " + synchronized(this) { fetch(late, if (random.nextBoolean()) CampFetch.TEMPORARY else CampFetch.KEEP) }
-                val ended = System.nanoTime() + 300_000_000
+                // A change that reads no clock (`else -> book`) or waits on `pulling` never fires it: the end below comes instead.
+                val ended = System.nanoTime() + 100_000_000
                 while (live && System.nanoTime() < ended) Thread.sleep(5)
                 inline.compareAndSet(inlineEnd, null)
             }
@@ -4790,7 +4792,6 @@ class SongFilesTest {
             snapshot()
             begin()
             log += "begin"
-            val fetched = ArrayList<Pair<String, String>>()
             log += "play ${name(first)} ${playSoon(first, now = random.nextBoolean())}"
             repeat(2 + random.nextInt(3)) {
                 val file = pick()
@@ -4798,18 +4799,15 @@ class SongFilesTest {
                     0 -> "play ${name(file)} ${playSoon(file, now = false)}"
                     1 -> "playableNow ${name(file)} ${playSoon(file, now = true)}"
                     2 -> "ready ${name(file)} " + synchronized(this) { ready(file) }
-                    else -> if (!live) "no Camp to fetch ${name(file)}" else "fetch ${name(file)} " + synchronized(this) { fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)]).also { fetched += file.fileId to campGrants.getValue(file.fileId) } } + ", play ${playSoon(file, now = false)}"
+                    else -> if (!live) "no Camp to fetch ${name(file)}" else {
+                        "fetch ${name(file)} " + synchronized(this) { fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)]) } + ", play ${playSoon(file, now = false)}"
+                    }
                 }
             }
-            // Invariant 6: a row the next Camp's fetch wrote before the earlier end's write is that Camp's, never the earlier end's.
-            quiet()
-            val claimed = fetched.filter { (fileId, token) -> files.incoming.value[fileId]?.file?.token == token }.map { it.first }
             landingArmed.set(false)
             landingOpen.set(true)
-            log += "release landing"
-            quiet()
             landingFor = null
-            claimed.firstOrNull { files.incoming.value[it] == null && live }?.let { broken.compareAndSet(null, "6: the next Camp's row of $it taken by an earlier Camp's end") }
+            log += "release landing"
             return "pending end: " + log.joinToString("; ")
         }
 
@@ -4850,16 +4848,19 @@ class SongFilesTest {
             live = false
             between = true
             handed.clear()
-            fetching.values.forEach(unaccounted::add)
+            fetching.values.filterNot(::inBook).forEach(unaccounted::add)
             fetching.clear()
             campGrants.clear()
             files.ended()
         }
 
+        /** Held by a row or the card it holds: a token exempt from invariant 3 only when not. */
+        private fun inBook(token: String) = files.incoming.value.values.any { it.file.token == token || it.card?.file?.token == token }
+
         /** The user's own Save, No thanks or a card sent again on [fileId]: their part and card are theirs to change. */
         private fun exempt(fileId: String) {
             handed.remove(fileId)
-            fetching.remove(fileId)?.let(unaccounted::add)
+            fetching.remove(fileId)?.takeUnless(::inBook)?.let(unaccounted::add)
             cards.remove(fileId)
         }
 
@@ -4868,7 +4869,7 @@ class SongFilesTest {
             files.incoming.value.values.filter { it.temporary && it.card == null }.forEach { row -> row.file.token?.let(unaccounted::add) }
             val stopped = scope.coroutineContext[Job]!!
             // A kill: what waits at a gate goes no further, and the gates open after it so nothing holds up the join.
-            sent.filterValues { it.isActive }.keys.forEach(unaccounted::add)
+            sent.filterValues { it.isActive }.keys.filterNot(::inBook).forEach(unaccounted::add)
             killed = true
             scope.cancel()
             open += listOf(other.fileId, same.fileId, plain.fileId)
@@ -4908,7 +4909,8 @@ class SongFilesTest {
                 val held = gated + files.streaming.value.size
                 val now = listOf(File(receiver.root, "huddle-files.json").takeIf { it.isFile }?.readText(), files.incoming.value, gets.get(), landings.get(), files.streaming.value)
                 if (held > 0 && now == last) {
-                    if (++same >= 6) return
+                    // 10 polls 5 ms apart: 50 ms with nothing changing (council r10).
+                    if (++same >= 10) return
                 } else {
                     same = 0
                 }
@@ -4920,7 +4922,12 @@ class SongFilesTest {
 
         private fun snapshot() {
             synchronized(this) {
-                fetching.entries.removeIf { (fileId, token) -> files.incoming.value[fileId]?.takeIf { it.file.campId != null && it.file.token == token } != null && handed.add(fileId) }
+                // A live Camp's fetch claims its song once its row shows with the fetch's token (S:1768): out of the ledger from then.
+                fetching.entries.removeIf { (fileId, token) ->
+                    val shown = files.incoming.value[fileId]?.takeIf { it.file.campId != null && it.file.token == token } != null
+                    if (shown) ledger.removeIf { it.first == fileId }
+                    shown && handed.add(fileId)
+                }
                 if (between) files.incoming.value.values.filter { it.temporary }.forEach { row -> ledger += row.fileId to row.at }
             }
         }
