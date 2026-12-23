@@ -31,6 +31,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
@@ -69,11 +70,14 @@ import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
@@ -100,6 +104,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * The index strip as a phone with gesture navigation lays it out and touches reach it (fx1 and fx2, the owner's 4.2 r1
@@ -828,6 +833,16 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun sentToYousHeaderPlayNamesTheQueueAfterItsOneSender() {
+        assertEquals("Made-up Juniper", headerPlaysSource((1..2).map { card(it, juniper.id) }).name)
+    }
+
+    @Test
+    fun sentToYousHeaderPlayNamesTheQueueHuddleForSeveralSenders() {
+        assertEquals(sharedWords("huddle_title"), headerPlaysSource(listOf(card(1, juniper.id), card(2, rook.id))).name)
+    }
+
+    @Test
     fun sentToYouSaysALaterPageItCouldNotReadWhereTheListStopsWithItsRetry() {
         // The first page of 60 reads and the next fails (P-43): Couldn't read and Retry where the list stops too, the header
         // far above.
@@ -1071,6 +1086,32 @@ class IndexStripLayoutTest {
     private var listTop = 0f
 
     /** Waits for the page to read its rows, [row] the first of them. */
+    /** What Sent to you's header Play hands the player, with [cards] received and their song in the library. */
+    private fun headerPlaysSource(cards: List<KeptCard>): QueueSource {
+        history(cards = cards)
+        val here = song("Music/Made up/Made-up song.mp3", title = "Made-up song", artist = "Made-up artist", album = "Made up", durationMs = 200_000)
+        val sources = mutableListOf<QueueSource>()
+        compose.setContent {
+            val graph = remember {
+                object : UiGraph by uiGraph {
+                    override val cardMatcher = MutableStateFlow(cardMatcher(listOf(here)))
+                    override val player = object : PlayerUiPort by uiGraph.player {
+                        override fun play(songs: List<SongRef>, start: Int, source: QueueSource) { sources += source }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+        }
+        awaitRow("Made-up note 001")
+        val play = hasContentDescription(sharedWords("lib_play")) and hasClickAction() and isEnabled()
+        val placed = SemanticsMatcher("placed") { it.layoutInfo.isPlaced }
+        compose.waitUntil(10_000) { compose.onAllNodes(play and placed).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(play and placed).onFirst().performClick()
+        runCatching { compose.waitUntil(5_000) { sources.isNotEmpty() } }
+        assertEquals(1, sources.size)
+        return sources.single()
+    }
+
     private fun awaitRow(row: String) {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(row, substring = true) or hasContentDescription(row, substring = true)).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()

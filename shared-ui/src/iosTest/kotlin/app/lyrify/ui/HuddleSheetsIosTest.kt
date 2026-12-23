@@ -35,7 +35,7 @@ class HuddleSheetsIosTest {
     }
 
     @Test
-    fun theSixGlyphsU2eAddsDrawFromTheirOwnVectors() = runComposeUiTest {
+    fun theSixGlyphsU2eAddsDrawPaths() = runComposeUiTest {
         val added = listOf(Glyph.ALBUM, Glyph.CHECK_CIRCLE, Glyph.EDIT, Glyph.HISTORY, Glyph.SWAP_HORIZ, Glyph.VISIBILITY_OFF)
         var paths = emptyMap<Glyph, Int>()
         setContent { paths = added.associateWith { vectorOf(glyph(it)).root.filterIsInstance<VectorPath>().size } }

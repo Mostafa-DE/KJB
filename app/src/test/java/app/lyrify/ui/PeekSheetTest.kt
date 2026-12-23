@@ -160,7 +160,7 @@ class PeekSheetTest {
     fun theFriendsMenuSaysSinceWhenAsTheAppDidBeforeTheMove() {
         // The line before U2e: DateUtils' FORMAT_SHOW_DATE, which on a phone adds the year only for another year's day.
         // Robolectric's DateUtils reads its own clock, not today, so this year's leaves the year out by asking for it.
-        val thisYear = System.currentTimeMillis() - 60_000
+        val thisYear = Calendar.getInstance().apply { set(Calendar.MONTH, Calendar.JUNE); set(Calendar.DAY_OF_MONTH, 15) }.timeInMillis
         val lastYear = Calendar.getInstance().apply { add(Calendar.YEAR, -1); set(Calendar.MONTH, Calendar.JUNE); set(Calendar.DAY_OF_MONTH, 15) }.timeInMillis
         var friend by mutableStateOf(wren.copy(addedAt = thisYear, sharePlays = false))
         compose.setContent { Shell { FriendMenuSheet(friend, onPage = {}, onCamp = null, onSheet = {}) } }

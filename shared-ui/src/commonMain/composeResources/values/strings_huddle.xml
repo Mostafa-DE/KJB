@@ -624,7 +624,7 @@
     <string name="huddle_file_not_sent">Couldn't send the song file. Try again later</string>
     <!-- A friend's "⋯" (fx16): the Camp's start sheet with that friend ticked. -->
     <string name="camp_start_with">Start a Camp with %1$s</string>
-    <!-- Under a friend's row in Send to: their KJB is older than 4.2, so the card goes without the song file. -->
+    <!-- Under a friend on a KJB older than 4.2: in Start a Camp they cannot join; in Send to the card goes without the song file. -->
     <string name="camp_invite_old">Needs KJB 4.2</string>
     <!-- Under a selection's count past what a Camp takes at once ("12 selected"). -->
     <string name="camp_selected_cap">Camp takes %1$s</string>
