@@ -73,7 +73,6 @@ import platform.Foundation.NSString
 import platform.Foundation.rangeOfComposedCharacterSequenceAtIndex
 import platform.UIKit.UIPasteboard
 import platform.UserNotifications.UNAuthorizationOptionAlert
-import platform.UserNotifications.UNAuthorizationOptionBadge
 import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNUserNotificationCenter
 
@@ -171,12 +170,13 @@ internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> 
 actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
 
 @HiddenFromObjC
-actual fun clipText(): String? = UIPasteboard.generalPasteboard.string?.takeIf(String::isNotBlank)
+actual fun clipText(): String? = UIPasteboard.generalPasteboard.strings?.firstNotNullOfOrNull { (it as? String)?.takeIf(String::isNotBlank) }
 
 /** iOS asks only once of itself; later calls answer without a prompt. */
 @Composable
+@HiddenFromObjC
 actual fun rememberNoticeAsk(): () -> Unit = {
-    UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound or UNAuthorizationOptionBadge) { _, _ -> }
+    UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
 }
 
 /** None until U2h brings PHPickerViewController (u-plan.md D4): UiFeatures.photos keeps Add photo off the iPhone. */

@@ -136,6 +136,7 @@ expect fun clipText(): String?
 
 /** Asks the phone, once called, to let KJB notify (Huddle's first friend) when it does not yet; nothing when it does. */
 @Composable
+@HiddenFromObjC
 expect fun rememberNoticeAsk(): () -> Unit
 
 /**
