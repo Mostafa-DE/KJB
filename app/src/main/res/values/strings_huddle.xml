@@ -27,23 +27,12 @@
     <!-- A friend not playing now: what they played last ("Played Paper Lantern by Kit Calloway, 2 hours ago"). -->
     <string name="huddle_played">Played %1$s, %2$s</string>
     <string name="huddle_friend_more">More for %1$s</string>
-    <string name="huddle_rename_title">Rename %1$s</string>
-    <string name="huddle_share_plays_on">%1$s sees each song you play</string>
-    <string name="huddle_share_plays_off">%1$s doesn\'t see what you play</string>
-    <string name="huddle_remove">Remove from Huddle</string>
-    <string name="huddle_remove_title">Remove %1$s?</string>
-    <string name="huddle_remove_text">You stop sending each other songs, and their KJB removes you too. What you shared stays on this phone, under Past friends.</string>
-    <string name="huddle_removed">Removed %1$s</string>
 
     <!-- Listen privately: no play is shared for a while. -->
     <string name="huddle_private">Listen privately</string>
-    <string name="huddle_private_off">Friends you share with see what you play</string>
-    <string name="huddle_private_hour">For an hour</string>
-    <string name="huddle_private_always">Until I turn it off</string>
 
     <!-- Your name, typed once; friends see it. -->
     <string name="huddle_name_title">Your name</string>
-    <string name="huddle_name_text">Friends see this name. You can change it here.</string>
     <string name="huddle_save">Save</string>
 
     <!-- Your photo and name (4.3): the Huddle page's header opens them in a sheet. -->
@@ -68,32 +57,17 @@
 
     <!-- Send to a friend: the song sheet, the player, an album's and a playlist's menu. -->
     <string name="huddle_send">Send to a friend</string>
-    <string name="huddle_send_to">Send to %1$s</string>
-    <string name="huddle_note">Add a note</string>
     <string name="huddle_sent">Sent to %1$s</string>
-    <string name="huddle_sent_no_file">Sent to %1$s, no file</string>
-    <string name="huddle_invite_gets_it">They get it when they open your link</string>
 
     <!-- The start screen's row, and a card sent to you. -->
     <string name="huddle_from">From %1$s</string>
     <string name="huddle_play">Play</string>
-    <plurals name="huddle_play_found">
-        <item quantity="one">Play the one you have</item>
-        <item quantity="other">Play the %d you have</item>
-    </plurals>
     <string name="huddle_maybe_title">Is this the song?</string>
-    <string name="huddle_maybe_yes">Yes, play it</string>
     <string name="huddle_maybe_no">No</string>
     <string name="huddle_yes">Yes</string>
-    <plurals name="huddle_missing_some">
-        <item quantity="one">You don\'t have %d of these songs.</item>
-        <item quantity="other">You don\'t have %d of these songs.</item>
-    </plurals>
     <!-- Get <name>'s copy (item 140): their phone sends the song file it has. -->
     <string name="huddle_get_copy">Get %1$s\'s copy</string>
     <string name="huddle_copy_asked">Asked %1$s\'s phone for the song</string>
-    <string name="huddle_get_it">Get it</string>
-    <string name="huddle_found">In your library</string>
     <string name="huddle_maybe">Maybe in your library</string>
     <string name="huddle_not_found">Not in your library</string>
 
@@ -117,12 +91,9 @@
     <string name="huddle_new_name_title">Pick another name</string>
     <string name="huddle_new_name_text">%1$s already has a friend called %2$s. Pick another name so they can tell you apart.</string>
     <string name="huddle_new_name_action">Pick a name</string>
-    <!-- A friend shown under a stand-in name: "Shown as Juniper 2 until they pick another name than Juniper". -->
-    <string name="huddle_taken_note">Shown as %1$s until they pick another name than %2$s</string>
 
     <!-- The Huddle page: Listening now, Sent to you, Not playing. -->
     <string name="huddle_listening_now">Listening now</string>
-    <string name="huddle_playing_now">Playing now</string>
     <string name="huddle_paused">Paused</string>
     <string name="huddle_not_playing">Not playing</string>
     <string name="huddle_nothing_yet">Nothing shared yet</string>
@@ -149,10 +120,6 @@
     <string name="huddle_private_nobody">Nobody sees what you play</string>
     <string name="huddle_private_row_until">On until %1$s. Friends see nothing you play</string>
     <string name="huddle_private_row_forever">On until you turn it off. Friends see nothing you play</string>
-    <string name="huddle_private_text">Friends stop seeing what you play. Songs they send still arrive.</string>
-    <string name="huddle_private_hour_until">Until %1$s</string>
-    <string name="huddle_private_always_text">Stays on until you switch it back</string>
-    <string name="huddle_private_stop">Share again now</string>
 
     <!-- Library's friends row (each word fits under a face). -->
     <string name="huddle_row_invite">Invite</string>
@@ -177,19 +144,9 @@
 
     <!-- A friend's song, from their face or card. -->
     <string name="huddle_their_favourite">One of %1$s\'s favourites</string>
-    <!-- Its rows into the history (fx13): the cards between you, the friend's plays. -->
-    <string name="huddle_shared_title">Shared between you</string>
 
     <!-- A friend's menu. -->
     <string name="huddle_send_song_to">Send %1$s a song</string>
-    <!-- "Friends since 3 November · sees what you play". -->
-    <string name="huddle_friends_since_sees">Friends since %1$s · sees what you play</string>
-    <string name="huddle_friends_since">Friends since %1$s</string>
-    <string name="huddle_stop_sharing">Stop sharing with %1$s</string>
-    <string name="huddle_stop_sharing_text">%1$s stops seeing what you play. Songs still go both ways.</string>
-    <string name="huddle_share_again">Share with %1$s again</string>
-    <string name="huddle_rename_text">Only on your phone</string>
-    <string name="huddle_remove_row_text">You stop sending each other songs, and %1$s\'s KJB removes you too.</string>
 
     <!-- A friend playing what you play: the player's line and the Now bar's face ("Wren is playing this too"). -->
     <string name="huddle_on_song">%1$s is playing this too</string>
@@ -197,17 +154,12 @@
     <string name="huddle_on_artist">%1$s is playing %2$s too</string>
     <!-- Huddle's history (HY1): what went between you and a friend, every card friends sent, a friend's plays of the year. -->
     <string name="huddle_thread_title">You and %1$s</string>
-    <string name="huddle_thread_row_text">Songs and notes you sent each other</string>
     <string name="huddle_thread_empty">Nothing between you yet</string>
     <string name="huddle_thread_empty_text">Songs and notes you and %1$s send each other stay here.</string>
-    <string name="huddle_you_sent_song">You sent %1$s a song</string>
-    <string name="huddle_you_sent_album">You sent %1$s an album</string>
-    <string name="huddle_you_sent_playlist">You sent %1$s a playlist</string>
     <string name="huddle_cards_empty">No songs yet</string>
     <string name="huddle_cards_empty_text">Songs and notes friends send you stay here.</string>
     <!-- "Auk's recent plays". -->
     <string name="huddle_played_title">%1$s\'s recent plays</string>
-    <string name="huddle_played_row_text">What %1$s listened to this past year</string>
     <string name="huddle_played_empty">Nothing played yet</string>
     <string name="huddle_played_empty_text">What %1$s plays shows here for a year.</string>
     <string name="huddle_gone_title">No longer friends</string>
@@ -226,13 +178,7 @@
     <string name="camp_queue">%1$s\'s Camp</string>
     <!-- Song files (4.2, lane A2): sending a song's own file, receiving it, the Wi-Fi switch. -->
     <!-- "Send the song file too (8.4 MB)". -->
-    <string name="huddle_file_send">Send the song file too (%1$s)</string>
-    <string name="huddle_file_too_big">Too big to send (over 150 MB)</string>
-    <string name="huddle_file_note">Send only songs you are allowed to share.</string>
     <string name="huddle_file_not_sent">Couldn\'t send the song file. Try again later</string>
-    <!-- A friend's song file whose song this phone has in another version (u6): Get it downloads theirs, No thanks lets it go. -->
-    <string name="huddle_file_other_copy">You have a copy of this song. Get theirs too?</string>
-    <string name="huddle_file_no_thanks">No thanks</string>
     <!-- On the Huddle page: "Auk asks for Paper Lantern again". -->
     <string name="huddle_file_asks">%1$s asks for %2$s again</string>
     <string name="huddle_file_wants">%1$s wants your copy of %2$s</string>
@@ -254,8 +200,6 @@
     <string name="set_huddle_download_off">Songs friends send wait 3 days for you to download them</string>
     <!-- Camp (lane A4, KJB 4.2): the Campfire header and the Camp's row in the player, its sheets, the Library card, the Rejoin and Getting bars (handoff/camp/preview-camp-v1.html, header A, button B). -->
     <string name="camp_start">Start a Camp</string>
-    <!-- A friend's "⋯" (fx16): the Camp's start sheet with that friend ticked. -->
-    <string name="camp_start_with">Start a Camp with %1$s</string>
     <!-- fx12: a full phone plays the Camp's song as it comes, and keeps none of it. -->
     <string name="camp_you">You</string>
     <string name="camp_host">Host</string>
@@ -267,22 +211,10 @@
     <!-- While other music plays on for the Camp's song (4.3): "Getting Paper Lantern from Kit", over how much of it came. -->
     <string name="camp_back">Back in sync</string>
     <!-- Library's card, and the Huddle page's. -->
-    <string name="camp_join">Join</string>
     <string name="camp_not_now">Not now</string>
-    <string name="camp_not_joined">Couldn\'t join the Camp. Try again</string>
-    <!-- "4 of 10 people": you and the friends ticked. -->
-    <string name="camp_invite_old">Needs KJB 4.2</string>
-    <!-- ss1: a Camp's phones all start each song together, which KJB 4.4 does; a friend before it cannot join, nor host for you. -->
-    <string name="camp_invite_newer">Needs KJB 4.4</string>
-    <string name="camp_host_newer">%1$s needs KJB 4.4 to Camp with you</string>
-    <!-- ss1: on a 4.4 phone, the button of a Camp whose host is on a KJB before 4.4: the host is the one who needs it. -->
-    <string name="camp_host_old">Host needs KJB 4.4</string>
-    <!-- cm1: who can join a Camp, chosen by its host. -->
-    <string name="camp_join_ask">Ask to join</string>
     <!-- F2: a friend request from one member of a Camp to another, through its host. -->
     <string name="camp_request_left">%1$s left the Camp</string>
     <string name="camp_request_ended">This request ended</string>
-    <string name="camp_everyone">Everyone</string>
     <!-- The pill, and the heart, Add to and the cover's double tap, on a temporary copy. -->
     <string name="camp_save_ask">Save this song to keep it?</string>
     <!-- After a song's artist in the Camp queue: who added it, by the name Huddle shows them. -->
@@ -291,7 +223,6 @@
     <!-- A song tapped in a Camp. -->
     <string name="camp_add">Add to the Camp</string>
     <!-- Under a selection's count past what a Camp takes at once ("12 selected"). -->
-    <string name="camp_selected_cap">Camp takes %1$d</string>
     <string name="camp_add_to_text">Plays for everyone in the Camp</string>
     <!-- Leaving and ending. -->
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
@@ -315,26 +246,5 @@
     <string name="set_huddle_ask_sheet">When a friend asks for your copy of a song</string>
 
     <!-- Sent to you: filter by sender, and play several cards at once. -->
-    <plurals name="huddle_noun_cards">
-        <item quantity="one">card</item>
-        <item quantity="other">cards</item>
-    </plurals>
-    <plurals name="huddle_cards_count">
-        <item quantity="one">%d card</item>
-        <item quantity="other">%d cards</item>
-    </plurals>
-    <string name="huddle_everyone_line">%1$s from %2$s</string>
-    <string name="huddle_cards_from_title">Show cards from</string>
-    <string name="huddle_cards_from">Show cards from: %1$s</string>
-    <string name="huddle_find_friend">Find a friend</string>
     <string name="huddle_select_cards">Select cards</string>
-    <string name="huddle_cards_not_read">Couldn\'t read your cards</string>
-    <plurals name="huddle_cards_skipped">
-        <item quantity="one">1 song isn\'t in your library, so it was skipped.</item>
-        <item quantity="other">%d songs aren\'t in your library, so they were skipped.</item>
-    </plurals>
-    <plurals name="huddle_cards_coming">
-        <item quantity="one">1 song isn\'t here yet. Its card shows why.</item>
-        <item quantity="other">%d songs aren\'t here yet. Their cards show why.</item>
-    </plurals>
 </resources>

@@ -70,9 +70,9 @@ expect fun monthYear(timeMillis: Long): String
 @HiddenFromObjC
 expect fun dayText(day: LocalDate, weekday: Boolean = false, year: Boolean = false): String
 
-/** [timeMillis]'s day with its month in full, "November 23", and its year when it is not this year: "November 23, 2025". */
+/** [timeMillis]'s day with its month in full, "November 23", and its year when it is not [nowMillis]'s: "November 23, 2025". */
 @HiddenFromObjC
-expect fun fullDate(timeMillis: Long): String
+expect fun fullDate(timeMillis: Long, nowMillis: Long): String
 
 /** A time as the player shows it: "1:42", or "1:02:03" past an hour. */
 @HiddenFromObjC

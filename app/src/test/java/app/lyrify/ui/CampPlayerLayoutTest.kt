@@ -1306,7 +1306,7 @@ class CampPlayerLayoutTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(add)).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithText(add).performScrollTo().performClick()
         // Everyone adds songs already: no switch, and Wren's choice waits for Only me.
-        compose.onNodeWithText(activity.getString(R.string.camp_everyone)).performScrollTo().performClick()
+        compose.onNodeWithText(sharedWords("camp_everyone")).performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText(add).assertDoesNotExist()
         compose.onNode(hasText(activity.getString(R.string.camp_start)) and hasClickAction()).performClick()
@@ -1335,7 +1335,7 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText("Kit").assertDoesNotExist()
         compose.onNode(start).performClick()
         compose.runOnIdle { assertEquals(emptySet<String>() to CampSettings(join = CampJoin.FREE), started) }
-        compose.onNodeWithText(activity.getString(R.string.camp_join_ask)).performScrollTo().performClick()
+        compose.onNodeWithText(sharedWords("camp_join_ask")).performScrollTo().performClick()
         compose.onNodeWithText(sharedWords("camp_join_ask_text")).assertExists()
     }
 
@@ -1847,7 +1847,7 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText(row).performScrollTo().performClick()
         compose.onNode(hasText(activity.getString(R.string.camp_start)) and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals(CampSettings(membersInvite = true), started) }
-        compose.onNodeWithText(activity.getString(R.string.camp_join_ask)).performScrollTo().performClick()
+        compose.onNodeWithText(sharedWords("camp_join_ask")).performScrollTo().performClick()
         compose.onNodeWithText(row).assertDoesNotExist()
         start = false
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(row)).fetchSemanticsNodes().isNotEmpty() }
@@ -2988,8 +2988,8 @@ class CampPlayerLayoutTest {
         try {
             camp(view)
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            val play = { compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) } }
-            check(play, activity.resources.getQuantityString(R.plurals.huddle_cards_skipped, 1, 1))
+            val play = { compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) } }
+            check(play, sharedPlural("huddle_cards_skipped", 1, "1"))
         } finally {
             camp(CampView())
         }
@@ -3775,7 +3775,7 @@ class CampPlayerLayoutTest {
             camp.attach(noted)
             camp(hosting)
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
             compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
@@ -3822,7 +3822,7 @@ class CampPlayerLayoutTest {
             camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID), keep = false))
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
             for (words in listOf(sharedWords("camp_suggest_sent", "Kit"), sharedWords("camp_suggest_wait"))) {
-                compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+                compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(hasText(sharedWords("camp_suggest")) and hasClickAction()).performScrollTo().performClick()
                 compose.waitUntil(10_000) {
@@ -3854,7 +3854,7 @@ class CampPlayerLayoutTest {
             camp.attach(NotedPlayer())
             camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID), keep = false))
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText(sharedWords("camp_suggest")) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(10_000) {
@@ -4152,7 +4152,7 @@ class CampPlayerLayoutTest {
         inTheAppsCamp {
             camp(hosting)
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Up to 10 songs at a time", useUnmergedTree = true).assertExists()
         }
@@ -4225,7 +4225,7 @@ class CampPlayerLayoutTest {
             camp.attach(noted)
             camp(hosting.copy(state = state.copy(next = listOf(waiting))))
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(sharedWords("camp_dedicate_to")).assertDoesNotExist()
             compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
@@ -4254,7 +4254,7 @@ class CampPlayerLayoutTest {
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
             val said = (1..2).map {
                 toasts.current?.dismiss()
-                compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+                compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
                 compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()

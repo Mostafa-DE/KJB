@@ -181,6 +181,12 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.EXPAND_MORE -> R.drawable.ic_expand_more
     Glyph.MAIL -> R.drawable.ic_mail
     Glyph.SETTINGS -> R.drawable.ic_settings
+    Glyph.ALBUM -> R.drawable.ic_album
+    Glyph.CHECK_CIRCLE -> R.drawable.ic_check_circle
+    Glyph.EDIT -> R.drawable.ic_edit
+    Glyph.HISTORY -> R.drawable.ic_history
+    Glyph.SWAP_HORIZ -> R.drawable.ic_swap_horiz
+    Glyph.VISIBILITY_OFF -> R.drawable.ic_visibility_off
 }
 
 @Composable

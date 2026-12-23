@@ -545,4 +545,109 @@
         <item quantity="one">%1$s song isn't on your phone</item>
         <item quantity="other">%1$s songs aren't on your phone</item>
     </plurals>
+    <plurals name="huddle_friends">
+        <item quantity="one">%1$s friend</item>
+        <item quantity="other">%1$s friends</item>
+    </plurals>
+    <string name="huddle_rename_title">Rename %1$s</string>
+    <string name="huddle_share_plays_on">%1$s sees each song you play</string>
+    <string name="huddle_share_plays_off">%1$s doesn't see what you play</string>
+    <string name="huddle_remove">Remove from Huddle</string>
+    <string name="huddle_remove_title">Remove %1$s?</string>
+    <string name="huddle_remove_text">You stop sending each other songs, and their KJB removes you too. What you shared stays on this phone, under Past friends.</string>
+    <string name="huddle_removed">Removed %1$s</string>
+    <!-- Listen privately: no play is shared for a while. -->
+    <string name="huddle_private">Listen privately</string>
+    <string name="huddle_private_off">Friends you share with see what you play</string>
+    <string name="huddle_private_hour">For an hour</string>
+    <string name="huddle_private_always">Until I turn it off</string>
+    <string name="huddle_name_text">Friends see this name. You can change it here.</string>
+    <!-- Send to a friend: the song sheet, the player, an album's and a playlist's menu. -->
+    <string name="huddle_send">Send to a friend</string>
+    <string name="huddle_send_to">Send to %1$s</string>
+    <string name="huddle_note">Add a note</string>
+    <string name="huddle_sent">Sent to %1$s</string>
+    <string name="huddle_sent_no_file">Sent to %1$s, no file</string>
+    <string name="huddle_invite_gets_it">They get it when they open your link</string>
+    <plurals name="huddle_play_found">
+        <item quantity="one">Play the one you have</item>
+        <item quantity="other">Play the %1$s you have</item>
+    </plurals>
+    <string name="huddle_maybe_yes">Yes, play it</string>
+    <string name="huddle_maybe_no">No</string>
+    <string name="huddle_yes">Yes</string>
+    <plurals name="huddle_missing_some">
+        <item quantity="one">You don't have %1$s of these songs.</item>
+        <item quantity="other">You don't have %1$s of these songs.</item>
+    </plurals>
+    <!-- A friend shown under a stand-in name: "Shown as Juniper 2 until they pick another name than Juniper". -->
+    <string name="huddle_taken_note">Shown as %1$s until they pick another name than %2$s</string>
+    <string name="huddle_nothing_yet">Nothing shared yet</string>
+    <plurals name="huddle_new_count">
+        <item quantity="one">%1$s new</item>
+        <item quantity="other">%1$s new</item>
+    </plurals>
+    <string name="huddle_private_text">Friends stop seeing what you play. Songs they send still arrive.</string>
+    <string name="huddle_private_hour_until">Until %1$s</string>
+    <string name="huddle_private_always_text">Stays on until you switch it back</string>
+    <string name="huddle_private_stop">Share again now</string>
+    <!-- A card a friend sent. -->
+    <string name="huddle_sent_song">%1$s sent you a song</string>
+    <string name="huddle_sent_album">%1$s sent you an album</string>
+    <string name="huddle_sent_playlist">%1$s sent you a playlist</string>
+    <string name="huddle_send_back">Send back</string>
+    <!-- A friend's song, from their face or card. -->
+    <string name="huddle_their_favourite">One of %1$s's favourites</string>
+    <!-- Its rows into the history (fx13): the cards between you, the friend's plays. -->
+    <string name="huddle_shared_title">Shared between you</string>
+    <!-- "Friends since 3 November · sees what you play". -->
+    <string name="huddle_friends_since_sees">Friends since %1$s · sees what you play</string>
+    <string name="huddle_friends_since">Friends since %1$s</string>
+    <string name="huddle_stop_sharing">Stop sharing with %1$s</string>
+    <string name="huddle_stop_sharing_text">%1$s stops seeing what you play. Songs still go both ways.</string>
+    <string name="huddle_share_again">Share with %1$s again</string>
+    <string name="huddle_rename_text">Only on your phone</string>
+    <string name="huddle_remove_row_text">You stop sending each other songs, and %1$s's KJB removes you too.</string>
+    <string name="huddle_thread_row_text">Songs and notes you sent each other</string>
+    <string name="huddle_you_sent_song">You sent %1$s a song</string>
+    <string name="huddle_you_sent_album">You sent %1$s an album</string>
+    <string name="huddle_you_sent_playlist">You sent %1$s a playlist</string>
+    <!-- "Auk's recent plays". -->
+    <string name="huddle_played_title">%1$s's recent plays</string>
+    <string name="huddle_played_row_text">What %1$s listened to this past year</string>
+    <!-- Past friends (HY2): friends who left Huddle or whom you removed, their history kept on the phone. -->
+    <string name="huddle_past_title">Past friends</string>
+    <!-- "Send the song file too (8.4 MB)". -->
+    <string name="huddle_file_send">Send the song file too (%1$s)</string>
+    <string name="huddle_file_too_big">Too big to send (over 150 MB)</string>
+    <string name="huddle_file_note">Send only songs you are allowed to share.</string>
+    <string name="huddle_file_not_sent">Couldn't send the song file. Try again later</string>
+    <!-- A friend's "⋯" (fx16): the Camp's start sheet with that friend ticked. -->
+    <string name="camp_start_with">Start a Camp with %1$s</string>
+    <!-- "4 of 10 people": you and the friends ticked. -->
+    <string name="camp_invite_old">Needs KJB 4.2</string>
+    <!-- Under a selection's count past what a Camp takes at once ("12 selected"). -->
+    <string name="camp_selected_cap">Camp takes %1$s</string>
+    <!-- Sent to you: filter by sender, and play several cards at once. -->
+    <plurals name="huddle_noun_cards">
+        <item quantity="one">card</item>
+        <item quantity="other">cards</item>
+    </plurals>
+    <plurals name="huddle_cards_count">
+        <item quantity="one">%1$s card</item>
+        <item quantity="other">%1$s cards</item>
+    </plurals>
+    <string name="huddle_everyone_line">%1$s from %2$s</string>
+    <string name="huddle_cards_from_title">Show cards from</string>
+    <string name="huddle_cards_from">Show cards from: %1$s</string>
+    <string name="huddle_find_friend">Find a friend</string>
+    <string name="huddle_cards_not_read">Couldn't read your cards</string>
+    <plurals name="huddle_cards_skipped">
+        <item quantity="one">1 song isn't in your library, so it was skipped.</item>
+        <item quantity="other">%1$s songs aren't in your library, so they were skipped.</item>
+    </plurals>
+    <plurals name="huddle_cards_coming">
+        <item quantity="one">1 song isn't here yet. Its card shows why.</item>
+        <item quantity="other">%1$s songs aren't here yet. Their cards show why.</item>
+    </plurals>
 </resources>

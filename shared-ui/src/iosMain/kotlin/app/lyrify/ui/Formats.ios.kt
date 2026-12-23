@@ -280,7 +280,13 @@ actual fun monthYear(timeMillis: Long): String {
 }
 
 @HiddenFromObjC
-actual fun fullDate(timeMillis: Long): String = ""
+actual fun fullDate(timeMillis: Long, nowMillis: Long): String {
+    val formatter = NSDateFormatter()
+    formatter.locale = locale()
+    formatter.timeZone = zone()
+    formatter.setLocalizedDateFormatFromTemplate(if (differentYear(timeMillis, nowMillis, zone())) "yMMMMd" else "MMMMd")
+    return formatter.stringFromDate(nsDate(timeMillis))
+}
 
 @HiddenFromObjC
 actual fun dayText(day: LocalDate, weekday: Boolean, year: Boolean): String {

@@ -805,13 +805,13 @@ class ReorderHandleTest {
             ReadCard("c1", "f-wren", opened = false, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))),
             ReadCard("c2", "f-wren", opened = false, songs = emptyList(), missing = listOf(CardSong("Cedar Moss", "Made-up Band", null, 600_000))),
         )
-        val note = activity.resources.getQuantityString(R.plurals.huddle_cards_skipped, 1, 1)
+        val note = sharedPlural("huddle_cards_skipped", 1, "1")
         campQueue(host = true) { CampAnswerSheets(rememberCampView()) }
         HuddleGraph.camp(activity).attach(CampPlayerFake)
         try {
             for ((pick, said) in listOf(sharedWords("camp_add") to "Added 2 songs to the Camp" + ". " + note, sharedWords("camp_play_now") to note)) {
                 val written = huddle.cardsWritten.value
-                compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
+                compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(pick)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(pick).performClick()
                 compose.waitUntil(10_000) {
@@ -867,7 +867,7 @@ class ReorderHandleTest {
         campQueue(host = true) { CampAnswerSheets(rememberCampView()) }
         HuddleGraph.camp(activity).attach(CampPlayerFake)
         try {
-            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(sharedWords("camp_play_now"))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(sharedWords("camp_play_now")).performClick()
             // From the history itself: Huddle's read may wait on its move into the history, which a write from the main
@@ -895,7 +895,7 @@ class ReorderHandleTest {
         compose.runOnIdle {
             connection.play(songsOf(cards).map { it.ref }, 0, source)
             val first = connection.campPick.value
-            playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, source, shuffle = false)
+            playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, source, shuffle = false)
             assertNotSame(first, connection.campPick.value)
             assertTrue("held for the sheet", connection.campPick.value?.ahead != null)
             connection.picked(play = false)

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -20,7 +19,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.currentCompositeKeyHash
@@ -35,17 +33,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -259,57 +253,6 @@ fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: Strin
 /** [base], or "[base] 2", "[base] 3" and on: the first name none of [taken] has. */
 fun nextName(base: String, taken: Collection<String>): String =
     generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { it !in taken }
-
-/** A list's selection, by song path: started by a long press, kept across a turn of the phone. */
-@Immutable
-data class SongSelection(val paths: Set<String> = emptySet()) {
-    /** Something is selected: the list shows its checkboxes and the selection bar. */
-    val active: Boolean get() = paths.isNotEmpty()
-
-    fun toggle(song: Song): SongSelection = copy(paths = if (song.path in paths) paths - song.path else paths + song.path)
-
-    /** Whether every song of [list] is selected: the "All" checkbox. */
-    fun allOf(list: List<Song>): Boolean = list.isNotEmpty() && list.all { it.path in paths }
-
-    /** "All": every song of [list], or none when every one already is. */
-    fun all(list: List<Song>): SongSelection = if (allOf(list)) SongSelection() else SongSelection(list.mapTo(HashSet()) { it.path })
-
-    /** The selected songs in [list]'s order, each once: what the four verbs act on. */
-    fun picked(list: List<Song>): List<Song> = list.filter { it.path in paths }.distinctBy { it.path }
-
-    /** Songs that left [list] (trashed, the list changed) leave the selection; a list still loading (null) keeps it as it is. */
-    fun within(list: List<Song>?): SongSelection =
-        list?.mapTo(HashSet()) { it.path }?.let { listed -> if (paths.all(listed::contains)) this else SongSelection(paths intersect listed) } ?: this
-
-    companion object {
-        private val large = InMemory<SongSelection>()
-
-        /** Its paths in the saved state, up to [SAVED_SONGS_MAX]; a larger one (a select-all) stays in memory only. */
-        val Saver: Saver<SongSelection, Any> = Saver(
-            save = { if (it.paths.size <= SAVED_SONGS_MAX) ArrayList(it.paths) else large.keep(it) },
-            restore = { saved -> if (saved is Long) large.find(saved) ?: SongSelection() else SongSelection((saved as List<*>).filterIsInstance<String>().toSet()) },
-        )
-    }
-}
-
-/**
- * Songs a page keeps in its saved state, in a selection or an open sheet: that state has a size limit (about 1 MB for
- * the whole app), so a select-all or Add all of a large library stays in memory ([InMemory]).
- */
-const val SAVED_SONGS_MAX: Int = 500
-
-/**
- * A page's state too large for the saved state, held in memory under a key the saved state keeps instead, so a turn of
- * the phone finds it again. Only the latest one of each kind is held, and none after the process dies. Main thread only.
- */
-internal class InMemory<T : Any> {
-    private var held: Pair<Long, T>? = null
-    private var keys = 0L
-
-    fun keep(value: T): Long = (++keys).also { held = it to value }
-
-    fun find(key: Long): T? = held?.takeIf { it.first == key }?.second
-}
 
 /** What a song action did, as its toast says it. */
 sealed interface Said {
@@ -969,51 +912,6 @@ private fun addToTitle(songs: List<SongRef>, ui: LibraryUi, library: Library): S
     songs.singleOrNull()?.let { library.resolver.find(it) }?.let(ui::title) ?: pluralStringResource(R.plurals.lib_songs, songs.size, songs.size)
 
 // Selection
-
-/**
- * A page's top bar while it selects songs: Leave selection, "3 selected", and the All checkbox; in a Camp this phone may
- * add to, past what it takes at once, "Camp takes 10" under "12 selected" (ma1).
- */
-@Composable
-fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) {
-    val count = selection.picked(list).size
-    val cap = campSelectedCap(count, campAdds(rememberCampView(), rememberHuddleState()?.self))
-    SelectionTopBar(count, selection.allOf(list), under, backdrop, cap, onLeave = { onChange(SongSelection()) }) { onChange(selection.all(list)) }
-}
-
-/**
- * A page's top bar while it selects (songs, or queues on Queues): Leave selection, "[count] selected", with what a Camp
- * takes at once ([cap]) when given, and the All checkbox, ticked when [all].
- */
-@Composable
-fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBackdrop?, cap: Int? = null, onLeave: () -> Unit, onAll: () -> Unit) {
-    LyrifyTopBar(
-        title = {
-            // What a Camp takes at once on a line of its own, so the count is never cut to show it.
-            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                Text(pluralStringResource(R.plurals.lib_selected, count, count), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                cap?.let { Text(stringResource(R.string.camp_selected_cap, it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            }
-        },
-        under = under,
-        backdrop = backdrop,
-        navigation = { ChromeIconButton(R.drawable.ic_close, stringResource(R.string.lib_leave_selection), onLeave) },
-        actions = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .toggleable(all, role = Role.Checkbox) { onAll() }
-                    .heightIn(min = 48.dp)
-                    .padding(horizontal = 8.dp),
-            ) {
-                LyrifyCheckbox(all)
-                Text(stringResource(R.string.lib_all), style = MaterialTheme.typography.labelLarge)
-            }
-        },
-    )
-}
 
 /**
  * A page's selection: back leaves it, songs that leave [list] leave it once the list is [loaded] (a selection kept across

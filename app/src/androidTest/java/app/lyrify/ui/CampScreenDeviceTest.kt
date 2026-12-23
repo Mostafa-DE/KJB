@@ -129,7 +129,7 @@ class CampScreenDeviceTest {
                 Box(Modifier.requiredWidth(360.dp)) {
                     androidx.compose.foundation.layout.Column {
                         CampBandCard(sharedWords("camp_new"), card, song, Modifier.testTag(CARD)) {
-                            LyrifyButton(context.getString(R.string.camp_join), onClick = { joined++ }, modifier = Modifier.weight(1f), compact = true)
+                            LyrifyButton(sharedWords("camp_join"), onClick = { joined++ }, modifier = Modifier.weight(1f), compact = true)
                             LyrifyButton(context.getString(R.string.camp_not_now), onClick = {}, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true)
                         }
                         Box(Modifier.testTag(REJOIN)) { CampBar(rejoin, context.getString(R.string.camp_rejoin)) { rejoined++ } }
@@ -138,8 +138,8 @@ class CampScreenDeviceTest {
                 }
             }
         }
-        for (words in listOf(card, song, rejoin, filling, context.getString(R.string.camp_join), context.getString(R.string.camp_not_now), context.getString(R.string.camp_rejoin))) assertWhole(words, words)
-        compose.onNodeWithText(context.getString(R.string.camp_join)).performClick()
+        for (words in listOf(card, song, rejoin, filling, sharedWords("camp_join"), context.getString(R.string.camp_not_now), context.getString(R.string.camp_rejoin))) assertWhole(words, words)
+        compose.onNodeWithText(sharedWords("camp_join")).performClick()
         compose.onNodeWithTag(REJOIN).performClick()
         compose.runOnIdle {
             assertEquals(1, joined)
@@ -159,14 +159,14 @@ class CampScreenDeviceTest {
             }
         }
         compose.onNodeWithText(sharedWords("camp_invite_count", 10)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.camp_invite_old)).assertExists()
+        compose.onNodeWithText(sharedWords("camp_invite_old")).assertExists()
         compose.onNodeWithText(sharedWords("camp_start_text", "Paper Lantern")).assertExists()
         // Untick Auk: 9 of 10; Everyone controls; no sending.
         compose.onNodeWithText("Auk").performClick()
         compose.onNodeWithText(sharedWords("camp_invite_count", 9)).assertExists()
         // Friends can add songs only while only the host controls.
         assertWhole(sharedWords("camp_members_add"), sharedWords("camp_members_add"))
-        compose.onNodeWithText(context.getString(R.string.camp_everyone)).performClick()
+        compose.onNodeWithText(sharedWords("camp_everyone")).performClick()
         compose.onNodeWithText(sharedWords("camp_members_add")).assertDoesNotExist()
         compose.onNodeWithText(sharedWords("camp_auto_send")).performClick()
         for (words in listOf(sharedWords("camp_auto_send"), sharedWords("camp_who_controls"))) assertWhole(words, words)
@@ -211,7 +211,7 @@ class CampScreenDeviceTest {
         }
         compose.onNodeWithText(sharedWords("camp_late_ms", 120)).assertExists()
         compose.onNodeWithContentDescription(sharedWords("camp_late")).assertExists()
-        compose.onNodeWithText(context.getString(R.string.camp_everyone)).performClick()
+        compose.onNodeWithText(sharedWords("camp_everyone")).performClick()
         compose.onNodeWithText(sharedWords("camp_end_camp")).performClick()
         compose.runOnIdle {
             assertEquals(CampControl.EVERYONE, rules?.control)

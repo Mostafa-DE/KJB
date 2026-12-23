@@ -788,7 +788,7 @@ class IndexStripLayoutTest {
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
         awaitRow("Made-up note 001")
         val activity = compose.activity
-        val words = activity.getString(R.string.huddle_cards_from, activity.getString(R.string.camp_everyone))
+        val words = sharedWords("huddle_cards_from", sharedWords("camp_everyone"))
         // The header measures a chip of its own too, never placed.
         val chip = compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().single { it.layoutInfo.isPlaced }.boundsInRoot.center
         fun row(n: Int) = compose.onNode(hasText("Made-up note %03d".format(n), substring = true) and hasClickAction())
@@ -824,7 +824,7 @@ class IndexStripLayoutTest {
         try {
             compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
             awaitRow("Made-up note 001")
-            val notRead = compose.activity.getString(R.string.huddle_cards_not_read)
+            val notRead = sharedWords("huddle_cards_not_read")
             compose.waitUntil(5_000) {
                 jump(1f)
                 compose.onRoot().performTouchInput { swipeUp() }

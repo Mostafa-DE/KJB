@@ -95,6 +95,7 @@ import app.lyrify.huddle.Received
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.Song
 import app.lyrify.lyrics.TrackNames
+import app.lyrify.player.PlayerGraph
 import app.lyrify.settings.DockTab
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -489,7 +490,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                                 copyState(friend.friend, play.song, wants, incoming.values).takeIf { offer == PeekOffer.Missing },
                                 friend.friend.shownName,
                                 // Play, from the top in their one queue, playing or paused (fx13).
-                                onPlay = { song -> playIt(context, song, play, friend.friend.shownName, player) },
+                                onPlay = { song -> playIt(PlayerGraph.connection(context), song, play, friend.friend.shownName, player) },
                                 onOpen = { sheet = HuddleSheet.Peek(friend.friend.id) },
                                 onSend = { sheet = HuddleSheet.SendTo(friend.friend.id) },
                                 onMore = { sheet = HuddleSheet.Menu(friend.friend.id) },

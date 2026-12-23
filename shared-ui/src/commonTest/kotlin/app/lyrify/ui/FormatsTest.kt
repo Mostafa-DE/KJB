@@ -204,15 +204,15 @@ internal fun aDayMatchesAndroid() {
     assertEquals("Nov 23", dayText(LocalDate(2025, 11, 23)), "a year before")
 }
 
-/** DateUtils' FORMAT_SHOW_DATE alone: the month in full, the year only for another year's day, in New York. */
+/** DateUtils' FORMAT_SHOW_DATE: the month in full, the year only for another year's day than now's, in New York. */
 internal fun aFullDateMatchesAndroid() {
     pin()
-    val year = Clock.System.now().toLocalDateTime(newYork).year
-    assertEquals("June 15", fullDate(at(year, 6, 15, 12, 0)), "this year")
-    assertEquals("March 3", fullDate(at(year, 3, 3, 0, 30)), "one-digit day, just past midnight")
-    assertEquals("November 23, ${year - 1}", fullDate(at(year - 1, 11, 23, 12, 0)), "a year before")
-    assertEquals("January 1, ${year + 1}", fullDate(at(year + 1, 1, 1, 12, 0)), "a year after")
-    assertEquals("June 15", fullDate(at(year, 6, 16, 2, 0, TimeZone.UTC)), "still the 15th in New York")
+    assertEquals("June 15", fullDate(at(2026, 6, 15, 12, 0), now), "this year")
+    assertEquals("March 3", fullDate(at(2026, 3, 3, 0, 30), now), "one-digit day, just past midnight")
+    assertEquals("November 23, 2025", fullDate(at(2025, 11, 23, 12, 0), now), "a year before")
+    assertEquals("January 1, 2027", fullDate(at(2027, 1, 1, 12, 0), now), "a year after")
+    assertEquals("June 15", fullDate(at(2026, 6, 16, 2, 0, TimeZone.UTC), now), "still the 15th in New York")
+    assertEquals("December 31", fullDate(at(2026, 12, 31, 23, 30), now), "still this year in New York, the next in UTC")
 }
 
 internal fun aMonthAndYearMatchesAndroid() {

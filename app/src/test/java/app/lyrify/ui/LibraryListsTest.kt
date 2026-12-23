@@ -463,14 +463,14 @@ class LibraryListsTest {
         // Changed on purpose (item 140): where the friend's copy is follows, for a song not here.
         assertTrue(cardRow.contains("listOfNotNull(line, lengthWords(song.durationMs).ifEmpty { null }, words, status?.takeIf { match != null && !here })"))
         // A friend's song: after the artist; while they play, the bar under it ends with it instead.
-        assertTrue(body("HuddleSheets.kt", "private fun PeekSheet(", "internal fun RowScope.PeekTile(").contains("if (!playing) SongLength(play.song.durationMs)"))
+        assertTrue(body("HuddleSheets.kt", "private fun PeekSheet(", "fun RowScope.PeekTile(").contains("if (!playing) SongLength(play.song.durationMs)"))
         // What <name> played: each play's line ends with it.
         val plays = body("HuddleHistory.kt", "private fun PlaysPage(")
         assertTrue(plays.contains("lengthMs = play.song.durationMs,"))
         assertTrue(plays.contains("lengthWords(play.song.durationMs).ifEmpty { null },"))
         // The song sent: Send to's head, the invite's ticket and the invite's card, each under the song's line.
         under(
-            body("HuddleSheets.kt", "internal fun SendToFriendSheet("),
+            body("HuddleSheets.kt", "fun SendToFriendSheet("),
             "CardKind.SONG -> listOfNotNull(first.title, first.artist).joinToString(\" · \")",
             "if (kind == CardKind.SONG) SongLength(first.durationMs)",
         )

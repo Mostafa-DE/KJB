@@ -51,7 +51,12 @@ actual fun monthYear(timeMillis: Long): String = DateUtils.formatDateTime(
     DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH,
 )
 
-actual fun fullDate(timeMillis: Long): String = ""
+// The year asked for, never DateUtils' own look at the clock, as on the iPhone.
+actual fun fullDate(timeMillis: Long, nowMillis: Long): String {
+    fun year(time: Long) = Instant.fromEpochMilliseconds(time).toLocalDateTime(TimeZone.currentSystemDefault()).year
+    val year = if (year(timeMillis) == year(nowMillis)) DateUtils.FORMAT_NO_YEAR else DateUtils.FORMAT_SHOW_YEAR
+    return DateUtils.formatDateTime(application(), timeMillis, DateUtils.FORMAT_SHOW_DATE or year)
+}
 
 actual fun dayText(day: LocalDate, weekday: Boolean, year: Boolean): String {
     var flags = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -24,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -36,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,9 +52,11 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,9 +80,13 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.camp_selected_cap
 import app.lyrify.sharedui.check_back
 import app.lyrify.sharedui.lib_add_all
+import app.lyrify.sharedui.lib_all
+import app.lyrify.sharedui.lib_leave_selection
 import app.lyrify.sharedui.lib_play
+import app.lyrify.sharedui.lib_selected
 import app.lyrify.sharedui.lib_shuffle
 import app.lyrify.sharedui.lib_sort_by
 import app.lyrify.sharedui.queue_move
@@ -430,6 +439,105 @@ fun BackTopBar(title: String, under: Boolean, backdrop: GlassBackdrop, actions: 
         backdrop = backdrop,
         navigation = { ChromeIconButton(glyph(Glyph.ARROW_BACK), stringResource(Res.string.check_back), onBack) },
         actions = actions,
+    )
+}
+
+/** A list's selection, by song path: started by a long press, kept across a turn of the phone. */
+@Immutable
+@HiddenFromObjC
+data class SongSelection(val paths: Set<String> = emptySet()) {
+    /** Something is selected: the list shows its checkboxes and the selection bar. */
+    val active: Boolean get() = paths.isNotEmpty()
+
+    fun toggle(song: Song): SongSelection = copy(paths = if (song.path in paths) paths - song.path else paths + song.path)
+
+    /** Whether every song of [list] is selected: the "All" checkbox. */
+    fun allOf(list: List<Song>): Boolean = list.isNotEmpty() && list.all { it.path in paths }
+
+    /** "All": every song of [list], or none when every one already is. */
+    fun all(list: List<Song>): SongSelection = if (allOf(list)) SongSelection() else SongSelection(list.mapTo(HashSet()) { it.path })
+
+    /** The selected songs in [list]'s order, each once: what the four verbs act on. */
+    fun picked(list: List<Song>): List<Song> = list.filter { it.path in paths }.distinctBy { it.path }
+
+    /** Songs that left [list] (trashed, the list changed) leave the selection; a list still loading (null) keeps it as it is. */
+    fun within(list: List<Song>?): SongSelection =
+        list?.mapTo(HashSet()) { it.path }?.let { listed -> if (paths.all(listed::contains)) this else SongSelection(paths intersect listed) } ?: this
+
+    companion object {
+        private val large = InMemory<SongSelection>()
+
+        /** Its paths in the saved state, up to [SAVED_SONGS_MAX]; a larger one (a select-all) stays in memory only. */
+        val Saver: Saver<SongSelection, Any> = Saver(
+            save = { if (it.paths.size <= SAVED_SONGS_MAX) ArrayList(it.paths) else large.keep(it) },
+            restore = { saved -> if (saved is Long) large.find(saved) ?: SongSelection() else SongSelection((saved as List<*>).filterIsInstance<String>().toSet()) },
+        )
+    }
+}
+
+/**
+ * Songs a page keeps in its saved state, in a selection or an open sheet: that state has a size limit (about 1 MB for
+ * the whole app), so a select-all or Add all of a large library stays in memory ([InMemory]).
+ */
+@HiddenFromObjC
+const val SAVED_SONGS_MAX: Int = 500
+
+/**
+ * A page's state too large for the saved state, held in memory under a key the saved state keeps instead, so a turn of
+ * the phone finds it again. Only the latest one of each kind is held, and none after the process dies. Main thread only.
+ */
+@HiddenFromObjC
+class InMemory<T : Any> {
+    private var held: Pair<Long, T>? = null
+    private var keys = 0L
+
+    fun keep(value: T): Long = (++keys).also { held = it to value }
+
+    fun find(key: Long): T? = held?.takeIf { it.first == key }?.second
+}
+
+/**
+ * A page's top bar while it selects songs: Leave selection, "3 selected", and the All checkbox; in a Camp this phone may
+ * add to, past what it takes at once, "Camp takes 10" under "12 selected" (ma1).
+ */
+@Composable
+fun SelectionTopBar(selection: SongSelection, list: List<Song>, under: Boolean, backdrop: GlassBackdrop?, onChange: (SongSelection) -> Unit) {
+    val count = selection.picked(list).size
+    val cap = campSelectedCap(count, campAdds(rememberCampView(), rememberHuddleState()?.self))
+    SelectionTopBar(count, selection.allOf(list), under, backdrop, cap, onLeave = { onChange(SongSelection()) }) { onChange(selection.all(list)) }
+}
+
+/**
+ * A page's top bar while it selects (songs, or queues on Queues): Leave selection, "[count] selected", with what a Camp
+ * takes at once ([cap]) when given, and the All checkbox, ticked when [all].
+ */
+@Composable
+fun SelectionTopBar(count: Int, all: Boolean, under: Boolean, backdrop: GlassBackdrop?, cap: Int? = null, onLeave: () -> Unit, onAll: () -> Unit) {
+    LyrifyTopBar(
+        title = {
+            // What a Camp takes at once on a line of its own, so the count is never cut to show it.
+            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                Text(pluralStringResource(Res.plurals.lib_selected, count, plainNumber(count.toLong())), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                cap?.let { Text(stringResource(Res.string.camp_selected_cap, plainNumber(it.toLong())), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        },
+        under = under,
+        backdrop = backdrop,
+        navigation = { ChromeIconButton(glyph(Glyph.CLOSE), stringResource(Res.string.lib_leave_selection), onLeave) },
+        actions = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .toggleable(all, role = Role.Checkbox) { onAll() }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 8.dp),
+            ) {
+                LyrifyCheckbox(all)
+                Text(stringResource(Res.string.lib_all), style = MaterialTheme.typography.labelLarge)
+            }
+        },
     )
 }
 
