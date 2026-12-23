@@ -4239,8 +4239,10 @@ class SongFilesTest {
                 assertNotNull("the landing acks", withTimeoutOrNull(10_000) { atAck.await() })
                 assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playableNow(camp.hash))
                 acked.complete(Unit)
-                withTimeoutOrNull(10_000) { while (files.incoming.value[camp.fileId]?.stage != FileStage.SAVED) delay(10) }
+                // The move into camp/ comes after the write that saves it.
                 val copy = File(receiver.root, "camp/${camp.fileId}.${camp.ext}")
+                withTimeoutOrNull(10_000) { while (files.incoming.value[camp.fileId]?.stage != FileStage.SAVED || !copy.isFile) delay(10) }
+                assertEquals(FileStage.SAVED, files.incoming.value[camp.fileId]?.stage)
                 assertTrue("theirs kept for the Camp playing it", copy.isFile)
                 assertNotNull("that Camp reads theirs", files.source(camp.fileId))
 
@@ -4593,7 +4595,6 @@ class SongFilesTest {
                 }
             }
             server.beforeAck = { token ->
-                acks += token
                 if (landingArmed.compareAndSet(true, false)) {
                     landings.incrementAndGet()
                     try {
@@ -4602,6 +4603,8 @@ class SongFilesTest {
                         landings.decrementAndGet()
                     }
                 }
+                // Counted once it goes: one a restart stopped at the gate never reached the server.
+                acks += token
             }
             receiver.phone.beforeSongs = ::atLanding
             receiver.phone.beforeSame = ::atLanding
@@ -4751,13 +4754,14 @@ class SongFilesTest {
         }
 
         private fun restart() {
-            open += listOf(other.fileId, same.fileId, plain.fileId)
-            landingOpen.set(true)
-            landingArmed.set(false)
             inline.set(null)
             files.incoming.value.values.filter { it.temporary && it.card == null }.forEach { row -> row.file.token?.let(unaccounted::add) }
             val stopped = scope.coroutineContext[Job]!!
+            // A kill: what waits at a gate goes no further, and the gates open after it so nothing holds up the join.
             scope.cancel()
+            open += listOf(other.fileId, same.fileId, plain.fileId)
+            landingOpen.set(true)
+            landingArmed.set(false)
             runBlocking { withTimeoutOrNull(10_000) { stopped.children.forEach { it.join() } } }
             live = false
             handed.clear()
