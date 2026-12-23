@@ -3809,6 +3809,228 @@ class SongFilesTest {
     }
 
     @Test
+    fun `No thanks for the next Camp while the last one's end waits keeps that copy past that end (c5, council r6)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CountDownLatch(1)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp, saving) = campFiles(server, scope, 273, 274)
+                server.files.getValue(camp.fileId).tokens += "t-card"
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-card", onRequest = true))))
+                // Another version of the song came meanwhile: theirs is asked about, all of it here.
+                receiver.phone.library += receiver.song(Random(275).nextBytes(4_000), at = "Music/HG/Paper Lantern (Live).mp3")
+                assertEquals(FileStep.FAILED, files.receive(camp.fileId))
+                assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(camp.fileId).stage)
+                val part = File(receiver.root, "camp/${saving.fileId}.${saving.ext}").apply { parentFile?.mkdirs() }.apply { writeText("audio") }
+                files.putIncoming(files.incoming.value.values.toList() + IncomingFile(saving.fileId, null, lantern, saving.copy(token = "t-saving"), FileStage.SAVED, saved = part.path, at = 900, temporary = true))
+                // The first Camp plays it from that part.
+                assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+
+                // A Save holds the landing, so the first Camp's end waits.
+                val atSongs = CountDownLatch(1)
+                val once = AtomicBoolean(true)
+                receiver.phone.beforeSongs = {
+                    if (once.compareAndSet(true, false)) {
+                        atSongs.countDown()
+                        go.await(10, TimeUnit.SECONDS)
+                    }
+                }
+                val kept = scope.async { files.keep(saving.fileId) }
+                assertTrue("the Save holds the landing", atSongs.await(10, TimeUnit.SECONDS))
+                files.ended()
+                // The next Camp plays it meanwhile, and No thanks keeps that part for it.
+                assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+                val haves = receiver.friends.posts.count { (it.third as? Message.CampSignal)?.type == CampSignalType.HAVE }
+                assertTrue(files.decline(camp.fileId))
+                assertEquals("kept for the next Camp", true, files.incoming.value[camp.fileId]?.temporary)
+
+                // The temporary folder's wipe is the Camp end's last step: once this mark goes, the first end is done.
+                val mark = File(receiver.root, "camp/mark").apply { writeText("") }
+                go.countDown()
+                assertNotNull("the Save answered", withTimeoutOrNull(10_000) { kept.await() })
+                withTimeoutOrNull(10_000) { while (mark.exists()) delay(10) }
+                assertFalse("the first Camp's end ran", mark.exists())
+                assertEquals("the copy stays for the next Camp", true, files.incoming.value[camp.fileId]?.temporary)
+                assertTrue("its part stays", receiver.dir.list().orEmpty().any { it.startsWith(camp.fileId) })
+                assertEquals("the next Camp still plays it", SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+                assertEquals("its token given back once", listOf("t-card"), server.ackTokens.filter { it == "t-card" })
+                assertEquals("its sender hears this phone has it once", haves + 1, receiver.friends.posts.count { (it.third as? Message.CampSignal)?.type == CampSignalType.HAVE })
+
+                // The next Camp's end takes it back.
+                mark.writeText("")
+                files.ended()
+                withTimeoutOrNull(10_000) { while (mark.exists()) delay(10) }
+                assertFalse("the next Camp's end ran", mark.exists())
+                assertNull("the copy goes with the next Camp", files.incoming.value[camp.fileId])
+                assertEquals("its part goes", emptyList<String>(), receiver.dir.list().orEmpty().filter { it.startsWith(camp.fileId) })
+            }
+        } finally {
+            go.countDown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `A Camp end takes back a temporary copy its fetch wrote down just after the end was called (c5, council r6)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CompletableDeferred<Unit>()
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val camp = campFiles(server, scope, 276).single()
+                server.files.getValue(camp.fileId).tokens += "t-camp"
+                // The clock's next read after armed is set: the Camp fetch's change, before the book shows its row.
+                val armed = AtomicBoolean(false)
+                var hook: () -> Unit = {}
+                val receiver = Side("receiver", server, listOf(juniper), clock = { if (armed.compareAndSet(true, false)) hook(); 1_000L })
+                val files = receiver.files(scope, windowRecords = 8)
+                // Its download held, so the copy is still coming as the Camp end writes.
+                server.holdGet = { go.await() }
+                hook = { files.ended() }
+                armed.set(true)
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                withTimeoutOrNull(10_000) { while (armed.get()) delay(10) }
+                assertFalse("the Camp ended in the fetch's change", armed.get())
+                withTimeoutOrNull(10_000) { while (files.incoming.value[camp.fileId] != null) delay(10) }
+                assertNull("the copy goes with its Camp", files.incoming.value[camp.fileId])
+            }
+        } finally {
+            go.complete(Unit)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `A Camp end takes back a Camp's copy that lands as a temporary one meanwhile, though a Camp plays it after the end was called (c5, council r6)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CountDownLatch(1)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val camp = campFiles(server, scope, 277).single()
+                server.files.getValue(camp.fileId).tokens += "t-camp"
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                // The Camp's card names its song; another version of it is here, so its copy lands as a temporary one.
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(token = "t-camp"))))
+                receiver.phone.library += receiver.song(Random(278).nextBytes(4_000), at = "Music/HG/Paper Lantern (Live).mp3")
+                // Its landing held right at its look for the same audio, holding the landing.
+                val atSame = CountDownLatch(1)
+                val once = AtomicBoolean(true)
+                receiver.phone.beforeSame = {
+                    if (once.compareAndSet(true, false)) {
+                        atSame.countDown()
+                        go.await(10, TimeUnit.SECONDS)
+                    }
+                }
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.KEEP)
+                assertTrue("the copy lands", atSame.await(10, TimeUnit.SECONDS))
+                files.ended()
+                // A Camp plays it meanwhile, from the part here.
+                assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+
+                // The temporary folder's wipe is the Camp end's last step: once this mark goes, the end is done.
+                val mark = File(receiver.root, "camp/mark").apply { parentFile?.mkdirs() }.apply { writeText("") }
+                go.countDown()
+                withTimeoutOrNull(10_000) { while (mark.exists()) delay(10) }
+                assertFalse("the Camp end ran", mark.exists())
+                assertNull("the copy goes with the temporary folder", files.incoming.value[camp.fileId])
+            }
+        } finally {
+            go.countDown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `A Camp end takes back a copy No thanks kept for it as the end was called (c5, council r6)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val camp = campFiles(server, scope, 279).single()
+                server.files.getValue(camp.fileId).tokens += "t-card"
+                // The clock's next read after armed is set: No thanks' change, its copy kept for the Camp, before the book shows it.
+                val armed = AtomicBoolean(false)
+                var hook: () -> Unit = {}
+                val receiver = Side("receiver", server, listOf(juniper), clock = { if (armed.compareAndSet(true, false)) hook(); 1_000L })
+                val files = receiver.files(scope, windowRecords = 8)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-card", onRequest = true))))
+                receiver.phone.library += receiver.song(Random(280).nextBytes(4_000), at = "Music/HG/Paper Lantern (Live).mp3")
+                assertEquals(FileStep.FAILED, files.receive(camp.fileId))
+                assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+                val haves = receiver.friends.posts.count { (it.third as? Message.CampSignal)?.type == CampSignalType.HAVE }
+
+                hook = { files.ended() }
+                armed.set(true)
+                assertTrue(files.decline(camp.fileId))
+                assertFalse("the Camp ended in No thanks' change", armed.get())
+                withTimeoutOrNull(10_000) { while (files.incoming.value[camp.fileId] != null) delay(10) }
+                assertNull("the copy goes with its Camp", files.incoming.value[camp.fileId])
+                withTimeoutOrNull(10_000) { while (receiver.dir.list().orEmpty().any { it.startsWith(camp.fileId) }) delay(10) }
+                assertEquals("its part goes", emptyList<String>(), receiver.dir.list().orEmpty().filter { it.startsWith(camp.fileId) })
+                assertTrue("its token given back", "t-card" in server.files.getValue(camp.fileId).acked)
+                assertEquals("its sender hears this phone has it", haves + 1, receiver.friends.posts.count { (it.third as? Message.CampSignal)?.type == CampSignalType.HAVE })
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `A Camp end takes back the copy it held at its call, though a new Camp streams the song meanwhile (c5, council r6)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CountDownLatch(1)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val camp = campFiles(server, scope, 281).single()
+                server.files.getValue(camp.fileId).tokens += listOf("t-card", "t-new")
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-card"))))
+                receiver.phone.library += receiver.song(Random(282).nextBytes(4_000), at = "Music/HG/Paper Lantern (Live).mp3")
+                assertEquals(FileStep.FAILED, files.receive(camp.fileId))
+                // A Camp plays it from that part, and No thanks keeps that part for it as a temporary copy.
+                assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+                assertTrue(files.decline(camp.fileId))
+                assertEquals("kept for the Camp", true, files.incoming.value[camp.fileId]?.temporary)
+
+                // A Save holds the landing, so the Camp end waits with the copy taken back.
+                val atSongs = CountDownLatch(1)
+                val once = AtomicBoolean(true)
+                receiver.phone.beforeSongs = {
+                    if (once.compareAndSet(true, false)) {
+                        atSongs.countDown()
+                        go.await(10, TimeUnit.SECONDS)
+                    }
+                }
+                val kept = scope.async { files.keep(camp.fileId) }
+                assertTrue("the Save holds the landing", atSongs.await(10, TimeUnit.SECONDS))
+                files.ended()
+                // A new Camp streams the same song meanwhile.
+                files.fetch(camp.copy(token = "t-new"), CampFetch.STREAM)
+                withTimeoutOrNull(10_000) { while (files.playable(camp.hash) == null) delay(10) }
+                assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+
+                // The temporary folder's wipe is the Camp end's last step: once this mark goes, the end is done.
+                val mark = File(receiver.root, "camp/mark").apply { parentFile?.mkdirs() }.apply { writeText("") }
+                go.countDown()
+                assertNotNull("the Save answered", withTimeoutOrNull(10_000) { kept.await() })
+                withTimeoutOrNull(10_000) { while (mark.exists()) delay(10) }
+                assertFalse("the Camp end ran", mark.exists())
+                assertNull("the copy goes with the Camp that held it", files.incoming.value[camp.fileId])
+            }
+        } finally {
+            go.countDown()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `A Camp end stops a Camp's copy only as the book says then, and one a card wants keeps its part (c5, council r2)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
