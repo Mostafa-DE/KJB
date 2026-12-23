@@ -4773,12 +4773,18 @@ class SongFilesTest {
             val shown = System.nanoTime() + 100_000_000
             while (landings.get() == 0 && System.nanoTime() < until && (System.nanoTime() < shown || files.incoming.value[first.fileId]?.file?.token == campGrants[first.fileId])) Thread.sleep(5)
             log += "held ${landings.get()}"
-            val late = pick()
-            if (random.nextBoolean()) open += late.fileId
-            inline.set { synchronized(this) { if (live) end() } }
-            log += "inline end, fetch ${name(late)} " + synchronized(this) { fetch(late, if (random.nextBoolean()) CampFetch.TEMPORARY else CampFetch.KEEP) }
-            val ended = System.nanoTime() + 300_000_000
-            while (live && System.nanoTime() < ended) Thread.sleep(5)
+            // A Camp fetches only while it lives: once an end came (an earlier inline one, in the first fetch's change), a fetch is
+            // the next Camp's.
+            if (live) {
+                val late = pick()
+                if (random.nextBoolean()) open += late.fileId
+                val inlineEnd: () -> Unit = { synchronized(this) { if (live) end() } }
+                inline.set(inlineEnd)
+                log += "inline end, fetch ${name(late)} " + synchronized(this) { fetch(late, if (random.nextBoolean()) CampFetch.TEMPORARY else CampFetch.KEEP) }
+                val ended = System.nanoTime() + 300_000_000
+                while (live && System.nanoTime() < ended) Thread.sleep(5)
+                inline.compareAndSet(inlineEnd, null)
+            }
             if (live) synchronized(this) { end() }
             quiet()
             snapshot()
@@ -4792,7 +4798,7 @@ class SongFilesTest {
                     0 -> "play ${name(file)} ${playSoon(file, now = false)}"
                     1 -> "playableNow ${name(file)} ${playSoon(file, now = true)}"
                     2 -> "ready ${name(file)} " + synchronized(this) { ready(file) }
-                    else -> "fetch ${name(file)} " + synchronized(this) { fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)]).also { fetched += file.fileId to campGrants.getValue(file.fileId) } } + ", play ${playSoon(file, now = false)}"
+                    else -> if (!live) "no Camp to fetch ${name(file)}" else "fetch ${name(file)} " + synchronized(this) { fetch(file, CampFetch.entries[random.nextInt(CampFetch.entries.size)]).also { fetched += file.fileId to campGrants.getValue(file.fileId) } } + ", play ${playSoon(file, now = false)}"
                 }
             }
             // Invariant 6: a row the next Camp's fetch wrote before the earlier end's write is that Camp's, never the earlier end's.
