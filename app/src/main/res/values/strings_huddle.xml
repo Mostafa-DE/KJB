@@ -261,7 +261,6 @@
     <string name="camp_host">Host</string>
     <string name="camp_away">Away</string>
     <!-- Who's in the Camp (cm1, v4.3): the header's faces open it; each person's line says where they are. -->
-    <string name="camp_settings">Camp settings</string>
     <string name="camp_add_song">Add song</string>
     <string name="camp_leave">Leave</string>
     <string name="camp_rejoin">Rejoin</string>
