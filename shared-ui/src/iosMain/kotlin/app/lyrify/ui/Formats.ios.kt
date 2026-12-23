@@ -280,6 +280,9 @@ actual fun monthYear(timeMillis: Long): String {
 }
 
 @HiddenFromObjC
+actual fun fullDate(timeMillis: Long): String = ""
+
+@HiddenFromObjC
 actual fun dayText(day: LocalDate, weekday: Boolean, year: Boolean): String {
     val formatter = NSDateFormatter()
     formatter.locale = locale()

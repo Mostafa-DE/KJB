@@ -8,9 +8,12 @@ import androidx.compose.runtime.remember
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
+import app.lyrify.data.LedgerState
+import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFilesPort
@@ -82,6 +85,11 @@ class AndroidUiGraph(
             }
         }
     }
+
+    @Composable
+    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = SongPickerScreen(ledger, onDismiss) { onPick(it.path) }
+
+    override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Downloads.answer(context, song, path, yes)
 
     override val shareSheet: ShareSheet = object : ShareSheet {
         override fun shareText(text: String): Boolean = shareMessage(context, text) == Shared.Opened

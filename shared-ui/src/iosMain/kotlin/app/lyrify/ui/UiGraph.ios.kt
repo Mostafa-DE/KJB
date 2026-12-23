@@ -3,9 +3,11 @@ package app.lyrify.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.lyrify.audio.OutputKey
+import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
@@ -76,6 +78,13 @@ internal object IosUiGraph : UiGraph {
 
         override fun show(songs: List<SongRef>) = Unit
     }
+
+    /** None till U4b moves the song picker: Huddle is off on the iPhone. */
+    @Composable
+    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = Unit
+
+    /** No downloads on the iPhone (UiFeatures.downloads off), so no answer to keep. */
+    override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit
 
     /** None until U2h/I2d brings UIActivityViewController (u-plan.md D4): Share link says it could not share. */
     override val shareSheet: ShareSheet = object : ShareSheet {

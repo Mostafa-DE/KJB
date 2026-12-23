@@ -76,6 +76,7 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.pickedSource
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -162,6 +163,10 @@ internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toa
         note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
     }
 }
+
+/** In [lifecycle] (the activity's scope), so the opened write and the note outlive the page; through [graph]. */
+@Suppress("UNUSED_PARAMETER")
+internal fun playCards(graph: UiGraph, lifecycle: CoroutineScope, toasts: ToastState, cards: List<ReadCard>, source: QueueSource, shuffle: Boolean) = Unit
 
 /** The unopened cards with a song among those that [went]: the Camp takes only the first [app.lyrify.huddle.Messages.CAMP_ADD_MAX]. */
 internal fun openedOnPlay(cards: List<ReadCard>, went: List<SongRef>): List<String> {

@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampPhase
@@ -23,6 +25,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
@@ -31,9 +34,14 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -266,9 +274,70 @@ class PeekSheetTest {
         }
     }
 
+    @Test
+    fun playPlaysAlongInTheFriendsOneQueueThroughTheGraphsPlayer() {
+        // u-plan.md U2e: a friend's song plays on UiGraph's player, so the iPhone's sheet plays on its own.
+        val along = mutableListOf<Triple<SongRef, Long, QueueSource>>()
+        var shown = 0
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val player = object : PlayerUiPort by app.player { override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) { along += Triple(song, positionMs, source) } } } }) {
+                PeekSheet(wren, state(), cardMatcher(listOf(tide)), onPlayer = { shown += 1 }, onPage = {}, onSheet = {})
+            }
+        }
+        // Caught: Robolectric's own player cannot start its service, so a play that skips the graph fails by assertion.
+        runCatching {
+            compose.onNodeWithText("Play").performClick()
+            compose.waitForIdle()
+        }
+        assertEquals(listOf(Triple(tide.ref, 0L, QueueSource(SourceKind.HUDDLE, "friend:f-wren", "Wren"))), along)
+        assertEquals(1, shown)
+    }
+
+    @Test
+    fun isThisTheSongsYesAndNoAreKeptThroughTheGraph() {
+        // u-plan.md U2e: the answer is kept for good through UiGraph (Android's Downloads memory, item 142).
+        val other = song("Music/Made up/Made-up Tide (live).mp3", title = "Made-up Tide", artist = "Made-up Band", album = "Made-up Live", durationMs = 300_000)
+        val answers = mutableListOf<Triple<CardSong, String, Boolean>>()
+        var round by mutableStateOf(0)
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override fun answerDownload(song: CardSong, path: String, yes: Boolean) { answers += Triple(song, path, yes) } } }) {
+                key(round) { PeekSheet(wren, state(), cardMatcher(listOf(other)), onPlayer = {}, onPage = {}, onSheet = {}) }
+            }
+        }
+        compose.onNodeWithText("Is this the song?").assertExists()
+        compose.onNodeWithText("Yes").performClick()
+        compose.runOnIdle { round += 1 }
+        compose.onNodeWithText("No").performClick()
+        compose.runOnIdle { assertEquals(listOf(Triple(tideCard, other.path, true), Triple(tideCard, other.path, false)), answers) }
+    }
+
+    @Test
+    fun sendWrenASongPicksItInTheGraphsSongPicker() {
+        // u-plan.md U2e: the song picker is UiGraph's slot (Android's SongPickerScreen; the iPhone draws none till U4b).
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    @Composable
+                    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = LyrifyButton("The graph's picker", onClick = { onPick(tide.path) })
+                }
+            }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it }
+            }
+        }
+        // Bounded, so a picker of its own fails by the count below.
+        runCatching { compose.waitUntil(5_000) { count("The graph's picker") > 0 } }
+        assertEquals(1, count("The graph's picker"))
+        compose.onNodeWithText("The graph's picker").performClick()
+        compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet) }
+    }
+
     @Composable
-    private fun Shell(content: @Composable () -> Unit) {
+    private fun Shell(graph: (UiGraph) -> UiGraph = { it }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+        val toasts = remember { ToastState() }
+        val app = rememberAndroidUiGraph(toasts)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides toasts, LocalUiGraph provides remember(app) { graph(app) }) { LyrifyTheme(content = content) }
     }
 }

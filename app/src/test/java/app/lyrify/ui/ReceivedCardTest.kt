@@ -16,19 +16,28 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleFiles
+import app.lyrify.huddle.HuddleLog
+import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFilesPort
+import app.lyrify.huddle.cardMatcher
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -40,6 +49,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertTrue
 
 /**
  * A friend's card opened (fx8, the owner's r5: a friend's card said Not in your library while its file came): the chip says
@@ -203,9 +214,47 @@ class ReceivedCardTest {
         compose.onNodeWithText("Invite a friend").assertExists()
     }
 
+    @Test
+    fun anAlbumsGetItAsksTheFriendsPhoneThroughTheGraphsSongFiles() {
+        // u-plan.md U2e: the card opened reads friends' song files through UiGraph, so the iPhone's asks go its own way.
+        val activity = compose.activity
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
+        val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 180_000)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleLog
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) }
+            assertTrue(history.keep(listOf(Received("c-glass", wren.id, System.currentTimeMillis(), Card(CardKind.ALBUM, listOf(lantern, bell), name = "Harbour Glass"))), playsFrom = 0))
+        }
+        val asked = mutableListOf<Pair<String, CardSong>>()
+        try {
+            compose.setContent {
+                Shell(graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow<CardMatcher?>(cardMatcher(emptyList()))
+                        override val songFiles = object : SongFilesPort by app.songFiles {
+                            override suspend fun getCopy(friendId: String, song: CardSong): Boolean = true.also { asked += friendId to song }
+                        }
+                    }
+                }) {
+                    ReceivedHost("c-glass", onPlayer = {}, onSendBack = {}, onClose = {})
+                }
+            }
+            // Bounded, so a card that never opens fails by the count below.
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Get it")).fetchSemanticsNodes().size == 2 } }
+            assertEquals(2, compose.onAllNodes(hasText("Get it")).fetchSemanticsNodes().size)
+            compose.onAllNodes(hasText("Get it"))[1].performClick()
+            runCatching { compose.waitUntil(5_000) { asked.isNotEmpty() } }
+            assertEquals(listOf(wren.id to bell), asked)
+        } finally {
+            runBlocking { history.forget(wren.id) }
+        }
+    }
+
     @Composable
-    private fun Shell(content: @Composable () -> Unit) {
+    private fun Shell(graph: (UiGraph) -> UiGraph = { it }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+        val toasts = remember { ToastState() }
+        val app = rememberAndroidUiGraph(toasts)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides toasts, LocalUiGraph provides remember(app) { graph(app) }) { LyrifyTheme(content = content) }
     }
 }

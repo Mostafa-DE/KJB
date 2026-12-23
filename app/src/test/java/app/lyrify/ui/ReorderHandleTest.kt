@@ -82,6 +82,7 @@ import app.lyrify.library.song
 import app.lyrify.library.arranged
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
@@ -826,6 +827,33 @@ class ReorderHandleTest {
         } finally {
             HuddleGraph.camp(activity).attach(null)
         }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSentToYouPlayAndShufflePlayOnTheGraphsPlayer() {
+        // u-plan.md U2e: Sent to you plays its cards on UiGraph's player, so the iPhone's page plays on its own.
+        val activity = compose.activity
+        val played = mutableListOf<Pair<List<SongRef>, Boolean>>()
+        val app = AndroidUiGraph(activity, activity.resources, toasts)
+        val graph = object : UiGraph by app {
+            override val player = object : PlayerUiPort by app.player {
+                override fun play(songs: List<SongRef>, start: Int, source: QueueSource) {
+                    played += songs to false
+                }
+
+                override fun shuffle(songs: List<SongRef>, source: QueueSource) {
+                    played += songs to true
+                }
+            }
+        }
+        val cards = listOf(ReadCard("c-moss", "f-wren", opened = true, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))))
+        val source = cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle")
+        compose.runOnIdle {
+            playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = false)
+            playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = true)
+        }
+        val refs = songsOf(cards).map { it.ref }
+        compose.runOnIdle { assertEquals(listOf(refs to false, refs to true), played) }
     }
 
     @Test(timeout = TIMEOUT_MS)

@@ -51,6 +51,8 @@ actual fun monthYear(timeMillis: Long): String = DateUtils.formatDateTime(
     DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH,
 )
 
+actual fun fullDate(timeMillis: Long): String = ""
+
 actual fun dayText(day: LocalDate, weekday: Boolean, year: Boolean): String {
     var flags = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH
     flags = flags or if (year) DateUtils.FORMAT_SHOW_YEAR else DateUtils.FORMAT_NO_YEAR
