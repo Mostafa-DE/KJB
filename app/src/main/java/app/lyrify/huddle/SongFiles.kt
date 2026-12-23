@@ -619,7 +619,7 @@ class SongFiles(
     /** The file ids a Camp end takes back ([ended]): not here for [playable] from its call till its book change and delete. */
     private val going: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** The file ids a Camp plays from their part here ([playable]) till that Camp ends ([ended]): [decline] keeps a part only for them (c5). */
+    /** The file ids of parts a live Camp plays here, file or stream ([playable]), till it ends ([ended]): [decline] keeps a part only for them (c5). */
     private val campParts: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The last Camp end's book change ([ended]): a Camp's fetch after it waits for it. */
@@ -1931,9 +1931,12 @@ class SongFiles(
                     val after = change { book ->
                         cards = book.incoming.mapNotNullTo(HashSet()) { it.card?.fileId }
                         dropped = campTokens(book.incoming)
-                        val next = afterCamp(book.incoming, auto)
+                        // A copy No thanks kept after this end's call for a Camp that plays it now (c5), its part in the files dir:
+                        // that Camp's, which its own end takes back. Every other temporary copy goes with this Camp.
+                        val stays = book.incoming.filter { it.temporary && it.card == null && it.fileId !in gone && it.fileId in campParts && (it.saved == null || File(it.saved).parentFile != temporaryDir) }.mapTo(HashSet()) { it.fileId }
+                        val next = afterCamp(book.incoming, auto, stays)
                         val goesOn = next.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId }
-                        stopped = book.incoming.filter { (it.temporary || it.card != null) && it.fileId !in goesOn }.map { it.fileId }
+                        stopped = book.incoming.filter { (it.temporary || it.card != null) && it.fileId !in goesOn && it.fileId !in stays }.map { it.fileId }
                         book.copy(incoming = next.map { if ((it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= clock() && it.fileId in cards) it.copy(stage = FileStage.EXPIRED) else it }, owed = book.owed.owing(dropped))
                     } ?: return@launch
                     stopped.forEach { fileId ->
@@ -1956,10 +1959,11 @@ class SongFiles(
     }
 
     /**
-     * [incoming] once a Camp is over: each friend's card it held as it was ([IncomingFile.card]), its temporary copies gone (fx14, c5).
-     * One left on the server comes now when asked for or with [auto] download on, turned on while the Camp held it too.
+     * [incoming] once a Camp is over: each friend's card it held as it was ([IncomingFile.card]), its temporary copies gone but
+     * those of [stays] (fx14, c5). One left on the server comes now when asked for or with [auto] download on, turned on while the
+     * Camp held it too.
      */
-    private fun afterCamp(incoming: List<IncomingFile>, auto: Boolean): List<IncomingFile> = incoming.mapNotNull { row ->
+    private fun afterCamp(incoming: List<IncomingFile>, auto: Boolean, stays: Set<String> = emptySet()): List<IncomingFile> = incoming.mapNotNull { row ->
         row.card?.let { card ->
             when {
                 // Saved by a landing KJB stopped before the book said so: the card's own download now, which [finish] ends (c5).
@@ -1967,7 +1971,7 @@ class SongFiles(
                 card.stage == FileStage.HELD && (card.yes || auto) && card.file.expiresAt > clock() -> card.copy(stage = FileStage.WAITING)
                 else -> card
             }
-        } ?: row.takeUnless { it.temporary }
+        } ?: row.takeUnless { it.temporary && it.fileId !in stays }
     }
 
     /** The Camp's own token of each row holding a friend's card, never the one that card still needs (c5). */
