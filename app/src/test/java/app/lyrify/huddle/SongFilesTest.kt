@@ -8184,7 +8184,8 @@ class SongFilesTest {
             beforeSame()
             return paths.firstOrNull { path ->
                 hashed += path
-                File(path).takeIf { it.isFile }?.readBytes()?.let { hashOf(audioOf(it)) } == hash
+                // A file gone while it is read is no match, as the phone's hasher answers (a test's folder deleted under a late look).
+                File(path).takeIf { it.isFile }?.let { runCatching { it.readBytes() }.getOrNull() }?.let { hashOf(audioOf(it)) } == hash
             }
         }
 
