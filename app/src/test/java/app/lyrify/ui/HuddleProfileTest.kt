@@ -188,7 +188,6 @@ class HuddleProfileTest {
     @Test
     fun withoutAPhotoTheSheetOffersToAddOneAndNothingToRemove() {
         compose.setContent { Shell { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } } }
-        val activity = compose.activity
         compose.onNodeWithText("Add a photo").assertExists()
         compose.onNodeWithText("Remove photo").assertDoesNotExist()
     }
@@ -209,17 +208,84 @@ class HuddleProfileTest {
     }
 
     @Test
-    fun onAPhoneWithoutThePhotoPickerTheSheetOffersNoPhotoToAddAndStillTheName() {
+    fun onAPhoneWithoutThePhotoPickerTheSheetDrawsNoPhotoRowsOnlyTheNameAlsoWithAPhoto() {
+        var photo by mutableStateOf<NowCover?>(null)
         compose.setContent {
             Shell {
                 val app = LocalUiGraph.current
                 val graph = remember(app) { object : UiGraph by app { override val features = app.features.copy(photos = false) } }
-                CompositionLocalProvider(LocalUiGraph provides graph) { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } }
+                CompositionLocalProvider(LocalUiGraph provides graph) { ProfileSheet("Kestrel", photo, onDismiss = {}) { _, _ -> } }
             }
         }
-        val activity = compose.activity
-        compose.onNodeWithText("Kestrel").assertExists()
-        compose.onNodeWithText("Add a photo").assertDoesNotExist()
+        for (shown in listOf(null, photo(0xFF2244CC.toInt()))) {
+            photo = shown
+            compose.waitForIdle()
+            compose.onNodeWithText("Kestrel").assertExists()
+            for (row in listOf("Add a photo", "Change photo", "Remove photo", "Friends see your photo on KJB 4.3 or newer")) {
+                compose.onNodeWithText(row).assertDoesNotExist()
+            }
+        }
+    }
+
+    /** The phone's photo picker answering [answer] (none when the owner backs out): the sheet's own launcher asks it. */
+    private fun picker(answer: Uri?, asked: MutableList<Any?> = mutableListOf()) = object : ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                asked += (input as? PickVisualMediaRequest)?.mediaType
+                dispatchResult(requestCode, answer)
+            }
+        }
+    }
+
+    @Test
+    fun aPickThatIsNotAPictureSaysSoAndOpensNoCrop() {
+        val file = File(compose.activity.cacheDir, "picked.jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4, 5)) }
+        val toasts = ToastState()
+        compose.setContent {
+            Shell(toasts) { CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(Uri.fromFile(file))) { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } } }
+        }
+        compose.onNodeWithText("Add a photo").performClick()
+        // A timeout here is the failure: the line after it says what was missing.
+        runCatching { compose.waitUntil(10_000) { toasts.current != null } }
+        assertEquals(Toast("Couldn't use that photo"), toasts.current?.toast)
+        compose.onNodeWithText("Use this photo").assertDoesNotExist()
+    }
+
+    @Test
+    fun backingOutOfThePickerChangesNothingAndSaysNothing() {
+        val toasts = ToastState()
+        compose.setContent {
+            Shell(toasts) { CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(null)) { ProfileSheet("Kestrel", null, onDismiss = {}) { _, _ -> } } }
+        }
+        compose.onNodeWithText("Add a photo").performClick()
+        // Bounded: a toast, if one comes, comes well within this.
+        runCatching { compose.waitUntil(2_000) { toasts.current != null } }
+        assertNull(toasts.current?.toast)
+        compose.onNodeWithText("Add a photo").assertExists()
+        compose.onNodeWithText("Use this photo").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPhotoNoQualityFitsSaysSoAndKeepsTheCropOpen() {
+        // Pure noise: no JPEG of it fits the photo's cap at any size or quality.
+        val random = kotlin.random.Random(1)
+        val noise = Bitmap.createBitmap(IntArray(300 * 300) { 0xFF000000.toInt() or random.nextInt(0x1000000) }, 300, 300, Bitmap.Config.ARGB_8888)
+        val file = File(compose.activity.cacheDir, "picked.jpg").apply { outputStream().use { noise.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+        val toasts = ToastState()
+        var saved: Pair<String, NowCover?>? = null
+        compose.setContent {
+            Shell(toasts) { CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(Uri.fromFile(file))) { ProfileSheet("Kestrel", null, onDismiss = {}) { name, photo -> saved = name to photo } } }
+        }
+        compose.onNodeWithText("Add a photo").performClick()
+        val use = "Use this photo"
+        // A timeout here is the failure: the line after it says what was missing.
+        runCatching { compose.waitUntil(10_000) { compose.onAllNodes(hasText(use)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(use).performClick()
+        runCatching { compose.waitUntil(10_000) { toasts.current != null } }
+        assertEquals(Toast("Couldn't use that photo"), toasts.current?.toast)
+        compose.onNodeWithText(use).assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.huddle_save)).assertIsNotEnabled()
+        assertNull(saved)
     }
 
     @Test
@@ -236,24 +302,16 @@ class HuddleProfileTest {
         }
         val file = File(compose.activity.cacheDir, "picked.jpg").apply { outputStream().use { wide.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
         val asked = mutableListOf<Any?>()
-        // The phone's photo picker, answering with the file: the sheet's own launcher asks it.
-        val picker = object : ActivityResultRegistryOwner {
-            override val activityResultRegistry = object : ActivityResultRegistry() {
-                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
-                    asked += (input as? PickVisualMediaRequest)?.mediaType
-                    dispatchResult(requestCode, Uri.fromFile(file))
-                }
-            }
-        }
         var saved: Pair<String, NowCover?>? = null
         compose.setContent {
             Shell {
-                CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { ProfileSheet("Kestrel", null, onDismiss = {}) { name, photo -> saved = name to photo } }
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker(Uri.fromFile(file), asked)) { ProfileSheet("Kestrel", null, onDismiss = {}) { name, photo -> saved = name to photo } }
             }
         }
         val activity = compose.activity
         compose.onNodeWithText("Add a photo").performClick()
         val use = "Use this photo"
+        // A timeout here is the failure: the line after it says what was missing.
         runCatching { compose.waitUntil(10_000) { compose.onAllNodes(hasText(use)).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText(use).performClick()
         val save = compose.onNodeWithText(activity.getString(R.string.huddle_save))
@@ -268,7 +326,7 @@ class HuddleProfileTest {
     }
 
     @Composable
-    private fun Shell(content: @Composable () -> Unit) {
+    private fun Shell(toasts: ToastState = remember { ToastState() }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val lyrics = LyricsUi(
             ledger = LedgerState(),
@@ -280,6 +338,6 @@ class HuddleProfileTest {
             notWatching = false,
             onOpenNotificationAccess = {},
         )
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts) { LyrifyTheme(content = content) }
     }
 }

@@ -3,6 +3,7 @@ package app.lyrify.ui
 import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ColorSpace
 import android.os.PowerManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -36,6 +37,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -227,13 +229,26 @@ class PlatformUiTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `the circle's square is cut pixel for pixel as Bitmap createBitmap cut it, also from a photo read from a JPEG`() {
         val jpeg = ByteArrayOutputStream().also { noise(64, 48, seed = 2).compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
-        for (picture in listOf(noise(37, 23), BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size))) {
+        // A Display P3 photo (a gallery's iPhone photos, several Android cameras) stays in its own colour space.
+        val p3 = Bitmap.createBitmap(37, 23, Bitmap.Config.ARGB_8888, true, ColorSpace.get(ColorSpace.Named.DISPLAY_P3)).apply { setPixels(noise(37, 23, seed = 3).pixels(), 0, 37, 0, 0, 37, 23) }
+        for (picture in listOf(noise(37, 23), BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size), p3)) {
             for (square in listOf(CropRect(5, 3, 17, 17), CropRect(0, 0, 23, 23), CropRect(picture.width - 9, picture.height - 9, 9, 9))) {
                 val cut = picture.asImageBitmap().cropped(square).asAndroidBitmap()
                 val before = Bitmap.createBitmap(picture, square.x, square.y, square.width, square.height)
                 assertEquals("$square", before.width to before.height, cut.width to cut.height)
+                assertEquals("$square", before.colorSpace, cut.colorSpace)
                 assertArrayEquals("$square", before.pixels(), cut.pixels())
             }
+        }
+        assertEquals(ColorSpace.get(ColorSpace.Named.DISPLAY_P3), p3.asImageBitmap().cropped(CropRect(1, 1, 9, 9)).asAndroidBitmap().colorSpace)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a square not inside the picture is refused, as Bitmap createBitmap refused it`() {
+        val picture = noise(37, 23).asImageBitmap()
+        for (square in listOf(CropRect(-1, 0, 9, 9), CropRect(0, -1, 9, 9), CropRect(30, 0, 9, 9), CropRect(0, 15, 9, 9))) {
+            assertThrows("$square", IllegalArgumentException::class.java) { picture.cropped(square) }
         }
     }
 
@@ -274,6 +289,10 @@ class PlatformUiTest {
             assertTrue("${made!!.jpeg.size} bytes", made.jpeg.size in 1..Messages.PHOTO_MAX_BYTES)
             assertEquals(Messages.PHOTO_PX to Messages.PHOTO_PX, jpegSize(made.jpeg))
             assertNotNull(made.picture)
+            // The best quality that fits: every better one is over the cap.
+            val rung = Messages.COVER_QUALITIES.indexOfFirst { square.jpeg(Messages.PHOTO_PX, it).contentEquals(made.jpeg) }
+            assertTrue("rung $rung", rung >= 0)
+            Messages.COVER_QUALITIES.take(rung).forEach { better -> assertTrue("$better fits too", square.jpeg(Messages.PHOTO_PX, better).size > Messages.PHOTO_MAX_BYTES) }
         }
     }
 }

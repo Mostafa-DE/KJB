@@ -21,11 +21,13 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.huddle.NowCover
+import app.lyrify.widget.CropRect
 import kotlinx.coroutines.CancellationException
 import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -56,11 +58,29 @@ class PlatformUiIosTest {
     @Test
     fun `a picture is a JPEG of its own width and height and px across when a square is wider`() {
         val red = ImageBitmap(3, 2).also { Canvas(it).drawRect(0f, 0f, 3f, 2f, Paint().apply { color = Color.Red }) }
-        val made = NowCover(red.jpeg(128, 90)).picture
+        val jpeg = red.jpeg(128, 90)
+        assertEquals(listOf(0xFF, 0xD8, 0xFF), jpeg.take(3).map { it.toInt() and 0xFF })
+        val made = NowCover(jpeg).picture
         assertEquals(3 to 2, made?.let { it.width to it.height })
         val middle = made!!.toPixelMap()[1, 1]
         assertTrue(middle.red > 0.8f && middle.green < 0.2f && middle.blue < 0.2f, "$middle")
         assertEquals(128 to 128, NowCover(ImageBitmap(300, 300).jpeg(128, 90)).picture?.let { it.width to it.height })
+    }
+
+    @Test
+    fun `the circle's square is cut pixel for pixel and one not inside the picture is refused`() {
+        // 4 by 3, every pixel its own colour.
+        val picture = ImageBitmap(4, 3).also { bitmap ->
+            val canvas = Canvas(bitmap)
+            for (x in 0 until 4) for (y in 0 until 3) canvas.drawRect(x.toFloat(), y.toFloat(), x + 1f, y + 1f, Paint().apply { color = Color(x * 60, y * 100, 255 - x * 40) })
+        }
+        val source = picture.toPixelMap()
+        val cut = picture.cropped(CropRect(1, 1, 2, 2)).toPixelMap()
+        assertEquals(2 to 2, cut.width to cut.height)
+        for (x in 0 until 2) for (y in 0 until 2) assertEquals(source[x + 1, y + 1], cut[x, y], "($x, $y)")
+        for (square in listOf(CropRect(-1, 0, 2, 2), CropRect(0, -1, 2, 2), CropRect(3, 0, 2, 2), CropRect(0, 2, 2, 2))) {
+            assertFailsWith<IllegalArgumentException>("$square") { picture.cropped(square) }
+        }
     }
 
     @Test
