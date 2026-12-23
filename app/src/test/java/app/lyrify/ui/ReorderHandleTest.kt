@@ -222,13 +222,16 @@ class ReorderHandleTest {
         // Lantern Moss 5 two rows up, then Lantern Moss 2 goes before a frame draws the list again: the drop reads the queue
         // as it is now, not the rows last drawn.
         compose.mainClock.autoAdvance = false
-        handle("Lantern Moss 5.mp3").performTouchInput {
-            down(center)
-            repeat(20) { moveBy(Offset(0f, -QUEUE_ROW.toPx() / 10)) }
+        try {
+            handle("Lantern Moss 5.mp3").performTouchInput {
+                down(center)
+                repeat(20) { moveBy(Offset(0f, -QUEUE_ROW.toPx() / 10)) }
+            }
+            compose.runOnUiThread { PlayerGraph.connection(compose.activity).remove(before.id, before.items[1].uid) }
+            handle("Lantern Moss 5.mp3").performTouchInput { up() }
+        } finally {
+            compose.mainClock.autoAdvance = true
         }
-        compose.runOnUiThread { PlayerGraph.connection(compose.activity).remove(before.id, before.items[1].uid) }
-        handle("Lantern Moss 5.mp3").performTouchInput { up() }
-        compose.mainClock.autoAdvance = true
         settle()
         assertEquals(before.items.map { it.uid }.let { listOf(it[0], it[4], it[2], it[3], it[5]) }, uids())
     }

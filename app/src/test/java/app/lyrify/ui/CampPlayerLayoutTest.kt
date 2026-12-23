@@ -686,6 +686,23 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aDedicationsNoteTakesAFamilyEndingAt60AndLeavesOneEndingAt61Out() {
+        // Messages.CAMP_NOTE_MAX at the sheet's own field: a ZWJ family of 8 characters after 52, then after 53.
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        val picked = mutableListOf<CampDedication?>()
+        val dedicate = mapOf("s-auk" to CampFace("Auk", "f-auk", you = false, host = false, away = false))
+        compose.setContent { Shell(1f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", listOf(CampPick.ADD), "Kit", dedicate = dedicate, onPick = { _, dedication -> picked += dedication }, onDismiss = {}) } }
+        val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
+        val add = compose.onNode(hasText(compose.activity.getString(R.string.camp_add)) and hasClickAction())
+        compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
+        field.performScrollTo().performTextReplacement("a".repeat(52) + family)
+        add.performScrollTo().performClick()
+        field.performScrollTo().performTextReplacement("a".repeat(53) + family)
+        add.performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(CampDedication("s-auk", "a".repeat(52) + family), CampDedication("s-auk", "a".repeat(53))), picked) }
+    }
+
+    @Test
     fun aMemberWhoMayNotAddSuggestsTheSongWithNoDedicationAndAnAddOfSeveralSongsHasNone() {
         // 4.5 (design 2.4 and 3.4): the pick sheet says Suggest; a dedication goes only with Add.
         val activity = compose.activity
@@ -4833,8 +4850,14 @@ class CampPlayerLayoutTest {
                 open = false
                 acted?.invoke()
             }
-            compose.waitUntil(5_000) { compose.onAllNodes(hasText(sharedWords("camp_copies_title"))).fetchSemanticsNodes().isNotEmpty() }
+            runCatching {
+                compose.waitUntil(5_000) {
+                    HuddleGraph.camp(compose.activity).view.value.duplicates.keys == setOf("h-bell") &&
+                        compose.onAllNodes(hasText(sharedWords("camp_copies_title"))).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
             assertEquals(setOf("h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
+            compose.onNodeWithText(sharedWords("camp_copies_title")).assertExists()
         }
     }
 
