@@ -16,6 +16,8 @@ import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Received
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -23,6 +25,15 @@ import kotlin.test.assertFalse
 /** A LyrifySheet on the iPhone: it opens with its handle; a button or a swipe down puts it away (u-plan.md, U1e). A friend's postcard (U2c). */
 @OptIn(ExperimentalTestApi::class)
 class ComponentsIosTest {
+    // A postcard asks the settings whether a song waits for Wi-Fi.
+    private val own = OwnSettings()
+
+    @BeforeTest
+    fun open() = own.start()
+
+    @AfterTest
+    fun close() = own.close()
+
     @Test
     fun `a sheet opens and closes`() = runComposeUiTest {
         var open by mutableStateOf(true)
