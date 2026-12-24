@@ -745,10 +745,12 @@ class AppShellTest {
             val row = hasContentDescription("Paper Lantern, Wren", substring = true)
             compose.waitUntil("the song shows", 5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
             val said = hasText("Added to Favourites")
+            val notSaved = hasText("Couldn't save. Try again.")
             // The second one is on a favourite, whose old heart an Undo would take off.
             repeat(2) {
                 compose.onNode(row).performTouchInput { doubleClick() }
-                compose.waitUntil("the favourite is said", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil("the double tap is answered", 5_000) { compose.onAllNodes(said or notSaved).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(notSaved).assertDoesNotExist()
                 compose.onNode(hasText("Undo")).assertDoesNotExist()
                 assertEquals(1, kept())
                 compose.onNode(said).performSemanticsAction(SemanticsActions.Dismiss)
