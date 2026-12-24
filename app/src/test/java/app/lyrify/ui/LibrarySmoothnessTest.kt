@@ -33,10 +33,12 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -387,14 +389,43 @@ class LibrarySmoothnessTest {
 
     @Test
     fun turningATabsDefaultSortRoundWherePlaysAreNotKeptStoresThatSort() {
+        val stored = MutableStateFlow(sortedByPlays)
+        sortSheets(stored, stored, playCounts = false) { tab, sort ->
+            compose.onAllNodesWithText("Z to A").onFirst().performClick()
+            compose.waitUntil(10_000) { sort(stored.value.library) == defaultSortOf(tab) to true }
+        }
+    }
+
+    @Test
+    fun pickingTheDefaultThatStandsInForASortByPlaysStoresIt() {
+        val stored = MutableStateFlow(sortedByPlays)
+        sortSheets(stored, stored, playCounts = false) { tab, sort ->
+            compose.onNode(hasText(if (tab == LibraryTab.ARTISTS) "Name" else "Title") and isSelected()).performClick()
+            compose.waitUntil(10_000) { sort(stored.value.library) == defaultSortOf(tab) to false }
+        }
+    }
+
+    @Test
+    fun aSortPickedAndTurnedRoundBeforeThePageShowsItKeepsThePick() {
+        val stored = MutableStateFlow(Settings())
+        // What the page reads stays behind what was stored, as while a write is on its way.
+        sortSheets(stored, MutableStateFlow(Settings()), playCounts = true) { tab, sort ->
+            compose.onNode(hasText(if (tab == LibraryTab.ARTISTS) "Most songs" else "Artist") and hasClickAction()).performClick()
+            compose.onAllNodesWithText("Z to A").onFirst().performClick()
+            val picked: Any = if (tab == LibraryTab.SONGS) SortSongs.ARTIST else if (tab == LibraryTab.ALBUMS) SortAlbums.ARTIST else SortArtists.MOST_SONGS
+            compose.waitUntil(10_000) { sort(stored.value.library) == picked to true }
+        }
+    }
+
+    /** Opens the sort sheet of Songs, Albums and Artists in turn, over settings read from [read] and written to [stored]. */
+    private fun sortSheets(stored: MutableStateFlow<Settings>, read: MutableStateFlow<Settings>, playCounts: Boolean, opened: (LibraryTab, (LibrarySettings) -> Pair<Any, Boolean>) -> Unit) {
         val app = uiGraph
         val five = Library.of(songs, Settings())
-        val stored = MutableStateFlow(Settings(library = LibrarySettings(songSort = SortSongs.LAST_PLAYED, albumSort = SortAlbums.PLAY_COUNT, artistSort = SortArtists.LAST_PLAYED)))
         val graph = object : UiGraph by app {
-            override val features = app.features.copy(playCounts = false)
+            override val features = app.features.copy(playCounts = playCounts)
             override val library = MutableStateFlow(LibraryState.Ready(five))
             override val settings = object : SettingsStore {
-                override val settings = stored
+                override val settings = read
                 override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value) }
             }
         }
@@ -422,11 +453,11 @@ class LibrarySmoothnessTest {
             compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Z to A").fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodesWithText("Z to A").onFirst().performClick()
-            val first: Any = if (shown == LibraryTab.SONGS) SortSongs.TITLE else if (shown == LibraryTab.ALBUMS) SortAlbums.TITLE else SortArtists.NAME
-            compose.waitUntil(10_000) { sort(stored.value.library) == first to true }
+            opened(shown, sort)
         }
     }
+
+    private fun defaultSortOf(tab: LibraryTab): Any = if (tab == LibraryTab.SONGS) SortSongs.TITLE else if (tab == LibraryTab.ALBUMS) SortAlbums.TITLE else SortArtists.NAME
 
     @Test
     fun aPlayCountedWhileAListSortedByPlaysIsOpenMovesItsSong() {
@@ -1283,6 +1314,9 @@ class LibrarySmoothnessTest {
             }
         }
     }
+
+    /** The tabs' sorts as a backup of a phone that keeps plays can bring them. */
+    private val sortedByPlays = Settings(library = LibrarySettings(songSort = SortSongs.LAST_PLAYED, albumSort = SortAlbums.PLAY_COUNT, artistSort = SortArtists.LAST_PLAYED))
 
     /** Five made-up songs. */
     private val songs = (1..5).map { made("Kit made-up song $it") }
