@@ -114,7 +114,7 @@ internal class AvTagReader(
         // Of a name given twice Android takes a Vorbis comment's last, and the first of the others.
         val items = asset.metadata.filterIsInstance<AVMetadataItem>().let { if (song.mimeType == "audio/flac") it.asReversed() else it }
         fun text(found: (AVMetadataItem) -> Boolean): String? = items.firstNotNullOfOrNull { item -> item.takeIf(found)?.stringValue()?.trim()?.takeIf(String::isNotEmpty) }
-        fun text(identifiers: Set<String>): String? = text { name(it)?.uppercase() in identifiers }
+        fun text(identifiers: Set<String>): String? = text { name(it.identifier, it.keySpace(), it.key())?.uppercase() in identifiers }
         /** The 16-bit number at [at] in an M4A's own bytes. */
         fun number(m4a: String, at: Int): Int? =
             items.firstOrNull { it.identifier?.uppercase() == m4a }?.dataValue()?.takeIf { it.length.toInt() >= at + 2 }?.bytes?.readBytes(at + 2)?.let { (it[at].toUByte().toInt() shl 8) + it[at + 1].toUByte().toInt() }
@@ -136,7 +136,7 @@ internal class AvTagReader(
         ))
     }
 
-    /** The first picture in the file at [path], a FLAC's front cover before its others; null for none, or a file that can't be read. Blocking. */
+    /** The first picture in the file at [path], but of a FLAC's the one [EmbeddedLyrics.flacPicture] takes; null for none, or a file that can't be read. Blocking. */
     fun artwork(path: Path): ByteArray? = autoreleasepool {
         open(path).takeIf { failure(it, FolderSource.SONG_MS) == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.let { it.bytes?.readBytes(it.length.toInt()) } }
             ?: EmbeddedLyrics.flacPicture(path)
@@ -155,8 +155,8 @@ internal class AvTagReader(
         }
     }
 
-    /** What AVFoundation calls [item]. It has no identifier for an ID3v2.2 frame, whose key is its three letters. */
-    private fun name(item: AVMetadataItem): String? = item.identifier ?: item.takeIf { it.keySpace() == AVMetadataKeySpaceID3 }?.let { "ID3/${it.key()}" }
+    /** An item's name: its [identifier], or for an ID3v2.2 frame, which has none, its [key], three letters. An item of another [keySpace] without one has no name. */
+    internal fun name(identifier: String?, keySpace: String?, key: Any?): String? = identifier ?: if (keySpace == AVMetadataKeySpaceID3) "ID3/$key" else null
 
     private companion object {
         val KEYS = listOf("metadata", "duration")
