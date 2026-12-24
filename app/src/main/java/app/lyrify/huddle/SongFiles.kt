@@ -74,6 +74,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
@@ -649,8 +650,9 @@ class SongFiles(
         // All here, its save not gone yet or asked about first (c5): never expired nor deleted, as it needs nothing of the
         // server but its ack; unless its entry goes now, a month on (council).
         val auto = phone.autoDownload()
-        val here = withContext(Dispatchers.IO) { afterCamp(book().incoming, auto).filter { now - it.at < KEEP_MS && (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
         // A book not read or not written stops here: its parts stay, and what is under way goes on at the next start (fx17).
+        val read = lock.withLock { loaded() } ?: return
+        val here = withContext(Dispatchers.IO) { afterCamp(read.incoming, auto).filter { now - it.at < KEEP_MS && (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
         val book = change { book ->
             book.copy(
                 sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it },
@@ -1579,7 +1581,7 @@ class SongFiles(
      * answered now (one answered already in KJB is), so its notification goes, or stays to be tried again.
      */
     fun reply(friendId: String, song: CardSong, send: Boolean, done: (Boolean) -> Unit): Job = scope.launch {
-        val ask = book().asks.firstOrNull { it.friendId == friendId && it.fileId == null && it.song == song }
+        val ask = (lock.withLock { loaded() } ?: return@launch done(false)).asks.firstOrNull { it.friendId == friendId && it.fileId == null && it.song == song }
         done(ask == null || if (send) sendAgain(ask) != false else dismiss(ask))
     }
 
@@ -2097,14 +2099,18 @@ class SongFiles(
     }
 
     /**
-     * The book, read once. Null while it cannot be read (an I/O error): read again next time, never written over, its parts
-     * kept (fx17). One that is no book at all is first copied beside it as `huddle-files-corrupt-<epochMillis>.json` (the
-     * newest copy only), as HuddleStore keeps its own, then started over on the disk; null when either could not be written.
-     * Holding [lock].
+     * The book, read once: empty only when there is none. Null while it cannot be read (an I/O error, its folder out of
+     * reach): read again next time, never written over, its parts kept (fx17). One that is no book at all is first copied
+     * beside it as `huddle-files-corrupt-<epochMillis>.json` (the newest copy only), as HuddleStore keeps its own, then
+     * started over on the disk; null when either could not be written. Holding [lock].
      */
     private suspend fun loaded(): FileBook? = kept ?: withContext(Dispatchers.IO) {
         try {
-            val bytes = if (book.isFile) book.readBytes() else return@withContext FileBook()
+            val bytes = try {
+                Files.readAllBytes(book.toPath())
+            } catch (_: NoSuchFileException) {
+                return@withContext FileBook()
+            }
             try {
                 JSON.decodeFromString(FileBook.serializer(), bytes.decodeToString())
             } catch (e: IllegalArgumentException) {
