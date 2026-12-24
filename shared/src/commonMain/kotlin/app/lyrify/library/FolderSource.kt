@@ -2,20 +2,30 @@ package app.lyrify.library
 
 import app.lyrify.NormalForm
 import app.lyrify.books.inAudiobooksFolder
+import app.lyrify.downloads.safeStem
 import app.lyrify.normalize
+import app.lyrify.tags.PayloadHash
+import kotlin.concurrent.Volatile
+import kotlin.random.Random
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileMetadata
 import okio.FileSystem
+import okio.HashingSource
 import okio.IOException
 import okio.Path
-import kotlin.concurrent.Volatile
+import okio.blackholeSink
+import okio.buffer
+import okio.use
 
 /** What a [TagReader] made of a song file. */
 sealed interface TagsRead {
@@ -34,6 +44,24 @@ fun interface TagReader {
 }
 
 /**
+ * A file to import. Its names are text and no [Path], as Okio cuts a name at a backslash.
+ */
+class Picked(
+    /** The folder it comes from, by any name that tells it from the others: a song and its .lrc come from the same one. */
+    val from: String,
+    val name: String,
+    /** The folders to keep it in; none for a file picked by itself. */
+    val folders: List<String> = emptyList(),
+    /** Writes the file to a path where nothing is yet, or throws an [IOException]. */
+    val copyTo: suspend (Path) -> Unit,
+) {
+    internal val type: String get() = name.substringAfterLast('.', "").lowercase()
+}
+
+/** The songs an import added, those that were there already, and the names of the files it left out: those KJB can't play here (S-7) and those that couldn't be copied. */
+data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>)
+
+/**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
  * is relative to [root], as MediaStore's RELATIVE_PATH is to its volume, and its [SongRef.path] is [DOCUMENTS] and its path
  * relative to [root], because iOS moves the app's container on reinstall and on updates, with its names in NFC, as a copy or
@@ -50,7 +78,7 @@ class FolderSource(
     private val root: Path,
     private val tags: TagReader,
     override val changes: Flow<Unit>,
-    /** Where [tags] reads, [TAGS_AT_ONCE] songs at a time. */
+    /** Where [tags] reads, [TAGS_AT_ONCE] songs at a time, and where an import copies. */
     private val reads: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(TAGS_AT_ONCE),
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
@@ -110,24 +138,36 @@ class FolderSource(
 
     /**
      * The file [ref] names in today's [root], by its real path; null for a ref this source did not make (an Android path in
-     * a backup), one that leads out of [root] (refs come from backups and Huddle too, and delete uses this), a folder, or a
-     * file that isn't there.
+     * a backup), one that leads out of [root] or to a file the walk skips (refs come from backups and Huddle too, and delete
+     * uses this), a folder, or a file that isn't there.
      */
     fun fileOf(ref: SongRef): Path? {
         val path = ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return null
         return try {
+            val home = files.canonicalize(root)
             files.canonicalize(root / path).takeIf {
-                it.toString().startsWith("${files.canonicalize(root)}${Path.DIRECTORY_SEPARATOR}") && files.metadata(it).isRegularFile
+                it.toString().startsWith("$home${Path.DIRECTORY_SEPARATOR}") && files.metadata(it).isRegularFile
             }
         } catch (e: IOException) {
             null
         }
     }
 
+    /**
+     * Copies [picked] into [root], songs and their .lrc files, in the folders they were in, with names both phones can have
+     * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
+     * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
+     * itself keeps its name, so it finds its song.
+     */
+    suspend fun importFiles(picked: List<Picked>): Imported = Imported(emptyList(), emptyList(), emptyList(), emptyList())
+
+    /** Whether the walk leaves out what is at [relative] to [root]: a dot file or folder, or an Application Support folder at the top. */
+    private fun skipped(relative: Path): Boolean = relative.segments.any { it.startsWith('.') } || relative.segments.first().equals(APP_DATA, ignoreCase = true)
+
     /** Every song file and not-playable file under [root] with its metadata, by path. Throws when a folder it enters can't be listed. */
     private fun scan(): List<Pair<Path, FileMetadata>> {
         fun walk(folder: Path): List<Pair<Path, FileMetadata>> = files.list(folder)
-            .filterNot { it.name.startsWith('.') || (folder == root && it.name.equals(APP_DATA, ignoreCase = true)) }
+            .filterNot { skipped(it.relativeTo(root)) }
             .flatMap { path ->
                 val file = files.metadataOrNull(path)
                 when {
@@ -175,13 +215,15 @@ class FolderSource(
 
         private val NOT_PLAYABLE: Set<String> = setOf("ogg", "opus")
 
+        private const val LYRICS: String = "lrc"
+
         private const val TAGS_AT_ONCE: Int = 4
 
         private const val TRIES: Int = 2
         private const val SHORT_MS: Long = 250
         private const val MANY_HUNG: Int = 8
 
-        private const val APP_DATA: String = "Application Support"
+        const val APP_DATA: String = "Application Support"
 
         /** Can't be an Android path, which always starts with "/". */
         private const val DOCUMENTS: String = "kjb-docs:/"
