@@ -86,8 +86,10 @@ class AudioProbeIosTest {
 
     private fun t(time: AVAudioTime?) = time?.let { "[s ${if (it.sampleTimeValid) it.sampleTime else "-"} @${it.sampleRate.toInt()} h ${if (it.hostTimeValid) it.hostTime else "-"}]" } ?: "null"
 
+    private fun pt(node: AVAudioPlayerNode) = node.lastRenderTime?.takeIf { it.sampleTimeValid }?.let { node.playerTimeForNodeTime(it) }
+
     private fun at(rig: Rig, tag: String) = say(
-        "$tag A ${t(rig.a.lastRenderTime)} player ${t(rig.a.lastRenderTime?.let { rig.a.playerTimeForNodeTime(it) })} B ${t(rig.b.lastRenderTime)} player ${t(rig.b.lastRenderTime?.let { rig.b.playerTimeForNodeTime(it) })} mix ${t(rig.mix.lastRenderTime)} out ${t(rig.engine.outputNode.lastRenderTime)} total ${rig.heard.size}",
+        "$tag A ${t(rig.a.lastRenderTime)} player ${t(pt(rig.a))} B ${t(rig.b.lastRenderTime)} player ${t(pt(rig.b))} mix ${t(rig.mix.lastRenderTime)} out ${t(rig.engine.outputNode.lastRenderTime)} total ${rig.heard.size}",
     )
 
     /** The tone's best fit from [from] over [n] frames at [hz]: amplitude, phase in frames and the largest miss. */
@@ -167,7 +169,7 @@ class AudioProbeIosTest {
             at(rig, "speed $speed stopped")
             rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, null)
             val now = rig.a.lastRenderTime
-            if (now != null) {
+            if (now != null && now.sampleTimeValid) {
                 rig.a.playAtTime(AVAudioTime(sampleTime = now.sampleTime + 3_000, atRate = 48_000.0))
                 at(rig, "speed $speed played at +3000, not rendered")
                 rig.render(1); at(rig, "speed $speed future 1 block")
@@ -204,6 +206,29 @@ class AudioProbeIosTest {
         }
     }
 
+    @Test
+    fun `b3 a play before the first render`() {
+        for (speed in listOf(false, true)) for (start in listOf<Long?>(null, 0, 480, 4_800)) {
+            val rig = Rig(speed)
+            val one = file("first-48-mono.wav")
+            val two = file("second-44-stereo.wav")
+            rig.plug(rig.a, 0u, one)
+            rig.plug(rig.b, 1u, two)
+            rig.start()
+            val tag = "fresh speed $speed start $start"
+            rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, null)
+            rig.a.playAtTime(start?.let { AVAudioTime(sampleTime = it, atRate = 48_000.0) })
+            // The second on its own clock from the same zero.
+            rig.b.scheduleSegment(two, 0, two.length.toUInt(), null, null)
+            rig.b.playAtTime(AVAudioTime(sampleTime = 13_230 + (start ?: 0) * 441 / 480, atRate = 44_100.0))
+            rig.render(1); at(rig, "$tag 1")
+            rig.render(1); at(rig, "$tag 2")
+            rig.render(10); at(rig, "$tag 12")
+            rig.render(70)
+            shape(tag, rig.heard)
+        }
+    }
+
     /** [first] then [second] on the other node started by [start], on a graph whose B was connected [early] or just now. */
     private fun boundary(tag: String, first: String, second: String, speed: Boolean, early: Boolean, blocks: Int, rate: Float? = null, start: (Rig, Long, AVAudioFile, AVAudioFile) -> AVAudioTime?) {
         val rig = Rig(speed)
@@ -217,8 +242,7 @@ class AudioProbeIosTest {
         rig.a.playAtTime(null)
         rig.render(blocks)
         if (!early) rig.plug(rig.b, 1u, two)
-        val last = checkNotNull(rig.a.lastRenderTime)
-        val left = one.length - checkNotNull(rig.a.playerTimeForNodeTime(last)).sampleTime
+        val left = one.length - (pt(rig.a) ?: return say("$tag A has no player time")).sampleTime
         at(rig, tag)
         rig.b.scheduleSegment(two, 0, two.length.toUInt(), null, null)
         val time = start(rig, left, one, two)
@@ -231,7 +255,7 @@ class AudioProbeIosTest {
     }
 
     private fun byOwn(rig: Rig, left: Long, one: AVAudioFile, two: AVAudioFile): AVAudioTime? {
-        val own = rig.b.lastRenderTime ?: return null.also { say("no own time") }
+        val own = rig.b.lastRenderTime?.takeIf { it.sampleTimeValid } ?: return null.also { say("no own time") }
         val r = two.processingFormat.sampleRate
         return AVAudioTime(sampleTime = own.sampleTime + (left * r / one.processingFormat.sampleRate).toLong(), atRate = r)
     }

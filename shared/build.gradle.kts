@@ -92,5 +92,6 @@ tasks.withType<KotlinNativeTest>().configureEach {
     // The player's audio fixtures (AvNodeGraphIosTest): simctl hands the test process what SIMCTL_CHILD_ names.
     val player = layout.projectDirectory.dir("src/iosTest/resources/player")
     inputs.dir(player).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("playerFixtures")
+    filter.includeTestsMatching("app.lyrify.player.AudioProbeIosTest")
     environment("SIMCTL_CHILD_KJB_PLAYER_FIXTURES", player.asFile.path)
 }
