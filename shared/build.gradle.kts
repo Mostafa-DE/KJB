@@ -84,7 +84,9 @@ tasks.withType<Test>().configureEach {
     inputs.file("../app/src/main/java/app/lyrify/library/search/LyricsIndex.kt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("lyricsIndex")
 }
 
-// What the first iOS runs print about Apple's providers (HuddleCryptoIosTest, HuddleCryptoTest) reaches CI's log only so.
+// What the first iOS runs print about Apple's providers (HuddleCryptoIosTest, HuddleCryptoTest) reaches CI's log only so,
+// and so does a failure's message.
 tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach {
     testLogging.showStandardStreams = true
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
 }
