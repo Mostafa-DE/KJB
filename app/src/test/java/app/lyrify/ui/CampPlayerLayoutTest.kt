@@ -252,6 +252,12 @@ class CampPlayerLayoutTest {
     /** [member] with Wren let control: "You and others" shows once Huddle's state, with its friends, reached the screen. */
     private val memberInControl = member.copy(state = state.copy(members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren", controls = true)))
 
+    /** Auk as Wren renamed them: the name shows once Huddle's state, this phone's own code with it, reached the screen. */
+    private val renamed = friend.copy(rename = "Auk of the Reef")
+
+    /** Waits for [what], which shows only once Huddle's state reached the screen: after its first frame. */
+    private fun shows(what: SemanticsMatcher, unmerged: Boolean = false) = compose.waitUntil(10_000) { compose.onAllNodes(what, unmerged).fetchSemanticsNodes().isNotEmpty() }
+
     private fun ui(path: String): PlayerUi {
         val book = QueueBook().play(listOf(SongRef(path)), 0, QueueSource(SourceKind.CAMP, "camp-1", "Kit"), now = 1).book
         return playerUi(book, Repeat.OFF, place = null, Transport(), library = null, now = 0)!!
@@ -996,6 +1002,7 @@ class CampPlayerLayoutTest {
                 fontScale = scale
                 val covers = listOf(null, "s-auk").map { by ->
                     camp(hosting.copy(state = state.copy(playing = false, by = by)))
+                    if (by != null) shows(hasContentDescription(activity.getString(R.string.camp_added_by, "Auk")))
                     assertEquals(if (by == null) 0 else 1, compose.onAllNodes(hasContentDescription(activity.getString(R.string.camp_added_by, "Auk"))).fetchSemanticsNodes().size)
                     compose.onNodeWithContentDescription(activity.getString(R.string.player_cover, TITLE)).getBoundsInRoot()
                 }
@@ -1697,7 +1704,10 @@ class CampPlayerLayoutTest {
             compose.onNodeWithText(requested).assertIsNotEnabled()
             compose.onNode(add).assertDoesNotExist()
             creating.complete(Unit)
-            compose.waitUntil(10_000) { runBlocking { withTimeout(10.seconds) { HuddleGraph.huddle(activity).state.first() } }.invites.isNotEmpty() }
+            compose.waitUntil(10_000) { runBlocking { withTimeout(10.seconds) { HuddleGraph.huddle(activity).state.first() } }.invites.isNotEmpty() && HuddleGraph.camp(activity).view.value.adding.isEmpty() }
+            // The row reads it from Huddle's state now, no longer from the tap.
+            compose.waitForIdle()
+            shows(hasText(requested))
             compose.onNodeWithText(requested).assertIsNotEnabled()
             assertEquals(listOf("s-auk" to "camp-1"), runBlocking { withTimeout(10.seconds) { HuddleGraph.huddle(activity).state.first() } }.invites.map { it.forSelf to it.campId })
         }
@@ -2690,6 +2700,7 @@ class CampPlayerLayoutTest {
                 }
             }
             val skip = sharedWords("camp_cue_skip")
+            shows(hasText(skip))
             compose.onNodeWithText(skip).performScrollTo().assertIsEnabled().performClick()
             compose.runOnIdle { assertFalse(open) }
             compose.waitUntil(10_000) {
@@ -3486,7 +3497,7 @@ class CampPlayerLayoutTest {
         val store = Lyrify.settings(activity)
         var open by mutableStateOf(true)
         fun heartsSent() = runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] ?: 0
-        inTheAppsCamp { moments ->
+        inTheAppsCamp(listOf(renamed)) { moments ->
             var passed = false
             try {
                 camp(hosting)
@@ -3501,6 +3512,7 @@ class CampPlayerLayoutTest {
                         }
                     }
                 }
+                shows(hasContentDescription(renamed.shownName))
                 compose.onNodeWithContentDescription(sharedWords("camp_react_more")).performClick()
                 compose.waitForIdle()
                 assertEquals("no heart counted before the tap", 0, heartsSent())
@@ -3849,7 +3861,7 @@ class CampPlayerLayoutTest {
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
             for (words in listOf(sharedWords("camp_suggest_sent", "Kit"), sharedWords("camp_suggest_wait"))) {
                 compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
-                compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
+                shows(hasText(sharedWords("camp_suggest")) and hasClickAction())
                 compose.onNode(hasText(sharedWords("camp_suggest")) and hasClickAction()).performScrollTo().performClick()
                 compose.waitUntil(10_000) {
                     shadowOf(Looper.getMainLooper()).idle()
@@ -3881,7 +3893,7 @@ class CampPlayerLayoutTest {
             camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID), keep = false))
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
             compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
-            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
+            shows(hasText(sharedWords("camp_suggest")) and hasClickAction())
             compose.onNode(hasText(sharedWords("camp_suggest")) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(10_000) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -3905,6 +3917,7 @@ class CampPlayerLayoutTest {
                 }
             }
             val skip = sharedWords("camp_cue_skip")
+            shows(hasText(skip))
             compose.onNodeWithText(skip).performScrollTo().performClick()
             compose.waitUntil(10_000) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -3932,8 +3945,8 @@ class CampPlayerLayoutTest {
         inTheAppsCamp(listOf(kit)) {
             camp(dedicated)
             compose.setContent { Shell(1f) { CampQueue(onClose = {}) } }
-            compose.waitForIdle()
             val you = sharedWords("camp_you_in_list")
+            shows(hasText("· " + activity.getString(R.string.camp_added_by, "Kit") + " · " + sharedWords("camp_queue_for", you)), unmerged = true)
             compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by, "Kit") + " · " + sharedWords("camp_queue_for", you), useUnmergedTree = true).assertExists()
             compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by_you) + " · " + sharedWords("camp_queue_for", "Auk"), useUnmergedTree = true).assertExists()
         }
@@ -3952,8 +3965,8 @@ class CampPlayerLayoutTest {
             camp(CampView(CampPhase.HOSTING, "camp-1", null, "Wren", line.at(serverNow, state).wire(null)))
             runBlocking { camp.putLine(line, emptyMap()) }
             compose.setContent { Shell(1f) { CampQueue(onClose = {}) } }
-            compose.waitForIdle()
             val you = sharedWords("camp_you_in_list")
+            shows(hasText("· " + activity.getString(R.string.camp_added_by_you) + " · " + sharedWords("camp_queue_for", "Auk")), unmerged = true)
             compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by_you) + " · " + sharedWords("camp_queue_for", "Auk"), useUnmergedTree = true).assertExists()
             compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by, "Auk") + " · " + sharedWords("camp_queue_for", you), useUnmergedTree = true).assertExists()
         }
@@ -3968,6 +3981,7 @@ class CampPlayerLayoutTest {
         inTheAppsCamp(listOf(kit)) {
             player()
             camp(member.copy(state = state.copy(playing = false, by = "s-kit", dedication = CampDedication("s-wren"), members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
+            shows(hasText(forYou))
             compose.onNodeWithText(forYou).assertExists()
             camp(CampView())
             compose.onNodeWithText(forYou).assertDoesNotExist()
@@ -4192,11 +4206,12 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         val camp = HuddleGraph.camp(activity)
         val floated = CopyOnWriteArrayList<String>()
-        inTheAppsCamp { moments ->
+        inTheAppsCamp(listOf(renamed)) { moments ->
             val heard = CoroutineScope(Dispatchers.Unconfined).launch { camp.reactions.collect { floated += it.emoji } }
             try {
                 camp(hosting)
                 compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+                shows(hasContentDescription(renamed.shownName))
                 said(CampMoment.Dedicated("camp-1", "s-auk", "s-wren", null, "h-lantern"))
                 val thanks = hasText(sharedWords("camp_thanks")) and hasClickAction()
                 compose.waitUntil(5_000) { compose.onAllNodes(thanks).fetchSemanticsNodes().isNotEmpty() }
@@ -4336,6 +4351,7 @@ class CampPlayerLayoutTest {
                 }
             }
             val skip = sharedWords("camp_cue_skip")
+            shows(hasText(skip))
             compose.onNodeWithText(skip).performScrollTo().performClick()
             compose.waitUntil(10_000) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -4363,6 +4379,7 @@ class CampPlayerLayoutTest {
                 }
             }
             val skip = sharedWords("camp_cue_skip")
+            shows(hasText(skip))
             val click = compose.onNodeWithText(skip).performScrollTo().fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
             compose.runOnUiThread {
                 click()
@@ -4399,11 +4416,13 @@ class CampPlayerLayoutTest {
                 }
             }
             val skip = sharedWords("camp_cue_skip")
+            shows(hasText(skip))
             runBlocking { lock.lock() }
             try {
                 compose.onNodeWithText(skip).performScrollTo().performClick()
                 compose.onNodeWithText(skip).performScrollTo().assertIsNotEnabled()
                 restoration.emulateSavedInstanceStateRestore()
+                shows(hasText(skip))
                 compose.onNodeWithText(skip).performScrollTo().assertIsEnabled()
             } finally {
                 lock.unlock()
@@ -4744,10 +4763,12 @@ class CampPlayerLayoutTest {
                 }
             }
             val skip = sharedWords("camp_cue_skip")
+            shows(hasText(skip))
             compose.onNodeWithText(skip).performScrollTo().performClick()
             compose.waitUntil(10_000) { sentTo(kit).any { it is Message.CampSignal && it.type == CampSignalType.ASK_SKIP } }
             compose.waitForIdle()
             restoration.emulateSavedInstanceStateRestore()
+            shows(hasText(skip))
             compose.onNodeWithText(skip).performScrollTo().assertIsNotEnabled()
         }
     }
