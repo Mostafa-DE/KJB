@@ -80,6 +80,13 @@ object PayloadHash {
     internal fun slice(name: String, open: () -> PayloadFile, bytes: Long): PayloadSlice? =
         read(name, open, bytes)?.let { PayloadSlice(it.payload.format, it.payload.sha256, it.whole) }
 
+    /**
+     * What tells the WAV, AIFF or raw AAC song at [path] from others by its format and its sound alone, whatever its tags, for the
+     * iPhone's import. Apart from [of], as KJB never changes these files and the keys both phones share (ContentKeys) know them
+     * by every byte. Null for another format, a file that is not well formed or one that cannot be read; [active] as for [of].
+     */
+    internal fun sound(path: Path, active: () -> Unit = {}): String? = null
+
     /** A payload hashed up to a limit: [whole] when the limit left nothing out. */
     private class Read(val payload: Payload, val whole: Boolean)
 

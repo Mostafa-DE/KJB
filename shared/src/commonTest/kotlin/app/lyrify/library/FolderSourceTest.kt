@@ -44,12 +44,15 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import okio.Buffer
 import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
+import okio.ForwardingSource
 import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
+import okio.Source
 
 /** The iPhone's library: the songs in KJB's folder, as LibraryReader lists MediaStore's on Android. */
 class FolderSourceTest {
@@ -848,6 +851,83 @@ class FolderSourceTest {
             assertEquals("new words", held()["Tide Bell (2).lrc"], type)
             held().keys.forEach { files.delete(root / it) }
         }
+    }
+
+    @Test
+    fun `a WAV and an AIFF and an AAC whose tags changed since they were imported are still already there`() = runTest {
+        val songs = listOf<Triple<String, ByteArray, ByteArray>>(
+            Triple("Tide Bell.wav", TagFixtures.wav("Tide Bell"), TagFixtures.wav("Tide Bell of Auk")),
+            Triple("Tin Roof.aiff", TagFixtures.aiff("Tin Roof"), TagFixtures.aiff("Tin Roof of Auk")),
+            Triple("Paper Lantern.aif", TagFixtures.aiff("Paper Lantern"), TagFixtures.aiff("Paper Lantern of Auk")),
+            Triple("Glass Harbour.aac", TagFixtures.aac("Glass Harbour"), TagFixtures.aac("Glass Harbour of Auk")),
+        )
+        fun picked(name: String, bytes: ByteArray) = Picked("Rips", name) { path -> files.write(path) { write(bytes) } }
+        source.importFiles(songs.map { (name, bytes) -> picked(name, bytes) })
+
+        assertEquals(songs.map { (name) -> SongRef("kjb-docs:/$name") }, source.importFiles(songs.map { (name, _, retagged) -> picked(name, retagged) }).alreadyThere)
+        assertEquals(songs.map { it.first }.toSet(), held(text = false).keys)
+        assertEquals(listOf(SongRef("kjb-docs:/Tide Bell (2).wav")), source.importFiles(listOf(picked("Tide Bell.wav", TagFixtures.wav(rate = 48_000)))).songs)
+    }
+
+    /** KJB's folder, where [read] hears of each file read whole and gives what is read. */
+    private fun reading(read: (Path, Source) -> Source) = FolderSource(
+        object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = read(file, super.source(file))
+        },
+        root, lanternTags, emptyFlow(), Dispatchers.Unconfined,
+    )
+
+    @Test
+    fun `a song already there is read once and so is the one picked`() = runTest {
+        val read = mutableListOf<String>()
+        val source = reading { path, bytes -> bytes.also { read += path.name } }
+        source.importFiles(listOf(picked("Tide Bell.mp3")))
+
+        assertEquals(1, source.importFiles(listOf(picked("Tide Bell.mp3"))).alreadyThere.size)
+        assertEquals(listOf(1, 1), read.groupingBy { it }.eachCount().values.toList(), "$read")
+    }
+
+    @Test
+    fun `an import that reads a song already there holds up no other`() = runTest {
+        write("Tide Bell.mp3")
+        lateinit var source: FolderSource
+        val others = mutableListOf<Job>()
+        val done = mutableListOf<Boolean>()
+        source = reading { path, bytes ->
+            if (path.name == "Tide Bell.mp3") {
+                val other = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { source.importFiles(listOf(picked("Paper Lantern ${others.size}.mp3"))) }
+                others += other
+                done += other.isCompleted
+            }
+            bytes
+        }
+
+        source.importFiles(listOf(picked("Tide Bell.mp3")))
+        others.forEach { it.join() }
+
+        assertEquals(setOf(true), done.toSet())
+        assertEquals(setOf("Tide Bell.mp3", "Tide Bell (2).mp3") + others.indices.map { "Paper Lantern $it.mp3" }, held(text = false).keys)
+    }
+
+    @Test
+    fun `an import stopped while it reads a song already there reads no further and leaves nothing behind`() = runTest {
+        write("Tide Bell.mp3", bytes = 1_000_000)
+        val stop = Job()
+        var reads = 0
+        var part: Path? = null
+        val source = reading { _, bytes ->
+            object : ForwardingSource(bytes) {
+                override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { reads++; stop.cancel() }
+            }
+        }
+
+        launch(stop + Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+            source.importFiles(listOf(Picked("Rips", "Tide Bell.mp3") { path -> part = path; files.write(path) { write(ByteArray(1_000_000)) } }))
+        }.join()
+
+        assertEquals(1, reads)
+        assertEquals(setOf("Tide Bell.mp3"), held(text = false).keys)
+        assertFalse(files.exists(assertNotNull(part)))
     }
 
     @Test
