@@ -24,7 +24,7 @@ class SlotEngineTest {
      * to run on the main thread; a stop drops a slot's segments and posts none, as NodeGraph.schedule promises. A stopped
      * slot keeps its last render, as a stale render time would read.
      */
-    private class FakeNodeGraph : NodeGraph {
+    internal class FakeNodeGraph : NodeGraph {
         val formats = mutableMapOf<String, SongFormat>()
         val calls = mutableListOf<String>()
         val opened = mutableListOf<String>()
@@ -37,6 +37,9 @@ class SlotEngineTest {
         override var pathDelayUs: Long = 0
         override var ioBufferUs: Long = 0
         override var nowNs: Long = 0
+
+        /** The phone starts nothing. */
+        var refuses = false
 
         /** The node sample a slot played now starts on. */
         var nodeNow = 0L
@@ -56,7 +59,7 @@ class SlotEngineTest {
 
         override fun play(slot: Int, atNodeFrame: Long?): Long {
             calls += "play $slot ${atNodeFrame?.let { "at node $it" } ?: "now"}"
-            running = true
+            running = !refuses
             return (atNodeFrame ?: nodeNow).also { starts[slot] = it }
         }
 

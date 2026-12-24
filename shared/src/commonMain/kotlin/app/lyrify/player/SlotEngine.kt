@@ -273,6 +273,12 @@ class SlotEngine(
         begin()
     }
 
+    /** Whether the graph renders ([NodeGraph.running]). */
+    val running: Boolean get() = graph.running
+
+    /** While the phone holds the sound (a call), nothing starts: a seek, a song chosen or an edit moves the place alone. */
+    var suppressed: Boolean = false
+
     /** How long after a pause its last sound is out, and [rest] cuts nothing. */
     val restInMs: Long get() = (graph.pathDelayUs + END_MARGIN_US) / 1000
 
