@@ -158,7 +158,7 @@ class AppShellTest {
     @Test
     fun androidsFeaturesAreAllOnSoItsAppHidesNothing() {
         // The graph MainActivity builds; read by its text, so a flag added later is checked too (IosShellTest's mirror).
-        val graph = AndroidUiGraph(compose.activity, ToastState())
+        val graph = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState())
         assertFalse(graph.features.toString(), "=false" in graph.features.toString())
         // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
         assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
@@ -540,7 +540,7 @@ class AppShellTest {
     @Test
     fun theAppsGraphCopiesToTheClipboardSayingItselfOnAndroid13AndLaterAndSharesTextInTheShareSheet() {
         val app = compose.activity
-        val graph = AndroidUiGraph(app, ToastState())
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
         assertTrue(graph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
         val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
         assertEquals("Huddle", clip?.description?.label)
@@ -559,7 +559,7 @@ class AppShellTest {
     fun aGraphOnAWrappedActivitySharesInTheActivitysTask() {
         // A themed or localized context around the Activity (a dialog's, a sheet's) still starts the chooser in its task.
         val app = compose.activity
-        assertTrue(AndroidUiGraph(ContextThemeWrapper(app, app.theme), ToastState()).shareSheet.shareText("Join me"))
+        assertTrue(AndroidUiGraph(ContextThemeWrapper(app, app.theme), app.resources, ToastState()).shareSheet.shareText("Join me"))
         val chooser = Shadows.shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
         assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -598,7 +598,7 @@ class AppShellTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun beforeAndroid13TheAppsGraphCopiesAndLeavesTheWordToTheScreen() {
         val app = compose.activity
-        assertFalse(AndroidUiGraph(app, ToastState()).copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        assertFalse(AndroidUiGraph(app, app.resources, ToastState()).copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
         val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
         assertEquals("Huddle", clip?.description?.label)
         assertEquals("https://kjb-huddle.up.railway.app/i/abc", clip?.getItemAt(0)?.text)

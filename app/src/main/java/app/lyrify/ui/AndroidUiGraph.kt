@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.content.Context
+import android.content.res.Resources
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -31,6 +32,8 @@ import kotlinx.coroutines.flow.first
 /** [UiGraph] on Android: each member forwards to the graphs its screen read before it moved, so what they own stays. */
 class AndroidUiGraph(
     private val context: Context,
+    // Unread: other branches still pass it. It goes once the U3 and U4 lanes have landed.
+    resources: Resources,
     private val toasts: ToastState,
 ) : UiGraph {
     override val features: UiFeatures = UiFeatures(

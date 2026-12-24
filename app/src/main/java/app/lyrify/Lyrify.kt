@@ -94,7 +94,7 @@ class LyrifyApplication : Application(), Configuration.Provider {
         SingletonImageLoader.setSafe(::songImageLoader)
         coverPort = AndroidCovers
         // The screens' stores; MainActivity provides its own graph, which says a double tap's favourite in its messages.
-        uiGraph = AndroidUiGraph(this, ToastState.Detached)
+        uiGraph = AndroidUiGraph(this, resources, ToastState.Detached)
         // Tag writes the app's death interrupted are settled first, in the background, before any tag write.
         TagsGraph.startRecovery(this)
         // An import from another app the app's death cut short is taken back.
