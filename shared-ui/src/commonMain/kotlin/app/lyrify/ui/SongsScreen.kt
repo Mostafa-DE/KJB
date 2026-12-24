@@ -83,22 +83,21 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * The song picker: the songs with their search, filters and covers, full screen; a tap picks one (a tone's, a song for a
- * friend). They are [ledger]'s; on a phone KJB hears no other music app on, the library's ([librarySongs]).
+ * friend). They are [ledger]'s; on a phone KJB hears no other music app on, the library's ([librarySongs]), and one that
+ * can't be read says what Library says.
  */
 @Composable
 fun SongPickerScreen(ledger: LedgerState, onDismiss: () -> Unit, onPick: (LedgerEntry) -> Unit) {
     val graph = LocalUiGraph.current
-    val songs = if (graph.features.otherPlayers) {
-        ledger
-    } else {
-        val library by graph.library.collectAsStateWithLifecycle()
-        remember(library) { librarySongs(library) }
-    }
+    val library = if (graph.features.otherPlayers) null else graph.library.collectAsStateWithLifecycle().value
+    val songs = if (library == null) ledger else remember(library) { librarySongs(library) }
     FullScreen(onDismiss) {
         var query by rememberSaveable(stateSaver = SongQuery.Saver) { mutableStateOf(SongQuery()) }
         Column(Modifier.fillMaxSize()) {
             SongSearchBar(query, { query = it }, onBack = onDismiss)
-            Box(Modifier.weight(1f)) { SongsScreen(songs, query, { query = it }, onPick) }
+            Box(Modifier.weight(1f)) {
+                if (library == LibraryState.Unreadable) graph.LibraryUnavailable(LibraryState.Unreadable, Modifier) else SongsScreen(songs, query, { query = it }, onPick)
+            }
             // Messages float over the end of the list, above the keyboard.
             ToastSlot(Modifier.navigationBarsPadding().imePadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
         }

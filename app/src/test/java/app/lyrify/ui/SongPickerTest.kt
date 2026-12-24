@@ -1,8 +1,11 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -135,10 +138,21 @@ class SongPickerTest {
             override val library = read
         })
         shown("Search songs or artists")
-        compose.waitForIdle()
+        // Bounded: the list is worked out off the main thread, and "No songs yet", if it comes, comes well within this.
+        runCatching { compose.waitUntil(2_000) { compose.onAllNodesWithText("No songs yet").fetchSemanticsNodes().isNotEmpty() } }
         assertEquals(0, compose.onAllNodesWithText("No songs yet").fetchSemanticsNodes().size)
         read.value = LibraryState.Ready(Library.of(listOf(song("Music/tide.mp3", title = "Made-up Tide", artist = "Wren", durationMs = 300_000)), Settings()))
         shown("1 song")
+    }
+
+    @Test
+    fun `on a phone whose songs are the KJB folder's, a library that can't be read says what Library says`() {
+        show(emptyList(), object : UiGraph by folderPhone(LibraryState.Unreadable) {
+            @Composable
+            override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) = Text(if (state == LibraryState.Unreadable) "Can't read your songs" else "Wrong state")
+        })
+        shown("Can't read your songs")
+        shown("Search songs or artists")
     }
 
     /** A phone KJB hears no other music app on: its songs are [state]'s, and its ledger stays empty. */

@@ -392,7 +392,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
             onSelect = { sort -> if (sort != settings.songSort) change { it.copy(library = it.library.copy(songSort = sort, songReversed = false)) } },
             onDismiss = { sorting = false },
         ) {
-            SortWayChips(settings.songSort.ways, settings.songReversed) { reversed -> change { it.copy(library = it.library.copy(songReversed = reversed)) } }
+            SortWayChips(settings.songSort.ways, settings.songReversed) { reversed -> change { it.copy(library = it.library.copy(songSort = settings.songSort, songReversed = reversed)) } }
             SectionTitle(stringResource(Res.string.lib_show), Modifier.padding(top = 16.dp, bottom = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LyricsFilter.entries.forEach { filter ->
@@ -510,7 +510,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
 }
 
 /** The Queues row's count: every queue, the one playing too; null when there is none, so the row never reads 0. */
-internal fun queuesCount(queues: List<QueueTarget>): Int? = queues.size.takeIf { it > 0 }
+fun queuesCount(queues: List<QueueTarget>): Int? = queues.size.takeIf { it > 0 }
 
 /** Library > Songs with a lyrics filter, from the AI's results and Check these: the library's songs with that status, by title. */
 @Composable
