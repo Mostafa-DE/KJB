@@ -2,6 +2,7 @@
 
 package app.lyrify.player
 
+import app.lyrify.huddle.CampFollower
 import kotlinx.coroutines.delay
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -141,6 +142,9 @@ class SlotEngine(
     private var items: List<Projected> = emptyList()
     private var current: Segment? = null
     private var next: Segment? = null
+
+    /** The song playing scheduled for a held start on a graph that renders: let go, only its slot starts. */
+    private var ready: Segment? = null
     private var currentIndex = -1
 
     /**
@@ -216,6 +220,7 @@ class SlotEngine(
             currentIndex = -1
             heldMs = 0
             atItemEnd = false
+            campHolding = false
             silence()
             return@entry
         }
@@ -325,16 +330,25 @@ class SlotEngine(
     var campHolding: Boolean = false
         private set
 
-    /** Holds the player for a live Camp's start, or lets it go to play. A Pause ends the hold; a Play leaves it. */
+    /**
+     * Holds the player for a live Camp's start, all of it ready but the sound, or lets it go to play. A Pause ends the hold;
+     * a Play leaves it. The phone's session, needed from the hold on, and the owner's [tick]s are the caller's to start.
+     */
     fun campHold(hold: Boolean) = entry {
         promoteIfStarted()
         if (hold == campHolding) return@entry
+        if (!hold && ready != null && ready === current && graph.running && !suppressed) {
+            campHolding = false
+            play(0, null)
+            return@entry lookAhead()
+        }
         heldMs = positionMs
         drop()
         campHolding = hold
         playWhenReady = true
         pausedAtEnd = false
-        if (hold) silence() else goOn()
+        if (hold) silence()
+        if (!hold || !atItemEnd) goOn()
     }
 
     /**
@@ -355,28 +369,32 @@ class SlotEngine(
             applyGain()
         }
 
-    /** How long after a pause its last sound is out, and [rest] cuts nothing. */
-    val restInMs: Long get() = (graph.pathDelayUs + END_MARGIN_US) / 1000
+    /** How long after a pause its last sound is out, and [rest] cuts nothing; at a song's end in a live Camp its follower's next turn too, which may wait there. */
+    val restInMs: Long
+        get() = (graph.pathDelayUs + END_MARGIN_US) / 1000 + if (pauseAtEnd && atItemEnd) CampFollower.STEP_MS else 0
 
-    /** The graph rests till the next play, unless it is asked to play or a live Camp waits at a song's end. */
+    /** The graph rests till the next play; false, and it does not, while it is asked to play or a live Camp waits at a song's end. */
     fun rest(): Boolean {
-        if (!playWhenReady && !(campWaits && atItemEnd) && graph.running) graph.rest()
+        if (playWhenReady || campWaits && atItemEnd) return false
+        if (graph.running) graph.rest()
         return true
     }
 
-    /** Ticked while it is asked to play, then rested once its last sound is out ([rest]). */
+    /** Ticked while it is asked to play, then rested once its last sound is out and [rest] is not refused. */
     suspend fun keepTicking() {
-        while (playWhenReady) {
-            tick()
-            delay(TICK_MS)
-        }
-        delay(restInMs)
-        rest()
+        do {
+            while (playWhenReady) {
+                tick()
+                delay(TICK_MS)
+            }
+            delay(restInMs)
+        } while (!rest())
     }
 
     /** On to a new [graph], the old one released (a media services reset): paused, at the place and speed it had. */
     fun replace(graph: NodeGraph) {
-        setPlayWhenReady(false)
+        // Paused already at a song's end a live Camp waits at: a Pause there would be the person's.
+        if (playWhenReady) setPlayWhenReady(false)
         release()
         this.graph = graph
         graph.setRate(rate, pitch, keepPitch)
@@ -535,9 +553,11 @@ class SlotEngine(
         current = segment
         if (segment.fromFrame == format.frames && !campHolding) return ended(segment)
         // Till [playAgain], or the hold let go: no render from before places it.
-        if (suppressed || campHolding) return playedAtNs.set(0, graph.nowNs)
+        playedAtNs[0] = graph.nowNs
+        if (suppressed || segment.fromFrame == format.frames) return
         graph.setGain(0, volume * campGain)
         graph.schedule(0, segment.path, segment.fromFrame) { entry { ended(segment) } }
+        if (campHolding) return run { ready = segment.takeIf { graph.start() } }
         play(0, null)
         lookAhead()
     }
@@ -638,6 +658,7 @@ class SlotEngine(
         listOfNotNull(current, next).map { it.slot }.distinct().forEach(graph::stop)
         current = null
         next = null
+        ready = null
     }
 
     private fun silence() {
