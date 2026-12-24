@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import app.lyrify.data.LedgerState
 import app.lyrify.models.NpuChips
 import app.lyrify.player.StartWhenConnected
 import app.lyrify.settings.AdvancedSettings
@@ -107,13 +108,12 @@ class SettingsPageTest {
                 SettingItem.CLIPS,
                 SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
                 SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR,
-                SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK,
             ),
             drawn(),
         )
         assertUnderTheirSections()
         val sections = SettingsSection.entries.filter { compose.onAllNodesWithText(sharedWords(it.title)).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(listOf(SettingsSection.PLAYBACK, SettingsSection.LIBRARY, SettingsSection.DISPLAY, SettingsSection.HUDDLE, SettingsSection.ABOUT), sections)
+        assertEquals(listOf(SettingsSection.PLAYBACK, SettingsSection.LIBRARY, SettingsSection.DISPLAY, SettingsSection.ABOUT), sections)
         compose.onNodeWithText("Advanced").assertDoesNotExist()
         compose.onNodeWithText("Version 1.0").assertExists()
         for (item in SettingItem.entries - drawn().toSet() - SettingItem.BAR_HIDE) {
@@ -133,6 +133,16 @@ class SettingsPageTest {
         val added = listOf(SettingItem.REMEMBER, SettingItem.SKIPS, SettingItem.LEVELLING, SettingItem.GAPLESS, SettingItem.BOOST)
         assertEquals(added, drawn().filter { it in added })
         assertFalse(SettingItem.NOTIFICATION_BUTTONS in drawn())
+    }
+
+    @Test
+    fun `once the iPhone sends songs, Huddle's rows for friends' song files are there and found`() {
+        show(iphone.copy(sendSongs = true)) { IphonePage(all) }
+        val added = listOf(SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK)
+        assertEquals(added, drawn().filter { it.section == SettingsSection.HUDDLE })
+        assertUnderTheirSections()
+        search(sharedWords(SettingItem.HUDDLE_WIFI.title))
+        assertTrue(SettingItem.HUDDLE_WIFI in drawn())
     }
 
     // Display is the iPhone's third section and Android's fourth: from the top it is off the page, and the ones after it fill the page.
@@ -233,6 +243,7 @@ class SettingsPageTest {
                 LocalTour provides tour,
                 LocalNavigator provides remember { Navigator(NavState.start(DockTab.TOOLS)) },
                 LocalToasts provides remember { ToastState() },
+                LocalLedger provides remember { mutableStateOf(LedgerState()) },
             ) { LyrifyTheme { page() } }
         }
     }

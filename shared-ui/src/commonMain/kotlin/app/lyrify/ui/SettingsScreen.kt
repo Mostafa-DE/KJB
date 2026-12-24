@@ -195,7 +195,8 @@ fun SettingsScreen(
     val features = LocalUiGraph.current.features
     // The rows this phone shows now, which are the ones search finds.
     val shown = SettingItem.entries.filter { it !in missing && settingShown(it, features, settings) }
-    val drawn = SettingsSection.entries.filter { at -> shown.any { it.section == at && it.page == null } }
+    // About always has the version, which is no setting.
+    val drawn = SettingsSection.entries.filter { at -> at == SettingsSection.ABOUT || shown.any { it.section == at && it.page == null } }
     fun first(item: SettingItem) = item == shown.first { it.section == item.section }
     // Each section is one item, in SettingsSection's order: a link starts at its section.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = drawn.indexOf(section).coerceAtLeast(0))
@@ -254,18 +255,18 @@ fun SettingsScreen(
             fun phone(at: SettingsSection) {
                 if (at in drawn) item(key = at.name, contentType = "section") { phoneSection(at, sections) }
             }
-            section(SettingsSection.PLAYBACK, sections, first = true) {
+            if (SettingsSection.PLAYBACK in drawn) section(SettingsSection.PLAYBACK, sections, first = true) {
                 if (SettingItem.REMEMBER in shown) ValueRow(SettingItem.REMEMBER, stringResource(playback.rememberPlace.label), first = true) { sheet = SettingsSheet.REMEMBER }
                 if (SettingItem.HEADSET in shown) SwitchRow(SettingItem.HEADSET, stringResource(Res.string.set_headset_detail), playback.headsetButtons) { on -> setPlayback { it.copy(headsetButtons = on) } }
                 if (SettingItem.AUTOSTART in shown) phoneRow(SettingItem.AUTOSTART, first(SettingItem.AUTOSTART))
-                SwitchRow(SettingItem.CLIPS, stringResource(Res.string.set_clips_detail), playback.skipShortClips, first = first(SettingItem.CLIPS)) { on -> setPlayback { it.copy(skipShortClips = on) } }
+                if (SettingItem.CLIPS in shown) SwitchRow(SettingItem.CLIPS, stringResource(Res.string.set_clips_detail), playback.skipShortClips, first = first(SettingItem.CLIPS)) { on -> setPlayback { it.copy(skipShortClips = on) } }
                 if (SettingItem.PLAY_SHARE in shown) ValueRow(SettingItem.PLAY_SHARE, stringResource(Res.string.set_playpct_value, plainNumber(playback.countPlayAfterPercent.toLong()))) { sheet = SettingsSheet.PLAY_SHARE }
                 if (SettingItem.SKIPS in shown) ValueRow(SettingItem.SKIPS, stringResource(Res.string.set_skips_value, plainNumber(playback.skipBackSeconds.toLong()), plainNumber(playback.skipForwardSeconds.toLong()))) { sheet = SettingsSheet.SKIPS }
                 if (SettingItem.LEVELLING in shown) ValueRow(SettingItem.LEVELLING, stringResource(settings.audio.levelling.label)) { sheet = SettingsSheet.LEVELLING }
                 if (SettingItem.CROSSFADE in shown) ValueRow(SettingItem.CROSSFADE, crossfadeText(settings.audio.crossfadeSeconds)) { sheet = SettingsSheet.CROSSFADE }
             }
             phone(SettingsSection.SUGGESTIONS)
-            section(SettingsSection.LIBRARY, sections) {
+            if (SettingsSection.LIBRARY in drawn) section(SettingsSection.LIBRARY, sections) {
                 val tabs = library.tabs.count { it.shown && features.offers(it.tab) }
                 ValueRow(SettingItem.TABS, pluralStringResource(Res.plurals.set_tabs_value, tabs, plainNumber(tabs.toLong())), first = true) { onOpen(Page.LibraryTabs) }
                 val skipped = library.foldersToSkip.size
@@ -289,7 +290,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            section(SettingsSection.DISPLAY, sections) {
+            if (SettingsSection.DISPLAY in drawn) section(SettingsSection.DISPLAY, sections) {
                 val display = settings.display
                 ValueRow(SettingItem.THEME, stringResource(display.theme.label), first = true) { sheet = SettingsSheet.THEME }
                 // Pure black darkens a dark theme only: with Light chosen it waits, switched off.
@@ -310,25 +311,29 @@ fun SettingsScreen(
             phone(SettingsSection.DOWNLOADS)
             if (SettingsSection.HUDDLE in drawn) section(SettingsSection.HUDDLE, sections) {
                 // Huddle's song files follow the switch (huddle/HuddleGraph.kt): the downloads still to come move to it.
-                val wifiOnly = settings.huddle.wifiOnly
-                SwitchRow(SettingItem.HUDDLE_WIFI, stringResource(if (wifiOnly) Res.string.set_huddle_wifi_on else Res.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
-                    onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
+                if (SettingItem.HUDDLE_WIFI in shown) {
+                    val wifiOnly = settings.huddle.wifiOnly
+                    SwitchRow(SettingItem.HUDDLE_WIFI, stringResource(if (wifiOnly) Res.string.set_huddle_wifi_on else Res.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
+                        onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
+                    }
                 }
                 // A friend's song file is fetched at once, or waits on the server for its Download (fx13).
-                val download = settings.huddle.autoDownload
-                SwitchRow(SettingItem.HUDDLE_DOWNLOAD, stringResource(if (download) Res.string.set_huddle_download_on else Res.string.set_huddle_download_off), download) { on ->
-                    onChange { it.copy(huddle = it.huddle.copy(autoDownload = on)) }
+                if (SettingItem.HUDDLE_DOWNLOAD in shown) {
+                    val download = settings.huddle.autoDownload
+                    SwitchRow(SettingItem.HUDDLE_DOWNLOAD, stringResource(if (download) Res.string.set_huddle_download_on else Res.string.set_huddle_download_off), download) { on ->
+                        onChange { it.copy(huddle = it.huddle.copy(autoDownload = on)) }
+                    }
                 }
                 // A friend's open Camp (cm1): a notification, or only its card in KJB (the default).
                 if (SettingItem.HUDDLE_OPEN_CAMPS in shown) {
                     val openCamps = settings.huddle.openCamps
-                    SwitchRow(SettingItem.HUDDLE_OPEN_CAMPS, stringResource(if (openCamps) Res.string.set_huddle_open_camps_on else Res.string.set_huddle_open_camps_off), openCamps) { on ->
+                    SwitchRow(SettingItem.HUDDLE_OPEN_CAMPS, stringResource(if (openCamps) Res.string.set_huddle_open_camps_on else Res.string.set_huddle_open_camps_off), openCamps, first = first(SettingItem.HUDDLE_OPEN_CAMPS)) { on ->
                         onChange { it.copy(huddle = it.huddle.copy(openCamps = on)) }
                     }
                 }
                 // A friend's "Get <name>'s copy" (item 140): Ask me, a notification and an ask on the Huddle page first, or
                 // Send automatically (fx13).
-                ValueRow(SettingItem.HUDDLE_ASK, stringResource(if (settings.huddle.askFirst) Res.string.set_huddle_ask_me else Res.string.set_huddle_ask_auto)) { sheet = SettingsSheet.SONG_REQUESTS }
+                if (SettingItem.HUDDLE_ASK in shown) ValueRow(SettingItem.HUDDLE_ASK, stringResource(if (settings.huddle.askFirst) Res.string.set_huddle_ask_me else Res.string.set_huddle_ask_auto)) { sheet = SettingsSheet.SONG_REQUESTS }
             }
             phone(SettingsSection.BACKUP)
             section(SettingsSection.ABOUT, sections) {
@@ -450,7 +455,8 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.DL_QUALITY, SettingItem.DL_LANGUAGE, SettingItem.DL_AUDIO_FOLDER, SettingItem.DL_VIDEO_FOLDER, SettingItem.DL_COPIES,
     SettingItem.DL_CLIPBOARD, SettingItem.DL_UPDATE,
     -> features.downloads
-    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle
+    // What becomes of the song files friends send and ask for.
+    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.sendSongs
     SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp
     SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
     SettingItem.UPDATES -> features.updates
