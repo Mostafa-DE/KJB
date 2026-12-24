@@ -374,7 +374,7 @@ class SlotCampTest {
     }
 
     @Test
-    fun `a member's own Pause in the background is held to the cap and then leaves the Camp`() = runTest {
+    fun `a member's own Pause in the background is held to the cap and then leaves the Camp and a Play after it is heard`() = runTest {
         val kit = listening()
         kit.states.inFront(false)
         kit.states.pause()
@@ -385,6 +385,11 @@ class SlotCampTest {
         assertEquals(CampPhase.LEFT, kit.camp.view.value.phase)
         assertFalse(kit.graph.running)
         assertEquals(1, kit.given)
+        val at = kit.engine.positionMs
+        kit.states.play()
+        wait(1_000)
+        assertTrue(kit.engine.isHeard)
+        assertTrue(kit.engine.positionMs - at in 1..1_000, "from its place")
     }
 
     @Test
