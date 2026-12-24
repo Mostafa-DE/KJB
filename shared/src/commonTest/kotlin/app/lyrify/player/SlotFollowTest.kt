@@ -7,6 +7,7 @@ import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampFollower
+import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSeek
 import app.lyrify.huddle.CampSim
@@ -15,12 +16,15 @@ import app.lyrify.huddle.CampSim.Companion.camped
 import app.lyrify.huddle.CampSim.Companion.lantern
 import app.lyrify.huddle.CampSim.Companion.refs
 import app.lyrify.huddle.CampSim.Companion.wait
+import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampStep
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.friendOf
 import app.lyrify.huddle.rebased
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -176,9 +180,9 @@ class SlotFollowTest {
             scope.runCurrent()
         }
 
-        /** The Camp's loop, as CampPart runs it. */
-        fun follows(): Job = scope.backgroundScope.launch {
-            CampDriver(camp, CampTurns(follower, sim["kit"].files, { _, _, _, _ -> null }, follow.now().playWhenReady), follow, { 0 }, sim["kit"].bootMs).run(stirred)
+        /** The Camp's loop, as CampPart runs it; [filler], this phone's song for a Camp song not on it, none it was just on. */
+        fun follows(filler: (except: String?) -> SongRef? = { null }): Job = scope.backgroundScope.launch {
+            CampDriver(camp, CampTurns(follower, sim["kit"].files, { _, _, _, except -> filler(except) }, follow.now().playWhenReady), follow, { 0 }, sim["kit"].bootMs).run(stirred)
         }
 
         /** Its own queue of the four songs, song [at] heard for 10 s. */
@@ -281,6 +285,21 @@ class SlotFollowTest {
         wait(10_000)
         kit.assertInStep()
         assertFalse(CampCall.PAUSED in kit.called)
+    }
+
+    @Test
+    fun `a Camp song this iPhone has not is filled with one of its own after another from a silent player`() = runTest {
+        val ferry = CardSong("Copper Ferry", "Rook Ellery", null, 600_000)
+        val now = CampNow(ferry, "h-ferry", 60_000, true, listOf(CampSong(bell, "h-bell")), queue = listOf(ferry to SongRef("/Music/Copper Ferry.mp3"), bell to refs[1]))
+        val kit = IPhone(this, camped(own = setOf("kit"), now = now))
+        kit.follows { except -> listOf(refs[2], refs[3]).first { it.path != except } }
+        wait(5_000)
+        assertTrue(kit.engine.isHeard)
+        assertTrue(kit.filled.last())
+        wait(180_000)
+        assertTrue(kit.engine.isHeard)
+        assertEquals(listOf(refs[2].path, refs[3].path), kit.heard.map { it.path }.distinct())
+        assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
     }
 
     @Test
