@@ -431,3 +431,25 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
 data class Playing(val uid: Long, val song: SongRef, val durationMs: Long, val inBook: Boolean = false) {
     val path: String get() = song.path
 }
+
+// The player, for the service's drivers
+
+/**
+ * What the sleep timer and the extras need from the player, beyond its songs and place ([PlayerPort]): whether it plays,
+ * the song's length, its speed and volume. The service's engine in the app, a fake in tests. Main thread.
+ */
+interface ExtrasPort : PlayerPort {
+    val playing: Boolean
+
+    /** The current song's length as decoded; 0 or less while unknown. */
+    val durationMs: Long
+
+    val speed: Float
+
+    fun setPlayWhenReady(play: Boolean)
+
+    fun setSpeed(speed: Float, pitch: Float)
+
+    /** 0 to 1: the sleep timer's fade. */
+    var volume: Float
+}

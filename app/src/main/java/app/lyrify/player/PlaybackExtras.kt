@@ -36,28 +36,6 @@ import kotlinx.coroutines.launch
 // SongStateStore.kt), [PlayerExtras] (what the screens and the service share), and [ExtrasDriver], which applies them to
 // the player in the service.
 
-// The player, for the service's drivers
-
-/**
- * What the sleep timer and the extras need from the player, beyond its songs and place ([PlayerPort]): whether it plays,
- * the song's length, its speed and volume. The service's engine in the app, a fake in tests. Main thread.
- */
-interface ExtrasPort : PlayerPort {
-    val playing: Boolean
-
-    /** The current song's length as decoded; 0 or less while unknown. */
-    val durationMs: Long
-
-    val speed: Float
-
-    fun setPlayWhenReady(play: Boolean)
-
-    fun setSpeed(speed: Float, pitch: Float)
-
-    /** 0 to 1: the sleep timer's fade. */
-    var volume: Float
-}
-
 /**
  * The extras on the player ([port]), in the service: each song plays at its speed, the part repeating loops between A
  * and B, and Remember my place keeps a song's place when it is left or paused and picks it up when the song starts from
