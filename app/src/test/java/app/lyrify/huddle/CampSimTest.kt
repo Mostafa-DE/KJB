@@ -2056,6 +2056,22 @@ class CampSimTest {
     }
 
     @Test
+    fun `a host's tapped last song removed right before the song playing ends lets every phone go on to the next song`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = lantern.durationMs - 25_000)
+        val wren = sim["wren"]
+        sim.run(lantern.durationMs - 500 - wren.heard.last().positionMs)
+        val tap = sim.now
+        wren.userPick(2)
+        sim.run(200)
+        wren.takeOut("h-ferry")
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 4_000, "the tapped last song removed right before the song playing ends")
+        assertTrue("no phone plays the song removed", !sim.anyPlayed("h-ferry", tap, tap + 10_000))
+        assertTrue("the host plays its next song", wren.span(tap + 2_000, tap + 10_000).all { it.hash == "h-bell" })
+        sim.assertInStepOn("h-bell", tap)
+    }
+
+    @Test
     fun `a host's Next whose song is removed before its player hears of it plays the song after it, never the old song alone (council round 4, Grok item 7)`() = runTest(timeout = 60.seconds) {
         // Grok round 4: the turn ran before the queue's change reached the player, took the removed song for the one after
         // the song playing, found it gone, and let the move go.

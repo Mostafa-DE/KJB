@@ -2251,6 +2251,78 @@ class CampPartTest {
         assertTrue("back up over a ramp, never at once", loop.quiet.isNotEmpty())
     }
 
+    /** A host with a tap on its queue's last song waiting, the song playing [leftMs] from its end, each pausing at its end. */
+    private fun Loop.lastWaits(leftMs: Long): CampView {
+        val host = hosting(positionMs = 52_000)
+        val start = clock() + 6_000
+        startOf = { Loop.SERVER + start }
+        engine.seek(3, 0)
+        follow(host, 60_000 - leftMs - positionMs)
+        assertEquals("the last song waits", core.book.value.current!!.items[3].uid, turns.hostMove?.uid)
+        assertTrue(slot.pauseAtEnd)
+        return host
+    }
+
+    /** The song waiting, the queue's last, taken out of it. */
+    private fun Loop.lastGone() = core.book.value.current!!.let { queue -> core.change { it.removeUids(queue.id, setOf(queue.items[3].uid)) } }
+
+    @Test
+    fun `a host's own move let go right before its song's end leaves the queue going on to its next song`() = runTest {
+        val loop = Loop(this)
+        val host = loop.lastWaits(leftMs = 300)
+        loop.lastGone()
+        runCurrent()
+        loop.follow(host, 2_000)
+        assertEquals("the next song", 1, loop.song)
+        assertTrue(loop.engine.isPlaying)
+        assertFalse(loop.engine.campHolding)
+        assertEquals(1f, loop.engine.campGain)
+        assertEquals("no Pause nor Play of the user's", emptyList<String>(), loop.asked)
+    }
+
+    @Test
+    fun `a host's own move let go as its song just paused at its end goes on to the queue's next song`() = runTest {
+        val loop = Loop(this)
+        val host = loop.lastWaits(leftMs = 300)
+        // The end and the queue's change both before the next turn.
+        loop.run(400)
+        assertTrue(loop.engine.atItemEnd)
+        loop.lastGone()
+        runCurrent()
+        loop.follow(host, 2_000)
+        assertEquals("the next song", 1, loop.song)
+        assertTrue(loop.engine.isPlaying)
+        assertFalse(loop.engine.campHolding)
+        assertEquals(1f, loop.engine.campGain)
+        assertEquals("no Pause nor Play of the user's", emptyList<String>(), loop.asked)
+    }
+
+    @Test
+    fun `a host's own move made with no start as its song just paused at its end plays`() = runTest {
+        val loop = Loop(this)
+        val host = loop.lastWaits(leftMs = 300)
+        loop.run(400)
+        assertTrue(loop.engine.atItemEnd)
+        loop.startOf = { null }
+        loop.follow(host, 2_000)
+        assertEquals("the song tapped", 3, loop.song)
+        assertTrue(loop.engine.isPlaying)
+        assertFalse(loop.engine.campHolding)
+    }
+
+    @Test
+    fun `a host's own move let go at its song's end plays nothing once its Camp is paused for everyone`() = runTest {
+        val loop = Loop(this)
+        val host = loop.lastWaits(leftMs = 300)
+        loop.run(400)
+        loop.lastGone()
+        runCurrent()
+        loop.follow(host.copy(state = host.state!!.copy(playing = false)), 2_000)
+        assertNull(loop.turns.hostMove)
+        assertEquals(0, loop.song)
+        assertFalse(loop.engine.playWhenReady)
+    }
+
     @Test
     fun `a host's own move waiting as its queue goes is let go, never held for good (council round 4, Grok review)`() = runTest {
         val loop = Loop(this)

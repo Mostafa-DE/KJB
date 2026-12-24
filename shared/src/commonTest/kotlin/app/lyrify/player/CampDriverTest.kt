@@ -241,6 +241,46 @@ class CampDriverTest {
         assertTrue(follow.applied.isNotEmpty())
     }
 
+    @Test
+    fun `a host's own move gone with its song's end just reached goes on from there and no pause at an end outlives it`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val host = net["wren"].view.copy(ownQueue = true)
+        val without = copy.copy(items = copy.items.dropLast(1))
+        val player = CampPlayerNow(true, PausedBy.USER, false, false, true, false, 30_000, 1f, 60_000, false, copy, 11, 12, 1f, false, false)
+        val ended = player.copy(playWhenReady = false, pausedFor = PausedBy.CAMP, playing = false, positionMs = 60_000, ended = true)
+
+        // The queue's last song waiting for its start, then a turn with [now] as [view] has it.
+        fun next(now: CampPlayerNow, view: CampView = host, startMs: Long? = 5_000): Pair<CampTurns, CampMoves> {
+            val turns = CampTurns(CampFollower { 0 }, net["wren"].files, { _, _, _, _ -> null }, wanted = true)
+            assertTrue(turns.takes(host, uid = 13, positionMs = 0, playWhenReady = true, left = false) { 1 })
+            assertTrue(turns.turn(host, 1_000, 0, player, hostStartMs = 5_000).pauseAtEnd, "waiting")
+            turns.applied(true)
+            return turns to turns.turn(view, 1_100, 0, now, startMs).also { assertNull(turns.hostMove) }
+        }
+
+        val dropped = next(player.copy(queue = without)).second
+        assertFalse(dropped.pauseAtEnd)
+        assertEquals(false, dropped.hold)
+        val (turns, held) = next(ended.copy(queue = without))
+        assertFalse(held.pauseAtEnd)
+        assertEquals(true, held.hold)
+        assertEquals(0, held.wakeMs)
+        assertEquals(emptyList(), held.calls)
+        turns.applied(true)
+        val goesOn = turns.turn(host, 1_100, 0, ended.copy(playWhenReady = true, queue = without, holding = true))
+        assertEquals(false, goesOn.hold)
+        assertEquals(emptyList(), goesOn.calls)
+        val made = next(ended, startMs = null).second
+        assertEquals(13, made.make?.uid)
+        assertEquals(true, made.hold)
+        val paused = host.copy(state = host.state!!.copy(playing = false))
+        assertEquals(false, next(ended.copy(queue = without), paused).second.hold, "paused for everyone")
+        assertEquals(false, next(ended, paused).second.hold, "paused for everyone")
+    }
+
     /** Long enough for wren's Timeline to run dry: both its songs played out, every player waiting silent in the Camp. */
     private val dryMs = 6 * 60_000L
 
