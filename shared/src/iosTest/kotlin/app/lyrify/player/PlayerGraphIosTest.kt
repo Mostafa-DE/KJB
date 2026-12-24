@@ -249,7 +249,7 @@ class PlayerGraphIosTest {
     }
 
     @Test
-    fun `a rebuilt player plays on from its place on a new engine and a closed one leaves none running`() {
+    fun `a rebuilt player is paused at its place till a Play and a closed one leaves no engine running`() {
         val player = playingPast(2_000)
         val old = output
         player.rebuild()
@@ -257,6 +257,11 @@ class PlayerGraphIosTest {
         assertEquals(false, old.engine.running, "the old engine runs")
         val at = player.engine.positionMs
         assertTrue(at in 2_001..4_000, "at $at")
+        until("the place stored") { storedMs() == at }
+        mainUntil(within = 1.seconds, turns = 0, each = { output.render() }) { false }
+        assertEquals(Triple(false, false, at), Triple(player.engine.playWhenReady, player.playing.value, player.engine.positionMs))
+        assertEquals(-1, output.span.first, "sound with no Play")
+        player.setPlayWhenReady(true)
         until("on") { player.playing.value && player.engine.positionMs > at + 500 }
         val work = player.close()
         assertTrue(mainUntil { work.isCompleted }, "not closed")

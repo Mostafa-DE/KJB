@@ -695,7 +695,7 @@ class SlotEngineTest {
     }
 
     @Test
-    fun `a new graph plays on from the place at the speed and the old one's dones and renders do nothing`() {
+    fun `a new graph waits paused at the place and speed till a Play and the old one's dones and renders do nothing`() {
         engine.setSpeed(1.25f, 1.5f, keepPitch = true)
         playing()
         graph.render(0, frames(100), atNs = 1_000)
@@ -706,17 +706,21 @@ class SlotEngineTest {
         val new = FakeNodeGraph().apply { formats += graph.formats }
         engine.replace(new)
         assertEquals(listOf("stop 0", "release"), graph.calls)
-        assertEquals(listOf("rate 1.25 1.5 true", "schedule 0 01 from ${frames(100)}", "play 0 now"), new.calls)
+        assertEquals(listOf("rate 1.25 1.5 true"), new.calls)
+        assertEquals(listOf("playing false"), heard)
+        assertFalse(engine.playWhenReady)
         graph.deliver()
         graph.render(0, frames(170), atNs = 2_000)
         engine.tick()
         assertEquals(100_000L, engine.positionMs)
-        assertFalse(heard.any { it.startsWith("started") || it == "ended" })
+        assertEquals(listOf("playing false"), heard)
+        engine.setPlayWhenReady(true)
+        assertEquals(listOf("rate 1.25 1.5 true", "schedule 0 01 from ${frames(100)}", "play 0 now"), new.calls)
         new.render(0, frames(5), atNs = 3_000)
         assertEquals(105_000L, engine.positionMs)
         assertEquals(listOf("stop 0", "release"), graph.calls)
 
-        // Paused, it waits on the new one.
+        // Paused before, it stays so.
         engine.setPlayWhenReady(false)
         val third = FakeNodeGraph().apply { formats += graph.formats }
         engine.replace(third)

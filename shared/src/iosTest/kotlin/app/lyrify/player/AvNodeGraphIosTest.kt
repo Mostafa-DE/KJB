@@ -635,13 +635,14 @@ class AvNodeGraphIosTest {
         renderTo(2_048)
         graph.setRate(last, 1f, keepPitch)
         renderTo(0)
-        // The speed unit's own part of the path, less what was rendered past the end.
+        // The path without the output's part, less what was rendered past the end.
         val held = (graph.pathDelayUs - graph.ioBufferUs - AVAudioSession.sharedInstance().outputLatency * 1e6) * 48_000 / 1e6 - past() / last
         val end = output.span.last
         after()
         output.render(64)
         val heard = output.left.drop(output.span.first)
-        assertTrue(output.span.last - end > held - 600, "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, not some $held")
+        // After a change of speed what the unit pulled before it may still come out.
+        assertTrue(output.span.last - end > held - 600 && (rate != last || output.span.last - end < held + 600), "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, told $held")
         return heard
     }
 
@@ -835,6 +836,10 @@ class AvNodeGraphIosTest {
         assertEquals(0, clocksApart({ 5_120L + renders * 512 }, { 5_120L + maxOf(renders, 1) * 512 }, { renders++ }), "read inside a render")
         renders = 0
         assertEquals(512, clocksApart({ 5_632L + renders * 512 }, { 5_120L + maxOf(renders, 1) * 512 }, { renders++ }), "0 only inside a render")
+        // A render between the two clocks in each of the first two reads: they agree, and count for nothing.
+        renders = 0
+        var inside = 2
+        assertEquals(0, clocksApart({ 5_120L + renders * 512 }, { if (inside-- > 0) renders++; 5_120L + renders * 512 }, { renders++ }), "a render inside two reads that agree")
         // Each read of the one slot finds one more render: the last one is taken as it is.
         var held = 4_608L
         assertEquals(512, clocksApart({ held.also { held += 512 } }, { held - 1_024 }, {}), "a render inside every read")
