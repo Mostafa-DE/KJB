@@ -7,24 +7,32 @@ import app.lyrify.settings.Settings
 import app.lyrify.tags.PayloadHash
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path
 import platform.AVFoundation.AVURLAsset
 import platform.Foundation.NSDate
+import platform.Foundation.NSFileCoordinator
 import platform.Foundation.NSFileCreationDate
 import platform.Foundation.NSFileImmutable
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFilePosixPermissions
+import platform.Foundation.NSFilePresenterProtocol
+import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSString
 import platform.Foundation.NSURL
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
 import platform.Foundation.dataUsingEncoding
+import platform.darwin.NSObject
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -125,13 +133,40 @@ class MusicImportIosTest {
         write("files/Wren/.Paper Lantern.mp3.icloud")
         // Folders still in iCloud, S.O.S named as source code is, and a cover and notes, which nobody asked for.
         listOf("Glass Harbour", "Night Ferry Vol. 2", "S.O.S", "cover.jpg", "notes.txt").forEach { write("files/Wren/.$it.icloud") }
-        // A folder named as a song is, once iOS has brought it here.
-        write("files/Wren/.Tin Roof.mp3.icloud")
-        write("files/Wren/Tin Roof.mp3/cover.jpg")
+        // Folders named as a song and as a text are, which iOS says are folders.
+        listOf("Tin Roof.mp3", "Live.txt").forEach { write("files/Wren/.$it.icloud"); write("files/Wren/$it/cover.jpg") }
 
         withAttribute("$temporary/files/Wren/Locked", NSFilePosixPermissions, value = 0, back = 448) {
             val imported = import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Wren")))
-            assertEquals(Imported(listOf(SongRef("kjb-docs:/Wren/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Glass Harbour", "Night Ferry Vol. 2", "S.O.S", "Locked", "Paper Lantern.mp3", "Tin Roof.mp3")), imported)
+            assertEquals(Imported(listOf(SongRef("kjb-docs:/Wren/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Glass Harbour", "Live.txt", "Night Ferry Vol. 2", "S.O.S", "Tin Roof.mp3", "Locked", "Paper Lantern.mp3")), imported)
+        }
+    }
+
+    /** Keeps whoever asks iOS for [url] waiting, as a file still on its way from iCloud does. */
+    private class Holding(private val url: NSURL) : NSObject(), NSFilePresenterProtocol {
+        val asked = CompletableDeferred<((() -> Unit)?) -> Unit>()
+        private val queue = NSOperationQueue()
+        override fun presentedItemURL(): NSURL? = url
+        override fun presentedItemOperationQueue(): NSOperationQueue = queue
+        override fun relinquishPresentedItemToReader(reader: ((() -> Unit)?) -> Unit) {
+            asked.complete(reader)
+        }
+    }
+
+    @Test
+    fun `a song listed by its own name is asked of iOS before it is copied and the wait can be stopped`() = runBlocking {
+        write("files/Rips/Kite.mp3")
+        val holding = Holding(write("files/Rips/Tide Bell.mp3"))
+        NSFileCoordinator.addFilePresenter(holding)
+        try {
+            val running = launch { import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Rips"))) }
+            val go = assertNotNull(withTimeoutOrNull(10.seconds) { holding.asked.await() }, "copied without asking")
+            withTimeout(10.seconds) { running.cancelAndJoin() }
+            go(null)
+
+            assertEquals(listOf("Kite.mp3"), FileSystem.SYSTEM.list(temporary / "library/Rips").map { it.name })
+        } finally {
+            NSFileCoordinator.removeFilePresenter(holding)
         }
     }
 
