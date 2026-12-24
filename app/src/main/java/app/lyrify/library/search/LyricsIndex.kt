@@ -79,9 +79,9 @@ interface LrcFiles {
 
 /**
  * The lines of a `.lrc` file's [text], synced or plain, as Search reads them. Line timestamps (`[01:02.30]`, several on
- * one line too) give the line its first time and leave the text, as do word timestamps (`<01:02.30>`) and anything else
+ * one line too) give the line its earliest time and leave the text, as do word timestamps (`<01:02.30>`) and anything else
  * in brackets (header tags such as `[ar:…]` and `[offset:…]`, "[Chorus]"); lines left with no letter or digit go. In time
- * order, lines without a time after the others in file order, each text once (case and accents aside) at its first
+ * order, lines without a time after the others in file order, each text once (case and accents aside) at its earliest
  * time, at most [SqliteLyricsIndexStore.MAX_LINES].
  */
 fun lrcLines(text: String): List<LyricLine> {

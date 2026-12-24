@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class LyricsIndexStoreTest {
     @Test
-    fun `an index that KJB 4_6 made is read again from the lrc files`() = runBlocking {
+    fun `an index marked with the version before is emptied and filled again`() = runBlocking {
         fun songs(lrc: String) = listOf(IndexedSong("/storage/emulated/0/Music/Tide Bell.mp3", 100, lrcLines(lrc)))
         SqliteLyricsIndexStore(RuntimeEnvironment.getApplication()).run {
             put(songs("Harbour lights"))

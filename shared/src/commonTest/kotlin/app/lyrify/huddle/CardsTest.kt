@@ -1196,14 +1196,17 @@ class CardsTest {
     fun `a friend's lyrics are read and sent only with times that make a number`() {
         val untold = "[00:01.000][0:\uD835\uDFCE]Made-up dawn\n[00:02.000]Made-up noon\n[00:03.000]Made-up dusk\n"
         val share = Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file), CardLyrics(untold, LyricsStatus.SYNCED))
-        val read = listOf((Messages.decode(Messages.encode(share)) as Message.Share).lyrics) +
-            listOf("", "\u200B").map { between -> Messages.lyrics(untold.replace("[0:", "$between[0:"), lantern.durationMs, null) }
+        val written = listOf("", "\u200B").map { between -> untold.replace("[0:", "$between[0:") }
+        val read = listOf((Messages.decode(Messages.encode(share)) as Message.Share).lyrics) + written.map { Messages.lyrics(it, lantern.durationMs, null) }
         // The iPhone's patterns know no such digit, so there it stays in the words.
         val dawn = if (Regex("""\p{Nd}""").containsMatchIn("\uD835\uDFCE")) "Made-up dawn" else "[0:\uD835\uDFCE]Made-up dawn"
         val lines = listOf(LrcLine(1_000, dawn), LrcLine(2_000, "Made-up noon"), LrcLine(3_000, "Made-up dusk"))
-        for (lyrics in read) assertEquals(lines, LrcFormat.parseLrclib(lyrics!!.lrc))
-        val hidden = Messages.lyrics(untold.replace("[0:\uD835\uDFCE]", "\u200B[00:04.000]"), lantern.durationMs, null)
-        assertEquals(lines.map { it.copy(text = it.text.substringAfter(']')) } + LrcLine(4_000, "Made-up dawn"), LrcFormat.parseLrclib(hidden!!.lrc))
+        // As they were written too: what a card carries has been cleaned by writing it again.
+        for (lrc in written + read.map { it!!.lrc }) assertEquals(lines, LrcFormat.parseLrclib(lrc))
+        val hidden = untold.replace("[0:\uD835\uDFCE]", "\u200B[00:04.000]")
+        for (lrc in listOf(hidden, Messages.lyrics(hidden, lantern.durationMs, null)!!.lrc)) {
+            assertEquals(lines.map { it.copy(text = it.text.substringAfter(']')) } + LrcLine(4_000, "Made-up dawn"), LrcFormat.parseLrclib(lrc))
+        }
     }
 
     @Test
