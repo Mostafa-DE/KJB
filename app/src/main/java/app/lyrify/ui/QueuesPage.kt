@@ -85,7 +85,6 @@ import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
-import app.lyrify.player.QueueItem
 import app.lyrify.player.Undo
 import app.lyrify.player.queueLabel
 import app.lyrify.settings.LibrarySettings
@@ -491,13 +490,6 @@ private fun PlayingCard(queue: Queue, book: QueueBook, ui: PlayerUi?, library: L
         )
     }
 }
-
-/**
- * The song [PlayingCard] names, [item]: as the player names it while its queue plays ([PlayerUi.named], a file another
- * app opened by its own tags), else the library's, else the file's name.
- */
-internal fun playingTitle(item: QueueItem?, live: PlayerUi?, library: Library?, names: LibrarySettings): String =
-    (live?.named ?: item?.let { library?.resolver?.find(it.song) })?.let { displayTitle(it, names) } ?: item?.song?.path?.substringAfterLast('/').orEmpty()
 
 /**
  * A queue's row: its current song's cover, its name, its size and place, and the chevron. While the page selects

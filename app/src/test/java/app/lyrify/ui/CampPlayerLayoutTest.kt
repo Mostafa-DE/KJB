@@ -2481,7 +2481,7 @@ class CampPlayerLayoutTest {
             val title = compose.onNodeWithText(TITLE).getBoundsInRoot()
             val cover = bounds(sharedWords("player_cover", TITLE))
             // The Camp row's foot: the queue's handle starts there; the screen's foot where a large font pushes it off.
-            val handle = bounds(activity.getString(R.string.player_next_open, NEXT))
+            val handle = bounds(sharedWords("player_next_open", NEXT))
             val foot = if (handle.bottom > handle.top) handle.top else compose.onRoot().getBoundsInRoot().bottom
             val play = bounds(activity.getString(R.string.player_play))
             compose.onNodeWithContentDescription(sharedWords("camp_react")).performClick()
@@ -2820,7 +2820,7 @@ class CampPlayerLayoutTest {
             // The owner's 4.2 r7: no "^ Next: <song>" under the dash, in a Camp or out of one.
             for (words in listOf("Next:", NEXT)) assertTrue(words, compose.onAllNodes(hasText(words, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
             // TalkBack still hears which song comes next.
-            val handle = compose.onNodeWithContentDescription(activity.getString(R.string.player_next_open, NEXT))
+            val handle = compose.onNodeWithContentDescription(sharedWords("player_next_open", NEXT))
             val shown = handle.getBoundsInRoot()
             assertTrue("the handle is ${shown.bottom - shown.top} tall", shown.bottom - shown.top < 26.dp)
             // Thinner to see, still 48 dp to touch, across the player.
