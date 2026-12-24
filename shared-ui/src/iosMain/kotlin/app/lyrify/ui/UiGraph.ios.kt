@@ -9,6 +9,7 @@ import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
@@ -16,7 +17,13 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
+import app.lyrify.player.CampPicked
+import app.lyrify.player.NoPlayback
+import app.lyrify.player.PlaybackCommands
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueSource
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.Job
@@ -24,19 +31,22 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import platform.UIKit.UIActivityViewController
+import platform.UIKit.UIApplication
 import platform.UIKit.UIPasteboard
+import platform.UIKit.UIWindowScene
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-/** Idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
+/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp; the rest idle until U2h-b, U3h, U4m. */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = false, photos = false, camp = false, sendSongs = false,
+        insights = false, huddle = true, photos = false, camp = false, sendSongs = false,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -54,14 +64,11 @@ internal object IosUiGraph : UiGraph {
 
     override val favourites: FavouritesPort = NoFavourites
 
-    override val huddle: Huddle
-        get() = error("No Huddle on the iPhone's screens yet: IosUiGraph gets I2c's Huddle at U2h (u-plan.md D4).")
+    override val huddle: Huddle get() = IosHuddleGraph.graph().huddle
 
-    override val camp: Camp
-        get() = error("No Camp on the iPhone's screens yet: IosUiGraph gets I2c's Camp at U2h (u-plan.md D4).")
+    override val camp: Camp get() = IosHuddleGraph.graph().camp
 
-    override val campLog: CampLog
-        get() = error("No Camp log on the iPhone's screens yet: IosUiGraph gets I2c's at U2h (u-plan.md D4).")
+    override val campLog: CampLog get() = IosHuddleGraph.graph().history
 
     override val cardMatcher: StateFlow<CardMatcher?> = MutableStateFlow(null)
 
@@ -69,7 +76,7 @@ internal object IosUiGraph : UiGraph {
 
     override val unmetered: StateFlow<Boolean> = MutableStateFlow(false)
 
-    /** None till U2h: Huddle is off on the iPhone, so nothing to keep quiet. */
+    /** None till I5's notices: nothing to keep quiet. */
     override fun huddleInFront(): Job = Job()
 
     /** iOS's own answer: an iPhone restored from an iCloud backup brings KJB's asked mark without having been asked. */
@@ -79,8 +86,26 @@ internal object IosUiGraph : UiGraph {
         }
     }
 
-    override val player: PlayerUiPort
-        get() = error("No player on the iPhone's screens yet: IosUiGraph gets I3's engine at U3h (u-plan.md D4).")
+    /** Nothing plays until U3h brings I3's engine: no song, no queue, and nothing a Camp waits on. */
+    override val player: PlayerUiPort = object : PlayerUiPort, PlaybackCommands by NoPlayback {
+        override val ui: StateFlow<PlayerUi?> = MutableStateFlow(null)
+
+        override val book: StateFlow<QueueBook> = MutableStateFlow(QueueBook())
+
+        override val campPick: StateFlow<CampPicked?> = MutableStateFlow(null)
+
+        override fun picked(play: Boolean): CampPicked? = null
+
+        override fun campPickAhead(note: String?, ahead: suspend (List<SongRef>) -> Unit) = Unit
+
+        override fun ownCopy() = Unit
+
+        override fun next() = Unit
+
+        override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) = Unit
+
+        override fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) = done(null)
+    }
 
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
 
@@ -94,22 +119,25 @@ internal object IosUiGraph : UiGraph {
         override fun show(songs: List<SongRef>) = Unit
     }
 
-    /** None till U4b moves the song picker: Huddle is off on the iPhone. */
+    /** None till U4b moves the song picker: UiFeatures.sendSongs keeps every way to it off the iPhone. */
     @Composable
     override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = Unit
 
-    /** None till U2h: Huddle is off on the iPhone; U2h keeps the answer for the iPhone's matcher. */
+    /** None till U2h-b: no card matcher on the iPhone, so no download is asked about; U2h-b keeps the answer. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit
 
-    /** None until U2h/I2d brings UIActivityViewController (u-plan.md D4): Share link says it could not share. */
+    /** UIActivityViewController over the key window's top screen; false without a window, and Share link says so. */
     override val shareSheet: ShareSheet = object : ShareSheet {
-        override fun shareText(text: String): Boolean = false
+        override fun shareText(text: String): Boolean {
+            val window = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow } ?: return false
+            var top = window.rootViewController ?: return false
+            while (true) top = top.presentedViewController ?: break
+            top.presentViewController(UIActivityViewController(listOf(text), null), animated = true, completion = null)
+            return true
+        }
     }
 
-    /**
-     * The iPhone says nothing as it copies, so the screen does. UIPasteboard's setter reports no failure, so the screen
-     * says Link copied after any write; Huddle is off on the iPhone, and U2h owns the iPhone's copy feedback.
-     */
+    /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
     override fun copyText(label: String, text: String): Boolean {
         UIPasteboard.generalPasteboard.string = text
         return false

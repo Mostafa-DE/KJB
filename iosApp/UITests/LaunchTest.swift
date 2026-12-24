@@ -24,8 +24,12 @@ final class LaunchTest: XCTestCase {
         add(atReady)
         // U2b: Skip tour reaches the shell; the bar holds the default tabs, and each tab opens.
         app.buttons["Skip tour"].tap()
-        let library = app.descendants(matching: .any)["Library"]
-        XCTAssertTrue(library.waitForExistence(timeout: 60))
+        XCTAssertTrue(app.descendants(matching: .any)["Library"].waitForExistence(timeout: 60))
+        // U2h-a: each tab's header names it too, above the bar, so the bar's is the lowest one.
+        func onBar(_ name: String) -> XCUIElement? {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex.max { $0.frame.minY < $1.frame.minY }
+        }
+        guard let library = onBar("Library") else { return XCTFail("no Library on the bar") }
         let selected = NSPredicate(format: "isSelected == true")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: library)], timeout: 30), .completed)
         let atShell = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -33,13 +37,14 @@ final class LaunchTest: XCTestCase {
         atShell.lifetime = .keepAlways
         add(atShell)
         for name in ["Playlists", "Search", "Tools", "Library"] {
-            let tab = app.descendants(matching: .any)[name]
-            XCTAssertTrue(tab.waitForExistence(timeout: 30), name)
+            XCTAssertTrue(app.descendants(matching: .any)[name].waitForExistence(timeout: 30), name)
+            guard let tab = onBar(name) else { return XCTFail("no \(name) on the bar") }
             tab.tap()
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: tab)], timeout: 30), .completed, name)
         }
-        // The bar holds those four only: the tabs the default leaves off, Downloads among them, are not on it.
-        for name in ["Queues", "Favourites", "Downloads", "Books", "Insights", "Huddle"] {
+        // The bar holds those four only: the tabs the default leaves off, Downloads among them, are not on it. Huddle is at
+        // the end of every header instead (HuddleTabTest).
+        for name in ["Queues", "Favourites", "Downloads", "Books", "Insights"] {
             XCTAssertFalse(app.descendants(matching: .any)[name].exists, name)
         }
     }
