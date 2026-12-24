@@ -99,6 +99,8 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
  * take (its MetaDataUtils, MP3Extractor and MPEG4Extractor, and MediaProvider's scan). [open] makes a file's asset.
  */
 internal class AvTagReader(
+    /** Starts loading an asset's tags and length, and tells when that has ended. */
+    private val load: (AVURLAsset, () -> Unit) -> Unit = { asset, told -> asset.loadValuesAsynchronouslyForKeys(KEYS, told) },
     private val open: (Path) -> AVURLAsset = { AVURLAsset(uRL = NSURL.fileURLWithPath(it.toString()), options = null) },
 ) : TagReader {
     override fun read(path: Path, song: Song, limitMs: Long): TagsRead = autoreleasepool {
@@ -138,7 +140,7 @@ internal class AvTagReader(
     /** Loads [asset]'s tags and length; null once it has them. */
     private fun failure(asset: AVURLAsset, limitMs: Long): TagsRead? {
         val told = dispatch_semaphore_create(0)
-        asset.loadValuesAsynchronouslyForKeys(KEYS) { dispatch_semaphore_signal(told) }
+        load(asset) { dispatch_semaphore_signal(told) }
         val inTime = dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, limitMs * NSEC_PER_MSEC.toLong())) == 0L
         return when {
             // Also after the time: its clock runs on while iOS has KJB suspended, and the answer may be in.
