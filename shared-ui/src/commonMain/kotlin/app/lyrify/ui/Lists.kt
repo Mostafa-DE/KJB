@@ -179,7 +179,7 @@ data class LibraryHead(val opensOn: LibraryTab, val recap: YearMonth?, val frien
  * A row that opens something (a folder, an artist, a playlist, a queue): its tile, title, line and a chevron. One
  * TalkBack stop. With [favourite] a second tap soon after the one that opened it makes that a favourite
  * ([doubleTapFavourite]). A song's row (a friend's play) ends its line with the song's length, [lengthMs]. An empty
- * [sub] keeps the line's room and says nothing (a count still read).
+ * [sub] keeps the line's room and says nothing (a count still read). No button without [onClick].
  */
 @Composable
 fun NavRow(
@@ -192,7 +192,7 @@ fun NavRow(
     favourite: FavouriteTarget? = null,
     lead: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = { Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val words = description ?: listOfNotNull(title, sub?.ifEmpty { null }, lengthWords(lengthMs).ifEmpty { null }).joinToString(", ")
     Row(
@@ -203,7 +203,7 @@ fun NavRow(
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(16.dp))
             .doubleTapFavourite(favourite)
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics(mergeDescendants = true) { contentDescription = words }
             .heightIn(min = 64.dp)
             .padding(horizontal = 8.dp, vertical = 8.dp),

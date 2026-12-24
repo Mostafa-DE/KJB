@@ -434,24 +434,25 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                         if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)
                                     }
                                 },
-                            ) {
-                                when (match) {
-                                    is Match.Found -> if (graph.features.player) playIt(graph.player, match.song, play, name, player)
-                                    // Its question plays the song on Yes, as a card's sheet asks it only with the player.
-                                    is Match.Maybe -> if (graph.features.player) asking = play to match.song
-                                    // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
-                                    // its line says so.
-                                    Match.Missing -> if (copy?.offered == true && !getting) {
-                                        getting = true
-                                        scope.launch {
-                                            if (files.getCopy(friendId, play.song)) toasts.show(getString(Res.string.huddle_copy_asked, name)) else toasts.say(Res.string.huddle_no_answer)
-                                            getting = false
+                                // Without the player only one not here does something: their phone's copy.
+                                onClick = if (!graph.features.player && (match != Match.Missing || copy?.offered != true)) null else ({
+                                    when (match) {
+                                        is Match.Found -> playIt(graph.player, match.song, play, name, player)
+                                        is Match.Maybe -> asking = play to match.song
+                                        // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
+                                        // its line says so.
+                                        Match.Missing -> if (copy?.offered == true && !getting) {
+                                            getting = true
+                                            scope.launch {
+                                                if (files.getCopy(friendId, play.song)) toasts.show(getString(Res.string.huddle_copy_asked, name)) else toasts.say(Res.string.huddle_no_answer)
+                                                getting = false
+                                            }
                                         }
+                                        // Not matched yet (the library is being read): nothing to play or ask for.
+                                        null -> Unit
                                     }
-                                    // Not matched yet (the library is being read): nothing to play or ask for.
-                                    null -> Unit
-                                }
-                            }
+                                }),
+                            )
                         }
                     }
                 }

@@ -317,13 +317,11 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `Play along moves the player to the friend's place even when their song's queue plays already, and Join and play is for a song`() {
+    fun `Play along is gone from a friend's sheet, and an invite's card keeps one ticket`() {
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText()
         // Changed on purpose (fx13): Play along is gone, Camp plays along.
         assertFalse(sheets.contains("playAlongMs(play, System.currentTimeMillis())"))
         val invite = uiSources().single { it.name == "HuddleInvite.kt" }.readText()
-        // Changed on purpose (U2h-a council r2 B1): and only where the phone has the player.
-        assertTrue(invite.contains("if (card?.kind == CardKind.SONG && found is Match.Found && LocalUiGraph.current.features.player) {"))
         assertTrue(invite.contains("val ticket = rememberSaveable { Uuid.random().toString() }"))
         assertTrue(invite.contains("huddle.ticketLink(ticket, card)"))
     }

@@ -395,7 +395,7 @@ fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (String) -> U
                         stringResource(Res.string.huddle_join),
                         onClick = { join(false) },
                         modifier = Modifier.weight(1f),
-                        kind = if (card?.kind == CardKind.SONG && found is Match.Found) ButtonKind.SECONDARY else ButtonKind.PRIMARY,
+                        kind = if (card?.kind == CardKind.SONG && found is Match.Found && LocalUiGraph.current.features.player) ButtonKind.SECONDARY else ButtonKind.PRIMARY,
                         enabled = ready,
                     )
                 }

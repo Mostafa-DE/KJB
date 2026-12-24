@@ -427,7 +427,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
-            footer = {
+            // No room for buttons where none shows: without the player, only Send back and a song not here have one.
+            footer = if (other == null && !graph.features.player && !(answerable && (offer == PeekOffer.Missing || offer is PeekOffer.Play && graph.features.sendSongs))) null else ({
                 when {
                     // Asked for, it is done even if the sheet closes meanwhile, as Download is.
                     other != null -> {
@@ -464,7 +465,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                         if (graph.features.player) LyrifyButton(stringResource(Res.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
                         if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
                     }
-                    offer is PeekOffer.Ask && graph.features.player -> {
+                    offer is PeekOffer.Ask -> {
                         LyrifyButton(
                             stringResource(Res.string.huddle_maybe_yes),
                             onClick = {
@@ -479,9 +480,9 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                     // Not here, from a friend still here (fx13): its own file's step, else Get <name>'s copy, as their song's sheet.
                     answerable -> FriendSongButton(checkNotNull(friend), song, offer, copy, Modifier.fillMaxWidth()) { found -> play(listOf(found)) }
                     // A past friend's card, or one you sent: nothing to play until it is here.
-                    graph.features.player -> LyrifyButton(stringResource(Res.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
+                    else -> LyrifyButton(stringResource(Res.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
                 }
-            },
+            }),
         ) {
             SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
@@ -517,7 +518,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
             when {
                 // The question, where the chip says the song is here (a chip of its file says it itself).
                 other != null && (match is Match.Found || match is Match.Maybe) -> Text(stringResource(Res.string.huddle_file_other_copy), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                offer is PeekOffer.Ask -> Row(
+                offer is PeekOffer.Ask && graph.features.player -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
@@ -537,12 +538,12 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
-        footer = {
+        footer = if (!graph.features.player && !(answerable && graph.features.sendSongs)) null else ({
             if (have.isNotEmpty() && graph.features.player) {
                 LyrifyButton(pluralStringResource(Res.plurals.huddle_play_found, have.size, plainNumber(have.size.toLong())), onClick = { play(have) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
             }
             if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
-        },
+        }),
     ) {
         SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
         Fact(if (card.kind == CardKind.ALBUM) glyph(Glyph.ALBUM) else glyph(Glyph.QUEUE_MUSIC), cardLine(card))

@@ -164,8 +164,14 @@ class PhotosIosTest {
         val swiped = PhotoPick(1024) { given += it }
         swiped.presentationControllerDidDismiss(UIPresentationController(UIViewController(), null))
         assertFalse(swiped in pickers, "a swipe down lets it go at once")
-        // A late answer to the picker swiped away changes nothing.
-        swiped.picker(PHPickerViewController(PHPickerConfiguration()), emptyList<Any>())
+        // A late answer to the picker swiped away is not even read.
+        var read = false
+        swiped.picker(PHPickerViewController(PHPickerConfiguration()), object : AbstractList<Any>() {
+            override val size get() = 0.also { read = true }
+
+            override fun get(index: Int): Any = error("no photo")
+        })
+        assertFalse(read, "a late answer is left alone")
         assertEquals(emptyList(), given)
         assertTrue(pickers.isEmpty(), "neither is held any more")
     }
