@@ -18,6 +18,7 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
@@ -72,7 +73,7 @@ interface UiGraph {
     /** The player's extras: speeds, the part repeating, bookmarks and the sleep timer (PlayerChips.kt). */
     val extras: PlayerExtras
 
-    /** The books, for the speed of the one playing ([rememberBookSpeed]). */
+    /** The books, for the speed and the chapter of the one playing ([rememberBookSpeed], [rememberBookNow]). */
     val books: BookStore
 
     /** The output music plays on, for its own "My speaker is late" (Camp settings). */
@@ -115,6 +116,22 @@ interface UiGraph {
      * ([PlayerUiPort.cycleShuffle]).
      */
     suspend fun smartShuffleOneIn(): Int
+
+    /**
+     * The song sheets [sheets] has open over the player: its Add to, Song info, Send, tone, cut and Move to trash. A slot
+     * (u-plan.md 8.1's Slots rule): Android's is SongSheetsHost.kt's, till U4c moves it and drops this; the iPhone draws none.
+     */
+    @Composable
+    fun SongSheetsHost(sheets: SongSheets)
+
+    /** Song info of the song at [path] opened from the player, for what the user looks at. */
+    fun songOpened(path: String)
+
+    /** The phone's share sheet with [songs]' files, each named by [title]; what stopped it is said in a toast. */
+    suspend fun shareSongs(songs: List<Song>, title: (Song) -> String)
+
+    /** "Play on": the phone's own output picker (the phone, Bluetooth speakers and headphones); false when none opened. */
+    fun playOn(): Boolean
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)

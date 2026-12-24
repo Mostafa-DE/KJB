@@ -19,6 +19,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.NoPlaylists
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
@@ -103,6 +104,19 @@ internal object IosUiGraph : UiGraph {
 
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
+
+    /** None till U4c moves the song sheets. */
+    @Composable
+    override fun SongSheetsHost(sheets: SongSheets) = Unit
+
+    /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
+    override fun songOpened(path: String) = Unit
+
+    /** None till U4c, whose song sheet asks for it. */
+    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) = Unit
+
+    /** None till U4c brings AVRoutePickerView over the song sheet's Play on tile: the player says it could not open. */
+    override fun playOn(): Boolean = false
 
     /** None till U2h: Huddle is off on the iPhone; U2h keeps the answer for the iPhone's matcher. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit

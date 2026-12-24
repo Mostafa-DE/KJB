@@ -467,6 +467,9 @@ sealed interface OpenSheet {
     data class SendTo(val songs: List<SongRef>, val kind: CardKind, val name: String? = null) : OpenSheet
 }
 
+/** What a song's lyrics can be shared as: plain ones as text, synced ones as text or as their `.lrc`. */
+enum class LyricsShare { PLAIN, SYNCED }
+
 /**
  * The song sheet a page was opened from (Go to album, Go to artist): Back from that page shows [sheet] again, from the
  * sheet host at [at] (its place in the composition, [SongSheetsHost]), over its list as it was.

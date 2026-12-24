@@ -118,7 +118,7 @@ fun BookmarksPage(onBack: () -> Unit) {
                                 }
                                 Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)) {
                                     BookmarkList(group.marks, group.book) { at ->
-                                        jumpTo(context, at.song, at.mark.positionMs)
+                                        PlayerGraph.connection(context).jumpTo(at.song, at.mark.positionMs)
                                         nav.show(FullScreen.Player)
                                     }
                                 }

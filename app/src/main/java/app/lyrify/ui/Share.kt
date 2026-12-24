@@ -109,9 +109,6 @@ fun songsShare(songs: List<SharedSong>, several: (Int) -> String): ShareRequest 
 
 // Lyrics
 
-/** What a song's lyrics can be shared as: plain ones as text, synced ones as text or as their `.lrc`. */
-enum class LyricsShare { PLAIN, SYNCED }
-
 /**
  * What the song with the `.lrc` text [lrc] (null without one) and the ledger [entry] can share: SYNCED for timed lines
  * with words, PLAIN for untimed words or the plain lyrics the player shows without a file (LRCLIB's, [plainRecord], or

@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -175,7 +177,7 @@ class PlayerExtrasRowTest {
     /** The words of each chip [everything] turns on. */
     private fun chipWords(): List<String> = listOf(
         sharedWords("suggest_mood_lost"),
-        words(R.string.speed_value, speedNumber(1.25f)),
+        sharedWords("speed_value", speedNumber(1.25f)),
         sharedWords("part_chip"),
         sharedPlural("sleep_songs_chip", SONGS_LEFT, plainNumber(SONGS_LEFT.toLong())),
     )
@@ -253,7 +255,7 @@ class PlayerExtrasRowTest {
         everything(on = true)
         val pill = sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))
         val top = compose.onNodeWithText(pill).getBoundsInRoot().top
-        assertEquals("the pill's top and the speed's", top.value, compose.onNodeWithText(words(R.string.speed_value, speedNumber(1.25f))).getBoundsInRoot().top.value, 1f)
+        assertEquals("the pill's top and the speed's", top.value, compose.onNodeWithText(sharedWords("speed_value", speedNumber(1.25f))).getBoundsInRoot().top.value, 1f)
         compose.onAllNodesWithText(words(R.string.suggest_keep_mood), substring = true).assertCountEquals(0)
         compose.onNodeWithText(pill).performClick()
         compose.waitForIdle()
@@ -289,9 +291,9 @@ class PlayerExtrasRowTest {
 
     /**
      * The real player, its library the made-up one, playing [playing] as a suggestion [by] after [seed]: for
-     * [Suggested.MOOD], in the queue that keeps [seed]'s mood.
+     * [Suggested.MOOD], in the queue that keeps [seed]'s mood. [over] is drawn over the player.
      */
-    private fun player(by: Suggested) {
+    private fun player(by: Suggested, over: @Composable () -> Unit = {}) {
         val activity = compose.activity
         val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(seed, playing))), flowOf(Settings()), scope))
         // The player's connection is made once per process, over the library of its time: made again over this one.
@@ -318,7 +320,7 @@ class PlayerExtrasRowTest {
                 fed.at(fed.current!!.items.last().uid, now = 2)
             }
         }
-        compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView(Settings()) } } }
+        compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView(Settings()) }; over() } }
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()
             PlayerGraph.connection(activity).ui.value?.song?.path == playing.path
@@ -412,18 +414,18 @@ class PlayerExtrasRowTest {
         val (_, speed, part, sleep) = chipWords()
         compose.onNodeWithText(speed).performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(words(R.string.speed_title)).assertExists()
-        compose.onNodeWithText(words(R.string.speed_done)).performClick()
+        compose.onNodeWithText(sharedWords("speed_title")).assertExists()
+        compose.onNodeWithText(sharedWords("speed_done")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(words(R.string.speed_title)).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("speed_title")).assertDoesNotExist()
         compose.onNodeWithText(part).performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(null, extras.state.value.part)
         compose.onNodeWithText(part).assertDoesNotExist()
-        compose.waitUntil(10_000) { toasts.current?.toast?.text == words(R.string.part_stopped) }
+        compose.waitUntil(10_000) { toasts.current?.toast?.text == sharedWords("part_stopped") }
         compose.onNodeWithText(sleep).performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(words(R.string.sleep_title)).assertExists()
+        compose.onNodeWithText(sharedWords("sleep_title")).assertExists()
     }
 
     @Test
@@ -446,10 +448,74 @@ class PlayerExtrasRowTest {
                 books.change { it.withSpeed(library.books.single(), Speed(1.5f)) }
             }
             compose.setContent { Shell(1f) { ExtrasChips(ui, extras, camp = false, onSpeed = {}, onSleep = {}, onStopPart = {}) } }
-            compose.onNodeWithText(words(R.string.speed_value, "1.5")).assertExists()
-            compose.onNodeWithText(words(R.string.speed_value, "1.25")).assertDoesNotExist()
+            compose.onNodeWithText(sharedWords("speed_value", "1.5")).assertExists()
+            compose.onNodeWithText(sharedWords("speed_value", "1.25")).assertDoesNotExist()
         } finally {
             compose.runOnUiThread { books.change { before } }
+        }
+    }
+
+    @Test
+    fun playOnSongInfoAndShareGoThroughTheGraphAndPlayOnSaysWhenNothingOpened() {
+        val asked = mutableListOf<String>()
+        val graph = object : UiGraph by uiGraph {
+            override fun playOn(): Boolean = false.also { asked += "play on" }
+            override fun songOpened(path: String) {
+                asked += "opened $path"
+            }
+            override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) {
+                asked += "share ${songs.map(title)}"
+            }
+
+            @Composable
+            override fun SongSheetsHost(sheets: SongSheets) = BasicText("sheet ${sheets.open}")
+        }
+        val item = QueueItem(uid = 1, song = playing.ref)
+        val queue = Queue("q", QueueSource(SourceKind.SONGS, "songs", ""), listOf(item))
+        val ui = PlayerUi(QueueBook(listOf(queue), queue.id), queue, item, playing, playing = true, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
+        lateinit var extras: PlayerExtrasUi
+        compose.setContent {
+            Shell(1f) {
+                CompositionLocalProvider(LocalUiGraph provides graph) {
+                    extras = rememberPlayerExtras()
+                    PlayerExtrasHost(extras, ui)
+                }
+            }
+        }
+        fun route(route: PlayerRoute, of: PlayerUi = ui) = compose.runOnIdle { assertTrue(extras.route(route, of, Settings().library, null)) }
+        route(PlayerRoute.PLAY_ON)
+        compose.waitUntil(10_000) { toasts.current?.toast?.text == sharedWords("play_on_none") }
+        route(PlayerRoute.SONG_INFO)
+        compose.onNodeWithText("sheet ${OpenSheet.Info(playing.ref)}").assertExists()
+        route(PlayerRoute.SHARE)
+        // A song the library does not know has no file to share: the graph says so.
+        route(PlayerRoute.SHARE, ui.copy(song = null))
+        compose.waitForIdle()
+        assertEquals(listOf("play on", "opened ${playing.path}", "share [Copper Sky]", "share []"), asked)
+    }
+
+    @Test
+    fun aBookmarkInTheSongSheetPlaysItsSongFromThereInsideTheQueuePlaying() {
+        var closed = 0
+        player(Suggested.AUTOPLAY) { Column { SongBookmarks(seed.ref) { closed++ } } }
+        val core = PlayerGraph.core(compose.activity)
+        val extras = PlayerGraph.extras(compose.activity)
+        val before = extras.state.value
+        val queue = core.book.value.currentId
+        try {
+            compose.runOnUiThread { extras.change { it.withBookmark(seed.ref, 62_000, "Tide in")!!.first } }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(sharedWords("bookmark_play_from", "1:02", "Tide in")).performClick()
+            compose.waitUntil(10_000) { core.book.value.current?.let { it.items[it.index].song.path } == seed.path }
+            assertEquals(queue, core.book.value.currentId)
+            assertEquals(62_000L, core.book.value.current?.positionMs)
+            assertEquals(seed.path, extras.jumpingTo)
+            assertEquals(1, closed)
+        } finally {
+            compose.runOnUiThread {
+                extras.change { before }
+                extras.jumpingTo = null
+            }
         }
     }
 

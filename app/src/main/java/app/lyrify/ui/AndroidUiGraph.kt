@@ -1,8 +1,12 @@
 package app.lyrify.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.res.Resources
+import android.media.MediaRouter2
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
@@ -25,12 +29,16 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.SettingsStore
+import app.lyrify.stats.StatsGraph
+import app.lyrify.stats.Target
+import app.lyrify.stats.TargetKind
 import app.lyrify.suggestions.SuggestionsGraph
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +119,27 @@ class AndroidUiGraph(
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 
+    @Composable
+    override fun SongSheetsHost(sheets: SongSheets) = app.lyrify.ui.SongSheetsHost(sheets)
+
+    override fun songOpened(path: String) = StatsGraph.interactions(context).opened(Target(TargetKind.SONG, path))
+
+    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) = toasts.say(context.resources, shareSongs(context, songs, title))
+
+    /** On Android 14 and later the system's switcher; before, the settings panel for media output, else Bluetooth settings. No Cast library. */
+    override fun playOn(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && MediaRouter2.getInstance(context).showSystemOutputSwitcher()) return true
+        val panel = Intent(MEDIA_OUTPUT_PANEL).putExtra(MEDIA_OUTPUT_PACKAGE, context.packageName)
+        return listOf(panel, Intent(Settings.ACTION_BLUETOOTH_SETTINGS)).any { intent ->
+            try {
+                context.startActivity(intent)
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            }
+        }
+    }
+
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Downloads.answer(context, song, path, yes)
 
     override val shareSheet: ShareSheet = object : ShareSheet {
@@ -123,3 +152,7 @@ class AndroidUiGraph(
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     }
 }
+
+/** The settings panel for media output on Android 11 to 13 (what AndroidX's output switcher opens there). */
+private const val MEDIA_OUTPUT_PANEL: String = "com.android.settings.panel.action.MEDIA_OUTPUT"
+private const val MEDIA_OUTPUT_PACKAGE: String = "com.android.settings.panel.extra.PACKAGE_NAME"

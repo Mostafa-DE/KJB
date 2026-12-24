@@ -152,10 +152,13 @@ interface PlayerUiPort : PlaybackCommands {
     fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource)
 
     /**
-     * A bookmark's jump to [song] at [positionMs] while this phone's copy of its Camp queue plays: never inside the copy, it asks
-     * first as a Play (`orCamp`); just here, the song alone from the mark.
+     * A bookmark's jump: [song] plays from [positionMs] inside the queue playing (the song playing: a seek; a song not in
+     * the queue: Play next first), and it does not also resume at a place kept for it. A book's file plays its book's own
+     * queue from there instead (`toBookmark`), as a book always does, also while it plays: as music, reached by playing on,
+     * it goes to its book; in its book's queue that is a seek too. While this phone's copy of its Camp queue plays, never
+     * inside the copy: it asks first as a Play (`orCamp`); just here, the song alone from the mark.
      */
-    fun markAlone(song: SongRef, positionMs: Long)
+    fun jumpTo(song: SongRef, positionMs: Long)
 
     fun rename(queueId: String, name: String): Boolean
 

@@ -476,26 +476,6 @@ fun ownNow(ui: PlayerUi?, settings: LibrarySettings): OwnNow? {
     )
 }
 
-/** Where the player's "⋯", its sleep chip and its lyrics panel lead: P2's extras ([PlayerExtrasUi]) and P3's lyrics. */
-enum class PlayerRoute {
-    ADD_TO,
-    SPEED,
-    REPEAT_PART,
-    BOOKMARK,
-    BOOKMARKS,
-    PLAY_ON,
-    MAKE_TONE,
-    CUT,
-    SHARE,
-    SHARE_LYRICS,
-    SEND,
-    SONG_INFO,
-    SLEEP,
-    SEARCH_LYRICS,
-    LYRICS_TEXT,
-    MOVE_TO_TRASH,
-}
-
 // The Now bar's own player
 
 /** KJB's own player for the Now bar; also keeps the screens connected to the player while the app is in view. */

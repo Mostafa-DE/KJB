@@ -675,6 +675,15 @@ class ChromeTest {
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
+
+        @Composable
+        override fun SongSheetsHost(sheets: SongSheets) = error("ChromeTest opens no song sheet")
+
+        override fun songOpened(path: String) = error("ChromeTest opens no song")
+
+        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) = error("ChromeTest shares nothing")
+
+        override fun playOn(): Boolean = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {

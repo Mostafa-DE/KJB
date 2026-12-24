@@ -756,8 +756,8 @@ class ReorderHandleTest {
             },
             "D8 a bookmark's jump asks first, and Just for me plays its song alone from the mark" to {
                 state(null, null)
-                asks(listOf(old[1])) { jumpTo(activity, old[1], 30_000) }
-                compose.runOnUiThread { jumpTo(activity, old[1], 30_000) }
+                asks(listOf(old[1])) { connection.jumpTo(old[1], 30_000) }
+                compose.runOnUiThread { connection.jumpTo(old[1], 30_000) }
                 settle()
                 compose.runOnUiThread { connection.picked(play = true) }
                 settle()
@@ -1115,7 +1115,7 @@ class ReorderHandleTest {
             },
             "a bookmark's jump asks first" to {
                 state(listening, null)
-                jumpTo(activity, old[1], 30_000)
+                connection.jumpTo(old[1], 30_000)
                 settle()
                 val pick = checkNotNull(connection.campPick.value) { "no Camp sheet" }
                 connection.picked(play = false)

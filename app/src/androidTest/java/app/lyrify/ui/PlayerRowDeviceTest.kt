@@ -76,8 +76,8 @@ class PlayerRowDeviceTest {
 
     @Test
     fun atFontScaleTwoARunningTimersMenuRowKeepsItsNameAndWhatIsLeftWhole() {
-        val name = context.getString(R.string.sleep_title)
-        val left = context.getString(R.string.sleep_end_of_song)
+        val name = sharedWords("sleep_title")
+        val left = sharedWords("sleep_end_of_song")
         val spoken = sharedWords("sleep_chip_end")
         show(dark = true) { Box(Modifier.requiredWidth(MENU)) { MenuRow(name, R.drawable.ic_snooze, {}, detail = left, description = spoken) } }
         for (words in listOf(name, left)) {
@@ -97,7 +97,7 @@ class PlayerRowDeviceTest {
         val chips = listOf(
             sharedWords("speed_value_pitch", "1.25", "+2"),
             sharedWords("part_chip"),
-            context.getString(R.string.sleep_end_of_song),
+            sharedWords("sleep_end_of_song"),
         )
         show(dark = false) {
             Box(Modifier.requiredWidth(ROW).testTag(ROW_TAG)) {

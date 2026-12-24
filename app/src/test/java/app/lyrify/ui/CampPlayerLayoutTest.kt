@@ -3088,7 +3088,7 @@ class CampPlayerLayoutTest {
         try {
             compose.runOnUiThread { extras.change { it.copy(usual = Speed(1.25f), part = AbPart(own, 10_000, 20_000)) } }
             compose.setContent { Shell(1f) { ExtrasChips(ui, extras, camp, onSpeed = {}, onSleep = {}, onStopPart = {}) } }
-            val speed = compose.activity.getString(R.string.speed_value, speedNumber(1.25f))
+            val speed = sharedWords("speed_value", speedNumber(1.25f))
             val part = sharedWords("part_chip")
             compose.onNodeWithText(speed).assertExists()
             compose.onNodeWithText(part).assertExists()
