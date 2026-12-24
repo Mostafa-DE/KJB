@@ -130,6 +130,18 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `the song after one that was converted starts on the boundary sample too`() {
+        load("first-48-mono.wav", "second-44-stereo.wav", "first-48-mono.wav")
+        playToEnd()
+        val heard = output.span
+        assertEquals(43_200, heard.count(), 60)
+        assertEquals(listOf(0 to null, 1 to 14_400L, 0 to 13_230L), plays)
+        val wave = OfflineOutput.RATE / OfflineOutput.TONE
+        val off = (output.tone(heard.first + 2_000).second - output.tone(heard.first + 30_800).second - 28_800).mod(wave)
+        assertTrue(minOf(off, wave - off) < 0.2, "the third song is $off samples off")
+    }
+
+    @Test
     fun `rate 1_04 renders 1_04 times as fast with the pitch kept`() {
         engine.setSpeed(1.04f, 1f, keepPitch = true)
         load("first-48-mono.wav")
@@ -266,6 +278,22 @@ class AvNodeGraphIosTest {
             told.clear()
             output.left.clear()
         }
+    }
+
+    @Test
+    fun `a song of another rate starts at once and whole after the engine stopped`() {
+        load("first-48-mono.wav")
+        playToEnd()
+        engine.setPlayWhenReady(false)
+        output.engine.stop()
+        output.left.clear()
+        told.clear()
+        load("first-44-stereo.flac")
+        playToEnd()
+        val heard = output.span
+        assertTrue(heard.first in 0 until 6_000, "first heard at ${heard.first}")
+        assertEquals(14_400, heard.count(), 40)
+        output.assertOneTone(heard.first + 200..heard.last - 200)
     }
 
     @Test

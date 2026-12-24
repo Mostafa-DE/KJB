@@ -64,7 +64,7 @@ internal class IosPlayerGraph(
                 .collect { (book, songs) -> if (songs != null) bridge.sync(book, songs.resolver::find) }
         }
         scope.launch {
-            combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
+            combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect { if (!(mutant == 24)) engine.setRepeat(it) }
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
     }
@@ -75,7 +75,7 @@ internal class IosPlayerGraph(
         if (!play || ticks?.isActive == true) return
         ticks = scope.launch {
             while (engine.playWhenReady) {
-                engine.tick()
+                if (!(mutant == 23)) engine.tick()
                 delay(TICK_MS)
             }
         }
@@ -92,13 +92,13 @@ internal class IosPlayerGraph(
     /** Where the queue playing is (its song and position), into `playback.json`. */
     private fun savePlace() {
         val uid = engine.loaded.getOrNull(engine.index) ?: return
-        core.savePlace(uid, engine.positionMs)
+        if (!(mutant == 26)) core.savePlace(uid, engine.positionMs)
     }
 
     private inner class Follower : SlotListener {
         override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
             if (core.book.value.current?.items?.none { it.uid == uid } != false) return
-            if (!lap) core.change { it.at(uid, core.now()) }
+            if (!lap && !(mutant == 25)) core.change { it.at(uid, core.now()) }
             savePlace()
         }
 
@@ -109,9 +109,9 @@ internal class IosPlayerGraph(
 
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */
         override fun onEnded() {
-            if (engine.loaded.isEmpty() || following()) return
+            if ((mutant == 21) || engine.loaded.isEmpty() || (!(mutant == 20) && following())) return
             engine.setPlayWhenReady(false)
-            engine.seek(0, 0)
+            if (!(mutant == 22)) engine.seek(0, 0)
         }
     }
 

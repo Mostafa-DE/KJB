@@ -54,6 +54,8 @@ import kotlin.math.log2
  * sample too many each render while it waits, and lands early. A slot's times here count its song's frames from its last
  * play, so its node time is its player time.
  */
+internal var mutant = 0
+
 internal class AvNodeGraph(
     /** Today's file of a song's path; null for none. */
     private val fileOf: (String) -> Path?,
@@ -112,18 +114,19 @@ internal class AvNodeGraph(
     override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) {
         val source = opened?.takeIf { it.first == path }?.second ?: read(path) ?: return
         opened = null
-        if (source.rate != rate && slots[1 - slot].source == null) connect(source.rate)
+        if (!(mutant == 6) && source.rate != rate && ((mutant == 7) || slots[1 - slot].source == null)) connect(source.rate)
         val held = slots[slot]
         held.source = source
         val generation = held.generation
         val count = source.frames - fromFrame
         // .dataPlayedBack is never told while the engine renders by hand (tests).
         val told = if (engine.isInManualRenderingMode()) AVAudioPlayerNodeCompletionDataRendered else AVAudioPlayerNodeCompletionDataPlayedBack
-        held.node.scheduleSegment(source.file, source.first + fromFrame, count.toUInt(), null, told) { _ ->
+        held.node.scheduleSegment(source.file, source.first + (if ((mutant == 15)) 0 else fromFrame), count.toUInt(), null, told) { _ ->
+            if ((mutant == 19)) return@scheduleSegment done()
             dispatch_async(dispatch_get_main_queue()) {
                 // The engine's own stop runs this too: the slot is then not near its end, or renders nothing.
                 val at = lastRender(slot)?.frame ?: return@dispatch_async
-                if (held.generation == generation && at >= count - source.rate / 10) done()
+                if (held.generation == generation && ((mutant == 5) || at >= count - source.rate / 10)) done()
             }
         }
     }
@@ -136,14 +139,14 @@ internal class AvNodeGraph(
         val last = if (now > connectedAt) held.node.sample() else null
         val otherStart = other.start
         val otherSource = other.source
-        val start = if (atNodeFrame != null && otherStart != null && otherSource != null) {
+        val start = if (!(mutant == 3) && atNodeFrame != null && otherStart != null && otherSource != null) {
             // A render between the two connects leaves the nodes a buffer apart; one between these two reads does not count.
             val otherLast = other.node.sample()
             val apart = if (last != null && otherLast != null && held.node.sample() == last) last - otherLast else 0
-            otherStart + apart + ceil(atNodeFrame * rate / otherSource.rate).toLong()
+            otherStart + apart + ceil(atNodeFrame * (if ((mutant == 2)) 1.0 else rate / otherSource.rate)).toLong() + (if ((mutant == 1)) 1 else 0)
         } else {
             // A node counts on from the mixer's sample as it is connected. Two IO buffers on, as a render may run meanwhile.
-            (last ?: connectedAt) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
+            ((if ((mutant == 14)) null else last) ?: connectedAt) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
         }
         held.start = start
         held.askedAt = now
@@ -153,36 +156,36 @@ internal class AvNodeGraph(
 
     override fun stop(slot: Int) {
         val held = slots[slot]
-        held.generation++
+        if (!(mutant == 4)) held.generation++
         held.start = null
         held.source = null
         held.node.stop()
     }
 
     override fun setGain(slot: Int, gain: Float) {
-        slots[slot].node.volume = gain
+        if (!(mutant == 16)) slots[slot].node.volume = gain
     }
 
     override fun setRate(rate: Float, pitch: Float, keepPitch: Boolean) {
-        timePitch.rate = if (keepPitch) rate else 1f
+        timePitch.rate = if (keepPitch && !(mutant == 9)) rate else 1f
         timePitch.pitch = if (keepPitch) CENTS_PER_OCTAVE * log2(pitch) else 0f
-        varispeed.rate = if (keepPitch) 1f else rate
+        varispeed.rate = if (keepPitch || (mutant == 10)) 1f else rate
     }
 
     override fun lastRender(slot: Int): Render? {
         val held = slots[slot]
         val start = held.start ?: return null
         val source = held.source ?: return null
-        if (mixed() <= held.askedAt) return null
+        if (!(mutant == 11) && mixed() <= held.askedAt) return null
         val time = held.node.lastRenderTime?.takeIf { it.sampleTimeValid } ?: return null
-        val frame = floor((time.sampleTime - start) * source.rate / rate).toLong()
+        val frame = floor((time.sampleTime - start) * (if ((mutant == 17)) 1.0 else source.rate / rate)).toLong()
         return Render(frame, frame, if (time.hostTimeValid) (AVAudioTime.secondsForHostTime(time.hostTime) * 1e9).toLong() else nowNs)
     }
 
     /** The time pitch unit reads ahead of what it gives out, and its latency does not say so (it says 0). */
     override val pathDelayUs: Long
         get() {
-            val ahead = (LOOK_AHEAD + LOOK_AHEAD_AT_RATE * timePitch.rate) / (MIX_RATE * speed())
+            val ahead = (if ((mutant == 12)) 0f else LOOK_AHEAD + LOOK_AHEAD_AT_RATE * timePitch.rate) / (MIX_RATE * speed())
             val units = listOf(timePitch, varispeed, equalizer, limiter).sumOf { it.latency }
             return ((AVAudioSession.sharedInstance().outputLatency + ahead + units) * 1_000_000).toLong() + ioBufferUs
         }
@@ -202,14 +205,14 @@ internal class AvNodeGraph(
             return null // safe: how an initializer that failed reads in Kotlin; SlotEngine tells the song unreadable
         }
         // iOS trims AAC but not MP3. One it did trim is no longer whole MPEG frames.
-        val trim = if (file.length % MPEG_FRAMES == 0L) PayloadHash.mp3Gapless(at) else null
+        val trim = if (!(mutant == 13) && file.length % MPEG_FRAMES == 0L) PayloadHash.mp3Gapless(at) else null
         return Source(file, trim?.delay?.toLong() ?: 0, file.length - (trim?.let { it.delay + it.padding } ?: 0)).takeIf { it.frames > 0 }
     }
 
     private fun connect(rate: Double) {
         connectedAt = mixed()
         this.rate = rate
-        slots.forEachIndexed { bus, slot -> engine.connect(slot.node, songs, 0u, bus.toULong(), stereo(rate)) }
+        slots.forEachIndexed { bus, slot -> if (!(mutant == 8) || bus == 0 || rate == MIX_RATE) engine.connect(slot.node, songs, 0u, bus.toULong(), if ((mutant == 18)) AVAudioFormat(standardFormatWithSampleRate = rate, channels = 1u) else stereo(rate)) }
     }
 
     /** Whether the engine runs, started if it did not. */
