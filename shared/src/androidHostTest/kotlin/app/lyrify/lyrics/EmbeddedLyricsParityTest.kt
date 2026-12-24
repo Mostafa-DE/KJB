@@ -1,6 +1,10 @@
 package app.lyrify.lyrics
 
+import app.lyrify.decodeLatin1
+import app.lyrify.decodeUtf16
+import app.lyrify.inflateWithOkio
 import app.lyrify.lyrics.LyricsTagFixtures.frame
+import okio.Buffer
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -14,16 +18,15 @@ import java.util.zip.Inflater
 import kotlin.random.Random
 
 /**
- * The hand-written decoders and Okio's inflater against what EmbeddedLyrics used before it moved to :shared (I4c, lead
- * ruling 2026-12-21): java.nio's charsets and java.util.zip, on the same bytes, so Android reads every song's lyrics as
- * it did.
+ * What EmbeddedLyrics decodes with, against java.nio's charsets and java.util.zip on the same bytes: the iPhone's own
+ * decoders (Platform.kt), and Android's through a song file, which reads its lyrics as it did before I4c.
  */
 class EmbeddedLyricsParityTest {
     @get:Rule
     val folder = TemporaryFolder()
 
     @Test
-    fun `UTF-16 decodes as java nio does, malformed units included`() {
+    fun `the iPhone's UTF-16 decodes as java nio does, malformed units included`() {
         val single = (0..0xFFFF).map { units(it) } + units(0xD800, 0x41) + units(0xDC00, 0x41)
         val sets = INTERESTING.flatMap { a -> listOf(units(a)) + INTERESTING.flatMap { b -> listOf(units(a, b)) + INTERESTING.map { c -> units(a, b, c) } } }
         val random = Random(4)
@@ -31,7 +34,7 @@ class EmbeddedLyricsParityTest {
         val wrong = (NAMED_UTF16.values + single + sets + fuzz).flatMap { bytes -> listOf(bytes, bytes + 0x41) }.flatMap { bytes ->
             listOf(true, false).mapNotNull { littleEndian ->
                 val expected = String(bytes, if (littleEndian) Charsets.UTF_16LE else Charsets.UTF_16BE)
-                val actual = EmbeddedLyrics.utf16(bytes, littleEndian)
+                val actual = decodeUtf16(bytes, littleEndian)
                 if (expected == actual) null else "${bytes.toByteString().hex()} ${if (littleEndian) "LE" else "BE"}: ${expected.hexUnits()} != ${actual.hexUnits()}"
             }
         }
@@ -39,10 +42,10 @@ class EmbeddedLyricsParityTest {
     }
 
     @Test
-    fun `Latin-1 decodes as java nio does, 0x80 to 0xFF included`() {
+    fun `the iPhone's Latin-1 decodes as java nio does, 0x80 to 0xFF included`() {
         val all = ByteArray(256) { it.toByte() }
-        assertEquals(String(all, Charsets.ISO_8859_1), EmbeddedLyrics.latin1(all))
-        (0..255).forEach { assertEquals("byte $it", String(byteArrayOf(it.toByte()), Charsets.ISO_8859_1), EmbeddedLyrics.latin1(byteArrayOf(it.toByte()))) }
+        assertEquals(String(all, Charsets.ISO_8859_1), decodeLatin1(all))
+        (0..255).forEach { assertEquals("byte $it", String(byteArrayOf(it.toByte()), Charsets.ISO_8859_1), decodeLatin1(byteArrayOf(it.toByte()))) }
     }
 
     @Test
@@ -65,7 +68,7 @@ class EmbeddedLyricsParityTest {
     }
 
     @Test
-    fun `a compressed frame reads as java util zip inflated it, cut short, corrupt or with a preset dictionary`() {
+    fun `a compressed frame and the iPhone's inflater read as java util zip does, cut short, corrupt or with a preset dictionary`() {
         val body = LyricsTagFixtures.uslt((1..400).joinToString("\n") { "Made-up line $it" })
         val stream = deflate(body)
         val streams = mapOf(
@@ -80,6 +83,13 @@ class EmbeddedLyricsParityTest {
             "nothing" to ByteArray(0),
         ) + (0 until stream.size).associate { "cut to $it" to stream.copyOf(it) } +
             stream.indices.flatMap { i -> listOf(0x01, 0x80, 0xFF).map { flip -> "byte $i ^ $flip" to stream.copyOf().also { it[i] = (it[i].toInt() xor flip).toByte() } } }
+        // Nothing inflated is null from java.util.zip's loop and may be empty bytes from Okio: no frame reads either.
+        val okio = streams.mapNotNull { (name, bytes) ->
+            val expected = javaInflate(bytes)?.takeIf { it.isNotEmpty() }?.toByteString()
+            val actual = inflateWithOkio(Buffer().write(bytes), MAX_FRAME_BYTES.toLong())?.takeIf { it.isNotEmpty() }?.toByteString()
+            if (expected == actual) null else "$name: ${expected?.size} bytes != ${actual?.size} bytes"
+        }
+        assertEquals("the first of ${okio.size} streams Okio inflated unlike java.util.zip", emptyList<String>(), okio.take(10))
         // ID3v2.3: the frame's size before inflating, then the stream; the frame as it reads uncompressed is the oracle.
         val wrong = streams.mapNotNull { (name, bytes) ->
             val expected = javaInflate(bytes)?.let { read(it) }
@@ -87,6 +97,15 @@ class EmbeddedLyricsParityTest {
             if (expected == actual) null else "$name: ${expected?.words?.length} != ${actual?.words?.length} characters"
         }
         assertEquals("the first of ${wrong.size} streams read unlike java.util.zip inflated them", emptyList<String>(), wrong.take(10))
+    }
+
+    /** The JVM can't tell them apart by what they read, and a device's ICU could: so by the source. */
+    @Test
+    fun `only the iPhone calls its own decoders, and Android keeps the platform's`() {
+        val sources = File("src").walkTopDown().filter { it.extension == "kt" && "Test" !in it.relativeTo(File("src")).path.substringBefore('/') }.toList()
+        for (decoder in listOf("decodeLatin1", "decodeUtf16", "inflateWithOkio")) {
+            assertEquals(decoder, listOf("Platform.ios.kt", "Platform.kt"), sources.filter { decoder in it.readText() }.map { it.name }.sorted())
+        }
     }
 
     private fun read(usltBody: ByteArray, compressed: Boolean = false): TagLyrics? {
