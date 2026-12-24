@@ -24,6 +24,8 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.SettingsStore
+import app.lyrify.stats.PlaysQuery
+import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -54,6 +56,10 @@ class AndroidUiGraph(
     override val library: StateFlow<LibraryState> get() = LibraryGraph.repository(context).state
 
     override val playlists: PlaylistStore get() = LibraryGraph.playlists(context)
+
+    override val plays: PlaysQuery get() = Lyrify.plays(context)
+
+    override val playsWritten: StateFlow<Int> get() = StatsGraph.counter(context).written
 
     override val favourites: FavouritesPort get() = LibraryGraph.favourites(context)
 

@@ -40,4 +40,15 @@
     <string name="lib_renamed">Renamed</string>
     <string name="lib_playlist_deleted">Playlist deleted</string>
     <string name="lib_skip_sentence">Songs in a skipped folder stay on your phone but leave your library.</string>
+
+    <!-- Sort keys, which way round, and a custom order's moves -->
+    <string name="lib_after">%1$s · %2$s</string>
+    <string name="lib_sort">Sort</string>
+    <string name="lib_sort_title">Title</string>
+    <string name="lib_sort_artist">Artist</string>
+    <string name="lib_sort_album">Album</string>
+    <string name="lib_sort_year">Year</string>
+    <string name="lib_done">Done</string>
+    <string name="lib_move_up">Move up</string>
+    <string name="lib_move_down">Move down</string>
 </resources>

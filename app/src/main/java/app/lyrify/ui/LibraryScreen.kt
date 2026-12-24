@@ -463,7 +463,7 @@ private val AddedWhen.words: Int
 /** The Songs tab's chip: "Title", "Year · Oldest first" reversed, or "Title · Synced" while a filter is on. */
 @Composable
 private fun songsOrder(settings: LibrarySettings): String {
-    val sort = sortChip(settings.songSort.words, settings.songSort.ways, settings.songReversed)
+    val sort = sortChip(stringResource(settings.songSort.words), settings.songSort.ways, settings.songReversed)
     return if (settings.songFilter == LyricsFilter.ALL) sort else stringResource(R.string.lib_after, sort, stringResource(settings.songFilter.short))
 }
 
@@ -533,7 +533,7 @@ private fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, paddi
                         onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
                         onPlay = { playback.play(songs.map { it.ref }, 0, source) },
                         songs = songs.size,
-                        sort = sortChip(order.words, order.ways, reversed),
+                        sort = sortChip(stringResource(order.words), order.ways, reversed),
                         onSort = { sorting = true },
                         gutter = 0.dp,
                     )
@@ -640,7 +640,7 @@ private fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padd
                         onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
                         onPlay = { playback.play(songs.map { it.ref }, 0, source) },
                         songs = songs.size,
-                        sort = sortChip(order.words, order.ways, reversed),
+                        sort = sortChip(stringResource(order.words), order.ways, reversed),
                         onSort = { sorting = true },
                     )
                 }

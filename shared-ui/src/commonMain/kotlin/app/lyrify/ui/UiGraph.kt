@@ -18,6 +18,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.SettingsStore
+import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -41,6 +42,10 @@ interface UiGraph {
     /** The library as read, and the playlists and Favourites ([rememberLibraryUi], [rememberSongActions]). */
     val library: StateFlow<LibraryState>
     val playlists: PlaylistStore
+
+    /** Each song's plays, and how many times the play log was written, for the lists sorted by plays ([rememberPlays]). */
+    val plays: PlaysQuery
+    val playsWritten: StateFlow<Int>
 
     /** Favourites, for a song's heart ([rememberHeart]). */
     val favourites: FavouritesPort

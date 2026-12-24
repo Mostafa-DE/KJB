@@ -43,7 +43,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -64,7 +63,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -88,6 +86,7 @@ import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.QueueSource
 import kotlinx.coroutines.delay
 import java.io.Serializable
+import org.jetbrains.compose.resources.stringResource
 
 // What every Library page is built from: the state it reads, the list header, rows and tiles, and the song-list frame.
 
@@ -247,7 +246,6 @@ fun LazyListScope.songRows(
         val key = songRowKey(keys, at)
         val lift = reorder?.let { animateFloatAsState(if (it.heldKey == key) 1f else 0f, motion(Motion.press, reduced), label = "row lift") }
         var height by remember { mutableFloatStateOf(0f) }
-        val resources = LocalResources.current
         SongRow(
             song = song,
             ui = list.ui,
@@ -260,7 +258,7 @@ fun LazyListScope.songRows(
             onLongPress = { list.onSelection(SongSelection(setOf(song.path))) },
             onMore = { list.sheets.show(OpenSheet.Menu(song.ref, place(index))) },
             handle = reorder?.let { { DragHandle(it, shown, at, key) { height } } },
-            moves = if (reorder == null) emptyList() else rowMoves(at, shown.size).map { move -> CustomAccessibilityAction(resources.getString(move.words)) { reorder.move(at, move.to, shown.size); true } },
+            moves = if (reorder == null) emptyList() else rowMoves(at, shown.size).map { move -> CustomAccessibilityAction(stringResource(move.words)) { reorder.move(at, move.to, shown.size); true } },
             // An extension on the list, not a composable: reduced motion is read in the row.
             modifier = if (reorder != null && lift != null) {
                 reorderMotion(reorder, key, lift, MaterialTheme.colorScheme.surfaceContainerHigh, reduced, LocalDensity.current).onSizeChanged { height = it.height.toFloat() }
@@ -286,20 +284,6 @@ fun songRowKey(keys: List<Any>, at: Int): Any = keys.getOrNull(at) ?: PastTheKey
 
 /** The key of a song row asked for past its list's keys ([songRowKey]). */
 private data class PastTheKeys(val at: Int) : Serializable
-
-// The list header
-
-/** One choice of a few in a sort sheet: the chosen one on the brand's container with a check. */
-@Composable
-fun <T> SortSheet(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}) {
-    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, footer = { LyrifyButton(stringResource(R.string.lib_done), onDismiss, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) }) {
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
-        Column(Modifier.selectableGroup()) {
-            options.forEach { (value, words) -> MenuRow(words, icon = null, onClick = { onSelect(value) }, selected = value == selected) }
-        }
-        extra()
-    }
-}
 
 // Rows and tiles
 

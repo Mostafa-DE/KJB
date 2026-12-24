@@ -19,6 +19,8 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.SettingsStore
+import app.lyrify.stats.NoPlays
+import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +43,10 @@ internal object IosUiGraph : UiGraph {
     override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
 
     override val playlists: PlaylistStore = NoPlaylists
+
+    override val plays: PlaysQuery = NoPlays
+
+    override val playsWritten: StateFlow<Int> = MutableStateFlow(0)
 
     override val favourites: FavouritesPort = NoFavourites
 

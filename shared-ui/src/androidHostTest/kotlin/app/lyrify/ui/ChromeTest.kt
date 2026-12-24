@@ -42,6 +42,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
+import app.lyrify.stats.NoPlays
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -632,6 +633,8 @@ class ChromeTest {
         }
         override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
         override val playlists = NoPlaylists
+        override val plays = NoPlays
+        override val playsWritten = MutableStateFlow(0)
         override val favourites = object : FavouritesPort by NoFavourites {
             override val songs: Flow<List<SongRef>> = hearts
 

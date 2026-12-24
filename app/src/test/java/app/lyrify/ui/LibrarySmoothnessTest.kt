@@ -298,9 +298,9 @@ class LibrarySmoothnessTest {
             compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_custom))).onFirst().performClick()
             compose.onAllNodesWithText(activity.getString(R.string.lib_sort_date_added)).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest }
-            compose.onAllNodesWithText(activity.getString(R.string.lib_way_oldest)).onFirst().performClick()
+            compose.onAllNodesWithText(sharedWords("lib_way_oldest")).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest.reversed() }
-            compose.onAllNodesWithText(activity.getString(R.string.lib_way_newest)).onFirst().performClick()
+            compose.onAllNodesWithText(sharedWords("lib_way_newest")).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest }
             assertEquals(ListSort(SortSongs.RECENTLY_ADDED), runBlocking { Lyrify.settings(activity).settings.first() }.library.sortOf(SongList.FAVOURITES))
         } finally {

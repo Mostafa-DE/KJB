@@ -159,4 +159,20 @@
     <string name="lib_hidden_sentence">Hidden songs stay on your phone and keep their plays, but no list, search, shuffle or stats shows them.</string>
     <string name="lib_hidden_empty_title">No hidden songs</string>
     <string name="lib_hidden_empty">Hide a song from its ⋯ menu and it waits here until you unhide it.</string>
+
+    <!-- Sort keys, which way round, and a custom order's moves -->
+    <string name="lib_sort_date_added">Date added</string>
+    <string name="lib_sort_play_count">Play count</string>
+    <string name="lib_sort_last_played">Last played</string>
+    <string name="lib_sort_length">Length</string>
+    <string name="lib_sort_file_name">File name</string>
+    <string name="lib_sort_way">Order</string>
+    <string name="lib_way_a_z">A to Z</string>
+    <string name="lib_way_z_a">Z to A</string>
+    <string name="lib_way_newest">Newest first</string>
+    <string name="lib_way_oldest">Oldest first</string>
+    <string name="lib_way_most">Most first</string>
+    <string name="lib_way_fewest">Fewest first</string>
+    <string name="lib_way_longest">Longest first</string>
+    <string name="lib_way_shortest">Shortest first</string>
 </resources>

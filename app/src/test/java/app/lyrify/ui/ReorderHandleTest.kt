@@ -1342,9 +1342,9 @@ class ReorderHandleTest {
         val moves = mutableListOf<List<SongRef>>()
         compose.setContent { Shell { Rows(listOf(lantern, bell, water), moves) } }
 
-        row("Tide Bell").performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_move_down))
+        row("Tide Bell").performCustomAccessibilityActionWithLabel(sharedWords("lib_move_down"))
         compose.waitForIdle()
-        row("Tide Bell").performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_move_up))
+        row("Tide Bell").performCustomAccessibilityActionWithLabel(sharedWords("lib_move_up"))
         compose.waitForIdle()
 
         assertEquals(listOf(listOf(lantern, water, bell), listOf(lantern, bell, water)).map { list -> list.map { it.ref } }, moves)
