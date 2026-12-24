@@ -298,6 +298,16 @@ internal fun shareFrom(root: UIViewController?, text: String): Boolean {
     return true
 }
 
+/** The key window's root controller; null without a window. */
+internal fun keyRoot(): UIViewController? = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController
+
+/** The controller shown on top from [root], to present over; null where iOS would show nothing: no window, a controller out of one, one on its way in or out. */
+internal fun topController(root: UIViewController?): UIViewController? {
+    var top = root ?: return null
+    while (true) top = top.presentedViewController ?: break
+    return top.takeIf { it.viewIfLoaded?.window != null && !it.beingPresented && !it.beingDismissed }
+}
+
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */
 internal object IosCovers : CoverPort {
     override val versions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap())

@@ -2,7 +2,9 @@
 
 package app.lyrify.library
 
+import app.lyrify.downloads.safeStem
 import app.lyrify.lyrics.EmbeddedLyrics
+import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -14,13 +16,16 @@ import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.readBytes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import okio.FileSystem
+import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.AVFoundation.AVKeyValueStatusLoaded
@@ -41,6 +46,8 @@ import platform.AVFoundation.stringValue
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileType
+import platform.Foundation.NSFileTypeDirectory
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDomainMask
@@ -53,15 +60,17 @@ import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_time
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
- * comes to the front, as the Files app and Finder change them behind it. Public for :shared-ui's Library tab, never in
- * Swift's header.
+ * comes to the front, as the Files app and Finder change them behind it, and [NEXT_LOOK] after each change. Public for
+ * :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
-class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, settings: Flow<Settings>, nextLook: Duration = NEXT_LOOK) {
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
         FileSystem.SYSTEM,
@@ -71,20 +80,67 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
             val observer = NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationWillEnterForegroundNotification, null, null) { _ -> trySend(Unit) }
             awaitClose { NSNotificationCenter.defaultCenter.removeObserver(observer) }
         },
+        move = ::moveWithoutReplacing,
     )
 
-    val repository = LibraryRepository(source, settings, scope, log = phoneLog)
+    val repository = LibraryRepository(
+        object : LibrarySource by source {
+            override fun stamp(): String? {
+                renameBackslashes(folder.toString(), top = true)
+                return source.stamp()
+            }
+        },
+        settings,
+        scope,
+        log = phoneLog,
+    )
+
+    val music = MusicImport(this)
+
+    /**
+     * Gives the folders, songs and .lrc files Finder put into the folder at [path] with a backslash in their name one both
+     * phones can have, as Okio can't name such a file, so the scan would leave it out. Nothing is ever replaced. The .lrc beside
+     * a song goes first, and when it can't be moved the song waits with it for the next scan.
+     */
+    private fun renameBackslashes(path: String, top: Boolean) {
+        val manager = NSFileManager.defaultManager
+        fun isFolder(at: String): Boolean = manager.attributesOfItemAtPath(at, null)?.get(NSFileType) == NSFileTypeDirectory
+        val names = manager.contentsOfDirectoryAtPath(path, null).orEmpty().map { it as String }
+            .filterNot { it.startsWith('.') || (top && it.equals(FolderSource.APP_DATA, ignoreCase = true)) }
+        val (folders, others) = names.partition { isFolder("$path/$it") }
+        folders.forEach { renameBackslashes("$path/$it", top = false) }
+        (folders.map { it to "" } + others.filter { it.substringAfterLast('.', "").lowercase() in FolderSource.READ }.map { name -> name.substringBeforeLast('.') to name.removePrefix(name.substringBeforeLast('.')) })
+            .filter { (stem) -> '\\' in stem }
+            .groupBy({ it.first }, { it.second })
+            .forEach { (stem, types) ->
+                val base = safeStem(stem, "Song")
+                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
+                    .first { name -> types.none { manager.fileExistsAtPath("$path/$name$it") } }
+                // Refuses when something has the name by now.
+                types.sortedByDescending { it.equals(".lrc", ignoreCase = true) }.all { manager.moveItemAtPath("$path/$stem$it", "$path/$name$it", null) }
+            }
+    }
+
+    init {
+        scope.launch { repository.keepLooking(nextLook) }
+    }
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()
 
     companion object {
+        /** From a change of the library to the graph's own next look. */
+        internal val NEXT_LOOK = 3.seconds
+
         private val lock = SynchronizedObject()
         private var made: IosLibraryGraph? = null
 
         /** The process's graph; [folder] is read only when it is made. */
         fun graph(folder: () -> Path = { documents() }): IosLibraryGraph = synchronized(lock) {
-            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also { made = it }
+            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also {
+                made = it
+                it.scope.launch(Dispatchers.IO) { putHint(it.folder) }
+            }
         }
 
         /** The graph let go, so the next [graph] makes another: for tests, as the process's lives as long as KJB. */
@@ -92,7 +148,19 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
             synchronized(lock) { made.also { made = null } }?.close()
         }
 
-        /** KJB's Documents folder, which the Files app and Finder show: songs and their .lrc files only (design 6.4). */
+        /** Says in [folder] what it's for while nothing else is there: the Files app doesn't show an empty one. */
+        internal fun putHint(folder: Path) {
+            if (FileSystem.SYSTEM.list(folder).any { !it.name.startsWith('.') }) return
+            try {
+                FileSystem.SYSTEM.write(folder / "Put your songs here.txt", mustCreate = true) {
+                    writeUtf8("KJB plays the songs you put in this folder. Lyrics go next to their song, in a .lrc file with the same name.\n")
+                }
+            } catch (_: IOException) {
+                // safe: a full phone, and the next start tries again
+            }
+        }
+
+        /** KJB's Documents folder, which the Files app and Finder show: songs, their .lrc files and [putHint]'s only (design 6.4). */
         fun documents(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, null, true, null)?.path).toPath()
     }
 }

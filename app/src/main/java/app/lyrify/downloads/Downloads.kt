@@ -273,12 +273,8 @@ object DownloadFolders {
      */
     private val AUDIO_TOPS = setOf("Music", "Download", "Podcasts")
     private val VIDEO_TOPS = setOf("Movies", "Download", "DCIM")
-    private val NOT_IN_NAMES = Regex("""[\\/:*?"<>|\p{Cntrl}]""")
     private const val MAX_DEPTH = 4
     private const val MAX_NAME = 64
-    private const val MAX_FILE_NAME = 120
-    private const val MAX_FILE_NAME_BYTES = 200
-    private const val FALLBACK = "download"
 
     /** A folder ("Music/KJB Downloads") for [kind]: a top folder it may use, then plain names, at most 4 deep. */
     fun valid(folder: String, kind: DlKind): Boolean {
@@ -297,19 +293,6 @@ object DownloadFolders {
         return if (testFolderOnly) "$root/${SharedWrites.TEST_FOLDER}$folder" else "$root/$folder"
     }
 
-    /**
-     * [name] (yt-dlp's) as a file name with the extension [ext] ([extension]): its own extension-like ending taken off,
-     * then no path or reserved signs, no leading dot, not too long.
-     */
-    fun safeName(name: String, ext: String): String {
-        val stem = name.substringAfterLast('.', "").takeIf(EXTENSION_LIKE::matches)?.let { name.substringBeforeLast('.') } ?: name
-        val base = stem.replace(NOT_IN_NAMES, "_").replace(Regex("\\s+"), " ").trim { it == ' ' || it == '.' }.take(MAX_FILE_NAME)
-            // Counted as the disk counts a name too, in UTF-8 bytes, with room for " (2)" and a hidden ".part" (c5); never half a character.
-            .let { name -> generateSequence(name) { it.dropLast(1) }.first { it.toByteArray().size <= MAX_FILE_NAME_BYTES && it.lastOrNull()?.isHighSurrogate() != true } }
-            .trim()
-        return "${base.ifEmpty { FALLBACK }}.$ext"
-    }
-
     /** [name] in [folder], or "Name (2).ext" and so on when a file already has it. */
     fun free(folder: File, name: String): File {
         val first = File(folder, name)
@@ -321,7 +304,6 @@ object DownloadFolders {
 
     /** The extensions a saved download may have: what yt-dlp makes of audio and video here. */
     private val EXTENSIONS = setOf("mp3", "m4a", "opus", "ogg", "webm", "mp4", "mkv")
-    private val EXTENSION_LIKE = Regex("[A-Za-z0-9]{1,8}")
 
     /** [name]'s extension when it is one KJB knows ([EXTENSIONS]), else its [kind]'s: mp3 or mp4. */
     fun extension(name: String, kind: DlKind): String =
