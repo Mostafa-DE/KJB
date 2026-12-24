@@ -8,6 +8,7 @@ class SafeNameTest {
     @Test
     fun `a folder keeps an ending that a song's name loses to its extension`() {
         assertEquals("Vol.2", safeStem("Vol.2", "Music"))
+        assertEquals("Vol.mp3", safeName("Vol.2", "mp3"))
         assertEquals("_Harbour_Glass_", safeStem(" ../Harbour\u0007Glass?. ", "Music"))
         assertEquals("Music", safeStem(" .. ", "Music"))
 
