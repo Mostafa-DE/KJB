@@ -1,7 +1,7 @@
 package app.lyrify.downloads
 
 /** What no folder's or file's name may hold. */
-val NOT_IN_NAMES: Regex = Regex("""[\\/:*?"<>|\p{Cntrl}]""")
+val NOT_IN_NAMES: Regex = Regex("""[\\/:*?"<>|\p{Cc}]""")
 private val EXTENSION_LIKE = Regex("[A-Za-z0-9]{1,8}")
 private const val MAX_FILE_NAME = 120
 private const val MAX_FILE_NAME_BYTES = 200
