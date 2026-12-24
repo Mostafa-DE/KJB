@@ -30,10 +30,13 @@ import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -698,7 +701,7 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -708,6 +711,7 @@ class AppShellTest {
             val graph = remember(app) {
                 object : UiGraph by app {
                     override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
+                    override val huddle get() = huddle ?: app.huddle
                 }
             }
             val scope = rememberCoroutineScope()
@@ -755,6 +759,33 @@ class AppShellTest {
         compose.runOnUiThread { mark.onTap!!() }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.companion_close)).assertExists()
+    }
+
+    /** u-plan.md A17: the row's badge comes from the cards friends sent, not from an empty list. */
+    @Test
+    @Config(qualifiers = "w412dp-h1600dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun toolsHuddleRowHasItsBadgeWhileACardAFriendSentIsNotOpened() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1)
+        val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit", friends = listOf(wren))), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog().also { log ->
+            runBlocking { assertTrue(log.keep(listOf(Received("m1", "f1", 5, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000))))), emptyList(), playsFrom = 0)) }
+        }, photos = tempPhotos(), opens = { true })
+        /** The badge's own colour in Huddle's row. */
+        fun badge() = compose.onNode(hasText("Huddle") and hasText("1 friend")).captureToImage().asAndroidBitmap().let { row ->
+            (0 until row.width).sumOf { x -> (0 until row.height).count { y -> row.getPixel(x, y) == LightBrandColors.highlight.toArgb() } }
+        }
+        try {
+            showShell(Tour(), track = null, huddle)
+            compose.onNodeWithContentDescription("Tools").performClick()
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("1 friend")).fetchSemanticsNodes().isNotEmpty() && badge() > 0 } }
+            assertTrue(badge() > 0)
+            runBlocking { assertTrue(huddle.opened("m1")) }
+            runCatching { compose.waitUntil(5_000) { badge() == 0 } }
+            assertEquals(0, badge())
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test

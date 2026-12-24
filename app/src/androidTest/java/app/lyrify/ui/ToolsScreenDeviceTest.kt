@@ -37,14 +37,14 @@ class ToolsScreenDeviceTest {
         }
         var retried = 0
         compose.setContent {
-            // ToolsScreen takes no track or session: the shell draws it whatever plays, here with nothing at all. Its header's
+            // AndroidToolsScreen takes no track or session: the shell draws it whatever plays, here with nothing at all. Its header's
             // Huddle opens with the shell's navigator (HH1).
             CompositionLocalProvider(
                 LocalLyrics provides shellLyrics(failed, onRetryFailed = { retried++ }),
                 LocalLedger provides rememberUpdatedState(failed),
                 LocalNavigator provides remember { Navigator(NavState.start(DockTab.TOOLS)) },
             ) {
-                ToolsScreen(rows = emptyList(), onOpen = {})
+                AndroidToolsScreen(rows = emptyList(), onOpen = {})
             }
         }
 

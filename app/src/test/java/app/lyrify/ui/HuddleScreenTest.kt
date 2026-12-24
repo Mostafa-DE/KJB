@@ -49,17 +49,17 @@ class HuddleScreenTest {
 
     @Test
     fun `Tools says what Huddle is for, then who waits, then how many friends with the cards not opened as the badge`() {
-        assertEquals(EntryRow(ToolLine.Text(R.string.huddle_tool_none), null), huddleEntry(HuddleState(), emptyList()))
+        assertEquals(EntryRow(RowLine.Text(R.string.huddle_tool_none), null), huddleEntry(HuddleState(), emptyList()))
         val waiting = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))
-        assertEquals(EntryRow(ToolLine.Text(R.string.huddle_tool_waiting), null), huddleEntry(waiting, emptyList()))
+        assertEquals(EntryRow(RowLine.Text(R.string.huddle_tool_waiting), null), huddleEntry(waiting, emptyList()))
         // A friend request in a Camp is not an invite waiting on the Huddle page.
         val requested = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1, forSelf = "Auk".padEnd(22, '0'), campId = "camp-1")))
-        assertEquals(EntryRow(ToolLine.Text(R.string.huddle_tool_none), null), huddleEntry(requested, emptyList()))
+        assertEquals(EntryRow(RowLine.Text(R.string.huddle_tool_none), null), huddleEntry(requested, emptyList()))
         val friends = HuddleState(friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper")))
         // Changed on purpose: the cards come from the history (Huddle.inbox), not huddle.json.
         val inbox = listOf(Received("m1", "f1", 3, card), Received("m2", "f2", 2, card, opened = true), Received("m3", "gone", 1, card))
-        assertEquals(EntryRow(ToolLine.Count(R.plurals.huddle_friends, 2), 1), huddleEntry(friends, inbox))
-        assertEquals("cards left in huddle.json from before count no more", EntryRow(ToolLine.Count(R.plurals.huddle_friends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList()))
+        assertEquals(EntryRow(RowLine.Count(R.plurals.huddle_friends, 2), 1), huddleEntry(friends, inbox))
+        assertEquals("cards left in huddle.json from before count no more", EntryRow(RowLine.Count(R.plurals.huddle_friends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList()))
     }
 
     @Test

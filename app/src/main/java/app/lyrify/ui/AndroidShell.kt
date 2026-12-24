@@ -283,7 +283,7 @@ fun AppShell(
                                         DockTab.INSIGHTS -> ListeningPage(Page.Listening, root = true)
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
                                         DockTab.SEARCH -> SearchPage()
-                                        DockTab.TOOLS -> ToolsScreen(rows, nav::open)
+                                        DockTab.TOOLS -> AndroidToolsScreen(rows, nav::open)
                                     }
                                     else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiCounts?.first, aiCounts?.second ?: 0, counts, backup, versionName, checkActions, checkAnswers)
                                 }
