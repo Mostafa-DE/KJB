@@ -38,8 +38,8 @@ object LrcFormat {
     /** An LRCLIB timestamp: `[mm:ss]`, `[mm:ss.x]`, `[mm:ss.xx]` or `[mm:ss.xxx]` (also with `:` before the fraction). */
     private val LRCLIB_STAMP = Regex("""\[(\p{Nd}{1,4}):(\p{Nd}{1,2})(?:[.:](\p{Nd}{1,3}))?]""")
 
-    /** The longest one, "[mmmm:ss.xxx]". */
-    private const val MAX_STAMP_CHARS: Int = 13
+    /** The longest one, "[mmmm:ss.xxx]" in digits of two characters each. */
+    private const val MAX_STAMP_CHARS: Int = 22
 
     /** Samsung: a bracket at the very start of the line, then `mm:ss.SS` at the start of its content. */
     private val SAMSUNG_TAG = Regex("""^\[([^\[\]]+)]""")
@@ -58,16 +58,17 @@ object LrcFormat {
 
     /**
      * Timed lines of LRCLIB synced lyrics, sorted by time (stable). A line with several
-     * timestamps becomes one line per timestamp; header tags and untimed text are dropped.
+     * timestamps becomes one line per timestamp; header tags, untimed text and timestamps whose
+     * digits make no number ([timeMs]) are dropped.
      */
     fun parseLrclib(synced: String): List<LrcLine> = parseLrclib(synced, ::stamp)
 
     /**
-     * [parseLrclib] with [stamp] reading the timestamp a piece of a line starts with. A regex on Android copies all it is
+     * [parseLrclib] with [stampOf] reading the timestamp a piece of a line starts with. A regex on Android copies all it is
      * handed, so it never gets the line: one with 800,000 times would take an hour.
      */
-    internal fun parseLrclib(synced: String, stamp: (piece: String) -> MatchResult?): List<LrcLine> =
-        synced.removePrefix("\uFEFF").lineSequence().flatMap { parseLrclibLine(it, stamp) }.sortedBy { it.timeMs }.toList()
+    internal fun parseLrclib(synced: String, stampOf: (piece: String) -> MatchResult?): List<LrcLine> =
+        synced.removePrefix("\uFEFF").lineSequence().flatMap { parseLrclibLine(it.replace(UNPRINTABLE, ""), stampOf) }.sortedBy { it.timeMs }.toList()
 
     internal fun stamp(piece: String): MatchResult? = LRCLIB_STAMP.matchAt(piece, 0)
 
@@ -89,23 +90,21 @@ object LrcFormat {
         while (true) {
             val from = (at until line.length).firstOrNull { !line[it].isWhitespace() } ?: break
             val stamp = stampOf(line.substring(from, minOf(from + MAX_STAMP_CHARS, line.length))) ?: break
-            times += stamp.minutes() * MS_PER_MINUTE + stamp.seconds() * MS_PER_SECOND + fractionMs(stamp.groupValues[3])
+            timeMs(stamp)?.let(times::add)
             at = from + stamp.range.last + 1
         }
-        val text = line.substring(at).replace(UNPRINTABLE, "").trim()
+        val text = line.substring(at).trim()
         return times.map { LrcLine(it, text) }
     }
 
-    private fun MatchResult.minutes(): Long = groupValues[1].toLong()
-
-    private fun MatchResult.seconds(): Long = groupValues[2].toLong()
-
-    /** `.5` is half a second here: LRCLIB means tenths, hundredths or thousandths by digit count. */
-    private fun fractionMs(digits: String): Long = when (digits.length) {
-        0 -> 0
-        1 -> digits.toLong() * 100
-        2 -> digits.toLong() * 10
-        else -> digits.toLong()
+    /**
+     * The time of an LRCLIB [stamp] by its minutes, seconds and fraction, where `.5` is half a second: tenths, hundredths
+     * or thousandths by digit count. Null for digits that make no number: those of two characters each, as a mathematical 0.
+     */
+    fun timeMs(stamp: MatchResult): Long? {
+        val (minutes, seconds, fraction) = stamp.destructured
+        return (minutes.toLongOrNull() ?: return null) * MS_PER_MINUTE + (seconds.toLongOrNull() ?: return null) * MS_PER_SECOND +
+            (fraction.padEnd(3, '0').toLongOrNull() ?: return null)
     }
 
     /** `[mm:ss.SSS]text` lines ending in `\n`; minutes keep counting past 59. */
@@ -155,7 +154,8 @@ object LrcFormat {
         val time = SAMSUNG_TIME.find(tag.groupValues[1]) ?: return@mapNotNull null
         val (minutes, seconds, millis) = time.destructured
         LrcLine(
-            timeMs = minutes.toLong() * MS_PER_MINUTE + seconds.toLong() * MS_PER_SECOND + millis.toLong(),
+            timeMs = (minutes.toLongOrNull() ?: return@mapNotNull null) * MS_PER_MINUTE + (seconds.toLongOrNull() ?: return@mapNotNull null) * MS_PER_SECOND +
+                (millis.toLongOrNull() ?: return@mapNotNull null),
             text = line.substring(tag.range.last + 1).replace(ANY_TAG, "").trim(),
         )
     }

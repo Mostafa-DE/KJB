@@ -97,22 +97,12 @@ private fun lrcLine(line: String): LyricLine? {
     var time: Long? = null
     while (true) {
         val stamp = LINE_STAMP.find(rest) ?: break
-        val (minutes, seconds, fraction) = stamp.destructured
-        val at = minutes.toLong() * 60_000 + seconds.toLong() * 1_000 + fractionMs(fraction)
-        time = time?.let { minOf(it, at) } ?: at
+        LrcFormat.timeMs(stamp)?.let { at -> time = minOf(time ?: at, at) }
         rest = rest.substring(stamp.range.last + 1)
     }
     val shown = rest.replace(WORD_STAMP, " ").replace(BRACKETS, " ").replace(CONTROL, " ").replace(SPACES, " ").trim()
     val folded = fold(shown)
     return if (folded.isEmpty()) null else LyricLine(time, shown, folded)
-}
-
-/** `.5` is half a second: LRC means tenths, hundredths or thousandths by the digit count. */
-private fun fractionMs(digits: String): Long = when (digits.length) {
-    0 -> 0
-    1 -> digits.toLong() * 100
-    2 -> digits.toLong() * 10
-    else -> digits.toLong()
 }
 
 /** A line's timestamp at its start: `[mm:ss]`, `[mm:ss.x]` to `[mm:ss.xxx]`, also with `:` before the fraction. */

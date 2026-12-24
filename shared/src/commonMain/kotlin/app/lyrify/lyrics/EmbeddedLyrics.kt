@@ -131,7 +131,7 @@ object EmbeddedLyrics {
         }
     }
 
-    /** LRC [text] and its [lines] as lyrics; null when a line's words, once for each of its times, come to gigabytes. */
+    /** LRC [text] and its [lines] as lyrics; null when a line's words, once for each of its times, come to more than [MAX_LYRICS] characters. */
     private fun synced(text: String, lines: List<LrcLine> = LrcFormat.parseLrclib(text)): TagLyrics? =
         TagLyrics.Synced(text).takeIf { lines.sumOf { it.text.length.toLong() } <= MAX_LYRICS }
 
