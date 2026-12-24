@@ -348,6 +348,9 @@ class CampFollower(private val ticks: () -> Long) {
     private var placeNow = false
     private var wasHeld = false
 
+    /** The last step found the Camp's song not playable here, so what plays plays on, heard: it has no place to wait for. */
+    private var playsOn = false
+
     /** When (server ms) the Camp's song started by the last step's playing timeline, or null after a pause ([moved]). */
     private var startedAt: Long? = null
 
@@ -480,6 +483,7 @@ class CampFollower(private val ticks: () -> Long) {
         fill: (CardSong, Long) -> SongRef?,
     ): CampStep {
         onSong = null
+        playsOn = false
         val place = campPlace(state, serverNow) ?: run {
             // A named song playing past its end (a boundary wait, 13.4): awake for the start its host stamps, so long at most (14.6).
             val past = pastEndMs(state, serverNow)
@@ -565,6 +569,7 @@ class CampFollower(private val ticks: () -> Long) {
         // Not here, or still arriving and not yet at the live place: what plays plays on (no silence, no waiting); with
         // nothing playing, a filler, again as one ends.
         if (copy == null || !onIt && copy.path.startsWith(ARRIVING) && !ready(place.hash, aim, place.song.durationMs)) {
+            playsOn = true
             // Still looked for among this phone's songs ([pending]: its hash read, the library not read yet; cs1 item 7):
             // no song missing yet, so no filler, and what plays plays on without filling in for it.
             if (copy == null && pending(place.hash)) return if (at.playing || at.buffering || at.suppressed) CampStep(done = done) else CampStep(playing = false, done = done)
@@ -887,8 +892,11 @@ class CampFollower(private val ticks: () -> Long) {
         placeNow = true
     }
 
-    /** A step back in the Camp has still to place the player ([back]): it is not heard yet (CampPart keeps the Camp's gain down). */
-    val placing: Boolean get() = placeNow
+    /**
+     * A step back in the Camp has still to place the player ([back]): it is not heard yet (CampPart keeps the Camp's gain
+     * down), but for other music that plays on meanwhile ([playsOn]).
+     */
+    val placing: Boolean get() = placeNow && !playsOn
 
     /**
      * The last step found the timeline moved: another song, or over [SEEK_OVER_MS] in it while it plays (a host's seek, a
