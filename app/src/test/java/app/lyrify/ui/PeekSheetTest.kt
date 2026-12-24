@@ -55,11 +55,13 @@ import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleJson
+import app.lyrify.huddle.HuddleServer
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Invite
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.JdbcHuddleLog
+import app.lyrify.huddle.JoinAnswer
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
@@ -83,6 +85,7 @@ import java.io.File
 import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Date
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -416,11 +419,11 @@ class PeekSheetTest {
     }
 
     @Composable
-    private fun OnHuddle(files: HuddleFiles, log: JdbcHuddleLog = JdbcHuddleLog(), content: @Composable () -> Unit) {
+    private fun OnHuddle(files: HuddleFiles, log: JdbcHuddleLog = JdbcHuddleLog(), toasts: ToastState = remember { ToastState() }, server: HuddleServer = remember { FakeServer() }, content: @Composable () -> Unit) {
         val kept = remember {
-            Huddle(files, FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, log, photos = tempPhotos(), opens = { true })
+            Huddle(files, server, "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, log, photos = tempPhotos(), opens = { true })
         }
-        Shell(graph = { app -> object : UiGraph by app { override val huddle: Huddle get() = kept } }) {
+        Shell(graph = { app -> object : UiGraph by app { override val huddle: Huddle get() = kept } }, toasts = toasts) {
             CompositionLocalProvider(LocalLedger provides remember { mutableStateOf(LedgerState()) }, content = content)
         }
     }
@@ -550,11 +553,14 @@ class PeekSheetTest {
         compose.onNode(wrens).performSemanticsAction(SemanticsActions.OnClick)
         waits { from("Wren").fetchSemanticsNodes().isNotEmpty() }
         assertTrue("picked", from("Wren").fetchSemanticsNodes().isNotEmpty())
+        fun counts(words: String) = compose.onAllNodes(hasText(words, substring = true) or hasContentDescription(words, substring = true)).fetchSemanticsNodes().size
+        assertTrue("one card", counts("1 card") > 0)
         // KJB opens again on the page, its huddle.json a newer KJB's by now.
         val newer = File(folder.root, "newer.json")
         files = huddleFiles("""{"schemaVersion":99}""", newer)
         restored.emulateSavedInstanceStateRestore()
         compose.waitForIdle()
+        assertEquals("cards counted while it can't be read", 0, counts("0 cards"))
         readAgain(newer)
         waits { from("Wren").fetchSemanticsNodes().isNotEmpty() }
         assertTrue("kept", from("Wren").fetchSemanticsNodes().isNotEmpty())
@@ -586,11 +592,133 @@ class PeekSheetTest {
     fun sendToAFriendAsksNoNameWhileTheHuddleCannotBeRead() =
         onlyANewPersonIsAskedForAName(hasContentDescription(sharedWords("huddle_send_to", "Wren"))) { SendToFriendSheet(listOf(tide), CardKind.SONG, null, onDismiss = {}) }
 
+    private fun inviteLink(from: String) = SecureRandom().let { random ->
+        Invites.link("kjb-huddle.up.railway.app", Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES) { it.toByte() }, from, null), random)
+    }
+
     @Test
     fun anInviteAsksNoNameWhileTheHuddleCannotBeRead() {
-        val random = SecureRandom()
-        val link = Invites.link("kjb-huddle.up.railway.app", Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES) { it.toByte() }, "Kit", null), random)
+        val link = inviteLink("Kit")
         onlyANewPersonIsAskedForAName(hasText(sharedWords("huddle_accept_title", "Kit"))) { AcceptInviteSheet(link, onDismiss = {}, onPlay = {}) }
+    }
+
+    /** Waits up to 5 s for [words], or for none of them ([there] false); then an assertion. */
+    private fun waits(words: String, there: Boolean = true) {
+        runCatching { compose.waitUntil(5_000) { (count(words) > 0) == there } }
+        assertEquals(words, there, count(words) > 0)
+    }
+
+    /** An invite link KJB was opened with, as MainActivity hands it to HuddleHost and lets it go. */
+    private var opened by mutableStateOf<String?>(null)
+
+    @Composable
+    private fun Host() = HuddleHost(opened, onInviteTaken = { opened = null }, onPlayer = {}, ledger = LedgerState())
+
+    @Test
+    fun anInviteThatOpenedKjbWaitsWhileTheHuddleCannotBeReadAndShowsOnceItIs() {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        opened = inviteLink("Kit")
+        compose.setContent { OnHuddle(files) { Host() } }
+        runCatching { compose.waitUntil(5_000) { opened == null } }
+        assertNull("taken", opened)
+        assertEquals(0, count(sharedWords("huddle_accept_title", "Kit")))
+        readAgain()
+        waits(sharedWords("huddle_accept_title", "Kit"))
+    }
+
+    @Test
+    fun theSameInviteOpenedAgainIsOneSheetAndShowsAgainAfterNotNow() {
+        val files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me")))
+        val link = inviteLink("Kit")
+        val title = sharedWords("huddle_accept_title", "Kit")
+        opened = link
+        compose.setContent { OnHuddle(files) { Host() } }
+        waits(title)
+        compose.runOnIdle { opened = link }
+        compose.waitForIdle()
+        assertEquals(null to 1, opened to count(title))
+        compose.onNodeWithText(sharedWords("huddle_not_now")).performClick()
+        waits(title, there = false)
+        compose.runOnIdle { opened = link }
+        waits(title)
+    }
+
+    @Test
+    fun anInviteOpenedOverAnotherOnesAnswerShowsNothingOfIt() {
+        val files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me")))
+        opened = inviteLink("Kit")
+        compose.setContent { OnHuddle(files) { Host() } }
+        waits(sharedWords("huddle_accept_title", "Kit"))
+        // Huddle's server has no such invite any more.
+        compose.onNodeWithText(sharedWords("huddle_join")).performClick()
+        waits(sharedWords("huddle_accept_expired", "Kit"))
+        compose.runOnIdle { opened = inviteLink("Rook") }
+        waits(sharedWords("huddle_accept_title", "Rook"))
+        assertEquals("Kit's answer under Rook's name", 0, count(sharedWords("huddle_accept_expired", "Rook")))
+        assertEquals("Join", 1, count(sharedWords("huddle_join")))
+    }
+
+    @Test
+    fun aJoinThatEndsAfterAnotherInviteOpenedLeavesThatOneOpen() {
+        val files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me")))
+        val first = inviteLink("Kit")
+        val kits = FakeServer()
+        runBlocking { checkNotNull(Invites.parse(first, listOf("kjb-huddle.up.railway.app"))).let { assertTrue(kits.createInvite(Invites.joinId(it.token, it.publicKey), "o-kit")) } }
+        val answer = CompletableDeferred<Unit>()
+        val server = object : HuddleServer by kits {
+            override suspend fun acceptInvite(invite: String, data: String): JoinAnswer = answer.await().let { kits.acceptInvite(invite, data) }
+        }
+        opened = first
+        compose.setContent { OnHuddle(files, server = server) { Host() } }
+        waits(sharedWords("huddle_accept_title", "Kit"))
+        compose.onNodeWithText(sharedWords("huddle_join")).performClick()
+        compose.runOnIdle { opened = inviteLink("Rook") }
+        waits(sharedWords("huddle_accept_title", "Rook"))
+        answer.complete(Unit)
+        runCatching { compose.waitUntil(5_000) { runBlocking { files.state.first() }.friends.isNotEmpty() } }
+        assertEquals(listOf("Kit"), runBlocking { files.state.first() }.friends.map { it.name })
+        compose.waitForIdle()
+        assertEquals("Rook's invite", 1, count(sharedWords("huddle_accept_title", "Rook")))
+    }
+
+    @Test
+    fun anInviteShowsOverAFriendsMenuWhichStaysOnceItIsPutAway() {
+        val files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me", friends = listOf(wren))))
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+        compose.setContent {
+            OnHuddle(files) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it }
+                Host()
+            }
+        }
+        val menu = sharedWords("huddle_remove")
+        waits(menu)
+        compose.runOnIdle { opened = inviteLink("Kit") }
+        waits(sharedWords("huddle_accept_title", "Kit"))
+        compose.onNodeWithText(sharedWords("huddle_not_now")).performClick()
+        waits(sharedWords("huddle_accept_title", "Kit"), there = false)
+        assertEquals(1, count(menu))
+    }
+
+    @Test
+    fun sendToAFriendSaysSoAndClosesWhileTheHuddleCannotBeRead() {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        val toasts = ToastState()
+        var sending by mutableStateOf(true)
+        compose.setContent { OnHuddle(files, toasts = toasts) { if (sending) SendToFriendSheet(listOf(tide), CardKind.SONG, null, onDismiss = { sending = false }) } }
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals("Couldn't read Huddle", toasts.current?.toast?.text)
+        compose.runOnIdle { assertFalse("closed", sending) }
+    }
+
+    @Test
+    fun theHuddlePageSaysSoWhileTheHuddleCannotBeReadAndShowsItOnceItIs() {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        compose.setContent { OnHuddle(files) { HuddlePage(onBack = {}) } }
+        waits("Couldn't read Huddle")
+        readAgain()
+        waits("Me")
+        assertEquals(0, count("Couldn't read Huddle"))
     }
 
     @Test
