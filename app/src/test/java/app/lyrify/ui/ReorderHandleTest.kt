@@ -852,13 +852,12 @@ class ReorderHandleTest {
         }
         val cards = listOf(ReadCard("c-moss", "f-wren", opened = true, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))))
         val source = cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle")
-        compose.runOnUiThread {
+        compose.runOnIdle {
             playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = false)
             playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = true)
         }
         val refs = songsOf(cards).map { it.ref }
-        compose.waitForIdleAnyTime()
-        assertEquals(listOf(refs to false, refs to true), played)
+        compose.runOnIdle { assertEquals(listOf(refs to false, refs to true), played) }
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -875,7 +874,7 @@ class ReorderHandleTest {
         val cards = (1..2).map { ReadCard("c-ember-$it", "f-auk", opened = false, songs = listOf(song("Music/Made up/Ember $it.mp3"))) }
         runBlocking { assertTrue(history.keep(cards.mapIndexed { at, card -> Received(card.id, card.friend, 1_000L - at, Card(CardKind.SONG, listOf(CardSong("Ember ${at + 1}", "Made-up Band", null, 600_000)))) }, playsFrom = 0)) }
         try {
-            compose.runOnUiThread { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
             val opened = { runBlocking { history.received("f-auk", 0, 20) }.orEmpty().filter { it.opened }.map { it.id } }
             // Bounded, so cards left New fail by the set below.
             runCatching {
@@ -905,7 +904,7 @@ class ReorderHandleTest {
             }
         }
         val cards = listOf(ReadCard("c-ember", "f-auk", opened = true, songs = listOf(song("Music/Made up/Birch Moss.mp3")), missing = listOf(ember)))
-        compose.runOnUiThread { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+        compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
         runCatching { compose.waitUntil(5_000) { toasts.current != null } }
         assertEquals(sharedPlural("huddle_cards_coming", 1), toasts.current?.toast?.text)
     }
@@ -1235,7 +1234,7 @@ class ReorderHandleTest {
     @Suppress("UNCHECKED_CAST")
     private fun camp(view: CampView) {
         (Camp::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableStateFlow<CampView>).value = view
-        compose.waitForIdleAnyTime()
+        compose.waitForIdle()
     }
 
     /** The Camp lives on past the test: each one ends out of it, its Timeline gone. */
@@ -1343,9 +1342,9 @@ class ReorderHandleTest {
         val moves = mutableListOf<List<SongRef>>()
         compose.setContent { Shell { Rows(listOf(lantern, bell, water), moves) } }
 
-        row("Tide Bell").performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_move_down))
+        row("Tide Bell").performCustomAccessibilityActionWithLabel(sharedWords("lib_move_down"))
         compose.waitForIdle()
-        row("Tide Bell").performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_move_up))
+        row("Tide Bell").performCustomAccessibilityActionWithLabel(sharedWords("lib_move_up"))
         compose.waitForIdle()
 
         assertEquals(listOf(listOf(lantern, water, bell), listOf(lantern, bell, water)).map { list -> list.map { it.ref } }, moves)

@@ -4,9 +4,6 @@ package app.lyrify.ui
 
 // Huddle's state and helpers the screens share (lyrify-bench handoff/ios/u-plan.md, U2d0).
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlinx.coroutines.flow.onEach
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -298,10 +295,7 @@ fun rememberHuddle(): Huddle {
 
 /** What Huddle keeps, as it changes; null until it is read. */
 @Composable
-fun rememberHuddleState(): HuddleState? {
-    val huddle = rememberHuddle()
-    return remember(huddle) { huddle.state.onEach { withContext(Dispatchers.IO) { delay(700) } } }.collectAsStateWithLifecycle(initialValue = null).value
-}
+fun rememberHuddleState(): HuddleState? = rememberHuddle().state.collectAsStateWithLifecycle(initialValue = null).value
 
 /** "Paper Lantern by Kit Calloway", or the title alone without an artist. */
 @Composable
@@ -396,11 +390,12 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
     val name = friend.shownName
     when (offer) {
         PeekOffer.Waiting -> {
-            Box(modifier.fillMaxWidth().height(if (compact) 40.dp else 52.dp))
+            if (graph.features.player) Box(modifier.fillMaxWidth().height(if (compact) 40.dp else 52.dp))
             return
         }
         is PeekOffer.Ask -> return
-        is PeekOffer.Play, PeekOffer.Missing -> Unit
+        is PeekOffer.Play -> if (!graph.features.player) return
+        PeekOffer.Missing -> Unit
     }
     // Their phone sends its copy (item 140): at first, and again after one that failed or found no room.
     // Asked for, it is done even if the sheet closes meanwhile, as Remove is; a second tap while it asks is not a second ask (u6).

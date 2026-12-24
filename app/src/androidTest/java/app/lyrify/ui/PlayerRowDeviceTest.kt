@@ -34,6 +34,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,6 +58,16 @@ class PlayerRowDeviceTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    /** :shared-ui's words for [name], filled with [args], as OnboardingScreenDeviceTest reads them: its Res is internal. */
+    private fun sharedWords(name: String, vararg args: Any): String {
+        val res = Class.forName("app.lyrify.sharedui.Res")
+        val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
+        check(all is Map<*, *>)
+        val words = all[name]
+        check(words is StringResource) { name }
+        return runBlocking { getString(words, *args) }
+    }
+
     @Test
     fun inTheDarkAtFontScaleTwoTheFiveButtonsFitA360DpPlayerInTheirOrder() = assertRow(dark = true)
 
@@ -67,7 +78,7 @@ class PlayerRowDeviceTest {
     fun atFontScaleTwoARunningTimersMenuRowKeepsItsNameAndWhatIsLeftWhole() {
         val name = context.getString(R.string.sleep_title)
         val left = context.getString(R.string.sleep_end_of_song)
-        val spoken = context.getString(R.string.sleep_chip_end)
+        val spoken = sharedWords("sleep_chip_end")
         show(dark = true) { Box(Modifier.requiredWidth(MENU)) { MenuRow(name, R.drawable.ic_snooze, {}, detail = left, description = spoken) } }
         for (words in listOf(name, left)) {
             val laid = layoutOf(words)
@@ -84,8 +95,8 @@ class PlayerRowDeviceTest {
     @Test
     fun atFontScaleTwoTheSpeedPartAndSleepChipsStayWholeOnA360DpPlayer() {
         val chips = listOf(
-            context.getString(R.string.speed_value_pitch, "1.25", "+2"),
-            context.getString(R.string.part_chip),
+            sharedWords("speed_value_pitch", "1.25", "+2"),
+            sharedWords("part_chip"),
             context.getString(R.string.sleep_end_of_song),
         )
         show(dark = false) {
@@ -118,7 +129,7 @@ class PlayerRowDeviceTest {
             }
         }
         val names = listOf(
-            context.getString(R.string.player_shuffle_off), context.getString(R.string.player_queue), runBlocking { getString(heartLabel(false)) },
+            context.getString(R.string.player_shuffle_off), sharedWords("player_queue"), runBlocking { getString(heartLabel(false)) },
             context.getString(R.string.nav_library), context.getString(R.string.player_repeat_off),
         )
         val row = compose.onNodeWithTag(ROW_TAG).getUnclippedBoundsInRoot()

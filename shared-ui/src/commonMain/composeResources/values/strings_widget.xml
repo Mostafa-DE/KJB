@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_widget">Widget</string>
+    <string name="widget_transparency">Transparency</string>
+    <string name="widget_transparency_detail">Fades the background only. Words and buttons stay.</string>
+    <string name="widget_cover">Show the cover</string>
+    <string name="widget_cover_detail">Off gives the title more room</string>
+</resources>

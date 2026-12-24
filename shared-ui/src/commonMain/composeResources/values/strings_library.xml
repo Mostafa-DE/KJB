@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The built-in lists -->
+    <string name="lib_favourites">Favourites</string>
+    <string name="lib_most_played">Most played</string>
+    <string name="lib_recently_played">Recently played</string>
+    <string name="lib_recently_added">Recently added</string>
+
+    <!-- Where a queue comes from, its name to start with: "Album · Harbour Glass". -->
+    <string name="lib_source_artist">Artist · %1$s</string>
+    <string name="lib_source_folder">Folder · %1$s</string>
+    <string name="lib_source_genre">Genre · %1$s</string>
+    <string name="lib_source_search">Search · %1$s</string>
+    <string name="lib_source_picked">Picked · %1$s</string>
+
+    <!-- Toasts after a song action -->
+    <string name="lib_undo">Undo</string>
+    <string name="lib_plays_next">Plays next</string>
+    <string name="lib_added_to_queue">Added to queue</string>
+    <string name="lib_added_to">Added to %1$s</string>
+    <plurals name="lib_added_songs">
+        <item quantity="one">Added %1$s song to %2$s</item>
+        <item quantity="other">Added %1$s songs to %2$s</item>
+    </plurals>
+    <!-- "Added 5 songs to Road trip, 2 already there": a queue holds a song once. -->
+    <plurals name="lib_added_already">
+        <item quantity="one">Added %1$s song to %2$s, %3$s already there</item>
+        <item quantity="other">Added %1$s songs to %2$s, %3$s already there</item>
+    </plurals>
+    <string name="lib_already_in">Already in %1$s</string>
+    <plurals name="lib_all_already_in">
+        <item quantity="one">%1$s song is already in %2$s</item>
+        <item quantity="other">All %1$s songs are already in %2$s</item>
+    </plurals>
+    <string name="lib_favourites_added">Added to Favourites</string>
+    <string name="lib_favourites_removed">Removed from Favourites</string>
+    <string name="lib_made">%1$s made</string>
+    <string name="lib_removed_from">Removed from %1$s</string>
+    <string name="lib_removed_from_queue">Removed from queue</string>
+    <string name="lib_renamed">Renamed</string>
+    <string name="lib_playlist_deleted">Playlist deleted</string>
+    <string name="lib_skip_sentence">Songs in a skipped folder stay on your phone but leave your library.</string>
+
+    <!-- Sort keys, which way round, and a custom order's moves -->
+    <string name="lib_after">%1$s · %2$s</string>
+    <string name="lib_sort">Sort</string>
+    <string name="lib_sort_title">Title</string>
+    <string name="lib_sort_artist">Artist</string>
+    <string name="lib_sort_album">Album</string>
+    <string name="lib_sort_year">Year</string>
+    <string name="lib_done">Done</string>
+    <string name="lib_move_up">Move up</string>
+    <string name="lib_move_down">Move down</string>
+
+    <!-- A song's row -->
+    <string name="lib_after_dot">\u0020· %1$s</string>
+    <string name="lib_mark_synced">Synced lyrics</string>
+    <string name="lib_mark_plain">Lyrics</string>
+    <string name="lib_playing">Playing</string>
+    <!-- TalkBack name of a row's "⋯". -->
+    <string name="lib_more_for">More for %1$s</string>
+
+    <!-- The tabs' sorts, headings and "Show" filter -->
+    <plurals name="lib_albums">
+        <item quantity="one">%1$s album</item>
+        <item quantity="other">%1$s albums</item>
+    </plurals>
+    <string name="lib_sort_name">Name</string>
+    <string name="lib_sort_most_songs">Most songs</string>
+    <string name="lib_filter_all">All</string>
+    <string name="lib_filter_plain">Plain lyrics</string>
+    <string name="lib_filter_plain_short">Plain</string>
+    <string name="lib_filter_none">No lyrics</string>
+    <string name="lib_this_month">This month</string>
+    <!-- The heading for songs without an artist or album, when sorted by them. -->
+    <string name="lib_no_name">Unnamed</string>
+    <string name="lib_mark_synced_short">Synced</string>
+    <string name="lib_sort_albums">Sort albums</string>
+    <string name="lib_sort_artists">Sort artists</string>
+    <string name="lib_unknown_album">Unknown album</string>
+    <plurals name="lib_noun_albums">
+        <item quantity="one">album</item>
+        <item quantity="other">albums</item>
+    </plurals>
+    <plurals name="lib_noun_artists">
+        <item quantity="one">artist</item>
+        <item quantity="other">artists</item>
+    </plurals>
+    <plurals name="lib_noun_folders">
+        <item quantity="one">folder</item>
+        <item quantity="other">folders</item>
+    </plurals>
+    <plurals name="lib_noun_genres">
+        <item quantity="one">genre</item>
+        <item quantity="other">genres</item>
+    </plurals>
+    <string name="lib_built_for_you">Built for you</string>
+    <string name="lib_new_playlist">New playlist</string>
+    <string name="lib_no_songs">Songs on your phone show here.</string>
+    <plurals name="lib_noun_playlists">
+        <item quantity="one">playlist</item>
+        <item quantity="other">playlists</item>
+    </plurals>
+    <plurals name="lib_noun_songs">
+        <item quantity="one">song</item>
+        <item quantity="other">songs</item>
+    </plurals>
+    <string name="lib_queues">Queues</string>
+    <plurals name="lib_queues_count">
+        <item quantity="one">%1$s queue</item>
+        <item quantity="other">%1$s queues</item>
+    </plurals>
+    <string name="lib_show">Show</string>
+    <string name="lib_show_all">Show all</string>
+    <string name="lib_sort_filter">Sort and filter</string>
+    <string name="lib_unreadable_title">Can't read your songs</string>
+    <string name="lib_your_playlists">Your playlists</string>
+    <string name="suggest_on_repeat">On Repeat</string>
+    <string name="suggest_weekly">Weekly mix</string>
+</resources>

@@ -2,12 +2,15 @@
 
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
-import app.lyrify.data.LedgerState
+import app.lyrify.books.BookStore
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -15,17 +18,28 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
-import app.lyrify.library.PlaylistsState
+import app.lyrify.library.PlaylistStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.search.LyricsSearch
+import app.lyrify.library.search.RecentSearches
+import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibraryTab
+import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
-import kotlinx.coroutines.flow.Flow
+import app.lyrify.settings.SuggestionSettings
+import app.lyrify.stats.InteractionsPort
+import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.Job
+import kotlinx.datetime.YearMonth
 
 /**
  * What a shared screen asks of the app, one member group per screen that needs it (lyrify-bench handoff/ios/u-plan.md,
@@ -33,18 +47,27 @@ import kotlinx.coroutines.Job
  */
 @HiddenFromObjC
 interface UiGraph {
-    /** A double tap's favourite ([rememberDoubleTaps]): adds it and says so, Undo included. */
-    suspend fun addFavourite(target: FavouriteTarget)
-
     /** The features this phone's KJB has of those a platform drops or leaves for later. */
     val features: UiFeatures
 
     /** The settings ([rememberSettings], [rememberSettingsStore], [rememberSettingsChange]). */
     val settings: SettingsStore
 
-    /** The library as read, and the playlists and Favourites ([rememberLibraryUi]). */
+    /** The library as read, and the playlists and Favourites ([rememberLibraryUi], [rememberSongActions], [rememberDoubleTaps]). */
     val library: StateFlow<LibraryState>
-    val playlists: Flow<PlaylistsState>
+    val playlists: PlaylistStore
+
+    /** Each song's plays, and how many times the play log was written, for the lists sorted by plays ([rememberPlays]). */
+    val plays: PlaysQuery
+    val playsWritten: StateFlow<Int>
+
+    /** Search: what it searched before, the songs it finds by their lyrics, and that it looks at their lyrics again soon. */
+    val recentSearches: RecentSearches
+    val lyricsSearch: LyricsSearch
+    fun refreshLyrics()
+
+    /** What the user does besides playing, noted for Insights and Suggestions. */
+    val interactions: InteractionsPort
 
     /** Favourites, for a song's heart ([rememberHeart]). */
     val favourites: FavouritesPort
@@ -67,24 +90,44 @@ interface UiGraph {
     /** KJB's player (the Camp's sheets, Huddle's sheets and Sent to you). */
     val player: PlayerUiPort
 
+    /** The player's extras: speeds, the part repeating, bookmarks and the sleep timer (PlayerChips.kt). */
+    val extras: PlayerExtras
+
+    /** The books, for the speed of the one playing ([rememberBookSpeed]). */
+    val books: BookStore
+
     /** The output music plays on, for its own "My speaker is late" (Camp settings). */
     val output: StateFlow<OutputKey>
 
     /**
      * Move to trash's sheets, placed once where a screen asks for them (the Camp's Delete mine); [onActed] once one went
-     * ahead. Asked only while [UiFeatures.trash] is on (u-plan.md 8.1's Slots rule): Android's are SongActions.kt's, till
+     * ahead. Asked only while [UiFeatures.trash] is on (u-plan.md 8.1's Slots rule): Android's are SongSheetsHost.kt's, till
      * U4c moves them and drops this.
      */
     @Composable
     fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
 
     /**
-     * The song picker, full screen, for a song to send a friend (Huddle's Send <name> a song); [onPick] gets the song's
-     * path. A slot (u-plan.md 8.1's Slots rule): Android's is TonesScreen.kt's SongPickerScreen, till U4b moves it and
-     * drops this; the iPhone draws none.
+     * The sheets and dialogs a page of songs opens ([SongSheets]), placed once on it; [onActed] once one did something. A
+     * slot till U4c moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
      */
     @Composable
-    fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit)
+    fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
+
+    /** What a page's selection does (Back, its bar of verbs): a slot till U4c, Android's `SelectionHost`. */
+    @Composable
+    fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit)
+
+    /** The card of [month]'s recap, first on the tab Library opens on ([recapCard]): a slot till U4i, Android's `RecapStartCard`. */
+    @Composable
+    fun RecapCard(month: YearMonth, modifier: Modifier)
+
+    /**
+     * "2 may be the same" over the names of [tab] (Albums or Artists) while [UiFeatures.tagEditing] is on: Android's
+     * NameEdits.kt, which stays in :app with Edit tags.
+     */
+    @Composable
+    fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier)
 
     /**
      * The icon of the app [packageName] at [size], for its song on the Now bar; null until it is drawn, and when the phone
@@ -95,10 +138,52 @@ interface UiGraph {
     fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap?
 
     /**
+     * Why this? of the song [ui] plays, with Keep this mood's drawer: placed where the player's chips are, asked only while
+     * [UiFeatures.suggestions] is on. A slot (u-plan.md 8.1's Slots rule): Android's is SuggestionSheets.kt's, which stays
+     * in :app with the suggestions.
+     */
+    @Composable
+    fun rememberWhyThis(ui: PlayerUi): WhyThis
+
+    /**
      * About one song in how many Smart shuffle now makes a suggestion, for its message; asked only as Shuffle turns to it
      * ([PlayerUiPort.cycleShuffle]).
      */
     suspend fun smartShuffleOneIn(): Int
+
+    /**
+     * The recap the month owes, as the tabs lead with it, once read ([LibraryHead]): asked only while
+     * [UiFeatures.insights] is on; a slot till U4i.
+     */
+    @Composable
+    fun rememberRecapDue(settings: Settings): State<RecapDue?>
+
+    /** Built for you, first on Songs: asked only while [UiFeatures.suggestions] is on, as the two lines; slots till U4j. */
+    @Composable
+    fun BuiltForYouShelf(ui: LibraryUi)
+
+    /** The line under Weekly mix in Playlists: its songs and its day; "" while it is worked out. */
+    @Composable
+    fun rememberWeeklyLine(library: Library, settings: SuggestionSettings): String
+
+    /** The line under On Repeat in Playlists; "" while it is worked out. */
+    @Composable
+    fun rememberOnRepeatLine(library: Library): String
+
+    /** Library's Books tab: asked only while [UiFeatures.books] is on; a slot till U3d. */
+    @Composable
+    fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?)
+
+    /**
+     * Export all and Import, the rows of Playlists' "⋯", each closing the menu: placed on the page, not in the menu, so the
+     * phone's dialogs find it once the menu has closed. Asked only while [UiFeatures.backupFiles] is on; a slot till U4k.
+     */
+    @Composable
+    fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit
+
+    /** While the songs are read, nothing; when they cannot be, why, and what this phone's user can do about it. */
+    @Composable
+    fun LibraryUnavailable(state: LibraryState, modifier: Modifier)
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
@@ -112,6 +197,12 @@ interface UiGraph {
      */
     fun huddleInFront(): Job
 
+    /**
+     * Whether the phone itself has not yet asked to let KJB notify, whatever KJB's asked mark says ([HuddleHost]): the
+     * iPhone's settings come back from an iCloud backup with the mark of a phone that asked. Android keeps its mark alone.
+     */
+    suspend fun noticesUndecided(): Boolean
+
     /** The phone's share sheet ([InviteTicketSheet]'s Share link). */
     val shareSheet: ShareSheet
 
@@ -121,6 +212,10 @@ interface UiGraph {
      */
     fun copyText(label: String, text: String): Boolean
 }
+
+/** A read of the month's recap ([UiGraph.rememberRecapDue]): the [month] whose card is due, null for none. */
+@HiddenFromObjC
+data class RecapDue(val month: YearMonth?)
 
 /** The phone's share sheet (u-plan.md section 3): it grows a member per screen that shares. */
 @HiddenFromObjC
@@ -135,6 +230,14 @@ interface TrashSheets {
     val open: Boolean
 
     fun show(songs: List<SongRef>)
+}
+
+/** The sheet [UiGraph.rememberWhyThis] placed: [open] shows it once the song is known; [lost], "Not feeling it?" after early skips. */
+@HiddenFromObjC
+interface WhyThis {
+    val lost: Boolean
+
+    fun open()
 }
 
 /**
@@ -158,6 +261,33 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
+    /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
+    val camp: Boolean,
+    /** Send a friend a song picked from the library: off on the iPhone until its song picker (U4b). */
+    val sendSongs: Boolean,
+    /** Play a friend's song or card, and the player it opens: off on the iPhone until its player (U3h). */
+    val player: Boolean,
+    /** KJB keeps each song's plays: the sorts by Play count and Last played. */
+    val playCounts: Boolean,
+    /** Search finds songs by their lyrics: off on the iPhone till its lyrics index (I4f). */
+    val lyricsSearch: Boolean,
+    /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till U4c brings them. */
+    val songSheets: Boolean,
+    /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
+    val otherPlayers: Boolean,
+    val suggestions: Boolean,
+    /** The Books tab: off on the iPhone till U3d. */
+    val books: Boolean,
+    /** New playlist: off on the iPhone till U4c brings its dialog. */
+    val newPlaylists: Boolean,
+    /** Playlists written to files and read from them: off on the iPhone till U4k. */
+    val backupFiles: Boolean,
+    /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
+    val mediaService: Boolean,
+    /** What Android asks the user to turn on in the phone's settings: notification access, All files access, no battery limits. */
+    val phoneAccess: Boolean,
+    /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
+    val crashReports: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
