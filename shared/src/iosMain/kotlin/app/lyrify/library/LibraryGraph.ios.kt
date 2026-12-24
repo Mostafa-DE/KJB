@@ -110,7 +110,7 @@ internal class AvTagReader(
         fun text(identifiers: Set<String>): String? = text { it.identifier?.uppercase() in identifiers }
         /** The 16-bit number at [at] in an M4A's own bytes. */
         fun number(m4a: String, at: Int): Int? =
-            items.firstOrNull { it.identifier?.uppercase() == m4a }?.dataValue()?.takeIf { it.length >= at + 2uL }?.bytes?.readBytes(at + 2)?.let { (it[at].toUByte().toInt() shl 8) + it[at + 1].toUByte().toInt() }
+            items.firstOrNull { it.identifier?.uppercase() == m4a }?.dataValue()?.takeIf { it.length.toInt() >= at + 2 }?.bytes?.readBytes(at + 2)?.let { (it[at].toUByte().toInt() shl 8) + it[at + 1].toUByte().toInt() }
         /** A track or disc: "3", "03" or "3/12", or an M4A's, the second of its numbers. */
         fun number(identifiers: Set<String>, m4a: String): Int? = (text(identifiers)?.takeWhile { it in '0'..'9' }?.toIntOrNull() ?: number(m4a, at = 2))?.takeIf { it > 0 }
         val albumArtist = text(ALBUM_ARTIST)
