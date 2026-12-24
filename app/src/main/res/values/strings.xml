@@ -36,15 +36,7 @@
     <string name="tools_ai_off">Off</string>
     <string name="tools_ai_line">%1$s · %2$s</string>
 
-    <!-- The Now bar and Companion Now -->
-    <string name="nowbar_in_app">In %1$s</string>
-    <string name="nowbar_other_app">another app</string>
-    <string name="nowbar_open_player">Open the player, %1$s</string>
-    <string name="nowbar_open_other">Open what plays in %1$s, %2$s</string>
-    <string name="nowbar_play">Play</string>
-    <string name="nowbar_pause">Pause</string>
-    <string name="nowbar_play_in">Play %1$s</string>
-    <string name="nowbar_pause_in">Pause %1$s</string>
+    <!-- Companion Now -->
     <string name="companion_close">Close</string>
 
     <string name="banner_fix">Fix</string>
@@ -111,9 +103,6 @@
     <string name="search_hint">Search songs or artists</string>
     <string name="search_clear">Clear search</string>
     <string name="sort_cd">Sort</string>
-    <string name="sort_recent">Recent first</string>
-    <string name="sort_title">Title A to Z</string>
-    <string name="sort_artist">Artist A to Z</string>
     <!-- TalkBack name of a status segment or chip: its label and the formatted count. -->
     <string name="filter_count">%1$s, %2$s songs</string>
     <!-- The count comes formatted ("1,345"). -->

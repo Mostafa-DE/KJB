@@ -1,5 +1,6 @@
 package app.lyrify.tags
 
+import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.file.Path
@@ -8,16 +9,17 @@ import java.nio.file.Path
 // would read a `\` in a file name as a separator (A6b council r1).
 
 fun PayloadHash.of(path: Path, strict: Boolean = false, active: () -> Unit = {}): Payload? =
-    of(path.fileName?.toString().orEmpty(), { channel(path) }, strict, active)
+    of(path.fileName?.toString().orEmpty(), { channel(path.toFile()) }, strict, active)
 
-fun PayloadHash.slice(path: Path, bytes: Long): PayloadSlice? = slice(path.fileName?.toString().orEmpty(), { channel(path) }, bytes)
+fun PayloadHash.slice(path: Path, bytes: Long): PayloadSlice? = slice(path.fileName?.toString().orEmpty(), { channel(path.toFile()) }, bytes)
 
 fun PayloadHash.fileSha256(path: Path): String = fileHash(path).second
 
-fun PayloadHash.fileHash(path: Path): Pair<Long, String> = fileHash(channel(path))
+fun PayloadHash.fileHash(path: Path): Pair<Long, String> = fileHash(channel(path.toFile()))
 
-private fun channel(path: Path): PayloadFile {
-    val input = FileInputStream(path.toFile())
+/** [file] opened for [PayloadHash] and [app.lyrify.lyrics.EmbeddedLyrics]. */
+internal fun channel(file: File): PayloadFile {
+    val input = FileInputStream(file)
     val channel = input.channel
     return object : PayloadFile {
         override fun size(): Long = channel.size()

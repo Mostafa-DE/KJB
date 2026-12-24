@@ -206,7 +206,7 @@ class PlayerViewTest {
         compose.mainClock.autoAdvance = false
         val title = compose.activity.getString(R.string.queue_title)
         val panel = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_queue)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("player_queue")).performClick()
         var frames = 0
         while (panel.isNotDisplayedYet() && frames++ < 10) compose.mainClock.advanceTimeByFrame()
         panel.assertExists()
@@ -222,11 +222,11 @@ class PlayerViewTest {
         compose.setContent {
             Shell {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null)
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null, tour = Modifier)
                 }
             }
         }
-        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        val bar = compose.onNodeWithContentDescription(sharedWords("nowbar_open_player", "Paper Lantern"), substring = true)
         fun swipe(dp: Int, ms: Long) {
             bar.performTouchInput { swipeUp(centerY, centerY - dp.dp.toPx(), durationMillis = ms) }
             compose.waitForIdle()
@@ -461,11 +461,11 @@ class PlayerViewTest {
             Shell {
                 val generation = shell
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null)
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null, tour = Modifier)
                 }
             }
         }
-        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        val bar = compose.onNodeWithContentDescription(sharedWords("nowbar_open_player", "Paper Lantern"), substring = true)
         bar.performTouchInput {
             down(center)
             moveBy(Offset(0f, -20.dp.toPx()))
