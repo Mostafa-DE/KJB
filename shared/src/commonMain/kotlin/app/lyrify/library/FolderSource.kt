@@ -146,7 +146,7 @@ class FolderSource(
         return try {
             val home = files.canonicalize(root)
             files.canonicalize(root / path).takeIf {
-                it.toString().startsWith("$home${Path.DIRECTORY_SEPARATOR}") && files.metadata(it).isRegularFile
+                it.toString().startsWith("$home${Path.DIRECTORY_SEPARATOR}") && !skipped(it.relativeTo(home)) && files.metadata(it).isRegularFile
             }
         } catch (e: IOException) {
             null
@@ -159,7 +159,70 @@ class FolderSource(
      * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
      * itself keeps its name, so it finds its song.
      */
-    suspend fun importFiles(picked: List<Picked>): Imported = Imported(emptyList(), emptyList(), emptyList(), emptyList())
+    suspend fun importFiles(picked: List<Picked>): Imported = withContext(reads) {
+        val (wanted, others) = picked.partition { it.type in PLAYABLE || it.type == LYRICS }
+        val songs = mutableListOf<SongRef>()
+        val there = mutableListOf<SongRef>()
+        val failed = mutableListOf<String>()
+        wanted.groupBy { file -> Triple(file.from, file.folders.map { normalize(it, NormalForm.NFC) }, normalize(file.name.substringBeforeLast('.'), NormalForm.NFC)) }.forEach { (song, group) ->
+            val folder = song.second.fold(root) { at, name -> safeStem(name, "Music").let { at / if (at == root && it.equals(APP_DATA, ignoreCase = true)) "$it (2)" else it } }
+            val base = safeStem(song.third, "Song")
+            // Whole before it's in [root], so a copy cut short is never listed.
+            val parts = group.associateWith { FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-import-${Random.nextLong().toULong()}.${it.type}" }
+            val left = group.sortedBy { it.type == LYRICS }.toMutableList()
+            try {
+                parts.forEach { (file, part) ->
+                    currentCoroutineContext().ensureActive()
+                    file.copyTo(part)
+                }
+                fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
+                fun same(name: String, file: Picked): Boolean = files.exists(at(name, file)) && content(at(name, file)) == content(parts.getValue(file))
+                val music = group.filter { it.type != LYRICS }
+                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
+                    .first { name -> music.all { same(name, it) } || group.all { !files.exists(at(name, it)) || same(name, it) } }
+                while (left.isNotEmpty()) {
+                    val file = left.first()
+                    val to = at(name, file)
+                    val ref = SongRef(DOCUMENTS + to.relativeTo(root).segments.joinToString("/"))
+                    when {
+                        !files.exists(to) -> {
+                            put(parts.getValue(file), to)
+                            if (file in music) songs += ref
+                        }
+                        file in music -> there += ref
+                        // Its song has other lyrics here, which stay.
+                        !same(name, file) -> failed += file.name
+                    }
+                    left.removeAt(0)
+                }
+            } catch (e: IOException) {
+                failed += left.map { it.name }
+            } finally {
+                parts.values.forEach { files.delete(it) }
+            }
+        }
+        // Picked by itself, any file is told of; a folder may hold covers and notes, which nobody asked for.
+        Imported(songs, there, others.filter { it.folders.isEmpty() || it.type in NOT_PLAYABLE }.map { it.name }, failed)
+    }
+
+    /** What tells the file at [path] from others: a song's audio, so new tags or another export of it make no difference, else every byte. */
+    private fun content(path: Path): String = PayloadHash.of(path)?.let { "${it.format} ${it.sha256}" }
+        ?: HashingSource.sha256(files.source(path)).use { source ->
+            source.buffer().readAll(blackholeSink())
+            source.hash.hex()
+        }
+
+    /** Moves [part] to [to]. The name is taken by creating it, so nothing is ever replaced. */
+    private fun put(part: Path, to: Path) {
+        files.createDirectories(checkNotNull(to.parent))
+        files.sink(to, mustCreate = true).close()
+        try {
+            files.atomicMove(part, to)
+        } catch (e: IOException) {
+            files.delete(to)
+            throw e
+        }
+    }
 
     /** Whether the walk leaves out what is at [relative] to [root]: a dot file or folder, or an Application Support folder at the top. */
     private fun skipped(relative: Path): Boolean = relative.segments.any { it.startsWith('.') } || relative.segments.first().equals(APP_DATA, ignoreCase = true)
