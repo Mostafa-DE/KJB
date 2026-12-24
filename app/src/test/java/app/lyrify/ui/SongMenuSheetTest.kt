@@ -77,25 +77,25 @@ class SongMenuSheetTest {
         list { list -> songRows(list) }
         more("Tide Bell")
         // The head and the big buttons, then the parts under the player's titles.
-        listOf(R.string.player_menu_add_to, R.string.share, R.string.huddle_send, R.string.player_menu_go_to, R.string.player_menu_playback, R.string.player_menu_edit)
-            .forEach { compose.onNodeWithText(text(it)).assertExists() }
+        listOf("player_menu_add_to", "share", "huddle_send", "player_menu_go_to", "player_menu_playback", "player_menu_edit")
+            .forEach { compose.onNodeWithText(sharedWords(it)).assertExists() }
         // The list's own rows and the player's Go to tiles.
         listOf(
-            R.string.player_menu_album, R.string.player_menu_artist, R.string.suggest_more_like, R.string.lib_play_next, R.string.suggest_keep_mood, R.string.lib_favourite,
-            R.string.lib_lyrics, R.string.player_menu_tone, R.string.lib_song_info, R.string.lib_edit_tags, R.string.lib_hide, R.string.lib_move_to_trash,
-        ).forEach { compose.onNodeWithText(text(it)).assertExists() }
+            "player_menu_album", "player_menu_artist", "suggest_more_like", "lib_play_next", "suggest_keep_mood", "lib_favourite",
+            "lib_lyrics", "player_menu_tone", "lib_song_info", "lib_edit_tags", "lib_hide", "lib_move_to_trash",
+        ).forEach { compose.onNodeWithText(sharedWords(it)).assertExists() }
         // None of the player's own, and no row of a playlist's or a queue's.
-        listOf(R.string.player_menu_speed, R.string.player_menu_equalizer, R.string.player_menu_play_on, R.string.lib_remove_from_playlist, R.string.lib_remove_from_queue)
-            .forEach { compose.onAllNodesWithText(text(it)).assertCountEquals(0) }
+        listOf("player_menu_speed", "player_menu_equalizer", "player_menu_play_on", "lib_remove_from_playlist", "lib_remove_from_queue")
+            .forEach { compose.onAllNodesWithText(sharedWords(it)).assertCountEquals(0) }
     }
 
     @Test(timeout = TIMEOUT_MS)
     fun aPlaylistsMoreAddsRemoveFromPlaylist() {
         list { list -> songRows(list, place = { SheetPlace.Playlist("p1", it) }) }
         more("Paper Lantern")
-        compose.onNodeWithText(text(R.string.player_menu_go_to)).assertExists()
-        compose.onNodeWithText(text(R.string.lib_remove_from_playlist)).assertExists()
-        compose.onAllNodesWithText(text(R.string.lib_remove_from_queue)).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("player_menu_go_to")).assertExists()
+        compose.onNodeWithText(sharedWords("lib_remove_from_playlist")).assertExists()
+        compose.onAllNodesWithText(sharedWords("lib_remove_from_queue")).assertCountEquals(0)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -103,9 +103,9 @@ class SongMenuSheetTest {
         val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 7)))
         compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.player_menu_go_to)).assertExists()
-        compose.onNodeWithText(text(R.string.lib_remove_from_queue)).assertExists()
-        compose.onAllNodesWithText(text(R.string.lib_remove_from_playlist)).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("player_menu_go_to")).assertExists()
+        compose.onNodeWithText(sharedWords("lib_remove_from_queue")).assertExists()
+        compose.onAllNodesWithText(sharedWords("lib_remove_from_playlist")).assertCountEquals(0)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -115,14 +115,14 @@ class SongMenuSheetTest {
         val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2)))
         compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
         compose.waitForIdle()
-        compose.onAllNodesWithText(text(R.string.suggest_not_now)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("suggest_not_now")).assertCountEquals(0)
         queue()
-        compose.onNodeWithText(text(R.string.suggest_not_now)).assertExists()
-        compose.onNodeWithText(text(R.string.suggest_why)).performClick()
+        compose.onNodeWithText(sharedWords("suggest_not_now")).assertExists()
+        compose.onNodeWithText(sharedWords("suggest_why")).performClick()
         compose.waitForIdle()
         // Why this? in the sheet's window, the song sheet gone from it.
-        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
-        compose.onNodeWithText(text(R.string.suggest_why)).assertExists()
+        compose.onAllNodesWithText(sharedWords("player_menu_go_to")).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("suggest_why")).assertExists()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -151,12 +151,12 @@ class SongMenuSheetTest {
         val gone = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 9)))
         compose.setContent { Shell { Box { ToastSlot(); SongSheetsHost(gone, ui) } } }
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
+        compose.onNodeWithText(sharedWords("lib_remove_from_queue")).performScrollTo().performClick()
         settle()
         compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).assertCountEquals(0)
         compose.runOnIdle { gone.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2))) }
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
+        compose.onNodeWithText(sharedWords("lib_remove_from_queue")).performScrollTo().performClick()
         settle()
         assertEquals(listOf(1L), book().items.map { it.uid })
         // Its words are read off the main thread.
@@ -197,6 +197,34 @@ class SongMenuSheetTest {
         compose.onNodeWithText("Tide Bell").assertExists()
     }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun aChapteredM4aIsSuggestedAsABookAndOneWithNoneIsNot() {
+        val folder = createTempDirectory("kjb-books").toFile()
+        try {
+            // The device tests' chaptered file (tools/make_book_fixtures.py), under a song's extension.
+            File("src/androidTest/assets/books/lantern-qt-only.m4b").copyTo(File(folder, "03 Lantern Tale.m4a"))
+            val tale = bell.copy(ref = SongRef("$folder/03 Lantern Tale.m4a"), title = "Lantern Tale")
+            val books = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell, tale), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+            val sheets = SongSheets(OpenSheet.Menu(tale.ref, SheetPlace.List))
+            compose.setContent { Shell { SongSheetsHost(sheets, books) } }
+            compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnIdle { sheets.show(OpenSheet.Menu(bell.ref, SheetPlace.List)) }
+            filesRead()
+            compose.onNodeWithText(sharedWords("book_mark")).assertExists()
+            compose.onAllNodesWithText(sharedWords("book_looks_like")).assertCountEquals(0)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun songInfoSaysTheSongsPlays() {
+        val sheets = SongSheets(OpenSheet.Info(lantern.ref))
+        compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
+        compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(text(R.string.stats_not_played)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(sharedWords("lib_info_last_played")).assertExists()
+    }
+
     /** A made-up queue playing Paper Lantern, then Tide Bell, which Autoplay put there; none while the queues are not [read]. */
     private fun queue(read: Boolean = true) {
         val core = PlayerGraph.core(compose.activity)
@@ -219,25 +247,25 @@ class SongMenuSheetTest {
         list { list -> songRows(list) }
         // Add to: the Add to sheet, in the same window.
         more("Tide Bell")
-        compose.onNodeWithText(text(R.string.player_menu_add_to)).performClick()
+        compose.onNodeWithText(sharedWords("player_menu_add_to")).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_add_to_title)).assertExists()
-        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("player_menu_go_to")).assertCountEquals(0)
         compose.activity.onBackPressedDispatcher.onBackPressed()
         compose.waitForIdle()
         // Send to a friend: Huddle's sheet, its title the button's words.
         more("Tide Bell")
-        compose.onNodeWithText(text(R.string.huddle_send)).performClick()
+        compose.onNodeWithText(sharedWords("huddle_send")).performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
-        compose.onNodeWithText(text(R.string.huddle_send)).assertExists()
+        compose.onAllNodesWithText(sharedWords("player_menu_go_to")).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("huddle_send")).assertExists()
         compose.activity.onBackPressedDispatcher.onBackPressed()
         compose.waitForIdle()
         // Share: the phone's share sheet takes over, and the song sheet closes.
         more("Tide Bell")
-        compose.onNodeWithText(text(R.string.share)).performClick()
+        compose.onNodeWithText(sharedWords("share")).performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("player_menu_go_to")).assertCountEquals(0)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -255,7 +283,7 @@ class SongMenuSheetTest {
             fun shareLyrics(song: Song) {
                 compose.runOnIdle { sheets.show(OpenSheet.Menu(song.ref, SheetPlace.List)) }
                 filesRead()
-                compose.onNodeWithText(text(R.string.share)).performClick()
+                compose.onNodeWithText(sharedWords("share")).performClick()
                 compose.waitForIdle()
                 compose.onNodeWithText("Song").assertExists()
                 compose.onNodeWithContentDescription("Share lyrics").performClick()

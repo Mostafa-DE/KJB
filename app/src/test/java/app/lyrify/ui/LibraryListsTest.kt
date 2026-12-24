@@ -571,11 +571,11 @@ class LibraryListsTest {
     @Test
     fun `the song sheet's head and Song info say the length in words to TalkBack, as the rows do (read from the source)`() {
         // Grok review: they showed "5:07" and TalkBack read the digits.
-        val sheets = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongSheets.kt").readText()
         val head = sheets.substringAfter("internal fun SongSheetHeader(").substringBefore("\n}\n")
         assertTrue(head.contains("val words = lengthWords(song.durationMs)"))
-        assertTrue(head.substringAfter("stringResource(R.string.lib_after_dot, length),").contains("modifier = Modifier.semantics { contentDescription = words },"))
-        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(R.drawable.ic_schedule, R.string.lib_info_length, it, words = lengthWords(song.durationMs)) }"))
+        assertTrue(head.substringAfter("stringResource(Res.string.lib_after_dot, length),").contains("modifier = Modifier.semantics { contentDescription = words },"))
+        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(glyph(Glyph.SCHEDULE), Res.string.lib_info_length, it, words = lengthWords(song.durationMs)) }"))
         val info = sheets.substringAfter("private fun InfoRow(").substringBefore("\n}\n")
         assertTrue(info.contains("words: String? = null"))
         assertTrue(info.contains("modifier = Modifier.semantics { words?.let { contentDescription = it } },"))
@@ -592,7 +592,7 @@ class LibraryListsTest {
         // The song sheet's head and Song info show nothing for a length unknown, as the rows do.
         val sheets = ui.getValue("SongSheets.kt")
         assertTrue(sheets.contains("rowLength(song.durationMs)?.let { length ->"))
-        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(R.drawable.ic_schedule, R.string.lib_info_length, it, "))
+        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(glyph(Glyph.SCHEDULE), Res.string.lib_info_length, it, "))
         // A length inside a sentence keeps its place there, in the same format.
         assertTrue(ui.getValue("LyricsSheet.kt").contains("val length = clock(song?.durationMs ?: entry?.durationMs ?: 0)"))
         assertTrue(ui.getValue("CheckScreen.kt").contains("R.string.check_artist_length, artistOf(entry), clock(entry.durationMs)"))
