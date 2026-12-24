@@ -208,10 +208,11 @@ class PlayerCore(
     }
 
     /**
-     * Writes the book after each change from [read] on, the newest each time. A change of the queues themselves (their songs, names and
-     * lists, the queue playing) is written at once. One that only moves places ([placesOnly]: a song starting, skips) is
-     * written at once after a calm, then at most every [PLACES_EVERY_MS] (the last one always), or at once on a [flush]:
-     * a run of skips is two writes, not one each. A kill can lose places only, and `playback.json` holds the one playing.
+     * Writes the book after each change from [read] on, the newest each time. A change of the queues themselves (their
+     * songs, names and lists, the queue playing) is written at once. One that only moves places ([placesOnly]: a song
+     * starting, skips) is written at once after a calm, then at most every [PLACES_EVERY_MS] (the last one always), or at
+     * once on a [flush]: a run of skips is two writes, not one each. A kill can lose places only, and `playback.json`
+     * holds the one playing.
      */
     private suspend fun keep(read: QueueBook) {
         var written = read
