@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /** The phone's network as song files use it: none, one paid by use (mobile data, a hotspot), or Wi-Fi. */
 internal enum class FileNetwork { NONE, METERED, WIFI }
@@ -23,7 +25,8 @@ internal enum class FileNetwork { NONE, METERED, WIFI }
  * per file and direction, in [scope], so only while KJB runs; [SongFiles.resume] asks for them all again. A runner waits for
  * its [network], and stops as that goes. It begins no part while KJB is not [open], in front or playing (F-22): what is under
  * way is finished, and the run goes on from there. A run to be tried again waits a minute, then twice as long each time, up
- * to an hour.
+ * to an hour. [AT_ONCE] run at a time, uploads and downloads together, in the order they were asked for; a Camp's song is
+ * not among them, as [SongFiles.fetch] runs its own download.
  */
 internal class SongFileJobs(
     private val scope: CoroutineScope,
@@ -40,8 +43,11 @@ internal class SongFileJobs(
     private class Runner(var wifiOnly: Boolean) {
         var job: Job? = null
 
-        /** A run is under way: else it waits, and the next ask starts it again. */
+        /** A run is under way: else it waits, and the next ask starts it again, unless it is [queued]. */
         var running = false
+
+        /** It waits for its turn only, and keeps its place when asked for again. */
+        var queued = false
 
         /** The run asked for after this one: whether on Wi-Fi only. */
         var next: Boolean? = null
@@ -51,6 +57,8 @@ internal class SongFileJobs(
 
     /** Under [lock], as all they hold. */
     private val runners = HashMap<Transfer, Runner>()
+
+    private val turns = Semaphore(AT_ONCE)
 
     /**
      * [fileId]'s download: one waiting starts again now, on the new network; one running takes it for its next try, but is
@@ -66,6 +74,8 @@ internal class SongFileJobs(
         val now = runners[transfer]
         if (now?.running == true) {
             if (follow || (wifiOnly && !now.wifiOnly)) now.next = wifiOnly else now.wifiOnly = wifiOnly
+        } else if (now?.queued == true) {
+            now.wifiOnly = wifiOnly
         } else {
             now?.job?.cancel()
             val runner = Runner(wifiOnly)
@@ -85,8 +95,15 @@ internal class SongFileJobs(
         while (true) {
             combine(network, open) { network, open -> open && network.takes(runner) }.first { it }
             // Another took its place meanwhile.
-            if (!synchronized(lock) { (runners[transfer] === runner).also { runner.running = it } }) return
-            val step = attempt(transfer, runner)
+            if (!synchronized(lock) { (runners[transfer] === runner).also { runner.queued = it } }) return
+            val step = turns.withPermit {
+                synchronized(lock) {
+                    runner.queued = false
+                    runner.running = true
+                }
+                // Its network may have gone while it stood in line, or KJB from the front.
+                if (open.value && network.value.takes(runner)) attempt(transfer, runner) else null
+            }
             val over = synchronized(lock) {
                 runner.running = false
                 if (step == FileStep.DONE || step == FileStep.FAILED) {
@@ -137,6 +154,7 @@ internal class SongFileJobs(
     private fun FileNetwork.takes(runner: Runner): Boolean = this == FileNetwork.WIFI || (this == FileNetwork.METERED && !synchronized(lock) { runner.wifiOnly })
 
     private companion object {
+        const val AT_ONCE = 3
         const val RETRY_MS: Long = 60_000
         const val RETRY_MAX_MS: Long = 60 * 60_000
     }

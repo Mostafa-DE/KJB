@@ -148,6 +148,48 @@ class SongFileJobsTest {
     }
 
     @Test
+    fun `three files go at a time over both directions in the order they were asked for`() = runTest {
+        val ends = mutableListOf<CompletableDeferred<FileStep>>()
+        val jobs = jobs { CompletableDeferred<FileStep>().also(ends::add).await() }
+        jobs.receive("F1", wifiOnly = false, follow = false)
+        jobs.send("F2")
+        jobs.receive("F3", wifiOnly = false, follow = false)
+        jobs.receive("F4", wifiOnly = true, follow = false)
+        jobs.send("F5")
+        jobs.send("F6")
+        assertEquals(listOf("receive F1 at 0", "send F2 at 0", "receive F3 at 0"), heardSoFar())
+        jobs.receive("F4", wifiOnly = false, follow = false)
+        ends[1].complete(FileStep.DONE)
+        assertEquals(listOf("send F2 DONE", "receive F4 at 0"), heardSoFar(), "one asked for again keeps its place")
+        network.value = FileNetwork.METERED
+        assertEquals(emptyList(), heardSoFar(), "on the network of its last ask")
+        ends[0].complete(FileStep.RETRY)
+        assertEquals(listOf("receive F1 RETRY", "send F5 at 0"), heardSoFar(), "one waiting to be tried again holds up none")
+        advanceTimeBy(60_001)
+        assertEquals(emptyList(), heardSoFar())
+        ends[2].complete(FileStep.DONE)
+        ends[3].complete(FileStep.FAILED)
+        assertEquals(listOf("receive F3 DONE", "receive F4 FAILED", "send F6 at 1", "receive F1 at 1"), heardSoFar(), "behind those asked for before it")
+    }
+
+    @Test
+    fun `one in line whose Wi-Fi went does not begin and gives its turn to the next`() = runTest {
+        val ends = mutableListOf<CompletableDeferred<FileStep>>()
+        val jobs = jobs { CompletableDeferred<FileStep>().also(ends::add).await() }
+        repeat(3) { jobs.send("F$it") }
+        jobs.receive("F3", wifiOnly = true, follow = false)
+        jobs.send("F4")
+        assertEquals(List(3) { "send F$it at 0" }, heardSoFar())
+        network.value = FileNetwork.METERED
+        ends[0].complete(FileStep.DONE)
+        assertEquals(listOf("send F0 DONE", "send F4 at 0"), heardSoFar())
+        ends[1].complete(FileStep.DONE)
+        assertEquals(listOf("send F1 DONE"), heardSoFar())
+        network.value = FileNetwork.WIFI
+        assertEquals(listOf("receive F3 at 0"), heardSoFar())
+    }
+
+    @Test
     fun `a run that throws is over and its file is asked for again as any other`() = runTest {
         val jobs = jobs { throw IOException("out of reach") }
         repeat(2) {
