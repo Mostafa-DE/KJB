@@ -270,7 +270,7 @@ object ImportFormats {
                 section != null && section != PLS_SECTION -> continue
                 else -> {
                     val key = PLS_KEY.matchEntire(line.substringBefore('=', "").trim()) ?: continue
-                    val index = key.groupValues[2].toInt()
+                    val index = key.groupValues[2].toIntOrNull() ?: continue
                     val into = when (key.groupValues[1].lowercase(Locale.ROOT)) {
                         "file" -> files
                         "title" -> titles
