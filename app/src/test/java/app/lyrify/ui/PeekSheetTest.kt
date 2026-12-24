@@ -400,7 +400,9 @@ class PeekSheetTest {
         val kept = remember {
             Huddle(files, FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
         }
-        Shell(graph = { app -> object : UiGraph by app { override val huddle: Huddle get() = kept } }, content = content)
+        Shell(graph = { app -> object : UiGraph by app { override val huddle: Huddle get() = kept } }) {
+            CompositionLocalProvider(LocalLedger provides remember { mutableStateOf(LedgerState()) }, content = content)
+        }
     }
 
     /** The page with [sheet] asked for over it, Huddle on [files]. */
