@@ -218,8 +218,7 @@ class IosShellTest {
         waitForIdle()
         onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
         runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Your Huddle has room for friends").fetchSemanticsNodes().isNotEmpty() } }
-        onNodeWithContentDescription("More options").performClick()
-        waitForIdle()
+        // The empty Huddle's own Paste invite, as the menu's does.
         onNodeWithText("Paste invite").performClick()
         runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
         assertEquals("No invite on your clipboard. Copy the link your friend sent, then try again.", toasts.current?.toast?.text)
