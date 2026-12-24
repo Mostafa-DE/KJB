@@ -28,7 +28,7 @@ import kotlin.time.Clock
 /**
  * The iPhone's player, built as Android's PlaybackService builds its own (app/player/PlaybackService.kt), one per process:
  * the queues in [folder] ([OkioQueueFiles]), the [bridge][QueueBridge] that hands the queue playing to the [engine] over
- * [nodes], and the engine's songs and places back into the queues. The play counter, books' speed, the library's moved songs
+ * [newNodes], and the engine's songs and places back into the queues. The play counter, books' speed, the library's moved songs
  * and the screens' side come with the items that bring them (I3-D6, I3-D7). Main thread only.
  */
 internal class IosPlayerGraph(
@@ -36,7 +36,7 @@ internal class IosPlayerGraph(
     /** Today's file of a song (FolderSource.fileOf). */
     fileOf: (SongRef) -> Path?,
     folder: Path = IosHuddleGraph.kjbFolder(),
-    nodes: NodeGraph = AvNodeGraph({ fileOf(SongRef(it)) }),
+    private val newNodes: () -> NodeGraph = { AvNodeGraph({ fileOf(SongRef(it)) }) },
     /** A live Camp's follower drives the player (CampPart.following on Android). */
     private val following: () -> Boolean = { false },
     /** The queue of the Camp live now, by the Camp's id (CampPart.liveCamp on Android). */
@@ -50,7 +50,7 @@ internal class IosPlayerGraph(
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing.asStateFlow()
 
-    val engine = SlotEngine(nodes, Follower(), log, following)
+    val engine = SlotEngine(newNodes(), Follower(), log, following)
 
     private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) { engine.setPlayWhenReady(false) }
 
@@ -82,6 +82,9 @@ internal class IosPlayerGraph(
             }
         }
     }
+
+    /** After a media services reset: a new graph, what played playing on from its place. */
+    fun rebuild() = engine.replace(newNodes())
 
     /** Its work stopped, the job over once all of it is: for tests, as the process's graph lives as long as KJB. */
     fun close(): Job {

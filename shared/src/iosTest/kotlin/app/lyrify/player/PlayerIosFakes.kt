@@ -81,7 +81,7 @@ private const val TURNS = 3_000
 
 /** An engine that renders by hand, [block] frames at a time, at 48 kHz in stereo, and what came out of it. */
 internal class OfflineOutput(private val block: Int = 512) {
-    private val format = AVAudioFormat(standardFormatWithSampleRate = RATE, channels = 2u)
+    private var format = AVAudioFormat(standardFormatWithSampleRate = RATE, channels = 2u)
     val engine = AVAudioEngine().also { assertTrue(it.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, block.toUInt(), null), "no manual rendering") }
     val left = mutableListOf<Float>()
     val right = mutableListOf<Float>()
@@ -108,6 +108,15 @@ internal class OfflineOutput(private val block: Int = 512) {
             left += one[i]
             right += two[i]
         }
+    }
+
+    /** The phone's output goes to [rate]: the engine stops, its nodes connected as they were, as at a configuration change. */
+    fun outputAt(rate: Double) {
+        engine.stop()
+        format = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u)
+        assertTrue(engine.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, block.toUInt(), null), "no manual rendering at $rate")
+        left.clear()
+        right.clear()
     }
 
     /** One render, as an output's own thread would do meanwhile. */

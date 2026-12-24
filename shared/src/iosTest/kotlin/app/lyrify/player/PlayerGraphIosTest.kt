@@ -29,12 +29,13 @@ class PlayerGraphIosTest {
     private fun file(path: String) = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else fixture(it) }
 
     private fun player(): IosPlayerGraph {
-        output = OfflineOutput()
         return IosPlayerGraph(
             MutableStateFlow(Library.of(songs, Settings())),
             { file(it.path) },
             folder,
-            AvNodeGraph(::file, output.engine, output::render1).let { graph ->
+            {
+                output = OfflineOutput()
+                val graph = AvNodeGraph(::file, output.engine, output::render1)
                 object : NodeGraph by graph {
                     override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame }
 
@@ -166,6 +167,100 @@ class PlayerGraphIosTest {
         assertEquals(0L, storedMs(), "the place stored")
         output.render(12)
         assertTrue(output.span.count() in 3 * 388_800 - 60..3 * 388_800 + 60, output.heard())
+    }
+
+    /** One song of 8 s playing, heard past [ms]. */
+    private fun playingPast(ms: Long): IosPlayerGraph {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("past $ms ms") { player.playing.value && player.engine.positionMs > ms }
+        return player
+    }
+
+    @Test
+    fun `the place heard last is stored when the phone stops the engine and a Play goes on from there`() {
+        val player = playingPast(2_000)
+        output.engine.stop()
+        until("told it stopped") { !player.playing.value }
+        val at = player.engine.positionMs
+        assertTrue(at in 2_001..4_000, "at $at")
+        until("the place stored") { storedMs() == at }
+        assertTrue(player.engine.playWhenReady)
+
+        output.left.clear()
+        output.right.clear()
+        player.setPlayWhenReady(true)
+        until("parked") { !player.engine.playWhenReady }
+        val heard = output.span
+        assertTrue(heard.count() in ((8_100 - at) * 48).toInt().let { it - 200..it + 200 }, "from $at ms ${output.heard()}")
+        output.assertOneTone(heard.first + 200..heard.last - 200)
+    }
+
+    @Test
+    fun `a place not rendered from yet is stored when the phone stops the engine`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == 1 }
+        player.engine.seek(0, 3_000)
+        player.setPlayWhenReady(true)
+        output.engine.stop()
+        player.setPlayWhenReady(false)
+        assertEquals(3_000L, player.engine.positionMs)
+        until("the place stored") { storedMs() == 3_000L }
+
+        player.setPlayWhenReady(true)
+        until("playing") { player.playing.value }
+        player.engine.seek(0, 5_000)
+        output.engine.stop()
+        until("told it stopped") { !player.playing.value }
+        assertEquals(5_000L, player.engine.positionMs)
+        until("the place of the seek stored") { storedMs() == 5_000L }
+    }
+
+    @Test
+    fun `a pause rests the engine once its sound is out and a Play before that keeps it going`() {
+        val player = playingPast(1_000)
+        val engine = output.engine
+        player.setPlayWhenReady(false)
+        val paused = output.span.last
+        player.setPlayWhenReady(true)
+        mainUntil(within = 1.seconds, turns = 0, each = { output.render() }) { !engine.running }
+        assertTrue(engine.running && player.engine.isPlaying, "rested under a song playing")
+
+        player.setPlayWhenReady(false)
+        val again = output.span.last
+        assertTrue(again > paused)
+        until("at rest") { !engine.running }
+        assertTrue(output.span.last - again > 1_000, "only ${output.span.last - again} samples after the pause")
+
+        val at = player.engine.positionMs
+        output.left.clear()
+        output.right.clear()
+        player.setPlayWhenReady(true)
+        until("parked") { !player.engine.playWhenReady }
+        val heard = output.span
+        assertTrue(heard.count() in ((8_100 - at) * 48).toInt().let { it - 200..it + 200 }, "from $at ms ${output.heard()}")
+        output.assertOneTone(heard.first + 200..heard.last - 200)
+        until("at rest after the queue's end") { !engine.running }
+    }
+
+    @Test
+    fun `a rebuilt player plays on from its place on a new engine and a closed one leaves none running`() {
+        val player = playingPast(2_000)
+        val old = output
+        player.rebuild()
+        assertTrue(output !== old)
+        assertEquals(false, old.engine.running, "the old engine runs")
+        val at = player.engine.positionMs
+        assertTrue(at in 2_001..4_000, "at $at")
+        until("on") { player.playing.value && player.engine.positionMs > at + 500 }
+        val work = player.close()
+        assertTrue(mainUntil { work.isCompleted }, "not closed")
+        assertEquals(false, output.engine.running, "the engine runs on")
     }
 
     @Test

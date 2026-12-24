@@ -643,6 +643,24 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `after the output's rate changed a song goes on whole with no new connections`() {
+        for ((rate, name) in listOf(44_100.0 to "first-48-mono.wav", 48_000.0 to "first-44-stereo.wav", 24_000.0 to "first-48-mono.wav")) {
+            told.clear()
+            load(name)
+            engine.setPlayWhenReady(true)
+            output.render(10)
+            engine.tick()
+            output.outputAt(rate)
+            engine.seek(0, 0)
+            playToEnd()
+            val heard = output.span
+            assertEquals((14_400 * rate / 48_000).toInt(), heard.count(), 80)
+            assertEquals(0.5, output.tone(heard.first + 1_000, OfflineOutput.TONE * OfflineOutput.RATE / rate).first, 0.02, "$name at $rate")
+            engine.setPlayWhenReady(false)
+        }
+    }
+
+    @Test
     fun `a song shorter than a render plays and the next one after it`() {
         FileSystem.SYSTEM.createDirectories(folder)
         wav(folder / "short.wav", 48_000, List(200) { 0.5 })

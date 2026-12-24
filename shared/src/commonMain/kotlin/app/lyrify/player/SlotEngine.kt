@@ -62,6 +62,15 @@ interface NodeGraph {
     /** The host clock in ns (mach host time), monotonic: [Render.hostNs]'s, so a render after a [play] reads later than it did then. */
     val nowNs: Long
 
+    /** Whether it renders: not before the first [play], at [rest], nor once the phone stopped it (a call, a new output). */
+    val running: Boolean
+
+    /** Renders nothing till the next [play], which starts it again. */
+    fun rest()
+
+    /** Stopped for good: no done of it is told any more. */
+    fun release()
+
     /** Drops every decoded buffer but those of [paths] (F-14). */
     fun keepBuffers(paths: Set<String>)
 }
@@ -244,6 +253,16 @@ class SlotEngine(
             silence()
         }
     }
+
+    fun playAgain() = Unit
+
+    val restInMs: Long get() = 0
+
+    fun rest() = Unit
+
+    fun replace(graph: NodeGraph) = Unit
+
+    fun release() = Unit
 
     fun setRepeat(repeat: Repeat) = entry {
         promoteIfStarted()
