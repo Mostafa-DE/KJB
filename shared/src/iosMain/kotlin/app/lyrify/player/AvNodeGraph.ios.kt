@@ -16,7 +16,6 @@ import platform.AVFAudio.AVAudioEngine
 import platform.AVFAudio.AVAudioFile
 import platform.AVFAudio.AVAudioFormat
 import platform.AVFAudio.AVAudioMixerNode
-import platform.AVFAudio.AVAudioNode
 import platform.AVFAudio.AVAudioPlayerNode
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataRendered
@@ -45,20 +44,26 @@ import kotlin.math.floor
 import kotlin.math.log2
 
 /**
- * [NodeGraph] over AVAudioEngine: two player nodes, each through a mixer of its own, into one mixer, then time pitch, varispeed, the equalizer (flat until
- * EqProfiles come, I3-D7), Apple's peak limiter and the output. Segments are read from their files as they play. Main
- * thread only.
+ * [NodeGraph] over AVAudioEngine: two player nodes, each through a mixer of its own, into one mixer, then time pitch,
+ * varispeed, the equalizer (flat until EqProfiles come, I3-D7), Apple's peak limiter and the output. Segments are read from
+ * their files as they play. Main thread only.
  *
- * Both nodes are connected at one [rate]: the song's when nothing else plays, and a next song of another rate is converted by
- * its node. A node drops the channels it is not connected with, a surround song's centre too, so it is connected in all of
- * the song's and its mixer folds them down to stereo; mono comes as stereo, as a mixer would play it 3 dB down. Nodes of one rate share a clock, so a start is exact; a node of another rate counts up to a
- * sample too many each render while it waits, and lands early. A slot's times here count its song's frames from its last
- * play, so its node time is its player time.
+ * Both nodes are connected at one [rate]: the song's when nothing else plays, and a next song of another rate is converted
+ * by its node, so 48 kHz songs after a 44.1 kHz one stay converted till a pause, a seek or a jump. A node drops the channels
+ * it is not connected with, a surround song's centre too, so it is connected in all of the song's and its mixer folds them
+ * down to stereo; mono comes as stereo, as a mixer would play it 3 dB down. Nodes of one rate share a clock, so a start is
+ * exact; a node of another rate counts up to a sample too many each render while it waits, and lands early. A slot's times
+ * here count its song's frames from its last play, so its node time is its player time.
+ *
+ * The clock is the slot's mixer, whose time is its node's: Apple says a stopped node's does not go on. An engine started
+ * again may go on with its time or begin at 0, and tells the old one till it renders: no sample is kept across a start.
  */
 internal class AvNodeGraph(
     /** Today's file of a song's path; null for none. */
     private val fileOf: (String) -> Path?,
     private val engine: AVAudioEngine = AVAudioEngine(),
+    /** A millisecond in which the engine may render. */
+    private val pause: () -> Unit = { usleep(1_000u) },
 ) : NodeGraph {
     /** [file]'s song: [frames] from [first] on, without an MP3's encoder delay and padding. */
     private class Source(val file: AVAudioFile, val first: Long, val frames: Long) {
@@ -71,11 +76,13 @@ internal class AvNodeGraph(
         /** Bumped by every stop: a done of before is dropped. */
         var generation = 0
 
-        /** The node sample its last play starts on; null while it does not play. */
+        /** The node sample its last play starts on; null while it does not play, and once the engine stopped since. */
         var start: Long? = null
 
-        /** The mixer's sample as it was asked to play: a render up to it is an older one. */
-        var askedAt = 0L
+        /** Its clock as it was asked to play: nothing rendered since while it tells the same. */
+        var askedAt: Long? = null
+
+        val clock: Long? get() = mixer.lastRenderTime?.takeIf { it.sampleTimeValid }?.sampleTime
     }
 
     private val slots = List(2) { Slot(AVAudioPlayerNode(), AVAudioMixerNode()) }
@@ -91,9 +98,11 @@ internal class AvNodeGraph(
         },
     )
 
-    /** The rate both nodes are connected at, and the mixer's sample as they were. */
+    /** The rate both nodes are connected at. */
     private var rate = MIX_RATE
-    private var connectedAt = 0L
+
+    /** The clocks as the engine started or the nodes were connected: they tell the time before it till each one changed. */
+    private var stale: List<Long?>? = null
 
     /** The song [open] read last, for the [schedule] after it: a file gone in between still plays. */
     private var opened: Pair<String, Source>? = null
@@ -120,36 +129,35 @@ internal class AvNodeGraph(
         if (held.node.outputFormatForBus(0u) != format) engine.connect(held.node, held.mixer, format)
         held.source = source
         val generation = held.generation
-        val count = source.frames - fromFrame
         // .dataPlayedBack is never told while the engine renders by hand (tests).
         val told = if (engine.isInManualRenderingMode()) AVAudioPlayerNodeCompletionDataRendered else AVAudioPlayerNodeCompletionDataPlayedBack
-        held.node.scheduleSegment(source.file, source.first + fromFrame, count.toUInt(), null, told) { _ ->
+        held.node.scheduleSegment(source.file, source.first + fromFrame, (source.frames - fromFrame).toUInt(), null, told) { _ ->
             dispatch_async(dispatch_get_main_queue()) {
-                // The engine's own stop runs this too: the slot is then not near its end, or renders nothing.
-                val at = lastRender(slot)?.frame ?: return@dispatch_async
-                if (held.generation == generation && at >= count - source.rate / 10) done()
+                // The engine's own stop runs this too: the slot then tells no render, started again or not.
+                if (held.generation == generation && lastRender(slot) != null) done()
             }
         }
     }
 
+    /**
+     * An engine that does not start, or renders nothing, plays nothing: SlotEngine then stays on the song at its place,
+     * asked to play but not playing, till the next Play, seek or song.
+     */
     override fun play(slot: Int, atNodeFrame: Long?): Long {
         val held = slots[slot]
-        if (!running()) return 0
+        if (!rendering()) return 0
         val other = slots[1 - slot]
-        val now = mixed()
-        // The nodes share a clock: the other's tells the time while this one has not rendered since it was connected.
-        val last = if (now > connectedAt) held.node.sample() ?: other.node.sample() else null
+        val now = held.clock ?: return 0
         val otherStart = other.start
         val otherSource = other.source
         val start = if (atNodeFrame != null && otherStart != null && otherSource != null) {
-            // A render between the two connects leaves the nodes a buffer apart; one between these two reads does not count.
-            val otherLast = other.node.sample()
-            val apart = if (last != null && otherLast != null && held.node.sample() == last) last - otherLast else 0
-            otherStart + apart + ceil(atNodeFrame * rate / otherSource.rate).toLong()
+            otherStart + apart(held, other) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
         } else {
-            // A node counts on from the mixer's sample as it is connected. Two IO buffers on, as a render may run meanwhile.
-            (last ?: connectedAt) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
+            // Two IO buffers on, as a render may run meanwhile.
+            now + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
         }
+        // iOS stops the engine by itself, and playAtTime throws on a stopped one.
+        if (!engine.running) return 0
         held.start = start
         held.askedAt = now
         held.node.playAtTime(AVAudioTime(sampleTime = start, atRate = rate))
@@ -178,7 +186,7 @@ internal class AvNodeGraph(
         val held = slots[slot]
         val start = held.start ?: return null
         val source = held.source ?: return null
-        if (mixed() <= held.askedAt) return null
+        if (held.clock == held.askedAt) return null
         val time = held.node.lastRenderTime?.takeIf { it.sampleTimeValid } ?: return null
         val frame = floor((time.sampleTime - start) * source.rate / rate).toLong()
         return Render(frame, frame, if (time.hostTimeValid) (AVAudioTime.secondsForHostTime(time.hostTime) * 1e9).toLong() else nowNs)
@@ -206,40 +214,61 @@ internal class AvNodeGraph(
         } catch (_: NullPointerException) {
             return null // safe: how an initializer that failed reads in Kotlin; SlotEngine tells the song unreadable
         }
-        // iOS trims AAC but not MP3. One it did trim is no longer whole MPEG frames.
+        // iOS trims AAC but not MP3. One it did trim would hardly be whole MPEG frames (1 in 576 is by chance).
         val trim = if (file.length % MPEG_FRAMES == 0L) PayloadHash.mp3Gapless(at) else null
         return Source(file, trim?.delay?.toLong() ?: 0, file.length - (trim?.let { it.delay + it.padding } ?: 0)).takeIf { it.frames > 0 }
     }
 
     private fun connect(rate: Double) {
-        connectedAt = mixed()
         this.rate = rate
         slots.forEachIndexed { bus, slot ->
             engine.connect(slot.mixer, songs, 0u, bus.toULong(), stereo(rate))
             engine.connect(slot.node, slot.mixer, stereo(rate))
         }
+        stale = slots.map { it.clock }
     }
 
-    /** Whether the engine runs, started if it did not. */
-    private fun running(): Boolean {
-        if (engine.running) return true
-        val started = memScoped {
-            val error = alloc<ObjCObjectVar<NSError?>>()
-            engine.startAndReturnError(error.ptr).also { if (!it) NSLog("KJB: player engine not started (${error.value?.code})") }
+    /** Whether the engine runs, started if it did not, and its clocks tell the time now. */
+    private fun rendering(): Boolean {
+        if (!engine.running) {
+            val started = memScoped {
+                val error = alloc<ObjCObjectVar<NSError?>>()
+                engine.startAndReturnError(error.ptr).also { if (!it) NSLog("KJB: player engine not started (${error.value?.code})") }
+            }
+            if (!started) return false
+            slots.forEach { it.start = null }
+            // A node tells its time from the render after it was first asked on.
+            slots.forEach { it.node.lastRenderTime }
+            stale = slots.map { it.clock }
         }
-        if (!started) return false
-        // A node tells its time from the render after it was first asked on.
-        slots.forEach { it.node.lastRenderTime }
-        var waited = 0
-        while (!engine.isInManualRenderingMode() && songs.sample() == null && waited++ < FIRST_RENDER_MS) usleep(1_000u)
-        return true
+        val before = stale ?: return true
+        repeat(FIRST_RENDER_MS) {
+            if (slots.zip(before).none { (slot, was) -> slot.clock == was }) {
+                stale = null
+                return true
+            }
+            pause()
+        }
+        NSLog("KJB: player engine stopped, no render in $FIRST_RENDER_MS ms")
+        engine.stop()
+        return false
     }
 
-    private fun mixed(): Long = songs.sample() ?: 0
+    /** How far [held]'s clock is ahead of [other]'s: a render between their two connects leaves them apart, one between two reads only seems to. */
+    private fun apart(held: Slot, other: Slot): Long {
+        fun read() = (held.clock ?: 0) - (other.clock ?: 0)
+        var apart = read()
+        repeat(3) {
+            if (apart == 0L) return 0
+            pause()
+            val again = read()
+            if (again == apart) return apart
+            apart = again
+        }
+        return apart
+    }
 
     private fun speed(): Double = timePitch.rate.toDouble() * varispeed.rate
-
-    private fun AVAudioNode.sample(): Long? = lastRenderTime?.takeIf { it.sampleTimeValid }?.sampleTime
 
     private fun stereo(rate: Double) = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u)
 
@@ -255,6 +284,6 @@ internal class AvNodeGraph(
         /** What the time pitch unit reads ahead, in [MIX_RATE] samples of the song: this, and this much more at its rate. */
         const val LOOK_AHEAD = 2_048
         const val LOOK_AHEAD_AT_RATE = 1_536
-        const val FIRST_RENDER_MS = 100
+        const val FIRST_RENDER_MS = 500
     }
 }

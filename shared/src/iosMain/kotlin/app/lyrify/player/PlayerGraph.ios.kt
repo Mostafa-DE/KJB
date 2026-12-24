@@ -114,6 +114,8 @@ internal class IosPlayerGraph(
             if (engine.loaded.isEmpty() || following()) return
             engine.setPlayWhenReady(false)
             engine.seek(0, 0)
+            // The pause stored the end, and a queue of one song starts no other.
+            savePlace()
         }
     }
 

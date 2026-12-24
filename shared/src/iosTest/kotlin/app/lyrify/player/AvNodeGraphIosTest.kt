@@ -10,7 +10,6 @@ import okio.Path
 import platform.AVFAudio.AVAudioFile
 import platform.AVFAudio.AVAudioFormat
 import platform.AVFAudio.AVAudioMixerNode
-import platform.AVFAudio.AVAudioNode
 import platform.AVFAudio.AVAudioPlayerNode
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioUnitTimePitch
@@ -40,7 +39,7 @@ class AvNodeGraphIosTest {
     private val fileOf: (String) -> Path? = { path ->
         path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder, it) else if (it.startsWith("broken") || it.startsWith("short")) folder / it else fixture(it) }
     }
-    private var graph = AvNodeGraph(fileOf, output.engine)
+    private var graph = AvNodeGraph(fileOf, output.engine, output::render1)
 
     /** Each start asked of the graph: its slot and the other's node sample. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
@@ -70,7 +69,7 @@ class AvNodeGraphIosTest {
     private fun renderedBy(block: Int) {
         output.engine.stop()
         output = OfflineOutput(block)
-        graph = AvNodeGraph(fileOf, output.engine)
+        graph = AvNodeGraph(fileOf, output.engine, output::render1)
         engine = slotEngine()
         plays.clear()
         told.clear()
@@ -84,10 +83,10 @@ class AvNodeGraphIosTest {
 
     private fun load(vararg names: String) = engine.load(names.mapIndexed { at, name -> Projected(at + 1L, song("Music/$name")) }, 0, 0)
 
-    /** Plays till [SlotEngine] says the queue ended, then what the speed unit still holds. */
-    private fun playToEnd() {
+    /** Plays till [SlotEngine] says the queue ended, ticked every [blocks] renders, then what the speed unit still holds. */
+    private fun playToEnd(blocks: Int = 1) {
         engine.setPlayWhenReady(true)
-        val ended = mainUntil(each = { output.render(); engine.tick() }) { "ended" in told }
+        val ended = mainUntil(each = { output.render(blocks); engine.tick() }) { "ended" in told }
         assertTrue(ended, "not ended: $told, last render ${graph.lastRender(0)} ${graph.lastRender(1)}, ${output.heard()}")
         output.render(12)
     }
@@ -332,7 +331,8 @@ class AvNodeGraphIosTest {
         graph.schedule(1, path("first-48-mono.wav"), 0) {}
         graph.play(1, null)
         output.render(2)
-        assertNotNull(graph.lastRender(0), "the engine does not run again")
+        assertNotNull(graph.lastRender(1), "the engine does not run again")
+        assertNull(graph.lastRender(0), "a play from before the engine stopped")
         mainUntil(within = 500.milliseconds, turns = 0) { done.size > 1 }
         assertEquals(listOf("played"), done)
     }
@@ -426,12 +426,15 @@ class AvNodeGraphIosTest {
             assertNotNull(graph.open(path("first-48-mono.wav")), "not opened")
             graph.schedule(0, path("first-48-mono.wav"), 0) {}
             graph.play(0, null)
-            output.render(60)
-            val read = assertNotNull(graph.lastRender(0)).frame / rate
-            val heard = output.left.size - output.span.first
-            println("DELAY at $rate read $read heard $heard")
+            output.render(5)
+            // It reads in pieces of its own: the mean over some renders.
+            val ahead = List(16) {
+                output.render()
+                assertNotNull(graph.lastRender(0)).frame / rate - output.left.size
+            }.map { it + output.span.first }
+            println("DELAY at $rate ${ahead.min()} ${ahead.average()} ${ahead.max()}")
             val delay = graph.pathDelayUs - graph.ioBufferUs - AVAudioSession.sharedInstance().outputLatency * 1_000_000
-            assertEquals((read - heard).toDouble(), delay * OfflineOutput.RATE / 1_000_000, 700.0, "at $rate")
+            assertEquals(ahead.average(), delay * OfflineOutput.RATE / 1_000_000, 700.0, "at $rate")
             graph.stop(0)
             output.render(20)
         }
@@ -456,7 +459,7 @@ class AvNodeGraphIosTest {
         engine.setPlayWhenReady(true)
         output.render(40)
         assertEquals(listOf<Pair<Int, Long?>>(0 to null), plays, "the next song is scheduled too early")
-        playToEnd()
+        playToEnd(blocks = 20)
         assertEquals(listOf("started 1", "started 2", "started 3", "ended"), told)
         assertEquals(listOf(0 to null, 1 to (LONG_SECONDS * rates[0]).roundToLong(), 0 to (LONG_SECONDS * rates[1]).roundToLong()), plays)
     }
@@ -480,7 +483,8 @@ class AvNodeGraphIosTest {
         engine.setSpeed(1.04f, 1f, keepPitch = true)
         playLong(listOf(48_000, 48_000, 48_000))
         val heard = output.span
-        assertEquals(3 * LONG_FRAMES / 1.04, heard.count().toDouble(), 300.0, output.heard())
+        // Apple's unit runs 0.11 % slower than 1.04 (measured: 1.0389); the joins are looked at below.
+        assertEquals(3 * LONG_FRAMES / 1.04, heard.count().toDouble(), 1_700.0, output.heard())
         for (song in 1..2) {
             val join = heard.first + (song * LONG_FRAMES / 1.04).toInt()
             output.assertOneTone(join - 6_000..join + 6_000)
@@ -581,53 +585,64 @@ class AvNodeGraphIosTest {
     }
 
     @Test
-    fun `clocks measured`() {
-        val rig = OfflineOutput()
+    fun `a slot's mixer tells its node's time whatever stops or starts`() {
         val nodes = List(2) { AVAudioPlayerNode() }
         val mixers = List(2) { AVAudioMixerNode() }
         val songs = AVAudioMixerNode()
         val pitch = AVAudioUnitTimePitch()
-        val at48 = AVAudioFormat(standardFormatWithSampleRate = 48_000.0, channels = 2u)
-        (nodes + mixers + songs + pitch).forEach(rig.engine::attachNode)
-        rig.engine.connect(songs, pitch, at48)
-        rig.engine.connect(pitch, rig.engine.mainMixerNode, at48)
-        fun connect(rate: Double) = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u).let { format ->
-            mixers.forEachIndexed { bus, mixer ->
-                rig.engine.connect(mixer, songs, 0u, bus.toULong(), format)
-                rig.engine.connect(nodes[bus], mixer, format)
+        fun stereo(rate: Double) = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u)
+        (nodes + mixers + songs + pitch).forEach(output.engine::attachNode)
+        output.engine.connect(songs, pitch, stereo(48_000.0))
+        output.engine.connect(pitch, output.engine.mainMixerNode, stereo(48_000.0))
+        fun connect(rate: Double) = mixers.forEachIndexed { bus, mixer ->
+            output.engine.connect(mixer, songs, 0u, bus.toULong(), stereo(rate))
+            output.engine.connect(nodes[bus], mixer, stereo(rate))
+        }
+        fun start() = assertTrue(output.engine.startAndReturnError(null), "not started")
+        fun samples() = (nodes + mixers).map { it.lastRenderTime?.sampleTime }
+        fun told(what: String): Long {
+            repeat(3) {
+                output.render(7)
+                assertEquals(1, samples().distinct().size, "$what: ${samples()}")
             }
+            return assertNotNull(samples().first(), what)
         }
-        fun sample(node: AVAudioNode) = node.lastRenderTime?.let { if (it.sampleTimeValid) it.sampleTime.toString() else "invalid" }
-        fun say(what: String) = println("CLOCK $what: nodes ${nodes.map(::sample)} mixers ${mixers.map(::sample)} songs ${sample(songs)} playing ${nodes.map { it.playing }}")
-        fun rendered(what: String) {
-            say(what)
-            rig.render(); say("$what + 1")
-            rig.render(20); say("$what + 21")
-        }
-        fun play(at: Int) {
-            val file = AVAudioFile(forReading = NSURL.fileURLWithPath(fixture("first-48-mono.wav").toString()), error = null)
-            nodes[at].scheduleSegment(file, 0, 14_400u, null, null)
-            nodes[at].playAtTime(null)
-        }
-        fun start() = assertTrue(rig.engine.startAndReturnError(null))
         connect(48_000.0)
         start()
-        rendered("started")
-        play(0); rendered("0 plays")
-        nodes[0].stop(); rendered("0 stopped")
-        play(1); rendered("1 plays")
-        nodes[1].stop()
-        connect(44_100.0); rendered("both at 44100")
-        rig.engine.connect(nodes[1], mixers[1], AVAudioFormat(standardFormatWithSampleRate = 44_100.0, channels = 1u)); rendered("node 1 alone again")
-        rig.engine.stop(); say("engine stopped")
-        start(); rendered("engine started")
-        rig.engine.stop(); connect(48_000.0); start(); rendered("connected while stopped")
-        rig.engine.stop(); connect(44_100.0); start(); rendered("connected at 44100 while stopped")
-        rig.engine.stop(); rig.engine.reset(); say("reset")
-        start(); rendered("started after reset")
-        rig.engine.stop(); rig.engine.reset(); connect(48_000.0); start(); rendered("reset and connected")
-        rig.engine.pause(); start(); rendered("paused and started")
-        rig.engine.stop()
+        told("started")
+        val file = AVAudioFile(forReading = NSURL.fileURLWithPath(fixture("first-48-mono.wav").toString()), error = null)
+        nodes[0].scheduleSegment(file, 0, 14_400u, null, null)
+        nodes[0].playAtTime(null)
+        val playing = told("one plays")
+        nodes[0].stop()
+        assertEquals(playing + 21 * 512, told("it stopped"))
+        connect(44_100.0)
+        val before = told("connected at another rate")
+        output.engine.stop()
+        start()
+        assertEquals(before, samples().first(), "the old time till a render")
+        assertTrue(told("started again") > before, "the time does not go on")
+        output.engine.stop()
+        output.engine.reset()
+        start()
+        assertTrue(assertNotNull(samples().first()) > before, "the old time till a render")
+        assertTrue(told("started after a reset") < before, "the time does not begin again")
+    }
+
+    @Test
+    fun `an engine that renders nothing plays nothing and the next play sounds`() {
+        var renders = false
+        graph = AvNodeGraph(fileOf, output.engine) { if (renders) output.render() }
+        engine = slotEngine()
+        load("first-48-mono.wav")
+        engine.setPlayWhenReady(true)
+        assertEquals(false, output.engine.running, "left running")
+        assertNull(graph.lastRender(0))
+        assertEquals(false, engine.isPlaying)
+        renders = true
+        engine.setPlayWhenReady(false)
+        playToEnd()
+        assertEquals(14_400, output.span.count(), 40)
     }
 
     private fun assertEquals(expected: Int, actual: Int, within: Int) = assertTrue(abs(expected - actual) <= within, "expected $expected within $within, was $actual, ${output.heard()}")

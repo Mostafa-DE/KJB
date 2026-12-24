@@ -31,7 +31,7 @@ class PlayerGraphIosTest {
             MutableStateFlow(Library.of(songs, Settings())),
             { file(it.path) },
             folder,
-            AvNodeGraph(::file, output.engine).let { graph ->
+            AvNodeGraph(::file, output.engine, output::render1).let { graph ->
                 object : NodeGraph by graph {
                     override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame }
                 }

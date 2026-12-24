@@ -110,6 +110,9 @@ internal class OfflineOutput(private val block: Int = 512) {
         }
     }
 
+    /** One render, as an output's own thread would do meanwhile. */
+    fun render1() = render()
+
     /** The first and last sample heard. */
     val span: IntRange get() = left.indexOfFirst { abs(it) > HEARD }..left.indexOfLast { abs(it) > HEARD }
 
