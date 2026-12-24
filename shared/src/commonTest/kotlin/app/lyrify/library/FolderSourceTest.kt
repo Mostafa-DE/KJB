@@ -140,6 +140,19 @@ class FolderSourceTest {
     }
 
     @Test
+    fun `a file with nothing in it is no song till it has bytes`() {
+        write("Tide Bell.mp3")
+        val before = assertNotNull(source.stamp())
+        write("Paper Lantern.mp3", bytes = 0)
+        assertEquals(listOf("Tide Bell"), songs().map { it.title })
+        assertEquals(before, source.stamp())
+
+        write("Paper Lantern.mp3")
+        assertNotEquals(before, source.stamp())
+        assertEquals(listOf("Paper Lantern", "Tide Bell"), songs().map { it.title })
+    }
+
+    @Test
     fun `an m4b and a song in an Audiobooks folder are books`() {
         write("Rips/Lantern Keeper.m4b")
         write("Audiobooks/Night Ferry/01.mp3")

@@ -12,6 +12,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.lyrics.Conversion
 import app.lyrify.lyrics.LrcFormat
+import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
 import app.lyrify.settings.Settings
 import app.lyrify.syncFile
@@ -66,27 +67,23 @@ internal class IosPhoneFiles(
 
     override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
         val name = safeName("${listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { noName }}.$ext", ext)
+        val hidden = documents / ".$name.part"
         val target = try {
-            // Written down by a run stopped before its song was there (c5): only ever the empty name it took, or none.
+            files.copy(part, hidden)
+            // On storage before the server and the part let it go.
+            syncFile(hidden)
+            // Written down by a run stopped before its song was there (c5): that name again, while no file has it.
             val again = at?.takeIf { it.startsWith(FolderSource.DOCUMENTS) }?.removePrefix(FolderSource.DOCUMENTS)?.takeIf { it.isNotEmpty() && '/' !in it }?.let { documents / it }
-                ?.takeIf { !files.exists(it) || empty(it) }
-            val target = again ?: generateSequence(1) { it + 1 }.map { documents / if (it == 1) name else "${name.substringBeforeLast('.')} ($it).$ext" }.first { !files.exists(it) }
-            val hidden = documents / ".${target.name}.part"
-            // Written down before the name is taken: a run stopped from here on finds it ([at]).
-            if (!chosen(FolderSource.DOCUMENTS + target.name)) return@withContext null
-            try {
-                files.copy(part, hidden)
-                // On storage before the server and the part let it go.
-                syncFile(hidden)
-                place(hidden, target)
-            } catch (e: IOException) {
-                files.delete(hidden)
-                throw e
+            (sequenceOf(again) + generateSequence(1) { it + 1 }.map { documents / if (it == 1) name else "${name.substringBeforeLast('.')} ($it).$ext" }).filterNotNull().filterNot(files::exists).first {
+                // Written down before the song has it: a run stopped from here on finds it ([at]).
+                if (!chosen(FolderSource.DOCUMENTS + it.name)) return@withContext null
+                moveWithoutReplacing(hidden, it)
             }
-            target
         } catch (e: IOException) {
             phoneLog("song file: not saved (${e::class.simpleName})")
             return@withContext null
+        } finally {
+            letGo(hidden)
         }
         val saved = FolderSource.DOCUMENTS + target.name
         // Not written down: it goes, so a run that tries again never leaves a second copy (u6).
@@ -129,9 +126,12 @@ internal class IosPhoneFiles(
 
     override fun canSave(): Boolean = true
 
-    override fun room(size: Long): Boolean =
-        (NSURL.fileURLWithPath(folder.toString()).resourceValuesForKeys(listOf(NSURLVolumeAvailableCapacityForImportantUsageKey), null)?.get(NSURLVolumeAvailableCapacityForImportantUsageKey) as? NSNumber)
-            ?.let { it.longLongValue - size > FilePhone.SPARE_BYTES } == true
+    override fun room(size: Long): Boolean {
+        val free = (NSURL.fileURLWithPath(folder.toString()).resourceValuesForKeys(listOf(NSURLVolumeAvailableCapacityForImportantUsageKey), null)?.get(NSURLVolumeAvailableCapacityForImportantUsageKey) as? NSNumber)?.longLongValue
+        // Not known is not full: a write that finds the disk full is tried again.
+        if (free == null) phoneLog("song file: the disk's room not known")
+        return free == null || free - size > FilePhone.SPARE_BYTES
+    }
 
     override fun receiveLater(fileId: String, wifiOnly: Boolean, follow: Boolean) = jobs.receive(fileId, wifiOnly, follow)
 
@@ -167,54 +167,37 @@ internal class IosPhoneFiles(
         source.readLrc(SongRef(path))?.let { Messages.lyrics(it, durationMs, status = null) }
     }
 
-    // Without any from the friend the song has none: the iPhone looks no lyrics up. A `.lrc` with words in it is the person's own.
+    // Without any from the friend the song has none: the iPhone looks no lyrics up. A `.lrc` already there is the person's own.
     override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?): Unit = withContext(Dispatchers.IO) {
         val text = lyrics?.let { LrcFormat.convert(it.lrc, song.durationMs) as? Conversion.Ready }?.text ?: return@withContext
         val sidecar = songAt(path)?.let { LrcFormat.sidecarPath(it.toString()) }?.toPath() ?: return@withContext
         val hidden = checkNotNull(sidecar.parent) / ".${sidecar.name}.part"
         try {
-            try {
-                writeSynced(files, hidden, LrcFormat.encode(text))
-                place(hidden, sidecar)
-            } finally {
-                files.delete(hidden)
-            }
+            writeSynced(files, hidden, LrcFormat.encode(text))
+            if (!moveWithoutReplacing(hidden, sidecar)) phoneLog("song file: its lyrics not written (some there)")
         } catch (e: IOException) {
             phoneLog("song file: its lyrics not written (${e::class.simpleName})")
+        } finally {
+            letGo(hidden)
         }
     }
 
     /**
-     * What a save cut short by KJB's end left in [documents]: its hidden copy, which the Files app does not show, and the name
-     * it took, still empty. As KJB starts, before any save.
+     * What a save cut short by KJB's end left in [documents]: its hidden copy, which the Files app does not show. As KJB
+     * starts, before any save.
      */
     suspend fun clearCutShort(): Unit = withContext(Dispatchers.IO) {
         for (hidden in files.listOrNull(documents).orEmpty().filter { it.name.startsWith(".") && it.name.endsWith(".part") }) {
-            try {
-                (documents / hidden.name.removePrefix(".").removeSuffix(".part")).takeIf(::empty)?.let(files::delete)
-                files.delete(hidden)
-            } catch (e: IOException) {
-                phoneLog("song file: a save cut short not cleared (${e::class.simpleName})")
-            }
+            letGo(hidden)
         }
     }
 
-    /**
-     * [hidden], written whole, becomes [target]: the name is taken by creating it, unless a save cut short left it empty, looked
-     * at just before, so no song is ever replaced.
-     */
-    private fun place(hidden: Path, target: Path) {
-        if (!empty(target)) files.write(target, mustCreate = true) {}
-        try {
-            files.atomicMove(hidden, target)
-        } catch (e: IOException) {
-            // The name taken goes too, so nothing empty stays in Documents (fx17).
-            files.delete(target)
-            throw e
-        }
+    /** A save's [hidden] copy deleted; none once it moved to its name. */
+    private fun letGo(hidden: Path) = try {
+        files.delete(hidden)
+    } catch (e: IOException) {
+        phoneLog("song file: a hidden copy not deleted (${e::class.simpleName})")
     }
-
-    private fun empty(path: Path): Boolean = files.metadataOrNull(path)?.let { it.isRegularFile && it.size == 0L } == true
 
     private fun songAt(path: String): Path? = source.fileOf(SongRef(path))
 

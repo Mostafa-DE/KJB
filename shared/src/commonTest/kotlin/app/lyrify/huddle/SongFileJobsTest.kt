@@ -1,5 +1,6 @@
 package app.lyrify.huddle
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -86,6 +87,23 @@ class SongFileJobsTest {
         assertEquals(listOf("receive F1 at 0"), heardSoFar(), "with no wait: the run did not fail")
         network.value = FileNetwork.NONE
         assertEquals(setOf("receive F1 stopped", "send F2 stopped"), heardSoFar().toSet())
+    }
+
+    @Test
+    fun `a run that answers its stop with try again goes on as Wi-Fi is back with no wait`() = runTest {
+        val jobs = jobs {
+            try {
+                awaitCancellation()
+            } catch (_: CancellationException) {
+                FileStep.RETRY
+            }
+        }
+        jobs.receive("F1", wifiOnly = true, follow = false)
+        assertEquals(listOf("receive F1 at 0"), heardSoFar())
+        network.value = FileNetwork.METERED
+        assertEquals(listOf("receive F1 RETRY"), heardSoFar())
+        network.value = FileNetwork.WIFI
+        assertEquals(listOf("receive F1 at 0"), heardSoFar())
     }
 
     @Test
@@ -243,12 +261,16 @@ class SongFileJobsTest {
 
     @Test
     fun `runs that waited move bytes three at a time again and each gets its turn`() = runTest {
+        var waiting = 0
+        var together = 0
         var moving = 0
         var most = 0
         val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
             repeat(3) {
                 turn.leave()
+                together = maxOf(together, ++waiting)
                 delay(2_000)
+                waiting--
                 turn.take()
                 most = maxOf(most, ++moving)
                 delay(10_000)
@@ -259,6 +281,7 @@ class SongFileJobsTest {
         }
         repeat(8) { jobs.receive("F$it", wifiOnly = false, follow = false) }
         advanceTimeBy(5 * 60_000L)
+        assertEquals(8, together, "a wait holds no place")
         assertEquals(3, most, "at one instant")
         assertEquals(List(8) { "F$it" }, heardSoFar().sorted())
     }
@@ -356,5 +379,19 @@ class SongFileJobsTest {
         advanceTimeBy(60_001)
         assertEquals(List(2) { listOf("receive F1 at $it", "receive F1 stopped") }.flatten(), heardSoFar())
         assertEquals(List(2) { "song file: its run stopped (IOException)" }, said)
+    }
+
+    @Test
+    fun `runs a full disk stops each time wait longer and longer and hold no place`() = runTest {
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += "$fileId at ${currentTime / 60_000}"
+            if (fileId.startsWith("full")) throw IOException("no space left")
+            FileStep.DONE
+        }
+        repeat(4) { jobs.receive("full$it", wifiOnly = false, follow = false) }
+        jobs.receive("F1", wifiOnly = false, follow = false)
+        assertEquals(List(4) { "full$it at 0" } + "F1 at 0", heardSoFar())
+        advanceTimeBy(200 * 60_000L)
+        assertEquals(listOf(1, 3, 7, 15, 31, 63, 123, 183).map { "full0 at $it" }, heardSoFar().filter { it.startsWith("full0") })
     }
 }

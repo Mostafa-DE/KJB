@@ -465,7 +465,7 @@ class HuddleGraphIosTest {
         made.huddle.sync()
 
         assertTrue(mainUntil(20.seconds) { made.files.incoming.value["F1"]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
-        assertEquals(setOf("huddle-files.json.new", "F1.mp3", "F1.mp3.got", ".Rook - Paper Lantern.mp3.part", "Rook - Paper Lantern.mp3"), marked.value)
+        assertEquals(setOf("huddle-files.json.new", "F1.mp3", "F1.mp3.got", ".Rook - Paper Lantern.mp3.part"), marked.value)
     }
 
     @Test

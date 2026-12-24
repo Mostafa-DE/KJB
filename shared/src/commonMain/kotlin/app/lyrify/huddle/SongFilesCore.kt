@@ -717,8 +717,9 @@ class SongFiles(
         // Its cards went on request (u6): it goes up once a friend needs it, or after a while (never longer, a clock set back
         // aside); when none does, never.
         val unanswered = { all: List<SentFile> -> all.any { it.fileId == fileId && it.tokens.isNotEmpty() && it.tokens.keys.all(it.asked::contains) } }
-        if (unanswered(sentFiles.value)) turn?.leave()
-        val answered = withTimeoutOrNull(minOf(askMs, sent.askedUntil - clock())) { sentFiles.first { !unanswered(it) } } != null || sent.asked.isEmpty()
+        val left = minOf(askMs, sent.askedUntil - clock())
+        if (left > 0 && unanswered(sentFiles.value)) turn?.leave()
+        val answered = withTimeoutOrNull(left) { sentFiles.first { !unanswered(it) } } != null || sent.asked.isEmpty()
         turn?.take()
         // Under the send lock: a send of this song now is granted the file only while it stays.
         sending.getOrPutAtomic(sent.hash) { Mutex() }.withLock {
@@ -1054,22 +1055,26 @@ class SongFiles(
         val arrival = arrival(entry)
         val mutex = pulling.getOrPutAtomic(fileId) { Mutex() }
         // A Camp's own run of it may go on for long: waited for without a turn.
-        while (turn != null && mutex.isLocked) {
-            turn.leave()
-            mutex.withLock { }
-            turn.take()
+        if (turn == null) {
+            mutex.lock()
+        } else {
+            while (!mutex.tryLock()) {
+                turn.leave()
+                mutex.withLock { }
+                turn.take()
+            }
         }
-        return mutex.withLock {
+        return try {
             // Another run finished it meanwhile, or it is gone (a Camp's temporary copy once the Camp ended, fx14).
-            val now = (book() ?: return@withLock FileStep.RETRY).incoming.firstOrNull { it.fileId == fileId } ?: return@withLock FileStep.FAILED
+            val now = (book() ?: return FileStep.RETRY).incoming.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
             // One landed meanwhile with a token left in its slot (its ack's answer lost): tried again, so its SAVED branch acks it.
-            if (now.stage !in UNDER_WAY) return@withLock if (now.stage != FileStage.SAVED) FileStep.FAILED else if (!now.temporary && now.file.token != null && now.file.expiresAt > clock()) FileStep.RETRY else FileStep.DONE
+            if (now.stage !in UNDER_WAY) return if (now.stage != FileStage.SAVED) FileStep.FAILED else if (!now.temporary && now.file.token != null && now.file.expiresAt > clock()) FileStep.RETRY else FileStep.DONE
             // Room for the records still to come; the spare room covers the saved copy beside the part.
             if (!arrival.complete && !phone.room(entry.file.size - arrival.count.toLong() * FileSeal.RECORD_BYTES)) {
                 log("song file: no room on the disk")
                 arrivals.remove(fileId)?.delete()
                 stage(fileId, FileStage.NO_ROOM)
-                return@withLock FileStep.FAILED
+                return FileStep.FAILED
             }
             // Waiting till some of it is here, as for an upload not begun yet (council): then receiving.
             var receiving = arrival.count > 0
@@ -1114,6 +1119,8 @@ class SongFiles(
                     FileStep.FAILED
                 }
             }
+        } finally {
+            mutex.unlock()
         }
     }
 
