@@ -744,7 +744,7 @@ class SongFiles(
         // as their ask does and to a KJB that asked for a file (Grok review, Opus).
         // A friend's newest of those: their card names one song, and their other asks wait (Grok review).
         // A book that cannot be read may hold one: nothing goes.
-        val asks = if (campId == null) (book() ?: return SendAnswer.NO_ANSWER).asks.filter { it.fileId == null && it.friendId in friendIds && copyOf(it.song, listOf(song)) != null }.associateBy { it.friendId }.values else emptyList()
+        val asks = if (campId == null) book()?.asks.orEmpty().filter { it.fileId == null && it.friendId in friendIds && copyOf(it.song, listOf(song)) != null }.associateBy { it.friendId }.values else emptyList()
         val askers = asks.associate { it.friendId to it.song }
         val answer = send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }.map { if (it.id in askers) asker(it) else it }, note, campId, onRequest = campId == null, askers = askers)
         if (answer == SendAnswer.SENT && asks.isNotEmpty()) change { book -> book.copy(asks = book.asks - asks.toSet()) }
@@ -779,7 +779,7 @@ class SongFiles(
         return sending.getOrPut(hash) { Mutex() }.withLock {
             // Sent before and still there for a while: granted to these friends too, the newest first (one that ended keeps a
             // card for its upload, Grok review).
-            val left = (book() ?: return SendAnswer.NO_ANSWER).sent.lastOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards, askers) } ?: takers
+            val left = (book() ?: FileBook()).sent.lastOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards, askers) } ?: takers
             if (left.isEmpty()) return SendAnswer.SENT
             val owner = newId()
             val key = ByteArray(KEY_BYTES).also(random::nextBytes)
@@ -1012,13 +1012,13 @@ class SongFiles(
 
     override suspend fun received(friend: Friend, message: Message) {
         val campId = when (message) {
-            is Message.Share -> (message.card.file ?: return).campId
+            is Message.Share -> message.card.file?.campId
             is Message.CampSignal -> message.campId
             else -> return
         }
         // A Camp's need no book here: a song's fetch waits for it ([fetch]).
         val waits = campId == null && lock.withLock {
-            if (loaded() != null && unheard.isEmpty()) return@withLock false
+            if (loaded() != null) return@withLock false
             if (unheard.count { it.first.id == friend.id } < UNHEARD_MAX) unheard += friend to message else log("song files: too many messages of a friend's waiting, one left out")
             readAgain()
             true
@@ -1792,8 +1792,6 @@ class SongFiles(
             // After a Camp end called before it (c5): never a card put back over this Camp's copy.
             ending?.join()
             // Its row needs the book, and the start still to come clears the last Camp's copies: after both ([readAgain]).
-            if (kept == null) book()
-            reader?.join()
             var taken: IncomingFile? = null
             var dropped: OwedAck? = null
             var over = false
@@ -2134,7 +2132,7 @@ class SongFiles(
                 val (friend, message) = lock.withLock { unheard.firstOrNull() } ?: break
                 try {
                     take(friend, message)
-                } catch (e: Throwable) {
+                } catch (e: Exception) {
                     // An Error too: the ones behind it are nowhere but here.
                     currentCoroutineContext().ensureActive()
                     log("song files: a message kept waiting failed (${e.javaClass.simpleName})")
@@ -2142,7 +2140,7 @@ class SongFiles(
                     lock.withLock { unheard.removeFirst() }
                 }
             }
-            resume()
+            if (lock.withLock { unstarted }) start() else resume()
         }
     }
 
