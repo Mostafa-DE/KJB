@@ -107,7 +107,7 @@ data class MbArtist(val id: String, val name: String, val sortName: String?, val
 /** The year a MusicBrainz date ("1998", "1998-04", "1998-04-17") starts with. */
 internal fun yearOf(date: String?): Int? = date?.let { YEAR.find(it) }?.value?.toInt()?.takeIf { it > 0 }
 
-private val YEAR = Regex("""^\d{4}(?=-|$)""")
+private val YEAR = Regex("""^\p{Nd}{4}(?=-|$)""")
 
 /**
  * The MusicBrainz web service (`/ws/2`, JSON) and Cover Art Archive addresses. Ids from files are checked with [isId]

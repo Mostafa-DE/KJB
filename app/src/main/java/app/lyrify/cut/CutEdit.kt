@@ -167,7 +167,7 @@ object CutNames {
     private const val PART_SUFFIX: String = ".part"
 
     /** [partName]'s shape: a base never starts with a dot ([ToneEntry.safeName]), and a number never with a 0. */
-    private val PART = Regex("""\.(?!\.)(.*(?i:${Regex.escape(MARK)})|${Regex.escape(FALLBACK)})(?: \(([1-9]\d{0,2})\))?${Regex.escape(".$EXTENSION$PART_SUFFIX")}""")
+    private val PART = Regex("""\.(?!\.)(.*(?i:${Regex.escape(MARK)})|${Regex.escape(FALLBACK)})(?: \(([1-9]\p{Nd}{0,2})\))?${Regex.escape(".$EXTENSION$PART_SUFFIX")}""")
 
     /** The hidden file a cut is copied into in its folder before it takes the [n]th name: ".base (n).m4a.part". */
     fun partName(base: String, n: Int): String = ".${fileName(base, n)}$PART_SUFFIX"
