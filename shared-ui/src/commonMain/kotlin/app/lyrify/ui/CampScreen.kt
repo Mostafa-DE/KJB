@@ -1760,17 +1760,19 @@ fun CampBar(text: String, action: String?, below: (@Composable () -> Unit)? = nu
 /**
  * The Camp's card (spec 5), at the top of Library's friends and of the Huddle page: a friend's invite ("<host> started a
  * Camp", the song, Join and Not now; Rejoin Camp after you left it), your Camp (its song, how many listen, Open the Camp),
- * or a slim row for the Camp you are in. With [start] (the Huddle page) and no Camp, "Start a Camp" for friends.
+ * or a slim row for the Camp you are in. With [start] (the Huddle page) and no Camp, "Start a Camp" for friends. None of
+ * it, an invite's Join too, on a phone without the Camp ([UiFeatures.camp]).
  */
 @Composable
 fun CampCardHost(modifier: Modifier, start: Boolean = false) {
+    val graph = LocalUiGraph.current
+    if (!graph.features.camp) return
     val camp = rememberCamp()
     val view = rememberCampView()
     val nav = LocalNavigator.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val now by rememberNow()
-    val graph = LocalUiGraph.current
     // The Camp this phone was in last, ended or left, while its recap is here (4.5, design 3.8).
     val recap by produceState<String?>(null, view.phase, view.campId) {
         value = view.campId?.takeIf { (view.phase == CampPhase.ENDED || view.phase == CampPhase.LEFT) && campRecapHere(graph.campLog, it) }
@@ -1802,7 +1804,7 @@ fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         is CampCard.In -> CampCardRow(stringResource(Res.string.camp_with, card.hostName), card.song, stringResource(Res.string.camp_open), modifier, onClick = player)
         null -> if (start) {
             Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, view.micTo.takeIf { view.phase == CampPhase.LEFT }, Modifier, onInsights = { nav.open(Page.CampRecaps) }) { nav.show(FullScreen.CampRecap(campId)) } }
+                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, view.micTo.takeIf { view.phase == CampPhase.LEFT }, Modifier, onInsights = { nav.open(Page.CampRecaps) }.takeIf { graph.features.insights }) { nav.show(FullScreen.CampRecap(campId)) } }
                 CampBandCard(stringResource(Res.string.camp_new), stringResource(Res.string.camp_start), stringResource(Res.string.camp_card_text), Modifier) {
                     LyrifyButton(stringResource(Res.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = glyph(Glyph.LOCAL_FIRE_DEPARTMENT), compact = true)
                 }
@@ -1883,13 +1885,13 @@ fun CampBandCard(kicker: String, title: String, line: String, modifier: Modifier
 /**
  * The Huddle page's card once the Camp ended or you [left] it, while its recap is here (4.5, design 3.8): the song plays
  * on, or who has the mic you passed as you left ([micTo]); the recap is ready and the rest is deleted; See the recap
- * ([onRecap]) and, beside it, Insights' Camp recaps ([onInsights]).
+ * ([onRecap]) and, beside it, Insights' Camp recaps ([onInsights], none on a phone without Insights).
  */
 @Composable
-fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, onInsights: () -> Unit, onRecap: () -> Unit) {
+fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, onInsights: (() -> Unit)?, onRecap: () -> Unit) {
     CampBandCard(stringResource(if (left) Res.string.camp_left_card else Res.string.camp_ended_card), micTo?.let { stringResource(Res.string.camp_mic_has, it) } ?: stringResource(Res.string.camp_plays_on), stringResource(Res.string.camp_recap_ready), modifier) {
         LyrifyButton(stringResource(Res.string.camp_see_recap), onClick = onRecap, compact = true)
-        LyrifyButton(stringResource(Res.string.recap_see_insights), onClick = onInsights, kind = ButtonKind.SECONDARY, compact = true)
+        onInsights?.let { LyrifyButton(stringResource(Res.string.recap_see_insights), onClick = it, kind = ButtonKind.SECONDARY, compact = true) }
     }
 }
 

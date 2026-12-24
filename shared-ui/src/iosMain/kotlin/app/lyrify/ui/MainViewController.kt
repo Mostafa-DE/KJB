@@ -4,6 +4,7 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
@@ -60,7 +61,8 @@ fun MainViewController(): UIViewController {
 /**
  * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell: the bottom bar holding
  * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Huddle has
- * its screens (U2h-a); every other tab shows its header until its screens come (u-plan.md U2b), Huddle at its end.
+ * its screens (U2h-a); every other tab shows its header until its screens come (u-plan.md U2b), Huddle at its end. The
+ * Camp's bars, messages, sheets and recap are Android's (U2h-b).
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
@@ -98,6 +100,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val reduced = LocalReducedMotion.current
             val density = LocalDensity.current
             var bottom by remember { mutableStateOf(0.dp) }
+            val barTop = remember { Kept(Float.NaN) }
             val ledger = remember { mutableStateOf(LedgerState()) }
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
             PagesBack(nav, pages, swipe, reduced)
@@ -124,18 +127,28 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                         }
                         BottomChrome(
                             modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { bottom = with(density) { it.height.toDp() } },
-                            barTop = remember { Kept(Float.NaN) },
-                            slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0),
+                            barTop = barTop,
+                            slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty()),
                             still = false,
                             hidden = false,
                             selection = null,
-                            bar = {},
+                            bar = { Column { CampBars() } },
                             dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier }) },
                         )
+                    }
+                    ViewsBack(nav, swipe, reduced)
+                    // No Now bar until U3h, and no page opens from a view, so no back swipe goes to one.
+                    ViewLayers(nav.state.views, preview = emptyList(), barOnScreen = false, swipe, reduced, barTop) { view ->
+                        when (view) {
+                            is FullScreen.CampRecap -> CampRecapView(view)
+                            // Nothing on the iPhone opens another view yet.
+                            else -> Unit
+                        }
                     }
                 }
                 // No player on the iPhone until U3h, and no card it could play: nothing here shows one.
                 HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = ledger.value)
+                CampHost()
             }
             // A page that left its stack forgets its saved state.
             var kept by remember { mutableStateOf(nav.state) }

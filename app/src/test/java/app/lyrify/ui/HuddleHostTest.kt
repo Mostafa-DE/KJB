@@ -548,6 +548,29 @@ class HuddleHostTest {
     }
 
     @Test
+    fun aPhoneWithoutTheCampShowsNoOpenCampOnTheHuddlePage() = inviteCard(camp = false)
+
+    @Test
+    fun aPhoneWithTheCampShowsAnOpenCampOnTheHuddlePage() = inviteCard(camp = true)
+
+    /** Wren's open Camp in the Huddle page's card, there only with [camp] (U2h-b). */
+    private fun inviteCard(camp: Boolean) {
+        val activity = compose.activity
+        val camps = HuddleGraph.camp(activity)
+        runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        try {
+            camps.putView(CampView(CampPhase.INVITED, invites = listOf(CampInvite("Y2FtcC1vbmUtMTIzNDU2Nw", wren.id, "Wren", tideCard, System.currentTimeMillis() - 60_000, CampJoin.FREE))))
+            compose.setContent {
+                Shell(graph = { app -> object : UiGraph by app { override val features = app.features.copy(camp = camp) } }) { HuddlePage(onBack = {}) }
+            }
+            showing(sharedWords("huddle_inbox_title"))
+            assertEquals(camp, shown(sharedWords("camp_queue", "Wren")))
+        } finally {
+            camps.putView(CampView())
+        }
+    }
+
+    @Test
     fun aPhoneWithoutTheSongPickerOffersNoSongToSendAnywhere() = sendEntries(sendSongs = false)
 
     @Test
