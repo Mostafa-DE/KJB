@@ -1,7 +1,5 @@
 package app.lyrify.ui
 
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,16 +17,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
 import app.lyrify.library.Artist
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.Library
 import app.lyrify.settings.ArtistSplit
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.remove_cancel
+import app.lyrify.sharedui.set_artists
+import app.lyrify.sharedui.set_artists_add
+import app.lyrify.sharedui.set_artists_add_name
+import app.lyrify.sharedui.set_artists_add_separator
+import app.lyrify.sharedui.set_artists_at
+import app.lyrify.sharedui.set_artists_mark
+import app.lyrify.sharedui.set_artists_name
+import app.lyrify.sharedui.set_artists_never
+import app.lyrify.sharedui.set_artists_none
+import app.lyrify.sharedui.set_artists_off
+import app.lyrify.sharedui.set_artists_remove
+import app.lyrify.sharedui.set_artists_sentence
+import app.lyrify.sharedui.set_artists_separator
+import app.lyrify.sharedui.set_artists_switch
+import app.lyrify.sharedui.set_artists_switch_detail
+import app.lyrify.sharedui.set_artists_word
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 // Songs with several artists (user feedback 2026-11-17, item 18): Go to artist when a tag names several, and Settings >
 // Split artists. The library reads the tags (library/ArtistSplitter.kt); nothing here writes a file.
@@ -71,7 +87,7 @@ fun artistHeartOff(name: String, stored: List<FavouriteCollection>, library: Lib
 fun ArtistsMenu(names: List<String>?, onDismiss: () -> Unit, onOpen: (String) -> Unit) {
     LyrifyMenu(expanded = names != null, onDismiss = onDismiss) {
         names.orEmpty().forEach { name ->
-            MenuRow(name, R.drawable.ic_person, onClick = {
+            MenuRow(name, glyph(Glyph.PERSON), onClick = {
                 onDismiss()
                 onOpen(name)
             })
@@ -94,9 +110,9 @@ fun ArtistLink(names: List<String>, onOpen: (String) -> Unit, modifier: Modifier
 
 /** Settings > Library's line for Split artists: the separators, or that it is off. */
 @Composable
-internal fun splitArtistsValue(split: ArtistSplit): String = when {
-    !split.enabled -> stringResource(R.string.set_artists_off)
-    split.separators.isEmpty() -> stringResource(R.string.set_artists_none)
+fun splitArtistsValue(split: ArtistSplit): String = when {
+    !split.enabled -> stringResource(Res.string.set_artists_off)
+    split.separators.isEmpty() -> stringResource(Res.string.set_artists_none)
     else -> split.separators.joinToString("  ")
 }
 
@@ -115,12 +131,12 @@ fun SplitArtistsPage() {
     val split = ui.settings.library.artistSplit
     var adding by rememberSaveable { mutableStateOf<SplitList?>(null) }
     fun set(update: (ArtistSplit) -> ArtistSplit) = change { it.copy(library = it.library.copy(artistSplit = update(it.library.artistSplit))) }
-    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.set_artists), under, backdrop) { nav.back() } }) { padding ->
+    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(Res.string.set_artists), under, backdrop) { nav.back() } }) { padding ->
         val reduced = LocalReducedMotion.current
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item(key = "sentence", contentType = "sentence") {
                 Text(
-                    stringResource(R.string.set_artists_sentence),
+                    stringResource(Res.string.set_artists_sentence),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = rowMotion(reduced).padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 12.dp),
@@ -129,21 +145,21 @@ fun SplitArtistsPage() {
             item(key = "switch", contentType = "group") {
                 GroupedRows(rowMotion(reduced)) {
                     GroupedRow(
-                        R.drawable.ic_person,
-                        stringResource(R.string.set_artists_switch),
+                        glyph(Glyph.PERSON),
+                        stringResource(Res.string.set_artists_switch),
                         tile = MaterialTheme.colorScheme.surfaceContainerHighest,
                         onTile = MaterialTheme.colorScheme.onSurfaceVariant,
                         first = true,
-                        supporting = { Text(stringResource(R.string.set_artists_switch_detail)) },
+                        supporting = { Text(stringResource(Res.string.set_artists_switch_detail)) },
                         modifier = Modifier.toggleable(split.enabled, role = Role.Switch) { on -> set { it.copy(enabled = on) } },
                         trailing = { LyrifySwitch(split.enabled) },
                     )
                 }
             }
-            entries(SplitList.SEPARATORS, R.string.set_artists_at, split.separators, R.drawable.ic_tune, R.string.set_artists_add_separator, { adding = it }) { gone ->
+            entries(SplitList.SEPARATORS, Res.string.set_artists_at, split.separators, glyph(Glyph.TUNE), Res.string.set_artists_add_separator, { adding = it }) { gone ->
                 set { it.copy(separators = it.separators - gone) }
             }
-            entries(SplitList.EXCEPTIONS, R.string.set_artists_never, split.exceptions, R.drawable.ic_merge, R.string.set_artists_add_name, { adding = it }) { gone ->
+            entries(SplitList.EXCEPTIONS, Res.string.set_artists_never, split.exceptions, glyph(Glyph.MERGE), Res.string.set_artists_add_name, { adding = it }) { gone ->
                 set { it.copy(exceptions = it.exceptions - gone) }
             }
         }
@@ -151,8 +167,8 @@ fun SplitArtistsPage() {
     adding?.let { list ->
         val separators = list == SplitList.SEPARATORS
         AddDialog(
-            title = if (separators) R.string.set_artists_add_separator else R.string.set_artists_add_name,
-            label = if (separators) R.string.set_artists_separator else R.string.set_artists_name,
+            title = if (separators) Res.string.set_artists_add_separator else Res.string.set_artists_add_name,
+            label = if (separators) Res.string.set_artists_separator else Res.string.set_artists_name,
             onDismiss = { adding = null },
         ) { typed ->
             adding = null
@@ -175,10 +191,10 @@ fun SplitArtistsPage() {
  */
 private fun LazyListScope.entries(
     list: SplitList,
-    @StringRes title: Int,
+    title: StringResource,
     values: List<String>,
-    @DrawableRes icon: Int,
-    @StringRes add: Int,
+    icon: Int,
+    add: StringResource,
     onAdd: (SplitList) -> Unit,
     onRemove: (String) -> Unit,
 ) {
@@ -197,16 +213,16 @@ private fun LazyListScope.entries(
                         onTile = onTile,
                         first = at == 0,
                         supporting = if (list == SplitList.SEPARATORS) {
-                            { Text(stringResource(if (word) R.string.set_artists_word else R.string.set_artists_mark)) }
+                            { Text(stringResource(if (word) Res.string.set_artists_word else Res.string.set_artists_mark)) }
                         } else {
                             null
                         },
                         trailing = {
-                            ChromeIconButton(R.drawable.ic_close, stringResource(R.string.set_artists_remove, value), { onRemove(value) }, glass = false, size = 36.dp)
+                            ChromeIconButton(glyph(Glyph.CLOSE), stringResource(Res.string.set_artists_remove, value), { onRemove(value) }, glass = false, size = 36.dp)
                         },
                     )
                 }
-                GroupedRow(R.drawable.ic_add, stringResource(add), tile = tile, onTile = onTile, first = values.isEmpty(), onClick = { onAdd(list) })
+                GroupedRow(glyph(Glyph.ADD), stringResource(add), tile = tile, onTile = onTile, first = values.isEmpty(), onClick = { onAdd(list) })
             }
         }
     }
@@ -214,15 +230,15 @@ private fun LazyListScope.entries(
 
 /** A separator or a name to add: Add waits for one. */
 @Composable
-private fun AddDialog(@StringRes title: Int, @StringRes label: Int, onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+private fun AddDialog(title: StringResource, label: StringResource, onDismiss: () -> Unit, onAdd: (String) -> Unit) {
     var typed by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     ConfirmDialog(
         title = stringResource(title),
-        confirm = stringResource(R.string.set_artists_add),
-        dismiss = stringResource(R.string.remove_cancel),
+        confirm = stringResource(Res.string.set_artists_add),
+        dismiss = stringResource(Res.string.remove_cancel),
         onConfirm = { onAdd(typed.text.trim()) },
         onDismiss = onDismiss,
-        icon = R.drawable.ic_add,
+        icon = glyph(Glyph.ADD),
         destructive = false,
         confirmEnabled = typed.text.isNotBlank(),
     ) {

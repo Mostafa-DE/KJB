@@ -70,6 +70,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.lyrify.settings.SongList
 import app.lyrify.stats.StatsGraph
+import app.lyrify.stats.dateOf
 import app.lyrify.R
 import app.lyrify.library.RECENTLY_ADDED_DAYS
 import app.lyrify.library.Song
@@ -87,10 +88,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
-import java.time.Instant
-import java.time.ZoneId
 
 // Custom order (user feedback 2026-11-13): Favourites' songs and every playlist list in their custom order by default,
 // the order the rows' handles change. A handle (at the row's start, before the cover) dragged lifts its row at once with
@@ -268,7 +270,7 @@ sealed interface ListSection {
 }
 
 /** [song]'s heading under [sort], with "Recently added" and "Last played" by [now]'s day in [zone], the plays from [plays]. */
-fun listSection(song: Song, sort: SortSongs, settings: LibrarySettings, now: Long, zone: ZoneId, plays: Map<String, SongPlays> = emptyMap()): ListSection = when (sort) {
+fun listSection(song: Song, sort: SortSongs, settings: LibrarySettings, now: Long, zone: TimeZone, plays: Map<String, SongPlays> = emptyMap()): ListSection = when (sort) {
     SortSongs.TITLE -> ListSection.Letter(nameLetter(displayTitle(song, settings)))
     SortSongs.FILE_NAME -> ListSection.Letter(nameLetter(song.fileName))
     SortSongs.ARTIST -> ListSection.Name(song.artist?.trim()?.takeIf(String::isNotEmpty))
@@ -280,13 +282,13 @@ fun listSection(song: Song, sort: SortSongs, settings: LibrarySettings, now: Lon
 }
 
 /** Whether [at] is today, this week, this month (the last 30 days) or earlier, by [now]'s day in [zone]. */
-private fun sinceWhen(at: Long, now: Long, zone: ZoneId): AddedWhen {
-    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    val day = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+private fun sinceWhen(at: Long, now: Long, zone: TimeZone): AddedWhen {
+    val today = dateOf(now, zone)
+    val day = dateOf(at, zone)
     return when {
-        !day.isBefore(today) -> AddedWhen.TODAY
-        !day.isBefore(today.minusDays(WEEK_DAYS - 1)) -> AddedWhen.THIS_WEEK
-        !day.isBefore(today.minusDays(RECENTLY_ADDED_DAYS - 1)) -> AddedWhen.THIS_MONTH
+        day >= today -> AddedWhen.TODAY
+        day >= today.minus(WEEK_DAYS - 1, DateTimeUnit.DAY) -> AddedWhen.THIS_WEEK
+        day >= today.minus(RECENTLY_ADDED_DAYS - 1, DateTimeUnit.DAY) -> AddedWhen.THIS_MONTH
         else -> AddedWhen.EARLIER
     }
 }

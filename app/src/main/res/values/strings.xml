@@ -103,9 +103,6 @@
     <string name="search_hint">Search songs or artists</string>
     <string name="search_clear">Clear search</string>
     <string name="sort_cd">Sort</string>
-    <string name="sort_recent">Recent first</string>
-    <string name="sort_title">Title A to Z</string>
-    <string name="sort_artist">Artist A to Z</string>
     <!-- TalkBack name of a status segment or chip: its label and the formatted count. -->
     <string name="filter_count">%1$s, %2$s songs</string>
     <!-- The count comes formatted ("1,345"). -->
