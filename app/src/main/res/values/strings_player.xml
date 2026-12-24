@@ -34,37 +34,12 @@
     </plurals>
 
     <!-- The player -->
-    <!-- What TalkBack calls the open player, as a pane. -->
-    <string name="player_pane">Player</string>
     <string name="player_from">From %1$s</string>
     <string name="player_more">More options</string>
-    <string name="player_menu_add_to">Add to…</string>
-    <string name="player_menu_album">Go to album</string>
-    <string name="player_menu_artist">Go to artist</string>
-    <string name="player_menu_speed">Speed</string>
-    <string name="player_menu_ab">Repeat a part</string>
-    <string name="player_menu_bookmark">Bookmark</string>
-    <string name="player_menu_play_on">Play on</string>
-    <string name="player_menu_equalizer">Equalizer</string>
-    <string name="player_menu_tone">Make a tone</string>
-    <!-- One row since 4.1.1: it opens Song info, which has Edit tags in it. -->
-    <string name="player_menu_info">Song info and tags</string>
-    <!-- The titles of the player's "⋯" sheet's parts. -->
-    <string name="player_menu_go_to">Go to</string>
-    <string name="player_menu_playback">Playback</string>
-    <string name="player_menu_edit">Edit</string>
-    <!-- TalkBack on the queue's handle at the bottom of the player; a swipe up from there, or a tap, opens the queue. -->
-    <string name="player_next_open">Open the queue. Next: %1$s. Or swipe up.</string>
-    <string name="player_queue_open">Open the queue. Or swipe up.</string>
     <string name="player_no_effects">Your phone has no sound effects panel.</string>
-    <string name="player_lyrics_chip">Lyrics</string>
-    <string name="player_show_lyrics">Show the lyrics</string>
     <string name="player_show_cover">Show the cover of %1$s</string>
-    <string name="player_cover">Cover of %1$s. Tap for lyrics, swipe to skip.</string>
     <string name="player_flip_hint">Tap the cover for lyrics</string>
-    <string name="player_no_artist">No artist</string>
     <string name="player_unknown_album">Unknown album</string>
-    <string name="player_no_album">No album</string>
     <string name="player_not_on_phone">Not on your phone</string>
     <string name="player_play">Play</string>
     <string name="player_pause">Pause</string>
@@ -97,7 +72,6 @@
 
     <!-- Queues -->
     <string name="queue_title">Queue</string>
-    <string name="queue_close">Close the queue</string>
     <string name="queue_from">From %1$s · %2$s</string>
     <string name="queue_others">Other queues</string>
     <!-- Under "Other queues" in the player's Queue sheet: what the chips are (3.1; the user took them for lyrics). -->
@@ -213,7 +187,6 @@
         <item quantity="other">songs</item>
     </plurals>
     <string name="sleep_start">Start timer</string>
-    <!-- A folder book's End of chapter (sleepToChapter). -->
 
     <!-- Speed and pitch -->
     <string name="speed_title">Speed</string>
@@ -236,7 +209,6 @@
     <string name="speed_done">Done</string>
 
     <!-- Repeat a part (A-B) -->
-    <string name="part_stop">Stop the part</string>
     <string name="part_started">Drag A and B to pick the part</string>
     <string name="part_stopped">Repeat a part off</string>
     <string name="part_too_short">This song is too short to repeat a part.</string>

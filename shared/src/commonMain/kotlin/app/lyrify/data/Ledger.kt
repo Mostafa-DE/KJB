@@ -141,8 +141,8 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
         try {
             write()
             return true
-        } catch (e: IOException) {
-            onFailure(e)
+        } catch (e: Exception) {
+            onFailure(e.asIOException() ?: throw e)
             if (retry == Retry.LEDGER_RETRIES) return false
             delay(Retry.LEDGER_FIRST_DELAY_MS shl retry)
             retry++

@@ -34,7 +34,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
@@ -320,15 +323,18 @@ fun whenSent(at: Long, now: Long): String = if (isToday(at)) clockTime(at) else 
 
 /**
  * The wall clock, worked out again every [everyMs]; read only where it shows, so only that redraws. It stops while its
- * layer is hidden (a kept dock root that is not showing) and catches up as it comes back.
+ * layer is hidden (a kept dock root that is not showing) or the app is stopped, and catches up as it comes back.
  */
 @Composable
 fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
     val shown = LocalLayerHeaded.current
-    return produceState(Clock.System.now().toEpochMilliseconds(), everyMs, shown) {
-        while (shown) {
-            value = Clock.System.now().toEpochMilliseconds()
-            delay(everyMs)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(Clock.System.now().toEpochMilliseconds(), everyMs, shown, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (shown) {
+                value = Clock.System.now().toEpochMilliseconds()
+                delay(everyMs)
+            }
         }
     }
 }

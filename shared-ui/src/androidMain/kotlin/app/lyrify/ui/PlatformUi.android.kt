@@ -93,6 +93,8 @@ internal actual fun glassBlur(): Boolean {
     return phoneSetting { glassOn(context) }
 }
 
+internal actual val blurs: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 /** Blur needs Android 12; it is off in Battery Saver and when the user raised contrast (Android 14 and later). */
 fun glassBlurs(sdk: Int, powerSave: Boolean, contrast: Float): Boolean = sdk >= Build.VERSION_CODES.S && !powerSave && contrast <= 0f
 
@@ -222,6 +224,15 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SKIP_PREVIOUS_FILL -> R.drawable.ic_skip_previous_fill
     Glyph.SNOOZE -> R.drawable.ic_snooze
     Glyph.SPEED -> R.drawable.ic_speed
+    Glyph.DESCRIPTION -> R.drawable.ic_description
+    Glyph.BLOCK -> R.drawable.ic_block
+    Glyph.BOOKMARK -> R.drawable.ic_bookmark
+    Glyph.BOOKMARK_ADD -> R.drawable.ic_bookmark_add
+    Glyph.CONTENT_CUT -> R.drawable.ic_content_cut
+    Glyph.EQUALIZER -> R.drawable.ic_equalizer
+    Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
+    Glyph.SELL -> R.drawable.ic_sell
+    Glyph.SPEAKER -> R.drawable.ic_speaker
 }
 
 @Composable
