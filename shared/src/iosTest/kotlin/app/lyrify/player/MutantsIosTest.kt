@@ -6,7 +6,7 @@ import kotlin.time.Duration.Companion.seconds
 /** Probe: which tests each mutant fails. */
 class MutantsIosTest {
     private fun failed(run: () -> Unit, close: () -> Unit): Boolean {
-        val bad = try { run(); false } catch (_: Throwable) { true }
+        val bad = try { run(); false } catch (e: Throwable) { println("PROBE why ${e.message?.take(420)}"); true }
         try { close() } catch (e: Throwable) { println("PROBE close ${e.message}") }
         return bad
     }
@@ -14,7 +14,7 @@ class MutantsIosTest {
     @Test
     fun `each mutant`() {
         val names = listOf("none", "next start one sample late", "boundary not mapped to the shared rate", "next starts at once", "no generation on stop", "done without the place check", "never reconnected at the song rate", "reconnected under a playing slot", "only one node reconnected", "rate constant", "varispeed not set", "render before the play counted", "no look-ahead in the delay", "MP3 not trimmed", "start from the connect, not the last render", "from frame ignored", "gain ignored", "frames in the shared rate, not the song", "mono connected as is", "done not on the main thread", "parks under a Camp follower", "never parks", "parked where it ended", "no ticks", "Repeat not handed on", "song start not in the book", "place not saved")
-        for (n in names.indices.filter { it !in listOf(7, 19) } + listOf(7, 19)) {
+        for (n in List(12) { 0 }) {
             mutant = n
             println("PROBE start $n ${names[n]}")
             val killed = mutableListOf<String>()
@@ -43,6 +43,32 @@ class MutantsIosTest {
             println("PROBE mutant $n ${names[n]}: ${if (killed.isEmpty()) "ALIVE" else "killed by ${killed.size}: " + killed.joinToString(" | ")}")
         }
         mutant = 0
+    }
+
+    @Test
+    fun `third song`() {
+        mutant = 0
+        for (names in listOf(listOf("first-48-mono.wav", "second-44-stereo.wav", "first-48-mono.wav"), listOf("first-48-mono.wav", "second-48-mono.wav", "first-48-mono.wav"), listOf("first-44-stereo.flac", "second-44-stereo.flac", "first-44-stereo.flac"))) {
+            val output = OfflineOutput()
+            val graph = AvNodeGraph({ fixture(it.substringAfterLast('/')) }, output.engine)
+            val told = mutableListOf<String>()
+            val engine = SlotEngine(object : NodeGraph by graph {
+                override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { println("PROBE third play $slot $atNodeFrame at ${output.left.size}: ${graph.where()}") }
+                override fun stop(slot: Int) { println("PROBE third stop $slot at ${output.left.size}: ${graph.where()}"); graph.stop(slot); println("PROBE third stopped: ${graph.where()}") }
+            }, object : SlotListener {
+                override fun onEnded() { told += "ended" }
+            })
+            engine.load(names.mapIndexed { at, name -> Projected(at + 1L, app.lyrify.library.song("Music/$name")) }, 0, 0)
+            engine.setPlayWhenReady(true)
+            println("PROBE third ended ${mainUntil(each = { output.render(); engine.tick() }) { told.isNotEmpty() }}")
+            output.render(12)
+            val heard = output.span
+            println("PROBE third $names span $heard ${heard.last - heard.first + 1} silent ${output.silence(heard)} tones " + (0 until 8).joinToString { val at = heard.first + 1_000 + it * 5_000; if (at + 1_100 < output.left.size) "$at ${output.tone(at)}" else "-" })
+            var runs = 0
+            var from = -1
+            for (i in heard) if (kotlin.math.abs(output.left[i]) < 1e-3f) { if (from < 0) from = i } else { if (from >= 0 && i - from > 4 && runs++ < 10) println("PROBE third silent $from until $i"); from = -1 }
+            output.engine.stop()
+        }
     }
 
     @Test

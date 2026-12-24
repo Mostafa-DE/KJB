@@ -162,6 +162,8 @@ internal class AvNodeGraph(
         held.node.stop()
     }
 
+    fun where() = slots.joinToString { "start ${it.start} sample ${it.node.sample()} playing ${it.node.playing}" } + " mix ${songs.sample()} rate $rate"
+
     override fun setGain(slot: Int, gain: Float) {
         if (!(mutant == 16)) slots[slot].node.volume = gain
     }
