@@ -26,6 +26,23 @@ describe("GET /i (the invite landing page)", () => {
     expect(html).toContain(`href="${RELEASES}"`)
   })
 
+  it("shows every other phone the page KJB 4.6.0's server showed, byte for byte", () => {
+    const html = renderToStaticMarkup(<InviteLanding code="AbC-123_x.YZ" host="kjb-huddle.up.railway.app" />)
+
+    expect(html).toBe(
+      '<main class="page"><p class="brand">KJB</p><h1>A friend invited you to KJB</h1><p>KJB is a music player.' +
+      ' With Huddle, friends send each other songs and see what the others are playing. Only your phones can re' +
+      'ad what you share.</p><section><h2>Have KJB already?</h2><a class="button primary" href="intent://kjb-hu' +
+      'ddle.up.railway.app/i#AbC-123_x.YZ#Intent;scheme=https;package=app.lyrify;S.browser_fallback_url=https%3' +
+      'A%2F%2Fgithub.com%2FMostafa-DE%2FKJB%2Freleases%2Flatest;end">Open in KJB</a></section><section><h2>New ' +
+      'to KJB?</h2><ol><li>Download KJB and open the file to install it. Your phone may ask you to allow instal' +
+      'ls first.</li><li>Come back to this page and tap Open in KJB.</li></ol><a class="button" href="https://g' +
+      'ithub.com/Mostafa-DE/KJB/releases/latest">Download KJB</a></section><section><h2>Link did not open KJB?<' +
+      '/h2><p>Copy this invite code, open KJB and tap Paste invite.</p><code class="code">AbC-123_x.YZ</code><b' +
+      'utton type="button" class="button" aria-live="polite">Copy code</button></section></main>',
+    )
+  })
+
   it("on an iPhone tells how to open the link there, with the code to copy, and offers nothing made for Android", () => {
     const html = renderToStaticMarkup(<InviteLanding code="AbC-123_x.YZ" host="kjb-huddle.up.railway.app" iphone />)
 
