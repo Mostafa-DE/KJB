@@ -10,12 +10,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTouchInput
@@ -27,17 +33,30 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Message
+import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
+import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Switched
+import app.lyrify.player.Transport
+import app.lyrify.player.Undo
+import app.lyrify.player.playerUi
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibrarySettings
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -211,6 +230,160 @@ class QueueUndoTest {
         }
     }
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theQueueSheetAQueuesPageAndTheQueuesPageChangeQueuesOnTheGraphsPlayer() {
+        // u-plan.md U3e: the queues' screens ask UiGraph's player, so the iPhone's play on its own.
+        val asked = mutableListOf<String>()
+        var page by mutableStateOf<Page.QueuePages?>(null)
+        val playing = queue(
+            current = 0,
+            positionMs = 0,
+            graph = { app ->
+                object : UiGraph by app {
+                    override val player = object : PlayerUiPort by app.player {
+                        override fun jump(queueId: String, index: Int) {
+                            asked += "jump $queueId $index"
+                        }
+
+                        override fun playFromStart(queueId: String) {
+                            asked += "start $queueId"
+                        }
+
+                        override fun move(queueId: String, from: Int, to: Int): Boolean {
+                            asked += "move $queueId $from $to"
+                            return true
+                        }
+
+                        override fun remove(queueId: String, uid: Long): Undo {
+                            asked += "remove $queueId $uid"
+                            return Undo { asked += "remove undone" }
+                        }
+
+                        override fun playNext(songs: List<SongRef>): Undo {
+                            asked += "next ${songs.size}"
+                            return Undo { asked += "next undone" }
+                        }
+
+                        override fun delete(queueId: String): Undo {
+                            asked += "delete $queueId"
+                            return Undo { asked += "delete undone" }
+                        }
+                    }
+                }
+            },
+        ) { page?.let { QueuePage(it) } ?: QueueSheet(onClose = {}) }
+        compose.onNodeWithText("Lantern Moss 4.mp3").performClick()
+        compose.waitForIdle()
+        val handle = compose.onNodeWithContentDescription(sharedWords("queue_move", "Lantern Moss 2.mp3"))
+        for (move in listOf(R.string.queue_move_up, R.string.queue_move_down)) {
+            handle.onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(move))
+            compose.waitForIdle()
+        }
+        val row = handle.onParent().fetchSemanticsNode().size.height
+        handle.performTouchInput {
+            down(center)
+            repeat(25) { moveBy(Offset(0f, row / 10f)) }
+            up()
+        }
+        compose.waitForIdle()
+        handle.onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_remove))
+        compose.waitForIdle()
+        undoIt()
+        page = Page.Queue(playing.id)
+        compose.waitForIdle()
+        // The button is measured with its word and without; the first is the one placed.
+        compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.queue_from_start)).onFirst().performClick()
+        compose.waitForIdle()
+        // Made up goes to Recent, where a queue can be deleted.
+        compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3")), 0, QueueSource(SourceKind.FOLDER, "older", "Old songs"), now = 2).book } }
+        page = Page.Queues
+        compose.waitForIdle()
+        compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.lib_play_next)).performClick()
+        compose.waitForIdle()
+        undoIt()
+        compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_delete))
+        compose.waitForIdle()
+        undoIt()
+        val id = playing.id
+        assertEquals(
+            listOf(
+                "jump $id 3", "move $id 1 0", "move $id 1 2", "move $id 1 3", "remove $id ${playing.items[1].uid}", "remove undone",
+                "start $id", "next ${songs.size}", "next undone", "delete $id", "delete undone",
+            ),
+            asked,
+        )
+    }
+
+    @Test
+    fun aChangeOfQueueAPauseTheLibraryAndASettingShowAtOnceOnEachQueueScreen() {
+        val moss = QueueBook().play(songs, 1, source, now = 1).book
+        val later = moss.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3")), 0, QueueSource(SourceKind.FOLDER, "older", "Old songs"), now = 2).book
+        val harbour = Library.of(listOf(song("Music/KJB test/Made up/Lantern Moss 2.mp3", title = "Paper Harbour")), Settings())
+        val id = moss.currentId!!
+        fun ui(book: QueueBook, playing: Boolean) = playerUi(book, Repeat.OFF, place = null, Transport(), library = null, now = 0)!!.copy(playing = playing)
+        val books = MutableStateFlow(moss)
+        val uis = MutableStateFlow<PlayerUi?>(null)
+        val read = MutableStateFlow<Library?>(null)
+        val kept = MutableStateFlow(Settings())
+        var page by mutableStateOf<Page.QueuePages?>(null)
+        queue(
+            current = 0,
+            positionMs = 0,
+            graph = { app ->
+                object : UiGraph by app {
+                    override val player = object : PlayerUiPort by app.player {
+                        override val book = books
+                        override val ui = uis
+                        override val library = read
+                    }
+                    override val settings = object : SettingsStore by app.settings {
+                        override val settings = kept
+                    }
+                }
+            },
+        ) { page?.let { QueuePage(it) } ?: QueueSheet(onClose = {}) }
+        fun seen(text: String): Boolean {
+            compose.waitForIdle()
+            return compose.onAllNodes(hasText(text) or hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty()
+        }
+        // The Queues page's card says "Playing now" to TalkBack, after the song and its place.
+        fun playingNow(): Boolean {
+            compose.waitForIdle()
+            return compose.onAllNodes(hasContentDescription(", " + compose.activity.getString(R.string.queues_playing), substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        for (screen in listOf(null, Page.Queue(id), Page.Queues)) {
+            books.value = moss
+            uis.value = ui(moss, playing = true)
+            read.value = null
+            kept.value = Settings()
+            page = screen
+            assertTrue("$screen, the library not read", seen("Lantern Moss 2.mp3"))
+            read.value = harbour
+            assertTrue("$screen, the library read", seen("Paper Harbour"))
+            kept.value = Settings(library = LibrarySettings(showFileNames = true))
+            assertTrue("$screen, Show file names on", seen("Lantern Moss 2.mp3"))
+            assertFalse("$screen, Show file names on", seen("Paper Harbour"))
+            // The Queue sheet has no Play or Pause of its own; the player under it does.
+            when (screen) {
+                is Page.Queue -> assertTrue("$screen, playing", seen(compose.activity.getString(R.string.player_pause)))
+                Page.Queues -> assertTrue("$screen, playing", playingNow())
+                null -> Unit
+            }
+            uis.value = ui(moss, playing = false)
+            when (screen) {
+                is Page.Queue -> assertTrue("$screen, paused", seen(compose.activity.getString(R.string.player_play)))
+                Page.Queues -> assertFalse("$screen, paused", playingNow())
+                null -> Unit
+            }
+            uis.value = ui(later, playing = true)
+            books.value = later
+            assertTrue("$screen, another queue on", seen(if (screen is Page.Queue) compose.activity.getString(R.string.queue_resume) else "Paper Lantern.mp3"))
+        }
+    }
+
     /** The app's Camp as this phone sees it (ReorderHandleTest's). */
     @Suppress("UNCHECKED_CAST")
     private fun camp(view: CampView) {
@@ -220,9 +393,9 @@ class QueueUndoTest {
 
     /**
      * The Queue sheet, or [sheet] (given the queue's id), over the shell's message slot, with [songs] playing from
-     * [current], [positionMs] in.
+     * [current], [positionMs] in, drawn on the app's graph or what [graph] makes of it.
      */
-    private fun queue(current: Int, positionMs: Long, sheet: @Composable (id: String) -> Unit = { QueueSheet(onClose = {}) }): Queue {
+    private fun queue(current: Int, positionMs: Long, graph: (UiGraph) -> UiGraph = { it }, sheet: @Composable (id: String) -> Unit = { QueueSheet(onClose = {}) }): Queue {
         val core = PlayerGraph.core(compose.activity)
         // The queues are read off the main thread, and handed back through the main looper.
         compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
@@ -232,7 +405,8 @@ class QueueUndoTest {
         compose.setContent {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             val toasts = remember { ToastState() }
-            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts)) {
+            val app = rememberAndroidUiGraph(toasts)
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides remember(app) { graph(app) }) {
                 Box {
                     ToastSlot()
                     sheet(id)
