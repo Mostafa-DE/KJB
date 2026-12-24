@@ -1594,6 +1594,162 @@ class HuddleTest {
         assertEquals(listOf(NowState.STOPPED to lantern), wrenOnJuniper.told().map { (it as Message.Now).state to it.song })
     }
 
+    /** Each now this friend is sent from here on, in order, those a newer one replaces on the server too. */
+    private fun nowsTo(vararg friends: Friend): List<List<Pair<NowState, CardSong>>> {
+        val sent = friends.map { ArrayList<Pair<NowState, CardSong>>() }
+        server.holdBack = { box, data ->
+            friends.forEachIndexed { i, friend ->
+                if (friend.outBox == box) {
+                    val message = HuddleCrypto.open(HuddleCrypto.decode(friend.outKey)!!, HuddleCrypto.decode(data)!!, box.encodeToByteArray())?.let(Messages::decode)
+                    if (message is Message.Now) sent[i] += message.state to message.song
+                }
+            }
+            false
+        }
+        return sent
+    }
+
+    @Test
+    fun `each friend sees the last song they were sent stop as you turn on Listen privately`() = runTest {
+        val (juniper, _) = phone("Juniper")
+        val (_, wren) = friends(phone("Wren").first, juniper)
+        val (_, kit) = friends(phone("Kit").first, juniper)
+        val (toWren, toKit) = nowsTo(wren, kit)
+        server.sendDelays = mapOf(wren.outBox to 10_000L)
+        juniper.listening(NowState.PLAYING, 0, now) { lantern to false }
+        advanceTimeBy(1_000)
+        juniper.listening(NowState.PLAYING, 0, now + 1_000) { bell to false }
+        advanceTimeBy(1_000)
+        juniper.listenPrivately(HuddleState.FOREVER)
+        advanceTimeBy(Huddle.HOUR_MS)
+        assertEquals(listOf(NowState.PLAYING to lantern, NowState.STOPPED to lantern), toWren)
+        assertEquals(listOf(NowState.PLAYING to lantern, NowState.PLAYING to bell, NowState.STOPPED to bell), toKit)
+    }
+
+    @Test
+    fun `a friend you share with again hears nothing of the song you hide before it went to them`() = runTest {
+        val (juniper, _) = phone("Juniper")
+        val (_, wren) = friends(phone("Wren").first, juniper)
+        val (_, kit) = friends(phone("Kit").first, juniper)
+        val (toWren, toKit) = nowsTo(wren, kit)
+        juniper.sharePlays(wren.id, false)
+        juniper.listening(NowState.PLAYING, 0, now) { bell to false }
+        advanceTimeBy(1_000)
+        juniper.sharePlays(wren.id, true)
+        juniper.listenPrivately(HuddleState.FOREVER)
+        advanceTimeBy(Huddle.HOUR_MS)
+        assertEquals(emptyList<Pair<NowState, CardSong>>(), toWren)
+        assertEquals(listOf(NowState.PLAYING to bell, NowState.STOPPED to bell), toKit)
+    }
+
+    @Test
+    fun `a friend not shared with for a song is told only the song they were sent stopped`() = runTest {
+        val (juniper, _) = phone("Juniper")
+        val (_, wren) = friends(phone("Wren").first, juniper)
+        val (_, kit) = friends(phone("Kit").first, juniper)
+        val (toWren, toKit) = nowsTo(wren, kit)
+        juniper.listening(NowState.PLAYING, 0, now) { lantern to false }
+        advanceTimeBy(1_000)
+        juniper.sharePlays(wren.id, false)
+        juniper.listening(NowState.PLAYING, 0, now + 1_000) { bell to false }
+        advanceTimeBy(1_000)
+        juniper.sharePlays(wren.id, true)
+        juniper.listenPrivately(HuddleState.FOREVER)
+        advanceTimeBy(Huddle.HOUR_MS)
+        assertEquals(listOf(NowState.PLAYING to lantern, NowState.STOPPED to lantern), toWren)
+        assertEquals(listOf(NowState.PLAYING to lantern, NowState.PLAYING to bell, NowState.STOPPED to bell), toKit)
+    }
+
+    @Test
+    fun `a stop without an answer goes with the next word while the friend may still see the song, and once`() = runTest {
+        for (state in listOf(NowState.PLAYING, NowState.PAUSED)) {
+            val (juniper, _) = phone("Juniper")
+            val (_, wren) = friends(phone("Wren").first, juniper)
+            val (toWren) = nowsTo(wren)
+            val at = { now + testScheduler.currentTime }
+            juniper.listening(state, 0, at()) { lantern to false }
+            advanceTimeBy(1_000)
+            server.online = false
+            juniper.listenPrivately(HuddleState.FOREVER)
+            advanceTimeBy(30_000)
+            juniper.listening(NowState.PLAYING, 60_000, at()) { lantern to false }
+            advanceTimeBy(1_000)
+            server.online = true
+            advanceTimeBy(10_000)
+            assertEquals(listOf(state to lantern, NowState.STOPPED to lantern), toWren)
+            juniper.listening(NowState.PLAYING, 120_000, at()) { lantern to false }
+            advanceTimeBy(Huddle.HOUR_MS)
+            assertEquals("answered, so never again", listOf(state to lantern, NowState.STOPPED to lantern), toWren)
+        }
+    }
+
+    @Test
+    fun `a stop without an answer is let go once the friend no longer sees the song`() = runTest {
+        for ((state, shownMs) in listOf(NowState.PLAYING to 150_000L, NowState.PAUSED to 10 * 60_000L)) {
+            val (juniper, _) = phone("Juniper")
+            val (_, wren) = friends(phone("Wren").first, juniper)
+            val (toWren) = nowsTo(wren)
+            juniper.listening(state, 0, now + testScheduler.currentTime) { lantern to false }
+            advanceTimeBy(1_000)
+            server.online = false
+            juniper.listenPrivately(HuddleState.FOREVER)
+            repeat((shownMs / 60_000).toInt() + 1) {
+                advanceTimeBy(60_000)
+                juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { lantern to false }
+            }
+            advanceTimeBy(1_000)
+            server.online = true
+            advanceTimeBy(Huddle.HOUR_MS)
+            juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime) { lantern to false }
+            advanceTimeBy(Huddle.HOUR_MS)
+            assertEquals(listOf(state to lantern), toWren)
+        }
+    }
+
+    @Test
+    fun `a cover nobody got as sharing was off goes with the song's next now once it is on again`() = runTest {
+        // Off before the cover's now, then as it waits behind the song's slow send.
+        for ((slowMs, offAfterMs) in listOf(0L to 1_000L, 10_000L to 6_000L)) {
+            val (juniper, _) = phone("Juniper")
+            val (_, wren) = friends(phone("Wren").first, juniper)
+            val jpeg = byteArrayOf(-1, -40, -1, -32, 7, 7)
+            server.sendDelays = mapOf(wren.outBox to slowMs)
+            juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime, { CoverFound.Own(jpeg) }) { lantern to false }
+            advanceTimeBy(offAfterMs)
+            juniper.sharePlays(wren.id, false)
+            advanceTimeBy(20_000)
+            juniper.sharePlays(wren.id, true)
+            assertNull((wren.told().single() as Message.Now).cover)
+            juniper.listening(NowState.PLAYING, 60_000, now + testScheduler.currentTime, { CoverFound.Own(jpeg) }) { lantern to false }
+            advanceTimeBy(20_000)
+            assertArrayEquals(jpeg, (wren.told().single() as Message.Now).cover?.jpeg)
+        }
+    }
+
+    @Test
+    fun `a cover one friend got goes again when the other was skipped as it went, whether it was tried once or twice`() = runTest {
+        for (triedTwice in listOf(false, true)) {
+            val (juniper, _) = phone("Juniper")
+            val (_, wren) = friends(phone("Wren").first, juniper)
+            val (_, kit) = friends(phone("Kit").first, juniper)
+            val jpeg = byteArrayOf(-1, -40, -1, -32, 7, 7)
+            server.sendDelays = mapOf(wren.outBox to 10_000L)
+            juniper.listening(NowState.PLAYING, 0, now + testScheduler.currentTime, { CoverFound.Own(jpeg) }) { lantern to false }
+            advanceTimeBy(5_200)
+            server.online = !triedTwice
+            advanceTimeBy(800)
+            server.online = true
+            juniper.sharePlays(wren.id, false)
+            advanceTimeBy(20_000)
+            assertNull((wren.told().single() as Message.Now).cover)
+            assertArrayEquals(jpeg, (kit.told().single() as Message.Now).cover?.jpeg)
+            juniper.sharePlays(wren.id, true)
+            juniper.listening(NowState.PLAYING, 60_000, now + testScheduler.currentTime, { CoverFound.Own(jpeg) }) { lantern to false }
+            advanceTimeBy(20_000)
+            assertArrayEquals(jpeg, (wren.told().single() as Message.Now).cover?.jpeg)
+        }
+    }
+
     @Test
     fun `a song still waiting behind a slow send to a friend you stop sharing with never goes to them`() = runTest {
         val (wren, _) = phone("Wren")

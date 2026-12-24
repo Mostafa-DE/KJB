@@ -161,9 +161,12 @@ class Huddle(
     /** The newest now made ([listening]), sent or not: when this playing began and last stopped. Under [nowLock]. */
     private var shown: Message.Now? = null
 
-    /** The newest now handed to the server for a friend: a stop takes it back when there is none of yours to share. */
-    @Volatile
-    private var sent: Message.Now? = null
+    /**
+     * By friend id: the song their KJB may still show from you, the last now handed to the server for them, `at` then. A
+     * stop takes it back when there is none of yours to share. Under their lock in [nowSends]. In memory only: after a
+     * restart nothing is taken back, and their KJB lets it go by itself ([playsAt], [pausedAt]).
+     */
+    private val handed = ConcurrentMap<String, Message.Now>()
 
     /**
      * The song your nows play and its cover's read, started once the song kept playing [COVER_AFTER_MS] ([listening]): a
@@ -489,20 +492,20 @@ class Huddle(
                 if (nows.load() != told) return@launch
                 // When this playing began, kept through new songs, seeks and heartbeats; when playing last stopped or paused.
                 // Neither while you listen privately or play what is not shared: that stop tells nothing of when.
-                val next = yours?.let { (song, favourite) ->
-                    val played = shown?.state == NowState.PLAYING
-                    Message.Now(
-                        newId(MESSAGE_ID_BYTES), at, song, state, positionMs, favourite, (found as? CoverFound.Own)?.cover?.let(::NowCover),
-                        playingSince = if (state != NowState.PLAYING) null else shown?.playingSince?.takeIf { played } ?: at,
-                        lastPlayed = if (state == NowState.PLAYING) null else if (played) at else shown?.lastPlayed,
-                        openCamp = openCamp(),
-                    )
-                } ?: sent?.takeIf { it.state != NowState.STOPPED }?.copy(id = newId(MESSAGE_ID_BYTES), at = at, state = NowState.STOPPED, cover = null, playingSince = null, lastPlayed = null, openCamp = null)
-                if (next == null) {
-                    // A song made but never sent: the next one's playing did not begin with it.
+                if (yours == null) {
+                    // Nor does the next one's playing begin with a song hidden here.
                     if (shown?.state != NowState.STOPPED) shown = null
-                    return@launch
+                    songCover = null
+                    return@withLock null
                 }
+                val (song, favourite) = yours
+                val played = shown?.state == NowState.PLAYING
+                val next = Message.Now(
+                    newId(MESSAGE_ID_BYTES), at, song, state, positionMs, favourite, (found as? CoverFound.Own)?.cover?.let(::NowCover),
+                    playingSince = if (state != NowState.PLAYING) null else shown?.playingSince?.takeIf { played } ?: at,
+                    lastPlayed = if (state == NowState.PLAYING) null else if (played) at else shown?.lastPlayed,
+                    openCamp = openCamp(),
+                )
                 shown = next
                 when {
                     next.state == NowState.STOPPED -> songCover = null
@@ -513,7 +516,7 @@ class Huddle(
             }
             // Once the song kept playing COVER_AFTER_MS (this now waited NOW_GAP_MS of it) with nothing newer told, its cover
             // not read yet: read it then, and one found goes with a now of its own.
-            if (message.state == NowState.PLAYING) {
+            if (message?.state == NowState.PLAYING) {
                 scope.launch {
                     delay(COVER_AFTER_MS - NOW_GAP_MS)
                     val cover = nowLock.withLock {
@@ -533,7 +536,9 @@ class Huddle(
                     }
                 }
             }
-            // The friends it reached, by id: a try again goes to the others.
+            val stopId = newId(MESSAGE_ID_BYTES)
+            // The friends it was for and those it reached, by id: a try again goes to the others.
+            val meant = HashSet<String>()
             val reached = HashSet<String>()
             for (wait in listOf(0L) + NOW_RETRY_MS) {
                 delay(wait)
@@ -542,32 +547,41 @@ class Huddle(
                 // The friends and whether you listen privately from one read: the one before could have been of a huddle.json
                 // that could not be read.
                 val kept = now()
-                if (yours != null && kept.listensPrivately()) {
+                if (message != null && kept.listensPrivately()) {
                     nowLock.withLock { if (shown?.id == message.id) shown = null }
                     return@launch
                 }
                 val unreached = kept.friends.filter { it.sharePlays && it.id !in reached }
+                unreached.mapTo(meant) { it.id }
                 val answers = coroutineScope {
                     unreached.map { friend ->
                         async {
                             // Checked again once this friend's last send is through: they never get an older now after a newer one.
                             nowSends.getOrPutAtomic(friend.id) { Mutex() }.withLock {
                                 // Still shared with them once their last send is through.
-                                val shared = yours == null || now().sharesWith(friend.outBox)
+                                val shared = message == null || now().sharesWith(friend.outBox)
+                                val next = message ?: handed[friend.id]?.copy(id = stopId, at = at, state = NowState.STOPPED, playingSince = null, lastPlayed = null, openCamp = null)
                                 // The open Camp only to a friend whose KJB can join it (ss1): a KJB before 4.4 shows no Join it cannot use.
-                                if (shared && nows.load() == told) outgoing(friend, if (friend.level >= Messages.CAMP_LEVEL) message else message.copy(openCamp = null), Kind.NOW, notBefore = clock())?.let {
-                                    sent = message
-                                    sendTo(it.box, Kind.NOW, it.data, wake = null)
+                                if (next != null && shared && nows.load() == told) outgoing(friend, if (friend.level >= Messages.CAMP_LEVEL) next else next.copy(openCamp = null), Kind.NOW, notBefore = clock())?.let {
+                                    val answer = sendTo(it.box, Kind.NOW, it.data, wake = null)
+                                    if (next.state != NowState.STOPPED) {
+                                        // Without an answer too: the server may have it.
+                                        handed[friend.id] = next.copy(at = clock(), cover = null)
+                                    } else if (answer != PostAnswer.NO_ANSWER || handed[friend.id]?.let { old -> playsAt(old, clock()) || pausedAt(old, clock()) } == false) {
+                                        // A stop without an answer goes again with the next word, while they may still see the song.
+                                        handed.remove(friend.id)
+                                    }
+                                    answer
                                 } else null
                             }
                         }
                     }.awaitAll()
                 }
-                unreached.zip(answers).forEach { (friend, answer) -> if (answer != PostAnswer.NO_ANSWER) reached += friend.id }
+                unreached.zip(answers).forEach { (friend, answer) -> if (answer != null && answer != PostAnswer.NO_ANSWER) reached += friend.id }
                 val missed = answers.count { it == PostAnswer.NO_ANSWER }
                 if (missed == 0) {
-                    // A cover every friend got: the song's next nows carry none. Until then they carry it.
-                    if (message.cover != null) nowLock.withLock { if (nows.load() == told) songCover = message.song to CompletableDeferred<CoverFound<ByteArray>?>(CoverFound.NoArt) }
+                    // A cover every friend it was for got: the song's next nows carry none. Until then they carry it.
+                    if (message?.cover != null && reached.isNotEmpty() && reached == meant) nowLock.withLock { if (nows.load() == told) songCover = message.song to CompletableDeferred<CoverFound<ByteArray>?>(CoverFound.NoArt) }
                     return@launch
                 }
                 log("huddle: now not sent to $missed (no_answer)")
@@ -625,6 +639,7 @@ class Huddle(
         live.update { it - friendId }
         since.update { it - friendId }
         played.update { it - friendId }
+        handed.remove(friendId)
         photos.put(friendId, null)
         one.withLock {
             flushNow()
@@ -1348,6 +1363,7 @@ class Huddle(
                 // Only a song's first now brings its cover: the next ones keep the one held for the same song.
                 val here = now().friends.mapTo(HashSet()) { it.id }
                 played.update { held -> held.filterKeys { it in here } }
+                (handed.keys - here).forEach { handed.remove(it) }
                 // A friend whose now plays began playing when their KJB says (4.3), as told: a clock ahead cut to this phone's
                 // would move them at each now; else now, unless the one held played still (a new song, a heartbeat). The server
                 // keeps only their newest now, so one each. Before [live], so nobody shows playing without it.

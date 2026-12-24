@@ -287,6 +287,12 @@ data class HuddleState(
 fun playsAt(live: Message.Now, now: Long): Boolean = live.state == NowState.PLAYING && now - live.at <= LIVE_MS &&
     (live.song.durationMs <= 0 || now <= live.at + live.song.durationMs - live.positionMs + END_GRACE_MS)
 
+/** Whether [live], a friend's newest now, still shows them paused at [now] (this phone's clock): [PAUSED_KEPT_MS] at most. */
+fun pausedAt(live: Message.Now, now: Long): Boolean = live.state == NowState.PAUSED && now - live.at <= PAUSED_KEPT_MS
+
+/** A paused friend leaves Listening now this long after the pause. */
+private const val PAUSED_KEPT_MS: Long = 10 * 60_000L
+
 /** A friend's "playing" is let go this long after it was told: two heartbeats missed (SharedPlays.HEARTBEAT_MS) and a little. */
 private const val LIVE_MS: Long = 150_000
 
