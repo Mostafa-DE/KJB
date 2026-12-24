@@ -80,6 +80,8 @@ import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.lyrics.Removal
@@ -727,6 +729,32 @@ class AppShellTest {
     }
 
     @Test
+    fun aDoubleTapOnAFavouriteWhilePlaylistsCannotBeReadNeverSaysItWasAdded() {
+        val playlists = LibraryGraph.playlists(compose.activity.application)
+        val lantern = song("Music/Paper Lantern.mp3").ref
+        // As PlaylistsRepository answers while it can't read the file.
+        val unread = object : PlaylistStore by playlists {
+            override val state = flowOf(PlaylistsState.UNREADABLE)
+            override suspend fun stored(): PlaylistsState? = null
+        }
+        assertTrue(runBlocking { playlists.setSongs(listOf(lantern), favourite = true) })
+        try {
+            showShell(Tour(), track = null, playlistStore = unread)
+            val row = hasContentDescription("Paper Lantern, Wren", substring = true)
+            compose.waitUntil("the song shows", 5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(row).performTouchInput { doubleClick() }
+            val added = hasText("Added to Favourites")
+            val notSaved = hasText("Couldn't save. Try again.")
+            compose.waitUntil("the double tap is answered", 5_000) { compose.onAllNodes(added or notSaved).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(added).assertDoesNotExist()
+            compose.onNode(notSaved).assertExists()
+            assertTrue(runBlocking { playlists.state.first() }.favouriteSongs.any { it.path == lantern.path })
+        } finally {
+            runBlocking { playlists.setSongs(listOf(lantern), favourite = false) }
+        }
+    }
+
+    @Test
     fun aSongThatStartsDrawsNoLibraryTabAgain() {
         // The shell reads the song KJB plays, and passes Library the tour's marks each time it draws.
         val core = PlayerGraph.core(compose.activity)
@@ -755,7 +783,7 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, playlistStore: PlaylistStore? = null) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -765,6 +793,7 @@ class AppShellTest {
             val graph = remember(app) {
                 object : UiGraph by app {
                     override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
+                    override val playlists = playlistStore ?: app.playlists
                 }
             }
             val scope = rememberCoroutineScope()

@@ -54,7 +54,6 @@ import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToInt
@@ -412,7 +411,7 @@ fun rememberDoubleTaps(): DoubleTaps {
     }
     val own: (FavouriteTarget) -> Unit = { target ->
         scope.launch {
-            val now = graph.playlists.state.first()
+            val now = graph.playlists.stored()
             val library = (graph.library.value as? LibraryState.Ready)?.library
             toasts.say(SongActions(graph.player, graph.playlists).addFavourite(target, now, library))
         }

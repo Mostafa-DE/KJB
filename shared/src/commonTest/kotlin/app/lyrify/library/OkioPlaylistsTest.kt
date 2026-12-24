@@ -238,6 +238,11 @@ class OkioPlaylistsTest {
         advanceTimeBy(30_001)
         assertEquals(listOf(PlaylistsState.UNREADABLE, kept), opened)
         assertEquals(setOf(kept), shown.toSet())
+
+        full = false
+        assertTrue(store.rename("p1", "Long drive"))
+        runCurrent()
+        assertEquals(listOf("Long drive", "Long drive"), listOf(opened, shown).map { it.last().playlist("p1")?.name })
     }
 
     @Test
