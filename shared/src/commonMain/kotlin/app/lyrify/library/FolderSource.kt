@@ -93,7 +93,8 @@ class FolderSource(
      * while it cannot be read (the phone is locked), so never keep a null as "no lyrics". Blocking.
      */
     fun readLrc(ref: SongRef): String? = try {
-        LrcFormat.sidecarPath(ref.path)?.let { fileOf(SongRef(it)) }?.let { readSidecar(files, it) }?.decodeToString()
+        LrcFormat.sidecarPath(ref.path)?.takeIf { fileOf(SongRef(it)) != null }
+            ?.let { readSidecar(files, root / it.removePrefix(DOCUMENTS)) }?.decodeToString()
     } catch (_: IOException) {
         null
     }
