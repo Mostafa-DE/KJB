@@ -68,7 +68,7 @@ class PlaylistsIosTest {
         chmod(file.toString(), 0u)
         val shown = MutableStateFlow<PlaylistsState?>(null)
         val screen = launch(Dispatchers.Default) { IosPlaylists.store().state.collect { shown.value = it } }
-        assertEquals(PlaylistsState(), withTimeoutOrNull(5_000) { shown.first { it != null } })
+        assertEquals(PlaylistsState.UNREADABLE, withTimeoutOrNull(5_000) { shown.first { it != null } })
         assertNull(IosPlaylists.store().create("Kitchen"))
         chmod(file.toString(), 0x180u) // 0600
         assertEquals(listOf(drive), withTimeoutOrNull(20_000) { shown.first { it?.playlists?.isNotEmpty() == true } }?.playlists)
