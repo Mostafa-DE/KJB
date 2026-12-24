@@ -57,6 +57,8 @@ class SaidTest {
         Triple(Said.NotSaved, "Couldn't save. Try again.", "ic_error"),
         Triple(Said.CampAdded(added = true, 1, "Tide Bell"), "Tide Bell is in the Camp queue", "ic_local_fire_department"),
         Triple(Said.CampAdded(added = true, 4, "Tide Bell"), "Added 4 songs to the Camp", "ic_local_fire_department"),
+        Triple(Said.CampAdded(added = false, 1, "Tide Bell"), "Couldn't add it to the Camp", "ic_local_fire_department"),
+        Triple(Said.CampAdded(added = false, 4, "Tide Bell"), "Couldn't add them to the Camp", "ic_local_fire_department"),
     )
 
     @Test
