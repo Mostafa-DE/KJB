@@ -745,7 +745,7 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
     }?.let { id ->
         state.friends.firstOrNull { it.id == id } ?: run {
             // Gone meanwhile: they removed you, or you removed them, or Huddle started over. While huddle.json can't be
-            // read the sheet waits, not drawn, till the friend is read.
+            // read the sheet waits, not drawn, till the friend is read: on Android when the screen starts again.
             if (!state.standIn) LaunchedEffect(id) { close() }
             return
         }

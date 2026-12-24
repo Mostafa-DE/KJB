@@ -169,8 +169,9 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
         },
     ) { padding ->
         if (state != null && friend == null && past == null) {
-            // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage).
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage). While
+            // huddle.json can't be read the page waits, as their sheet does (HuddleSheetsHost).
+            if (!state.standIn) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_gone_title), text = stringResource(Res.string.huddle_gone))
             }
         } else {
@@ -368,8 +369,9 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val zone = TimeZone.currentSystemDefault()
     PageFrame(topBar = { under, backdrop -> BackTopBar(if (friend == null && past == null) "" else stringResource(Res.string.huddle_played_title, name), under, backdrop, onBack = onBack) }) { padding ->
         if (state != null && friend == null && past == null) {
-            // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage).
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage). While
+            // huddle.json can't be read the page waits, as their sheet does (HuddleSheetsHost).
+            if (!state.standIn) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_gone_title), text = stringResource(Res.string.huddle_gone))
             }
         } else {
