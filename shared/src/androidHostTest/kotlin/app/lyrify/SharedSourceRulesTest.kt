@@ -158,7 +158,7 @@ class SharedSourceRulesTest {
         val swift = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.toList()
         assertTrue("run from the shared module: no Swift source", swift.isNotEmpty())
         val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main") + swift).filter { DOCUMENTS.containsMatchIn(codeOf(it.readText())) }.map { it.name }
-        assertEquals(emptyList<String>(), found - "LibraryGraph.ios.kt")
+        assertEquals(listOf("LibraryGraph.ios.kt"), found)
 
         listOf("NSDocumentDirectory", "FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)", "URL.documentsDirectory", "home / \"Documents\"", "\"${'$'}home/Documents/songs\"").forEach { assertTrue(it, DOCUMENTS.containsMatchIn(codeOf(it))) }
         listOf("// KJB's Documents folder", "NSApplicationSupportDirectory", "const val DOCUMENTS = \"kjb-docs:/\"").forEach { assertFalse(it, DOCUMENTS.containsMatchIn(codeOf(it))) }

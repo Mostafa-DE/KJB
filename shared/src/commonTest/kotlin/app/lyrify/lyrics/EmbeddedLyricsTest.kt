@@ -26,7 +26,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.measureTimedValue
 
 /** Lyrics read from a song file's own tags, in each format KJB knows, through Okio's paths as the iPhone reads them. Made-up words only. */
@@ -223,6 +223,22 @@ class EmbeddedLyricsTest {
     }
 
     @Test
+    fun `lyrics frames that unpack to 4 MB or to nothing are the last ones unpacked`() {
+        val whole = compressed(uslt("A".repeat(500_000)))
+        val tooBig = compressed(uslt("A".repeat(600_000)))
+        val broken = whole.copyOf().also { it[it.lastIndex] = (it.last() + 1).toByte() }
+        for ((name, packed) in listOf("whole" to whole, "too big" to tooBig, "broken" to broken)) {
+            val frames = Buffer().write(frame("USLT", uslt(plain), version = 3))
+            repeat(2_000) { frames.write(frame("USLT", packed, version = 3, flags = 0x80)) }
+            val file = Opened(LyricsTagFixtures.mp3(frames.readByteArray(), version = 3))
+
+            assertEquals(TagLyrics.Plain(plain), EmbeddedLyrics.read("a.mp3") { file }, name)
+            // The headers of all the frames, and the data of nine; the data of all of them is 1 MB.
+            assertTrue(file.given < 50_000, "$name: ${file.given} bytes")
+        }
+    }
+
+    @Test
     fun `the frames after synced lyrics are not read`() {
         val file = Opened(LyricsTagFixtures.mp3(frame("USLT", uslt(plain)), frame("SYLT", sylt(lines)), frame("USLT", uslt("A".repeat(300_000)))))
         assertEquals(TagLyrics.Synced(lrc), EmbeddedLyrics.read("a.mp3") { file })
@@ -230,16 +246,36 @@ class EmbeddedLyricsTest {
     }
 
     @Test
-    fun `a line of lyrics with a great many times is read in seconds`() {
-        val (read, took) = measureTimedValue { EmbeddedLyrics.fromText("[0:0]".repeat(400_000) + "Made-up dawn") }
+    fun `a line's times are read from short pieces of it as Android copies all that a regex is handed`() {
+        var longest = 0
+        val lines = LrcFormat.parseLrclib(" [0:01] [1234:59.123]\u00A0[0:3:5]".repeat(500) + " Made-up [0:04] dawn") { piece ->
+            longest = maxOf(longest, piece.length)
+            LrcFormat.stamp(piece)
+        }
+
+        assertEquals("[1234:59.123]".length, longest)
+        assertEquals(1_500, lines.size)
+        assertEquals(listOf(1_000L, 3_500L, 74_099_123L), lines.map { it.timeMs }.distinct())
+        assertEquals("Made-up [0:04] dawn", lines.first().text)
+    }
+
+    // The test above holds the work; the minute is a guard against a line that never ends, on the JVM and the iPhone.
+    @Test
+    fun `a line of lyrics with a great many times is read`() {
+        val (read, took) = measureTimedValue { EmbeddedLyrics.fromText("[0:0]".repeat(400_000) + "dawn") }
         assertEquals(400_000, read?.words?.lines()?.size)
-        assertTrue(took < 10.seconds, "$took")
+        assertTrue(took < 1.minutes, "$took")
     }
 
     @Test
     fun `a long line with a great many times is no lyrics as its words would fill the memory`() {
         assertNull(read("a.flac", LyricsTagFixtures.flac("LYRICS" to "[0:0]".repeat(1_000) + "A".repeat(100_000))))
         assertEquals(TagLyrics.Synced("[0:0][0:9]Made-up dawn"), read("b.flac", LyricsTagFixtures.flac("LYRICS" to "[0:0][0:9]Made-up dawn")))
+
+        // One piece of a SYLT frame may hold times of its own: this one is a frame of some 600 bytes, and 8 billion characters of words.
+        fun synced(piece: String) = read("c.mp3", LyricsTagFixtures.mp3(frame("SYLT", compressed(sylt(listOf(10_000L to piece))), version = 3, flags = 0x80), version = 3))
+        assertNull(synced("[0:0]".repeat(20_000) + "A".repeat(400_000))?.let { it::class.simpleName })
+        assertEquals(TagLyrics.Synced("[00:10.000][0:0][0:9]Made-up dawn\n"), synced("[0:0][0:9]Made-up dawn"))
     }
 
     // ReplayGain, by the rules LevellingTagsTest holds Android to
@@ -273,14 +309,17 @@ class EmbeddedLyricsTest {
             val frames = fields.map { (name, value) -> frame("TXXX", txxx(name, value, encoding = encoding), version = 3) }
             assertEquals(gains, replayGain("a$encoding.mp3", LyricsTagFixtures.mp3(*frames.toTypedArray(), version = 3)), "encoding $encoding")
         }
-        // LevellingTagsTest has Media3's answer for the same three.
+        // LevellingTagsTest has Media3's answer for the same five.
         fun gain(description: ByteArray, value: ByteArray): Float? =
             replayGain("b.mp3", LyricsTagFixtures.mp3(frame("TXXX", byteArrayOf(UTF16.toByte()) + description + value, version = 3), version = 3)).trackGainDb
         val name = LyricsTagFixtures.string("REPLAYGAIN_TRACK_GAIN", UTF16BE, terminated = true)
         val value = LyricsTagFixtures.string("-6.00 dB", UTF16BE, terminated = false)
         assertEquals(-6f, gain(name, value))
         assertEquals(-6f, gain(LyricsTagFixtures.string("REPLAYGAIN_TRACK_GAIN", UTF16, terminated = true), value))
-        assertNull(gain(name, LyricsTagFixtures.string("-6.00 dB", UTF16, terminated = false).drop(2).toByteArray()))
+        val marked = LyricsTagFixtures.string("-6.00 dB", UTF16, terminated = false)
+        assertEquals(-6f, gain(name, marked))
+        assertNull(gain(name, marked.drop(2).toByteArray()))
+        assertNull(gain(name, marked + 0), "a byte over is a character of its own")
     }
 
     @Test
@@ -312,6 +351,15 @@ class EmbeddedLyricsTest {
         assertEquals(ReplayGainTags(trackGainDb = -4f), replayGain("a.opus", LyricsTagFixtures.opus("REPLAYGAIN_TRACK_GAIN" to "-3.00 dB", "R128_TRACK_GAIN" to "-2304")))
         assertEquals(ReplayGainTags.NONE, replayGain("b.mp3", LyricsTagFixtures.mp3(frame("TXXX", txxx("R128_TRACK_GAIN", "-2304")), frame("TCOM", txxx("REPLAYGAIN_TRACK_GAIN", "-6.00 dB")))))
         assertEquals(ReplayGainTags.NONE, replayGain("c.m4a", LyricsTagFixtures.m4a(plain, freeform("org.example.notes", "REPLAYGAIN_TRACK_GAIN", "-9.00 dB"))))
+    }
+
+    @Test
+    fun `a compressed TXXX frame gives no gain as Media3 skips it`() {
+        val gain = compressed(txxx("REPLAYGAIN_TRACK_GAIN", "-9.00 dB"))
+        for ((version, flags) in listOf(3 to 0x80, 4 to 0x09)) {
+            val album = frame("TXXX", txxx("REPLAYGAIN_ALBUM_GAIN", "-2.00 dB"), version = version)
+            assertEquals(ReplayGainTags(albumGainDb = -2f), replayGain("a$version.mp3", LyricsTagFixtures.mp3(frame("TXXX", gain, version = version, flags = flags), album, version = version)), "version $version")
+        }
     }
 
     @Test
@@ -389,9 +437,9 @@ class EmbeddedLyricsTest {
     }
 
     @Test
-    fun `a FLAC's first picture is read whole and a broken one is none`() {
-        fun picture(image: ByteArray, size: Int = image.size) =
-            Buffer().writeInt(3).writeInt(10).writeUtf8("image/jpeg").writeInt(5).writeUtf8("Cover").write(ByteArray(16)).writeInt(size).write(image).readByteArray()
+    fun `a FLAC's front cover is read whole and a broken one is none`() {
+        fun picture(image: ByteArray, size: Int = image.size, kind: Int = 3, type: String = "image/jpeg") =
+            Buffer().writeInt(kind).writeInt(type.length).writeUtf8(type).writeInt(5).writeUtf8("Cover").write(ByteArray(16)).writeInt(size).write(image).readByteArray()
         fun read(name: String, bytes: ByteArray) = EmbeddedLyrics.flacPicture((folder / name).also { files.write(it) { write(bytes) } })
         val image = Random(9).nextBytes(5_000_000)
 
@@ -404,5 +452,16 @@ class EmbeddedLyricsTest {
         assertNull(read("g.flac", TagFixtures.flac(picture = picture(image)).copyOf(9_000)))
         assertNull(read("h.mp3", TagFixtures.mp3()))
         assertNull(EmbeddedLyrics.flacPicture(folder / "missing.flac"))
+
+        /** A FLAC whose picture blocks are [pictures], in order. */
+        fun flac(vararg pictures: ByteArray) = pictures.fold(TagFixtures.flac().copyOf(4 + 4 + 34)) { all, data ->
+            all + byteArrayOf(6, (data.size shr 16).toByte(), (data.size shr 8).toByte(), data.size.toByte()) + data
+        } + byteArrayOf(0x81.toByte(), 0, 0, 0)
+        val back = byteArrayOf(4, 4)
+        val front = byteArrayOf(3, 3)
+        val unusable = listOf(picture(byteArrayOf(1), kind = 1), picture(byteArrayOf(2), kind = 2), picture("https://example.com/a.jpg".encodeToByteArray(), type = "-->"), picture(byteArrayOf(8), type = "text/plain"), picture(ByteArray(8 * 1024 * 1024)), picture(ByteArray(0)), picture(front, size = 90))
+        assertContentEquals(front, read("i.flac", flac(*unusable.toTypedArray(), picture(back, kind = 4), picture(front, type = "IMAGE/PNG"), picture(byteArrayOf(5)))))
+        assertContentEquals(back, read("j.flac", flac(*unusable.toTypedArray(), picture(back, kind = 4, type = ""), picture(byteArrayOf(6), kind = 6))))
+        assertNull(read("k.flac", flac(*unusable.toTypedArray())))
     }
 }
