@@ -141,9 +141,9 @@ class PhoneStates(
     }
 
     /**
-     * The Camp's own Play, [release] letting its held start go, or beginning the hold. HELD: the phone keeps the sound, or KJB waits for the person;
-     * nothing changed, and nothing is told. The Camp asks again and again, so in a call or in the background it takes no other
-     * app's sound. FAILED: the engine did not start, and KJB is paused for the phone.
+     * The Camp's own Play, [release] letting its held start go or beginning the hold. HELD: the phone keeps the sound, or KJB
+     * waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so in a call or in the
+     * background it takes no other app's sound. FAILED: the engine did not start, and KJB is paused for the phone.
      */
     fun campPlay(release: () -> Unit = {}): CampStart {
         if (untilPerson || (held || !front) && phone.othersSound || !phone.activate()) return CampStart.HELD
