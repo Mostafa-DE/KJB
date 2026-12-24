@@ -170,7 +170,7 @@ class Huddle(
 
     /**
      * The song your nows play and its cover's read, started once the song kept playing [COVER_AFTER_MS] ([listening]): a
-     * read of none once a now carried it to every friend, so the song's next nows carry none. None for another song; after
+     * read of none once a now carried it to every friend it was for, so the song's next nows carry none. None for another song; after
      * a stop, so the song playing again brings it again; and after a read that found nothing now, so it is read again.
      * Under [nowLock].
      */
@@ -565,8 +565,8 @@ class Huddle(
                                 if (next != null && shared && nows.load() == told) outgoing(friend, if (friend.level >= Messages.CAMP_LEVEL) next else next.copy(openCamp = null), Kind.NOW, notBefore = clock())?.let {
                                     val answer = sendTo(it.box, Kind.NOW, it.data, wake = null)
                                     if (next.state != NowState.STOPPED) {
-                                        // Without an answer too: the server may have it.
-                                        handed[friend.id] = next.copy(at = clock(), cover = null)
+                                        // Without an answer too: the server may have it. Refused, they never got it.
+                                        if (answer != PostAnswer.REFUSED) handed[friend.id] = next.copy(at = clock(), cover = null)
                                     } else if (answer != PostAnswer.NO_ANSWER || handed[friend.id]?.let { old -> playsAt(old, clock()) || pausedAt(old, clock()) } == false) {
                                         // A stop without an answer goes again with the next word, while they may still see the song.
                                         handed.remove(friend.id)

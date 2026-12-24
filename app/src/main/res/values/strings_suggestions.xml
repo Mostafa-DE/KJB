@@ -55,8 +55,6 @@
     <string name="suggest_ends_here">%1$s ends here</string>
     <string name="suggest_autoplay_card">Then songs like %1$s, picked from your listening</string>
     <string name="suggest_autoplay_card_off">The music stops after %1$s</string>
-    <string name="player_shuffle_smart">Smart shuffle, on</string>
-    <string name="suggest_smart_on">Smart shuffle: about 1 song in %1$d is a suggestion.</string>
     <string name="suggest_smart_card">Smart shuffle is on</string>
     <string name="suggest_smart_card_line">About 1 song in %1$d is a suggestion. None comes back within 50 songs or a day.</string>
 
