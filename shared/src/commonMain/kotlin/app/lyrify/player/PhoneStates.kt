@@ -141,7 +141,7 @@ class PhoneStates(
     }
 
     /**
-     * The Camp's own Play, [release] letting its held start go. HELD: the phone keeps the sound, or KJB waits for the person;
+     * The Camp's own Play, [release] letting its held start go, or beginning the hold. HELD: the phone keeps the sound, or KJB waits for the person;
      * nothing changed, and nothing is told. The Camp asks again and again, so in a call or in the background it takes no other
      * app's sound. FAILED: the engine did not start, and KJB is paused for the phone.
      */
@@ -306,8 +306,9 @@ class PhoneStates(
         untilPerson = false
         camp?.stop()
         output = phone.output
-        player(true)
+        // Before the Play: a hold that begins in it is not heard.
         release()
+        player(true)
         if (engine.stalled) {
             giveUp()
             return false
