@@ -647,7 +647,7 @@ class CampPartTest {
      * time. The queues follow the player and the player the queues as the service has them ([QueueBridge], a song start
      * moving the queue's place); the Camp hears what [asked] notes.
      */
-    private class Loop(private val test: TestScope, val songs: List<Song> = tones(4), private val decoded: Map<Int, Long> = emptyMap(), copy: (Queue) -> Boolean = { false }) {
+    private class Loop(private val test: TestScope, val songs: List<Song> = tones(4), private val decoded: Map<Int, Long> = emptyMap(), copy: (Queue) -> Boolean = { false }, filler: (except: String?) -> SongRef? = { null }) {
         val clock: () -> Long = { test.testScheduler.currentTime }
         val core = PlayerCore(Unstored, test.backgroundScope, wall = clock, copy = copy)
         val slots = mutableListOf<FakeSlot>()
@@ -764,7 +764,7 @@ class CampPartTest {
             }
             // On the main thread as CampFront runs it (council round 3, fx2 7c): a ramp's first step as the turn asks for it.
             hands = CampHands(engine, core, side, follower, test.backgroundScope + MainFront(StandardTestDispatcher(test.testScheduler)), { 0 }, make, { awake += it }, {}, {})
-            turns = CampTurns(follower, side.files, { _, _, _, _ -> null }, engine.playWhenReady)
+            turns = CampTurns(follower, side.files, { _, _, _, except -> filler(except) }, engine.playWhenReady)
             test.runCurrent()
         }
 
@@ -1055,6 +1055,57 @@ class CampPartTest {
         assertEquals(emptyList<String>(), loop.asked)
         assertEquals(0L, loop.heardOffMs)
         loop.assertInStep(0, state)
+    }
+
+    /** A member in a Camp whose song is not on this phone, other music of theirs heard for 5 s instead; and that Camp's view. */
+    private fun TestScope.filledIn(): Pair<Loop, CampView> {
+        val songs = tones(4)
+        val loop = Loop(this, songs, filler = { except -> listOf(songs[2].ref, songs[3].ref).first { it.path != except } })
+        val view = loop.view().let { it.copy(copies = it.copies - songs[0].path) }
+        loop.follow(view, 5_000)
+        assertEquals("heard filling in", 2, loop.heard.last().second)
+        loop.heard.clear()
+        return loop to view
+    }
+
+    /** The music filling in plays on for 20 s of [view] and is heard, all but its first moment. */
+    private fun Loop.assertFillerHeard(view: CampView) {
+        follow(view, 20_000)
+        assertTrue("it plays", engine.isPlaying)
+        assertTrue("other music fills in", song in 2..3)
+        assertTrue("playing for 20 s, heard for ${heard.size * Loop.TICK_MS} ms, the Camp's gain ${engine.campGain}", heard.size * Loop.TICK_MS >= 19_000)
+    }
+
+    @Test
+    fun `a member who pauses and plays again while other music fills in hears it again`() = runTest {
+        val (loop, view) = filledIn()
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(view)
+        loop.follow(view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 5_000)
+        loop.engine.setPlayWhenReady(true)
+        loop.turn(view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED))
+        assertEquals(listOf("paused", "played"), loop.asked)
+        loop.assertFillerHeard(view)
+    }
+
+    @Test
+    fun `a member who pauses and taps Rejoin while other music fills in hears it again`() = runTest {
+        val (loop, view) = filledIn()
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(view)
+        loop.follow(view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 5_000)
+        loop.assertFillerHeard(view)
+    }
+
+    @Test
+    fun `a call over while other music fills in, that music is heard again`() = runTest {
+        val (loop, view) = filledIn()
+        loop.slot.hold(true)
+        loop.follow(view, 5_000)
+        assertEquals("silent in the call", 0f, loop.engine.campGain)
+        loop.heard.clear()
+        loop.slot.hold(false)
+        loop.assertFillerHeard(view)
     }
 
     @Test
