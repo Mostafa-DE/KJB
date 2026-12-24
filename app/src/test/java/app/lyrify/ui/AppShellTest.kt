@@ -36,12 +36,15 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
@@ -699,6 +702,26 @@ class AppShellTest {
         assertEquals(1, tour.targets.of(TourStop.SONG).size)
         // Nothing is loaded, so there is no bar to point at.
         assertEquals(0, tour.targets.of(TourStop.NOW_BAR).size)
+    }
+
+    @Test
+    fun aDoubleTapOnASongInTheRealShellMakesItAFavouriteAndSaysSo() {
+        val playlists = LibraryGraph.playlists(compose.activity.application)
+        val lantern = song("Music/Paper Lantern.mp3").ref
+        fun kept() = runBlocking { playlists.state.first() }.favouriteSongs.any { it.path == lantern.path }
+        assertFalse(kept())
+        try {
+            showShell(Tour(), track = null)
+            val row = hasContentDescription("Paper Lantern, Wren", substring = true)
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNode(row).performTouchInput { doubleClick() }
+            val said = hasText("Added to Favourites")
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNode(said).assertExists()
+            assertTrue(kept())
+        } finally {
+            runBlocking { playlists.setSongs(listOf(lantern), favourite = false) }
+        }
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */

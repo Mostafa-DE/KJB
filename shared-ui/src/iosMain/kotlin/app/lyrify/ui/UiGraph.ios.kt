@@ -76,8 +76,6 @@ internal object IosUiGraph : UiGraph {
         books = false, newPlaylists = false, backupFiles = false,
     )
 
-    override suspend fun addFavourite(target: FavouriteTarget) = Unit
-
     override val settings: SettingsStore
         get() = IosSettings.store()
 

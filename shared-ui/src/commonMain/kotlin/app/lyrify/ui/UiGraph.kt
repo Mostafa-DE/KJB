@@ -44,16 +44,13 @@ import kotlinx.datetime.YearMonth
  */
 @HiddenFromObjC
 interface UiGraph {
-    /** A double tap's favourite ([rememberDoubleTaps]): adds it and says so, Undo included. */
-    suspend fun addFavourite(target: FavouriteTarget)
-
     /** The features this phone's KJB has of those a platform drops or leaves for later. */
     val features: UiFeatures
 
     /** The settings ([rememberSettings], [rememberSettingsStore], [rememberSettingsChange]). */
     val settings: SettingsStore
 
-    /** The library as read, and the playlists and Favourites ([rememberLibraryUi], [rememberSongActions]). */
+    /** The library as read, and the playlists and Favourites ([rememberLibraryUi], [rememberSongActions], [rememberDoubleTaps]). */
     val library: StateFlow<LibraryState>
     val playlists: PlaylistStore
 

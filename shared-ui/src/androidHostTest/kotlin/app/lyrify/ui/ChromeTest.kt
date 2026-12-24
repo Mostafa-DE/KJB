@@ -636,8 +636,6 @@ class ChromeTest {
             books = false, newPlaylists = false, backupFiles = false,
         )
 
-        override suspend fun addFavourite(target: FavouriteTarget) = Unit
-
         override val settings = object : SettingsStore {
             override val settings: Flow<Settings> = now
 

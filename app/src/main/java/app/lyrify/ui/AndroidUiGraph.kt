@@ -44,16 +44,15 @@ import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.tags.NameKind
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.datetime.YearMonth
 import kotlinx.datetime.toJavaYearMonth
 
 /** [UiGraph] on Android: each member forwards to the graphs its screen read before it moved, so what they own stays. */
 class AndroidUiGraph(
     private val context: Context,
-    // Unread: other branches still pass it. It goes once the U3 and U4 lanes have landed.
+    // Both unread: other branches still pass them. They go once the U3 and U4 lanes have landed.
     resources: Resources,
-    private val toasts: ToastState,
+    toasts: ToastState,
 ) : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
@@ -61,13 +60,6 @@ class AndroidUiGraph(
         huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, otherPlayers = true, songSheets = true, suggestions = true,
         books = true, newPlaylists = true, backupFiles = true,
     )
-
-    override suspend fun addFavourite(target: FavouriteTarget) {
-        val playlists = LibraryGraph.playlists(context)
-        val now = playlists.state.first()
-        val library = (LibraryGraph.repository(context).state.value as? LibraryState.Ready)?.library
-        toasts.say(SongActions(Lyrify.playback(context), playlists).addFavourite(target, now, library))
-    }
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
     override val settings: SettingsStore get() = Lyrify.settings(context)
