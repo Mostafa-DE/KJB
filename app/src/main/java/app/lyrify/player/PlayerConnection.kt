@@ -177,6 +177,8 @@ class PlayerConnection(
 
     // Transport
 
+    override val liveCamp: StateFlow<String?> get() = CampPart.liveCamp
+
     override fun playPause() {
         if (ui.value?.playing == true) send { it.pause() } else send { it.play() }
     }

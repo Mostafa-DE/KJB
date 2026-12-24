@@ -18,8 +18,6 @@
     <!-- The player in book mode. -->
     <string name="books_chapters">Chapters</string>
     <string name="book_heard">Heard</string>
-    <string name="book_previous_chapter">Previous chapter</string>
-    <string name="book_next_chapter">Next chapter</string>
     <string name="sleep_end_of_chapter">End of chapter</string>
     <string name="sleep_this_book">This book</string>
     <string name="speed_book_sentence">This book plays at its own speed. Your music keeps its usual speed.</string>

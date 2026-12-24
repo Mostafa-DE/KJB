@@ -38,9 +38,11 @@ import app.lyrify.library.LibraryRepository
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
+import app.lyrify.player.CampPart
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
+import app.lyrify.player.ShuffleStep
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.Suggested
@@ -52,14 +54,17 @@ import app.lyrify.suggestions.MoodKeeper
 import app.lyrify.suggestions.MoodNow
 import app.lyrify.suggestions.MoodReason
 import app.lyrify.suggestions.ReasonKind
+import app.lyrify.suggestions.SuggestionsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -172,7 +177,7 @@ class PlayerExtrasRowTest {
         player(Suggested.MOOD)
         everything(on = true)
         compose.onNodeWithText(words(R.string.suggest_mood_lost)).performClick()
-        compose.waitForIdle()
+        whyLoaded()
         val first = compose.onNodeWithText(words(R.string.suggest_mood_first)).getBoundsInRoot()
         val change = compose.onNodeWithText(words(R.string.suggest_mood_change)).getBoundsInRoot()
         val why = compose.onNodeWithText(words(R.string.suggest_why)).getBoundsInRoot()
@@ -188,12 +193,19 @@ class PlayerExtrasRowTest {
         player(Suggested.MOOD)
         everything(on = false)
         compose.onNodeWithText(words(R.string.suggest_keep_mood)).performClick()
-        compose.waitForIdle()
+        whyLoaded()
         val order = listOf(R.string.suggest_why, R.string.suggest_mood_first, R.string.suggest_mood_change, R.string.suggest_keep_mood_stop).map { compose.onNodeWithText(words(it)).getBoundsInRoot().top }
         assertEquals("Why this?, the help, then Stop", order.sorted(), order)
         compose.onNodeWithText(words(R.string.suggest_mood_started, seed.title)).assertExists()
         compose.onNodeWithText(words(R.string.suggest_keep_mood_stop)).performClick()
         stopped()
+    }
+
+    /** Why this? holds its reasons and mix, worked out off the main thread: they grow the sheet, which moves what is read before them. */
+    private fun whyLoaded() {
+        val share = words(R.string.suggest_mix_share, 0).substringBefore('0')
+        compose.waitUntil(30_000) { compose.onAllNodesWithText(share, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
     }
 
     @Test
@@ -321,6 +333,22 @@ class PlayerExtrasRowTest {
         compose.onAllNodesWithText(words(R.string.suggest_pill, words(R.string.suggest_by_autoplay))).assertCountEquals(0)
         assertEquals("the Never message with its Undo", nevered, toasts.current?.toast?.text)
     }
+
+    @Test
+    fun shuffleTurnedToSmartSaysTheMixAsItIsNowAndItsUndoGoesBackToPlainShuffle() {
+        player(Suggested.AUTOPLAY)
+        compose.onNodeWithContentDescription(words(R.string.player_shuffle_off)).performClick()
+        compose.waitUntil(10_000) { toasts.current?.toast?.text == sharedWords("player_shuffled") }
+        compose.onNodeWithContentDescription(words(R.string.player_shuffle_on)).performClick()
+        val said = sharedWords("suggest_smart_on", plainNumber(runBlocking { SuggestionsGraph.suggestions(compose.activity).mix().oneIn }.toLong()))
+        compose.waitUntil(10_000) { toasts.current?.toast?.text == said }
+        compose.onNodeWithContentDescription(sharedWords("player_shuffle_smart")).assertExists()
+        compose.runOnUiThread { toasts.current?.dismiss(acted = true) }
+        compose.waitUntil(10_000) { PlayerGraph.core(compose.activity).book.value.current?.shuffleStep == ShuffleStep.SHUFFLE }
+    }
+
+    @Test
+    fun theSecondRowAsksTheRealPlayerForTheCampLiveNow() = assertSame(CampPart.liveCamp, PlayerGraph.connection(compose.activity).liveCamp)
 
     @Composable
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {

@@ -1,13 +1,10 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import android.os.SystemClock
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.shadow
-import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -28,10 +25,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -40,8 +40,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -49,10 +52,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,26 +63,189 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.lyrify.R
-import app.lyrify.huddle.CampAction
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.BookNow
-import app.lyrify.player.CampPart
-import app.lyrify.player.PlayerConnection
+import app.lyrify.books.BookPlace
+import app.lyrify.books.bookNowAt
+import app.lyrify.books.chapterPlace
+import app.lyrify.books.nextChapter
+import app.lyrify.books.previousChapter
+import app.lyrify.huddle.CampAction
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Repeat
 import app.lyrify.player.ShuffleStep
 import app.lyrify.player.onLiveCamp
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.book_next_chapter
+import app.lyrify.sharedui.book_previous_chapter
+import app.lyrify.sharedui.books_chapters
+import app.lyrify.sharedui.player_back_seconds
+import app.lyrify.sharedui.player_forward_seconds
+import app.lyrify.sharedui.player_next
+import app.lyrify.sharedui.player_pause
+import app.lyrify.sharedui.player_play
+import app.lyrify.sharedui.player_position
+import app.lyrify.sharedui.player_previous
+import app.lyrify.sharedui.player_queue
+import app.lyrify.sharedui.player_repeat_all
+import app.lyrify.sharedui.player_repeat_off
+import app.lyrify.sharedui.player_repeat_one
+import app.lyrify.sharedui.player_shuffle_off
+import app.lyrify.sharedui.player_shuffle_on
+import app.lyrify.sharedui.player_shuffle_smart
+import app.lyrify.sharedui.player_shuffled
+import app.lyrify.sharedui.player_undo
+import app.lyrify.sharedui.player_unshuffled
+import app.lyrify.sharedui.suggest_smart_on
+import app.lyrify.sinceBootNanos
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.math.abs
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // The player's controls near the thumb (P1): the progress bar, the main row (seek back, Previous, Play/Pause, Next,
 // seek forward) and the secondary row (Shuffle, Queue, the heart, Library, Repeat). PlayerScreen.kt lays them out.
+
+// The seek buttons', the drags' and the clock's rules
+
+/** How long a seek button is held before the jump repeats, and how often it repeats then. */
+@HiddenFromObjC
+const val HOLD_DELAY_MS: Long = 420
+@HiddenFromObjC
+const val HOLD_EVERY_MS: Long = 260
+
+/** The seek button's icon for a jump of [seconds] back or forward ("Skip amounts"); another amount shows the default's. */
+@HiddenFromObjC
+fun seekIcon(back: Boolean, seconds: Int): Int = when (seconds) {
+    5 -> if (back) glyph(Glyph.REPLAY_5) else glyph(Glyph.FORWARD_5)
+    10 -> if (back) glyph(Glyph.REPLAY_10) else glyph(Glyph.FORWARD_10)
+    15 -> if (back) glyph(Glyph.REPLAY_15) else glyph(Glyph.FORWARD_15)
+    30 -> if (back) glyph(Glyph.REPLAY_30) else glyph(Glyph.FORWARD_30)
+    else -> if (back) glyph(Glyph.REPLAY_30) else glyph(Glyph.FORWARD_10)
+}
+
+/**
+ * How many jumps a seek button pressed for [heldMs] has made: let go before [HOLD_DELAY_MS], one, at the lift; held, one
+ * at [HOLD_DELAY_MS], then one every [HOLD_EVERY_MS] ([seekPress]).
+ */
+@HiddenFromObjC
+fun jumpsWhileHeld(heldMs: Long): Int = if (heldMs < HOLD_DELAY_MS) 1 else 1 + ((heldMs - HOLD_DELAY_MS) / HOLD_EVERY_MS).toInt()
+
+/** What a finger pressed on a seek button is so far ([seekPress]). */
+@HiddenFromObjC
+enum class SeekPress { WAIT, JUMP, NONE }
+
+/**
+ * A finger pressed on a seek button, [moved] dp from where it landed: once the player's drag would decide on it
+ * ([playerSwipe], past its 12 dp lock), or has taken it first ([consumed]), no press at all ([SeekPress.NONE]: a drag
+ * down that minimises, or a finger sliding off); lifted before that, a tap ([SeekPress.JUMP], one jump, a small drift
+ * too); else still a press ([SeekPress.WAIT]), which held past [HOLD_DELAY_MS] starts the jumps. Never a jump at the
+ * press itself: it may be a drag down's start.
+ */
+@HiddenFromObjC
+fun seekPress(moved: Offset, lifted: Boolean, consumed: Boolean): SeekPress = when {
+    consumed || playerSwipe(moved.x, moved.y, inEdge = false) != SheetDrag.WAIT -> SeekPress.NONE
+    lifted -> SeekPress.JUMP
+    else -> SeekPress.WAIT
+}
+
+/**
+ * A drag on the seek bar or an A-B handle, [moved] px from where it landed: past the touch [slop], mostly sideways (45
+ * degrees too) it is theirs ([SheetDrag.TAKE]); mostly up or down it is left, unconsumed, to what is under it
+ * ([SheetDrag.LEAVE]), so a drag down from the bar minimises the player ([playerSwipe]); until then, wait.
+ */
+@HiddenFromObjC
+fun sidewaysDrag(moved: Offset, slop: Float): SheetDrag = when {
+    moved.getDistance() <= slop -> SheetDrag.WAIT
+    abs(moved.x) >= abs(moved.y) -> SheetDrag.TAKE
+    else -> SheetDrag.LEAVE
+}
+
+/** How far a drag goes before it locks to an axis. */
+@HiddenFromObjC
+const val SWIPE_LOCK_DP: Float = 12f
+
+/** The axis a drag on the cover, or anywhere on the player, keeps once it is clear. */
+@HiddenFromObjC
+enum class SwipeAxis { SIDEWAYS, DOWN }
+
+/** The axis a drag of [dx], [dy] (dp) locks to: sideways past 12 dp and more than down, down past 12 dp and more than sideways; null until then. */
+@HiddenFromObjC
+fun swipeAxis(dx: Float, dy: Float): SwipeAxis? = when {
+    abs(dx) > SWIPE_LOCK_DP && abs(dx) > abs(dy) -> SwipeAxis.SIDEWAYS
+    dy > SWIPE_LOCK_DP && dy > abs(dx) -> SwipeAxis.DOWN
+    else -> null
+}
+
+/**
+ * What the player makes of a finger [dx], [dy] dp from where it landed that nothing on it has taken (the seek bar, the
+ * cover's sideways swipe, a list scrolling): down first ([swipeAxis]) it drags the player ([SheetDrag.TAKE]); sideways,
+ * or up past [SWIPE_LOCK_DP], it is left to what is under it; until then, wait. One that landed in the system's gesture
+ * edge ([inEdge]) is the system's back, never the player's.
+ */
+@HiddenFromObjC
+fun playerSwipe(dx: Float, dy: Float, inEdge: Boolean): SheetDrag {
+    if (inEdge) return SheetDrag.LEAVE
+    return when (swipeAxis(dx, dy)) {
+        SwipeAxis.DOWN -> SheetDrag.TAKE
+        SwipeAxis.SIDEWAYS -> SheetDrag.LEAVE
+        null -> if (dy < -SWIPE_LOCK_DP) SheetDrag.LEAVE else SheetDrag.WAIT
+    }
+}
+
+/**
+ * How often the lock screen's bar moves on while the song plays: about a pixel of a bar [widthPx] wide at a time, so it
+ * glides, never more often than every frame, and at least four times a second for the time shown.
+ */
+@HiddenFromObjC
+fun lockBarTickMs(durationMs: Long, widthPx: Int): Long =
+    if (durationMs > 0 && widthPx > 0) (durationMs / widthPx).coerceIn(FRAME_MS, TIME_TICK_MS) else TIME_TICK_MS
+
+private const val FRAME_MS = 16L
+private const val TIME_TICK_MS = 250L
+
+/** Elapsed realtime, ticking while [running], for positions that move on. */
+@Composable
+fun rememberClock(running: Boolean, everyMs: Long = 250): Long = rememberClockState(running, everyMs).value
+
+/**
+ * [rememberClock] as a state, for a reader that draws or derives: read in a draw lambda, a tick redraws without
+ * recomposing; read in a derivedStateOf, only a change of what it derives recomposes. Each tick lands on the frame after
+ * [everyMs], so a reader that draws moves as the screen draws.
+ */
+@Composable
+fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> {
+    // Only while the app is started: with the screen off or the app in the background it never wakes the app, and it
+    // catches up as the app comes back (council u2, round 3).
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(sinceBootNanos() / 1_000_000, running, everyMs, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            value = sinceBootNanos() / 1_000_000
+            while (running) {
+                delay(everyMs)
+                // A frame wait that never ends while it plays: a Compose or Espresso test lets it go, so the screen can
+                // settle even on a short clip's 16 ms tick.
+                withInfiniteAnimationFrameMillis {}
+                value = sinceBootNanos() / 1_000_000
+            }
+        }
+    }
+}
+
+// The controls
 
 /**
  * The progress bar: a 6 dp track in a 48 dp touch area, a tap or a sideways drag seeks (on release), and the times under
@@ -92,7 +254,7 @@ import org.jetbrains.compose.resources.stringResource
  * recomposes it, once a second (u2fix). [onTop]: its view is the top one, not under another.
  */
 @Composable
-internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}) {
+fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}) {
     var width by remember { mutableIntStateOf(0) }
     // The fill and the knob move on about a pixel at a time, as the lock screen's bar does ([lockBarTickMs]): on a short
     // clip they glide, on a song they draw a few times a second, not on every frame (they read it as they are drawn and
@@ -105,7 +267,7 @@ internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, m
     val share = dragging ?: ringShare(position, duration)
     val drawn = { dragging ?: ringShare(ui.positionAt(now.value), duration) }
     val highlight = LocalBrandColors.current.highlight
-    val label = stringResource(R.string.player_position)
+    val label = stringResource(Res.string.player_position)
     val state = "${clock(position)} / ${clock(duration)}"
     val seek by rememberUpdatedState(onSeek)
     // Left to right in every language, as media bars are: the fill, the knob, a tap or a drag, and the marks agree
@@ -175,7 +337,8 @@ internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, m
  * since the finger landed), and [onDragEnd] at the lift ([onDragCancel] if the finger is lost). Mostly up or down, or
  * taken first by the player's drag (seen on the Final pass), it is left alone, unconsumed, and nothing is called.
  */
-internal suspend fun PointerInputScope.detectSidewaysDrag(
+@HiddenFromObjC
+suspend fun PointerInputScope.detectSidewaysDrag(
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
     onDragStart: () -> Unit = {},
@@ -219,7 +382,8 @@ internal suspend fun PointerInputScope.detectSidewaysDrag(
 }
 
 /** This change's move along x, the change then consumed: read first, as a consumed change reports no move at all. */
-internal fun PointerInputChange.takeMoveX(): Float {
+@HiddenFromObjC
+fun PointerInputChange.takeMoveX(): Float {
     val dx = positionChange().x
     consume()
     return dx
@@ -231,7 +395,7 @@ internal fun PointerInputChange.takeMoveX(): Float {
  * [steer] takes Previous, Next and the seeks where the Camp says (CampScreen.kt); Play/Pause stays this phone's own.
  */
 @Composable
-internal fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerConnection, book: BookNow? = null, steer: ((CampAction, Long?) -> Unit)? = null) {
+fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerUiPort, book: BookNow? = null, steer: ((CampAction, Long?) -> Unit)? = null) {
     val back = if (book != null) BOOK_SKIP_S else settings.playback.skipBackSeconds
     val forward = if (book != null) BOOK_SKIP_S else settings.playback.skipForwardSeconds
     val icons = stepIcons(book != null)
@@ -239,16 +403,16 @@ internal fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerConnect
     // Play, Next, forward (council u2, round 3).
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            SeekJump(seekIcon(back = true, back), pluralStringResource(R.plurals.player_back_seconds, back, back)) {
-                if (steer != null) steer(CampAction.SEEK, (ui.positionAt(SystemClock.elapsedRealtime()) - back * 1_000L).coerceAtLeast(0)) else connection.seekBy(-back * 1_000L)
+            SeekJump(seekIcon(back = true, back), pluralStringResource(Res.plurals.player_back_seconds, back, plainNumber(back.toLong()))) {
+                if (steer != null) steer(CampAction.SEEK, (ui.positionAt(sinceBootNanos() / 1_000_000) - back * 1_000L).coerceAtLeast(0)) else connection.seekBy(-back * 1_000L)
             }
             if (book != null) {
-                RoundButton(icons.first, stringResource(R.string.book_previous_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = false) }
+                RoundButton(icons.first, stringResource(Res.string.book_previous_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = false) }
             } else {
-                RoundButton(icons.first, stringResource(R.string.player_previous), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.PREVIOUS, null) else connection.previous() }
+                RoundButton(icons.first, stringResource(Res.string.player_previous), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.PREVIOUS, null) else connection.previous() }
             }
             val chrome = LocalChromeColors.current
-            val label = stringResource(if (ui.playing) R.string.player_pause else R.string.player_play)
+            val label = stringResource(if (ui.playing) Res.string.player_pause else Res.string.player_play)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -262,15 +426,33 @@ internal fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerConnect
                 PlayPauseIcon(ui.playing, tint = chrome.onAction, modifier = Modifier.size(40.dp))
             }
             if (book != null) {
-                RoundButton(icons.second, stringResource(R.string.book_next_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = true) }
+                RoundButton(icons.second, stringResource(Res.string.book_next_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = true) }
             } else {
-                RoundButton(icons.second, stringResource(R.string.player_next), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.NEXT, null) else connection.next() }
+                RoundButton(icons.second, stringResource(Res.string.player_next), size = 56.dp, iconSize = 38.dp) { if (steer != null) steer(CampAction.NEXT, null) else connection.next() }
             }
-            SeekJump(seekIcon(back = false, forward), pluralStringResource(R.plurals.player_forward_seconds, forward, forward)) {
-                if (steer != null) steer(CampAction.SEEK, ui.positionAt(SystemClock.elapsedRealtime()) + forward * 1_000L) else connection.seekBy(forward * 1_000L)
+            SeekJump(seekIcon(back = false, forward), pluralStringResource(Res.plurals.player_forward_seconds, forward, plainNumber(forward.toLong()))) {
+                if (steer != null) steer(CampAction.SEEK, ui.positionAt(sinceBootNanos() / 1_000_000) + forward * 1_000L) else connection.seekBy(forward * 1_000L)
             }
         }
     }
+}
+
+/**
+ * Chapter [index] of the book playing ([now]) plays: a seek in the part playing (a single file's chapters), or its part
+ * from the start, put back first when it was taken out of the queue ([PlayerUiPort.toChapter]).
+ */
+@HiddenFromObjC
+fun goToChapter(connection: PlayerUiPort, now: BookNow, index: Int) {
+    val place: BookPlace = chapterPlace(now, index)
+    if (place.partIndex == now.partIndex) connection.seekTo(place.positionMs) else connection.toChapter(now, index)
+}
+
+/** The player's Previous and Next in a book: the chapter before (or this one's start) and the one after. */
+@HiddenFromObjC
+fun chapterStep(connection: PlayerUiPort, ui: PlayerUi, now: BookNow, forward: Boolean) {
+    val fresh = bookNowAt(now, ui.positionAt(sinceBootNanos() / 1_000_000))
+    val target = if (forward) nextChapter(fresh) else previousChapter(fresh)
+    if (target != null) goToChapter(connection, fresh, target) else if (!forward) connection.seekTo(0)
 }
 
 /**
@@ -280,7 +462,7 @@ internal fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerConnect
  * drifts a little short of that still jumps. TalkBack's tap jumps once.
  */
 @Composable
-internal fun SeekJump(@DrawableRes icon: Int, label: String, jump: () -> Unit) {
+fun SeekJump(icon: Int, label: String, jump: () -> Unit) {
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(jump)
     Box(
@@ -344,10 +526,11 @@ internal fun SeekJump(@DrawableRes icon: Int, label: String, jump: () -> Unit) {
                     }
                 }
             },
-    ) { Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(27.dp)) }
+    ) { Icon(painterOf(icon), contentDescription = null, modifier = Modifier.size(27.dp)) }
 }
 
 /** A place in the player's second row ([secondaryButtons]); [ROOM] is an empty one, so the others keep their places. */
+@HiddenFromObjC
 enum class PlayerButton { SHUFFLE, CHAPTERS, QUEUE, FAVOURITE, LIBRARY, REPEAT, ROOM }
 
 /**
@@ -356,6 +539,7 @@ enum class PlayerButton { SHUFFLE, CHAPTERS, QUEUE, FAVOURITE, LIBRARY, REPEAT, 
  * Shuffle's place when it has [chapters], and room is kept for what it lacks. Nor does the live Camp's queue ([camp]),
  * which keeps the Camp's order and plays as Repeat off: room is kept for both.
  */
+@HiddenFromObjC
 fun secondaryButtons(book: Boolean, chapters: Boolean, camp: Boolean): List<PlayerButton> = listOf(
     when {
         !book && !camp -> PlayerButton.SHUFFLE
@@ -374,40 +558,39 @@ fun secondaryButtons(book: Boolean, chapters: Boolean, camp: Boolean): List<Play
  * with a bar. A [book] has Chapters in Shuffle's place when it has chapters.
  */
 @Composable
-internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: () -> Unit, onLibrary: () -> Unit, book: BookNow? = null, onChapters: () -> Unit = {}) {
+fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, onLibrary: () -> Unit, book: BookNow? = null, onChapters: () -> Unit = {}) {
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val (favourite, heart) = rememberHeart(ui.item.song)
     val step = ui.queue.shuffleStep
-    val suggestions = rememberSuggestions()
+    val graph = LocalUiGraph.current
     // The Shuffle button's last message: a newer tap cancels it, so a step already left is never announced, nor undone.
     val shuffleSaid = remember { mutableStateOf<Job?>(null) }
     val repeat = ui.repeat
-    val liveCamp by CampPart.liveCamp.collectAsStateWithLifecycle()
+    val liveCamp by connection.liveCamp.collectAsStateWithLifecycle()
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
         secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEach { button ->
             when (button) {
                 // Off, Shuffle, Smart shuffle, and round again (Smart shuffle option A, user 2026-11-22); Smart shuffle wears
                 // the suggestion mark, and its message's Undo goes back to plain Shuffle.
-                PlayerButton.SHUFFLE -> ToggleButton(R.drawable.ic_shuffle, stringResource(shuffleLabel(step)), on = step != ShuffleStep.OFF, badge = step == ShuffleStep.SMART, onColor = shuffleColor(step, LocalBrandColors.current)) {
+                PlayerButton.SHUFFLE -> ToggleButton(glyph(Glyph.SHUFFLE), stringResource(shuffleLabel(step)), on = step != ShuffleStep.OFF, badge = step == ShuffleStep.SMART, onColor = shuffleColor(step, LocalBrandColors.current)) {
                     val next = connection.cycleShuffle()
                     shuffleSaid.value?.cancel()
                     shuffleSaid.value = scope.launch {
                         if (next != ShuffleStep.SMART) {
-                            toasts.show(Toast(resources.getString(if (next == ShuffleStep.SHUFFLE) R.string.player_shuffled else R.string.player_unshuffled), R.drawable.ic_shuffle))
-                        } else if (toasts.show(Toast(resources.getString(R.string.suggest_smart_on, suggestions.mix().oneIn), R.drawable.ic_explore, action = resources.getString(R.string.player_undo)))) {
+                            toasts.show(Toast(getString(if (next == ShuffleStep.SHUFFLE) Res.string.player_shuffled else Res.string.player_unshuffled), glyph(Glyph.SHUFFLE)))
+                        } else if (toasts.show(Toast(getString(Res.string.suggest_smart_on, plainNumber(graph.smartShuffleOneIn().toLong())), glyph(Glyph.EXPLORE), action = getString(Res.string.player_undo)))) {
                             connection.plainShuffle()
                         }
                     }
                 }
-                PlayerButton.CHAPTERS -> RoundButton(R.drawable.ic_format_list_numbered, stringResource(R.string.books_chapters), onClick = onChapters)
-                PlayerButton.QUEUE -> RoundButton(R.drawable.ic_queues, stringResource(R.string.player_queue), onClick = onQueue)
-                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(heartLabel(favourite)), on = favourite, bar = false, onClick = heart)
+                PlayerButton.CHAPTERS -> RoundButton(glyph(Glyph.FORMAT_LIST_NUMBERED), stringResource(Res.string.books_chapters), onClick = onChapters)
+                PlayerButton.QUEUE -> RoundButton(glyph(Glyph.QUEUES), stringResource(Res.string.player_queue), onClick = onQueue)
+                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) glyph(Glyph.FAVORITE_FILL) else glyph(Glyph.FAVORITE), stringResource(heartLabel(favourite)), on = favourite, bar = false, onClick = heart)
                 PlayerButton.LIBRARY -> RoundButton(DockTab.LIBRARY.icon, stringResource(DockTab.LIBRARY.label), onClick = onLibrary)
-                PlayerButton.REPEAT -> ToggleButton(if (repeat == Repeat.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat, stringResource(repeatLabel(repeat)), on = repeat != Repeat.OFF) {
+                PlayerButton.REPEAT -> ToggleButton(if (repeat == Repeat.ONE) glyph(Glyph.REPEAT_ONE) else glyph(Glyph.REPEAT), stringResource(repeatLabel(repeat)), on = repeat != Repeat.OFF) {
                     val next = connection.cycleRepeat()
-                    scope.launch { toasts.show(Toast(resources.getString(repeatLabel(next)), if (next == Repeat.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat)) }
+                    scope.launch { toasts.show(Toast(getString(repeatLabel(next)), if (next == Repeat.ONE) glyph(Glyph.REPEAT_ONE) else glyph(Glyph.REPEAT))) }
                 }
                 PlayerButton.ROOM -> Spacer(Modifier.size(TOUCH))
             }
@@ -416,24 +599,25 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
 }
 
 /** The Shuffle button's colour when on: Smart shuffle in suggestions' teal, so it reads apart from Shuffle's coral (user 2026-11-22). */
-internal fun shuffleColor(step: ShuffleStep, brand: BrandColors): Color = if (step == ShuffleStep.SMART) brand.suggestion else brand.highlight
+@HiddenFromObjC
+fun shuffleColor(step: ShuffleStep, brand: BrandColors): Color = if (step == ShuffleStep.SMART) brand.suggestion else brand.highlight
 
-private fun shuffleLabel(step: ShuffleStep): Int = when (step) {
-    ShuffleStep.OFF -> R.string.player_shuffle_off
-    ShuffleStep.SHUFFLE -> R.string.player_shuffle_on
-    ShuffleStep.SMART -> R.string.player_shuffle_smart
+private fun shuffleLabel(step: ShuffleStep): StringResource = when (step) {
+    ShuffleStep.OFF -> Res.string.player_shuffle_off
+    ShuffleStep.SHUFFLE -> Res.string.player_shuffle_on
+    ShuffleStep.SMART -> Res.string.player_shuffle_smart
 }
 
-private fun repeatLabel(repeat: Repeat): Int = when (repeat) {
-    Repeat.OFF -> R.string.player_repeat_off
-    Repeat.ALL -> R.string.player_repeat_all
-    Repeat.ONE -> R.string.player_repeat_one
+private fun repeatLabel(repeat: Repeat): StringResource = when (repeat) {
+    Repeat.OFF -> Res.string.player_repeat_off
+    Repeat.ALL -> Res.string.player_repeat_all
+    Repeat.ONE -> Res.string.player_repeat_one
 }
 
 /** A toggle of the second row: in [onColor] (the highlight) with a bar while [on]; [badge]: the suggestion mark on its corner (Smart shuffle). */
 @Composable
 private fun ToggleButton(
-    @DrawableRes icon: Int,
+    icon: Int,
     label: String,
     on: Boolean,
     bar: Boolean = true,
@@ -445,9 +629,17 @@ private fun ToggleButton(
         contentAlignment = Alignment.Center,
         modifier = Modifier.size(TOUCH).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = if (on) onColor else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(26.dp))
+        Icon(painterOf(icon), contentDescription = null, tint = if (on) onColor else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(26.dp))
         if (badge) SuggestionBadge(Modifier.align(Alignment.Center).offset(9.dp, 7.dp))
         if (on && bar) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(14.dp, 3.dp).clip(CircleShape).background(onColor))
+    }
+}
+
+/** The mark on the corner of the Shuffle button while Smart shuffle is on: the compass on a small disc. */
+@Composable
+fun SuggestionBadge(modifier: Modifier = Modifier) {
+    Box(contentAlignment = Alignment.Center, modifier = modifier.size(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)) {
+        Icon(painterOf(glyph(Glyph.EXPLORE)), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.size(12.dp))
     }
 }
 
@@ -455,11 +647,14 @@ private fun ToggleButton(
  * The main row's Previous and Next icons: in a [book] the chapter pair, the skip arrow pointing at KJB's book (back and
  * forward), so they read as this book's chapters, not the next song; for music the skip pair.
  */
-internal fun stepIcons(book: Boolean): Pair<Int, Int> =
-    if (book) R.drawable.ic_chapter_previous to R.drawable.ic_chapter_next else R.drawable.ic_skip_previous_fill to R.drawable.ic_skip_next_fill
+@HiddenFromObjC
+fun stepIcons(book: Boolean): Pair<Int, Int> =
+    if (book) glyph(Glyph.CHAPTER_PREVIOUS) to glyph(Glyph.CHAPTER_NEXT) else glyph(Glyph.SKIP_PREVIOUS_FILL) to glyph(Glyph.SKIP_NEXT_FILL)
 
 /** A book's jumps, in seconds (books/BookPlayback.kt): the player's and the lock screen's. */
-internal const val BOOK_SKIP_S: Int = (BOOK_SKIP_MS / 1_000).toInt()
+@HiddenFromObjC
+const val BOOK_SKIP_S: Int = (BOOK_SKIP_MS / 1_000).toInt()
 
 /** The progress knob grows this much under the finger (the prototype's scale(1.3) over 0.12 s). */
-internal const val KNOB_DRAG_SCALE = 1.3f
+@HiddenFromObjC
+const val KNOB_DRAG_SCALE = 1.3f

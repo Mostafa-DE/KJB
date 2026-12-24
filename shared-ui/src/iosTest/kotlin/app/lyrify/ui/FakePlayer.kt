@@ -27,6 +27,7 @@ internal class FakePlayer : PlayerUiPort, PlaybackCommands by NoPlayback {
     override val campPick: StateFlow<CampPicked?> = MutableStateFlow(null)
     override val library: StateFlow<Library?> = MutableStateFlow(null)
     override val toRecent: SharedFlow<Unit> = MutableSharedFlow()
+    override val liveCamp = MutableStateFlow<String?>(null)
 
     override fun playPause() {
         taps += "playPause"

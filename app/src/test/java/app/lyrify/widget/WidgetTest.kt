@@ -409,7 +409,7 @@ class WidgetTest {
         assertEquals(jumps, widgetControls(inBook, GlowLayout.ADVANCED, 336f, 100f, WidgetSettings(controls = emptySet())).row)
         assertEquals(listOf(WidgetControl.LOVE) + jumps + listOf(WidgetControl.ADD, WidgetControl.QUEUE), widgetControls(inBook, GlowLayout.LARGE, 366f, 316f, all).row)
         assertEquals(
-            listOf(R.drawable.ic_replay_30, R.drawable.ic_pause_fill, R.drawable.ic_forward_30),
+            listOf(R.drawable.ic_replay_30, R.drawable.ic_pause_fill, app.lyrify.sharedui.R.drawable.ic_forward_30),
             jumps.map { widgetButton(it, inBook)?.icon },
         )
         assertEquals(false, (widgetState(playingSecond, library, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded).book)
@@ -464,7 +464,7 @@ class WidgetTest {
         )
         val chosen = loaded(0, playing = false).copy(backSeconds = 5, forwardSeconds = 15, shuffled = true, repeat = Repeat.ONE)
         assertEquals(
-            listOf(R.drawable.ic_replay_5, R.drawable.ic_play_arrow_fill, R.drawable.ic_forward_15, R.drawable.ic_shuffle, R.drawable.ic_repeat_one),
+            listOf(R.drawable.ic_replay_5, R.drawable.ic_play_arrow_fill, app.lyrify.sharedui.R.drawable.ic_forward_15, R.drawable.ic_shuffle, R.drawable.ic_repeat_one),
             listOf(WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.SHUFFLE, WidgetControl.REPEAT).map { widgetButton(it, chosen)?.icon },
         )
         assertEquals(WidgetButton(WidgetCommand.SHUFFLE, R.drawable.ic_shuffle, R.string.player_shuffle_on, on = true), widgetButton(WidgetControl.SHUFFLE, chosen))
