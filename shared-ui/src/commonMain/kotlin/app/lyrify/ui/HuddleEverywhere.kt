@@ -1,7 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import android.text.format.DateFormat
-import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,10 +48,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,7 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.lyrify.R
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Friend
@@ -68,19 +63,48 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
 import app.lyrify.settings.LibraryTab
-import java.util.Date
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.huddle_hide
+import app.lyrify.sharedui.huddle_invite
+import app.lyrify.sharedui.huddle_note_quoted
+import app.lyrify.sharedui.huddle_on_artist
+import app.lyrify.sharedui.huddle_on_song
+import app.lyrify.sharedui.huddle_open_card
+import app.lyrify.sharedui.huddle_paused
+import app.lyrify.sharedui.huddle_play
+import app.lyrify.sharedui.huddle_private_desc
+import app.lyrify.sharedui.huddle_row_invite
+import app.lyrify.sharedui.huddle_row_invite_line
+import app.lyrify.sharedui.huddle_row_paused
+import app.lyrify.sharedui.huddle_row_played
+import app.lyrify.sharedui.huddle_row_playing
+import app.lyrify.sharedui.huddle_row_private
+import app.lyrify.sharedui.huddle_row_private_on
+import app.lyrify.sharedui.huddle_row_private_until
+import app.lyrify.sharedui.huddle_send_back
+import app.lyrify.sharedui.huddle_sent_album
+import app.lyrify.sharedui.huddle_sent_playlist
+import app.lyrify.sharedui.huddle_sent_song
+import app.lyrify.sharedui.huddle_sent_you
+import app.lyrify.sharedui.lib_songs
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 // Friends everywhere (the approved mockup's part 1, user 2026-11-22: seeing what friends play must not need the Huddle
 // page): Library's friends row with the newest card a friend sent, their faces on the player and the Now bar, and the
 // bar's Huddle item's live dot.
 
 /** Huddle's friends row and the newest card a friend sent ([HuddleFriends]), as the first row of Library's [tab] list while [head] has it there. */
+@HiddenFromObjC
 fun LazyListScope.huddleFriends(tab: LibraryTab, head: LibraryHead) {
     if (tab == head.opensOn && head.friends) item(key = "huddle", contentType = "huddle") { HuddleFriends(head, rowMotion(LocalReducedMotion.current)) }
 }
 
 /** The same as the first row of Library's [tab] grid (Albums, Books): the friends row reaches past the grid's sides. */
+@HiddenFromObjC
 fun LazyGridScope.huddleFriends(tab: LibraryTab, head: LibraryHead) {
     if (tab == head.opensOn && head.friends) item(key = "huddle", span = { GridItemSpan(maxLineSpan) }, contentType = "huddle") { HuddleFriends(head, rowMotion(LocalReducedMotion.current), bleed = ScreenPadding) }
 }
@@ -148,8 +172,7 @@ private fun HuddleFriends(head: LibraryHead, modifier: Modifier, bleed: Dp = 0.d
  * and still, and when they last played. A card not opened yet wiggles a badge on its sender's face.
  */
 @Composable
-internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFriend: (String) -> Unit, onInvite: () -> Unit, onPrivately: () -> Unit) {
-    val context = LocalContext.current
+fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFriend: (String) -> Unit, onInvite: () -> Unit, onPrivately: () -> Unit) {
     val chrome = LocalChromeColors.current
     val waiting = rememberHuddleInbox().orEmpty().filter { !it.opened }.mapTo(HashSet()) { it.friend }
     val until = state.privateUntil?.takeIf { now < it }
@@ -163,16 +186,16 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
     LazyRow(modifier.onGloballyPositioned { rows?.set(list, it.boundsInWindow()) }, state = list, contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (until != null) {
             item(key = "private") {
-                val line = if (until == HuddleState.FOREVER) stringResource(R.string.huddle_row_private_on) else stringResource(R.string.huddle_row_private_until, DateFormat.getTimeFormat(context).format(Date(until)))
-                RowFace(stringResource(R.string.huddle_row_private), line, strong = false, description = stringResource(R.string.huddle_private_desc, line), onClick = onPrivately) {
+                val line = if (until == HuddleState.FOREVER) stringResource(Res.string.huddle_row_private_on) else stringResource(Res.string.huddle_row_private_until, clockTime(until))
+                RowFace(stringResource(Res.string.huddle_row_private), line, strong = false, description = stringResource(Res.string.huddle_private_desc, line), onClick = onPrivately) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(56.dp).background(chrome.action, CircleShape)) {
-                        Icon(painterResource(R.drawable.ic_lock), contentDescription = null, tint = chrome.onAction, modifier = Modifier.size(24.dp))
+                        Icon(painterOf(glyph(Glyph.LOCK)), contentDescription = null, tint = chrome.onAction, modifier = Modifier.size(24.dp))
                     }
                 }
             }
         }
         item(key = "invite") {
-            RowFace(stringResource(R.string.huddle_row_invite), stringResource(R.string.huddle_row_invite_line), strong = false, description = stringResource(R.string.huddle_invite), onClick = onInvite) { SeatFace(56.dp) }
+            RowFace(stringResource(Res.string.huddle_row_invite), stringResource(Res.string.huddle_row_invite_line), strong = false, description = stringResource(Res.string.huddle_invite), onClick = onInvite) { SeatFace(56.dp) }
         }
         items(faceOrder(state, friendsNow(state, now, campView, campNow)), key = { it.friend.id }) { friend ->
             val name = friend.friend.shownName
@@ -180,20 +203,20 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
             val sent = friend.friend.id in waiting
             val said = when {
                 play == null -> name
-                friend.playing -> stringResource(R.string.huddle_row_playing, name, songBy(play.song))
-                friend.paused -> stringResource(R.string.huddle_row_paused, name)
-                else -> stringResource(R.string.huddle_row_played, name, ago(play.at, now))
+                friend.playing -> stringResource(Res.string.huddle_row_playing, name, songBy(play.song))
+                friend.paused -> stringResource(Res.string.huddle_row_paused, name)
+                else -> stringResource(Res.string.huddle_row_played, name, ago(play.at, now))
             }
             RowFace(
                 name,
                 when {
                     play == null -> null
                     friend.playing -> play.song.title
-                    friend.paused -> stringResource(R.string.huddle_paused)
-                    else -> DateUtils.getRelativeTimeSpanString(play.at, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+                    friend.paused -> stringResource(Res.string.huddle_paused)
+                    else -> relativeTimeShort(play.at, now)
                 },
                 strong = friend.playing,
-                description = if (sent) listOf(said, stringResource(R.string.huddle_sent_you)).joinToString(", ") else said,
+                description = if (sent) listOf(said, stringResource(Res.string.huddle_sent_you)).joinToString(", ") else said,
                 onClick = { onFriend(friend.friend.id) },
             ) {
                 FriendFace(name, friendColor(friend.friend.id), 56.dp, ring = if (friend.playing) FaceRing.LIVE else FaceRing.AWAY, playing = friend.playing, paused = friend.paused, mail = sent, cover = friend.cover?.takeIf { friend.playing }?.picture, id = friend.friend.id)
@@ -209,7 +232,7 @@ internal fun FriendsRow(state: HuddleState, now: Long, modifier: Modifier, onFri
  * it.
  */
 @Composable
-internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: CardMatcher?, modifier: Modifier, onOpen: (Boolean) -> Unit, onSendBack: () -> Unit, onHide: () -> Unit) {
+fun FromCard(received: Received, friend: Friend, now: Long, matcher: CardMatcher?, modifier: Modifier, onOpen: (Boolean) -> Unit, onSendBack: () -> Unit, onHide: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val card = received.card
     val first = card.songs.first()
@@ -218,9 +241,9 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
     val found = remember(matcher, first) { matcher?.match(first) }
     val who = stringResource(
         when (card.kind) {
-            CardKind.SONG -> R.string.huddle_sent_song
-            CardKind.ALBUM -> R.string.huddle_sent_album
-            CardKind.PLAYLIST -> R.string.huddle_sent_playlist
+            CardKind.SONG -> Res.string.huddle_sent_song
+            CardKind.ALBUM -> Res.string.huddle_sent_album
+            CardKind.PLAYLIST -> Res.string.huddle_sent_playlist
         },
         name,
     )
@@ -230,7 +253,7 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
             .background(Brush.linearGradient(listOf(lerp(colors.background, color, 0.22f), lerp(colors.background, HuddleGold, 0.2f))))
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.huddle_open_card)) { onOpen(false) }
+            .clickable(role = Role.Button, onClickLabel = stringResource(Res.string.huddle_open_card)) { onOpen(false) }
             .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -239,7 +262,7 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
             Text("· " + whenSent(received.at, now), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1)
             if (!received.opened) NewMark()
             Spacer(Modifier.weight(1f))
-            LyrifyButton(stringResource(R.string.huddle_hide), onClick = onHide, kind = ButtonKind.GHOST, compact = true)
+            LyrifyButton(stringResource(Res.string.huddle_hide), onClick = onHide, kind = ButtonKind.GHOST, compact = true)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 4.dp, end = 8.dp)) {
             Box(
@@ -254,7 +277,7 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
                 Text(title, style = FromTitle, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (card.kind == CardKind.SONG) first.artist.orEmpty() else pluralStringResource(R.plurals.lib_songs, card.songs.size, card.songs.size),
+                        if (card.kind == CardKind.SONG) first.artist.orEmpty() else pluralStringResource(Res.plurals.lib_songs, card.songs.size, plainNumber(card.songs.size.toLong())),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
@@ -265,7 +288,7 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
                 }
                 card.note?.let {
                     Text(
-                        stringResource(R.string.huddle_note_quoted, it),
+                        stringResource(Res.string.huddle_note_quoted, it),
                         style = NoteStyle,
                         color = colors.onSurface,
                         maxLines = 3,
@@ -276,8 +299,8 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp, end = 8.dp)) {
-            LyrifyButton(stringResource(R.string.huddle_play), onClick = { onOpen(true) }, icon = R.drawable.ic_play_arrow_fill, compact = true)
-            LyrifyButton(stringResource(R.string.huddle_send_back), onClick = onSendBack, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_send, compact = true)
+            LyrifyButton(stringResource(Res.string.huddle_play), onClick = { onOpen(true) }, icon = glyph(Glyph.PLAY_ARROW_FILL), compact = true)
+            LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = onSendBack, kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND), compact = true)
         }
     }
 }
@@ -299,7 +322,7 @@ fun NowBarFriend(title: String, artist: String?) {
     val on = friendsOn(state, now, title, artist, campMemberIds(rememberCampView(), state)).firstOrNull() ?: return
     val friend = on.friend.friend
     val name = friend.shownName
-    val label = if (on.sameSong) stringResource(R.string.huddle_on_song, name) else stringResource(R.string.huddle_on_artist, name, artist.orEmpty())
+    val label = if (on.sameSong) stringResource(Res.string.huddle_on_song, name) else stringResource(Res.string.huddle_on_artist, name, artist.orEmpty())
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -318,7 +341,7 @@ fun NowBarFriend(title: String, artist: String?) {
  * tap opens their song. Nothing while nobody is, nor for someone in this phone's Camp.
  */
 @Composable
-internal fun PlayerFriendChip(title: String, artist: String?) {
+fun PlayerFriendChip(title: String, artist: String?) {
     val nav = LocalNavigator.current
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
     HuddleSheetsHost(sheet, LocalLedger.current, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
@@ -342,7 +365,7 @@ internal fun PlayerFriendChip(title: String, artist: String?) {
         ) {
             FriendFace(name, color, 32.dp, gap = Color.Transparent, id = friend.id)
             Text(
-                if (on.sameSong) stringResource(R.string.huddle_on_song, name) else stringResource(R.string.huddle_on_artist, name, artist.orEmpty()),
+                if (on.sameSong) stringResource(Res.string.huddle_on_song, name) else stringResource(Res.string.huddle_on_artist, name, artist.orEmpty()),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -357,7 +380,7 @@ internal fun PlayerFriendChip(title: String, artist: String?) {
  * their live rings turning; never someone in this phone's Camp. Decorative: the line under the title says so.
  */
 @Composable
-internal fun CoverFriends(title: String, artist: String?, modifier: Modifier) {
+fun CoverFriends(title: String, artist: String?, modifier: Modifier) {
     val state = rememberHuddleState() ?: return
     val now by rememberNow()
     val same = friendsOn(state, now, title, artist, campMemberIds(rememberCampView(), state)).filter { it.sameSong }.take(2)

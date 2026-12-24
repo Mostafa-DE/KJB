@@ -455,7 +455,7 @@ class LibraryListsTest {
         val friend = body("HuddleParts.kt", "fun FriendCard(")
         assertTrue(friend.contains("SongLength(play.song.durationMs, color = BrandLilac.copy(alpha = 0.85f))"))
         assertTrue(friend.contains("listOfNotNull(name, playing, songWords, length.ifEmpty { null })"))
-        assertTrue(body("HuddleEverywhere.kt", "internal fun FromCard(").contains("if (card.kind == CardKind.SONG) SongLength(first.durationMs)"))
+        assertTrue(body("HuddleEverywhere.kt", "fun FromCard(").contains("if (card.kind == CardKind.SONG) SongLength(first.durationMs)"))
         // The card opened: a song's after its artist; an album's or a playlist's songs each under their line, and in
         // the row's words.
         assertTrue(body("HuddleSheets.kt", "private fun ReceivedSheet(", "private fun SentBy(").contains("SongLength(song.durationMs)"))
