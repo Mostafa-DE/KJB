@@ -1,8 +1,10 @@
 import XCTest
 
 // T-I1-1 (lyrify-bench handoff/ios/design.md 13): the app starts and shows onboarding's Welcome from :shared-ui's
-// framework, Get started reaches You're ready, and Skip tour the shell, whose bar's tabs each open (U2b). Compose
-// Multiplatform gives a testTag to iOS as the accessibility identifier, and a contentDescription as its label.
+// framework, Get started reaches You're ready, and Skip tour the shell, whose bar's tabs each open (U2b), and whose
+// header opens Huddle on its name step (U2h-a). Compose Multiplatform gives a testTag to iOS as the accessibility
+// identifier, and a contentDescription as its label. One test, as the settings (setup done) and Huddle's name stay in
+// the app's files from one test to the next.
 final class LaunchTest: XCTestCase {
     func testTheAppOpensOnWelcomeAndGetStartedReachesReady() {
         let app = XCUIApplication()
@@ -40,9 +42,27 @@ final class LaunchTest: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: tab)], timeout: 30), .completed, name)
         }
         // The bar holds those four only: the tabs the default leaves off, Downloads among them, are not on it. Huddle is at
-        // the end of every header instead (HuddleTabTest).
+        // the end of every header instead.
         for name in ["Queues", "Favourites", "Downloads", "Books", "Insights"] {
             XCTAssertFalse(app.descendants(matching: .any)[name].exists, name)
         }
+        // U2h-a: the header's Huddle opens on its name step; a name shows the empty Huddle, with no Camp to start.
+        let unnamed = app.buttons["Huddle, not joined yet"]
+        XCTAssertTrue(unnamed.waitForExistence(timeout: 60), "a fresh install's Huddle has no name")
+        unnamed.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Pick your name"].waitForExistence(timeout: 30))
+        // Compose's text field is a text view to XCUITest, named by its label.
+        let field = app.textViews["Your name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
+        field.tap()
+        field.typeText("Rook")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Your Huddle has room for friends"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["Invite a friend"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["Start a Camp"].exists)
+        let atHuddle = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        atHuddle.name = "U2h-a empty Huddle"
+        atHuddle.lifetime = .keepAlways
+        add(atHuddle)
     }
 }
