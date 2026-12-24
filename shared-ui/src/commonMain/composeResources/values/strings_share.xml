@@ -10,4 +10,15 @@
     <string name="share_lyrics_file">Lyrics file</string>
     <string name="share_lyrics_file_line">The synced .lrc, as it is</string>
     <string name="share">Share</string>
+    <!-- What stopped a share; share_failed is in strings.xml. -->
+    <plurals name="share_too_many">
+        <item quantity="one">Share up to %1$s song at once</item>
+        <item quantity="other">Share up to %1$s songs at once</item>
+    </plurals>
+    <plurals name="share_not_found">
+        <item quantity="one">%1$s song isn't on your phone now</item>
+        <item quantity="other">%1$s songs aren't on your phone now</item>
+    </plurals>
+    <string name="share_no_lyrics">Couldn't read the lyrics. Try again.</string>
+    <string name="insights_share_failed">Couldn't make the picture</string>
 </resources>

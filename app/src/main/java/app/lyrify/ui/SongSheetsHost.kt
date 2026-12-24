@@ -179,7 +179,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         SheetRow.CUT -> sheets.show(OpenSheet.Cut(song.ref))
                         SheetRow.SHARE -> {
                             sheets.close()
-                            scope.launch { toasts.say(resources, shareSongs(context, listOf(song), ui::title)) }
+                            scope.launch { toasts.say(shareSongs(context, listOf(song), ui::title)) }
                         }
                         SheetRow.SEND -> sheets.show(OpenSheet.SendTo(listOf(song.ref), CardKind.SONG))
                         SheetRow.SONG_INFO -> {
@@ -303,7 +303,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                 val title = ui.title(song)
                 fun share(how: suspend () -> Shared) {
                     sheets.close()
-                    scope.launch { toasts.say(resources, how()) }
+                    scope.launch { toasts.say(how()) }
                 }
                 ShareLyricsSheet(
                     title = title,
@@ -419,7 +419,7 @@ fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, u
                 scope.launch {
                     val shared = shareSongs(context, picked, ui::title)
                     if (shared == Shared.Opened) onChange(SongSelection())
-                    toasts.say(resources, shared)
+                    toasts.say(shared)
                 }
             },
             onMore = { sheets.show(OpenSheet.More(refs)) },

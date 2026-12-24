@@ -54,8 +54,11 @@ import app.lyrify.stats.PlayStats
 import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -426,6 +429,27 @@ class SongMenuSheetTest {
         } finally {
             folder.deleteRecursively()
         }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun whatStoppedAShareIsSaidInItsOwnWordsAndAShareThatOpenedSaysNothing() = runBlocking {
+        suspend fun said(shared: Shared): Toast? {
+            val toasts = ToastState()
+            val saying = launch { toasts.say(shared) }
+            withTimeoutOrNull(5_000) { while (saying.isActive && toasts.current == null) delay(10) }
+            return toasts.current?.toast.also { saying.cancel() }
+        }
+        val words = listOf(
+            Shared.TooMany to "Share up to 500 songs at once",
+            Shared.NotFound(1) to "1 song isn't on your phone now",
+            Shared.NotFound(12) to "12 songs aren't on your phone now",
+            Shared.NoLyrics to "Couldn't read the lyrics. Try again.",
+            Shared.Failed(1) to "Couldn't share that song",
+            Shared.Failed(3) to "Couldn't share those songs",
+            Shared.NoPicture to "Couldn't make the picture",
+        )
+        words.forEach { (shared, text) -> assertEquals(Toast(text, R.drawable.ic_error, Tone.ERROR), said(shared)) }
+        assertEquals(null, said(Shared.Opened))
     }
 
     /**
