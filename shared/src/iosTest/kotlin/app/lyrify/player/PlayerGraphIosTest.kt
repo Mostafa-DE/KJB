@@ -72,6 +72,19 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `Repeat all goes round to the first song and Repeat off ends the queue after it`() {
+        val player = player()
+        player.core.setRepeat(Repeat.ALL)
+        player.playBoth()
+        until("in the second song") { player.engine.index == 1 }
+        until("round at the first") { player.engine.index == 0 }
+        assertTrue(player.engine.playWhenReady)
+        player.core.setRepeat(Repeat.OFF)
+        until("parked") { !player.engine.playWhenReady }
+        assertEquals(0 to 0L, player.engine.index to player.engine.positionMs)
+    }
+
+    @Test
     fun `a new player goes on from the song and place the one before it paused at`() {
         val first = player()
         first.playBoth()
