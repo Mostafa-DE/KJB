@@ -232,6 +232,53 @@ class OkioSettingsFilesTest {
     }
 
     @Test
+    fun `an unreadable settings_json that cannot be started over yet stays while the defaults stand in`() = runTest {
+        write(file, "not settings")
+        var full = true
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        assertEquals(Result.success(Settings()), runCatching { store.settings.first() })
+        assertEquals("not settings", read(file))
+
+        full = false
+        assertEquals(Settings(), store.settings.first())
+        assertEquals(SettingsJson.encode(Settings()), read(file))
+    }
+
+    @Test
+    fun `a screen open while an unreadable settings_json cannot be started over shows the defaults and then the store once it can`() = runTest {
+        write(file, "not settings")
+        var full = true
+        val shown = mutableListOf<Settings>()
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        backgroundScope.launch { store.settings.toList(shown) }
+        advanceTimeBy(2_000)
+        assertEquals(listOf(Settings()), shown)
+        assertEquals("not settings", read(file))
+
+        full = false
+        advanceTimeBy(2_000)
+        assertEquals(listOf(Settings(), Settings()), shown)
+        assertEquals(SettingsJson.encode(Settings()), read(file))
+        assertTrue(store.update(::asked))
+        runCurrent()
+        assertEquals(listOf(Settings(), Settings(), asked(Settings())), shown)
+    }
+
+    @Test
+    fun `a change while an unreadable settings_json cannot be started over gives false and never throws`() = runTest {
+        write(file, "not settings")
+        var full = true
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        assertEquals(Result.success(false), runCatching { store.update(::asked) })
+        assertEquals(4, logged.count { it.startsWith("settings not written: ") })
+        assertEquals("not settings", read(file))
+
+        full = false
+        assertTrue(store.update(::asked))
+        assertEquals(SettingsJson.encode(asked(Settings())), read(file))
+    }
+
+    @Test
     fun `changes made at the same time all stay`() = runBlocking {
         val store = store()
         listOf("Rips", "Calls").map { name ->
