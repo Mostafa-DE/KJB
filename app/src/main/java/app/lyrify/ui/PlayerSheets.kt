@@ -84,7 +84,6 @@ import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
-import app.lyrify.player.AbPart
 import app.lyrify.player.Bookmark
 import app.lyrify.player.ExtrasSaid
 import app.lyrify.player.PlayerConnection
@@ -114,8 +113,6 @@ import app.lyrify.settings.LibrarySettings
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Target
 import app.lyrify.stats.TargetKind
-import java.math.BigDecimal
-import java.math.RoundingMode
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -128,19 +125,6 @@ import kotlinx.coroutines.launch
 
 // Rules, as pure functions
 
-/** A speed as the player writes it: "1.25", "0.5", "2". */
-fun speedNumber(speed: Float): String = BigDecimal(speed.toDouble()).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
-
-/** Semitones with their sign: "+2", "−3", "0". */
-fun semitonesText(semitones: Int): String = when {
-    semitones > 0 -> "+$semitones"
-    semitones < 0 -> "\u2212${-semitones}"
-    else -> "0"
-}
-
-/** The pitch the speed chip adds after the speed: only a moved one. */
-fun chipPitch(speed: Speed): String? = if (!speed.keepPitch && speed.semitones != 0) semitonesText(speed.semitones) else null
-
 /** The Custom stepper: minutes by 1 up to 10 and by 5 above, songs by 1, within their ranges. */
 fun nextCustom(value: Int, up: Boolean, songs: Boolean): Int {
     if (songs) return (value + if (up) 1 else -1).coerceIn(SLEEP_CUSTOM_SONGS)
@@ -150,9 +134,6 @@ fun nextCustom(value: Int, up: Boolean, songs: Boolean): Int {
 
 private const val CUSTOM_FINE_UNTIL: Int = 10
 private const val CUSTOM_STEP: Int = 5
-
-/** Whether [part] is the song's at [path]: its chip and handles show. */
-fun partShown(part: AbPart?, path: String): Boolean = part != null && part.path == path
 
 /** The song playing as the library knows it, its id hint too. */
 internal fun PlayerUi.ref(): SongRef = song?.ref ?: item.song
