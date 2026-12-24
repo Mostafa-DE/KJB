@@ -6875,19 +6875,73 @@ class SongFilesTest {
                 server.getsLeft = Int.MAX_VALUE
 
                 val (inLine, comes) = List(2) { CompletableDeferred<Unit>() }
+                var waits = false
                 val turn = FakeTurn {
                     inLine.complete(Unit)
-                    comes.await()
+                    waits = true
+                    try {
+                        comes.await()
+                    } finally {
+                        waits = false
+                    }
+                }
+                // The run goes on only as the test lets it, so its look for a Camp is over once it has nothing left to do.
+                val line = StandardTestDispatcher()
+                val run = async(line) { files.receive(file.fileId, turn) }
+                while (!inLine.isCompleted) {
+                    line.scheduler.advanceUntilIdle()
+                    delay(10)
+                }
+                assertTrue("it stays in line", waits)
+                upload()
+                comes.complete(Unit)
+                while (run.isActive) {
+                    line.scheduler.advanceUntilIdle()
+                    delay(10)
+                }
+                assertEquals(FileStep.DONE, run.await())
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a job gives its place back again when another run has its file's lock as the place comes`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(60_000) {
+                val server = FakeFiles { 1_000L }
+                val file = campFiles(server, scope, 128).single()
+                val files = Side("receiver", server, listOf(juniper)).files(scope)
+                files.putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
+                // Two runs without a turn, one after the other: each has the lock from its first read till the test lets it go on.
+                val (reads, goesOn) = List(2) { List(2) { CompletableDeferred<Unit>() } }
+                fun holds(run: Int): suspend (String) -> Unit = {
+                    reads[run].complete(Unit)
+                    goesOn[run].await()
+                }
+                server.holdGet = holds(0)
+                server.getsLeft = 0
+                val first = async(Dispatchers.Default) { files.receive(file.fileId) }
+                reads[0].await()
+                val turn = FakeTurn {
+                    if (!reads[1].isCompleted) {
+                        server.holdGet = holds(1)
+                        server.getsLeft = Int.MAX_VALUE
+                        scope.launch { files.receive(file.fileId) }
+                        reads[1].await()
+                    }
                 }
                 val run = async(Dispatchers.Default) { files.receive(file.fileId, turn) }
                 while (turn.heard.isEmpty()) delay(10)
-                upload()
-                val asked = server.gets.size
-                inLine.await()
-                delay(300)
-                assertEquals("no place, no bytes", asked, server.gets.size)
-                comes.complete(Unit)
+                goesOn[0].complete(Unit)
+                assertEquals(FileStep.RETRY, first.await())
+                withTimeoutOrNull(10_000) { while (turn.heard.size < 3) delay(10) }
+                assertEquals(listOf("left", "taken", "left"), turn.heard)
+                goesOn[1].complete(Unit)
                 assertEquals(FileStep.DONE, run.await())
+                assertEquals(listOf("left", "taken", "left", "taken"), turn.heard)
             }
         } finally {
             scope.cancel()

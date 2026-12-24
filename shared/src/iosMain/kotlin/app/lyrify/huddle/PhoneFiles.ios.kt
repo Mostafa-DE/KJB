@@ -196,7 +196,7 @@ internal class IosPhoneFiles(
 
     /** A save's [hidden] copy deleted; none once it moved to its name. */
     private fun letGo(hidden: Path) = try {
-        files.delete(hidden)
+        files.delete(hidden, mustExist = false)
     } catch (e: IOException) {
         phoneLog("song file: a hidden copy not deleted (${e::class.simpleName})")
     }

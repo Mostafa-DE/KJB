@@ -488,8 +488,12 @@ class PhoneFilesIosTest {
         val sent = CardLyrics("[00:10.00]Tide bell", LyricsStatus.SYNCED)
         phone().lyrics("kjb-docs:/Tide Bell.mp3", lantern, sent)
         assertContentEquals("mine".encodeToByteArray(), read(mine))
+        write("Quiet Pier.mp3", bytes)
+        val empty = write("Quiet Pier.lrc", ByteArray(0))
+        phone().lyrics("kjb-docs:/Quiet Pier.mp3", lantern, sent)
+        assertContentEquals(ByteArray(0), read(empty), "an empty one too")
         phone().lyrics("kjb-docs:/Low Sun.mp3", lantern, CardLyrics("no times", LyricsStatus.SYNCED))
         phone().lyrics("kjb-docs:/Gone.mp3", lantern, sent)
-        assertEquals(listOf("Low Sun.mp3", "Tide Bell.lrc", "Tide Bell.mp3"), names())
+        assertEquals(listOf("Low Sun.mp3", "Quiet Pier.lrc", "Quiet Pier.mp3", "Tide Bell.lrc", "Tide Bell.mp3"), names())
     }
 }
