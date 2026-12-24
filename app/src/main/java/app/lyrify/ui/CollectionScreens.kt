@@ -104,7 +104,7 @@ import app.lyrify.stats.sinceOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.ZoneId
+import kotlinx.datetime.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.stringResource
@@ -703,7 +703,7 @@ private fun BuiltInPage(ui: LibraryUi, library: Library, list: BuiltInList) {
     val today = rememberToday()
     val rows by produceState<List<Pair<Song, SongPlays?>>?>(null, library, list, written, period, today) {
         val plays = Lyrify.plays(context)
-        val since = sinceOf(period, System.currentTimeMillis(), ZoneId.systemDefault())
+        val since = sinceOf(period, System.currentTimeMillis(), TimeZone.currentSystemDefault())
         fun found(played: List<SongPlays>) = played.mapNotNull { p -> library.resolver.find(p.song)?.takeIf(library::shows)?.let { it to p } }
         value = when (list) {
             BuiltInList.MOST_PLAYED -> found(plays.mostPlayed(PLAYED_LIST_SIZE, since))

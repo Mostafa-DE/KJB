@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.animation.AnimatedVisibility
@@ -12,12 +14,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,23 +33,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -56,35 +56,91 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.lyrify.R
 import app.lyrify.books.BookKind
 import app.lyrify.books.playingBook
 import app.lyrify.player.AbPart
-import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.SLEEP_FADE_MS
 import app.lyrify.player.SleepTimer
+import app.lyrify.player.Speed
 import app.lyrify.player.Suggested
 import app.lyrify.player.bookmarkTicks
 import app.lyrify.player.sleepLeftMs
 import app.lyrify.player.withEnd
 import app.lyrify.player.withStart
-import app.lyrify.suggestions.MoodGraph
-import app.lyrify.suggestions.ReasonKind
-import kotlinx.coroutines.launch
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.part_chip
+import app.lyrify.sharedui.part_earlier
+import app.lyrify.sharedui.part_end
+import app.lyrify.sharedui.part_later
+import app.lyrify.sharedui.part_start
+import app.lyrify.sharedui.sleep_chip_end
+import app.lyrify.sharedui.sleep_chip_end_chapter
+import app.lyrify.sharedui.sleep_chip_fading
+import app.lyrify.sharedui.sleep_chip_minutes
+import app.lyrify.sharedui.sleep_chip_songs
+import app.lyrify.sharedui.sleep_end_of_chapter
+import app.lyrify.sharedui.sleep_end_of_song
+import app.lyrify.sharedui.sleep_minutes_chip
+import app.lyrify.sharedui.sleep_songs_chip
+import app.lyrify.sharedui.sleep_title
+import app.lyrify.sharedui.speed_value
+import app.lyrify.sharedui.speed_value_pitch
+import app.lyrify.sharedui.suggest_by_autoplay
+import app.lyrify.sharedui.suggest_by_smart
+import app.lyrify.sharedui.suggest_keep_mood
+import app.lyrify.sharedui.suggest_keep_mood_stop
+import app.lyrify.sharedui.suggest_mark
+import app.lyrify.sharedui.suggest_mood_lost
+import app.lyrify.sharedui.suggest_pill
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 // The player's extras on the player itself (milestone P2): the chips row (speed, A-B, and the sleep timer while it runs;
 // its row is in the player's "⋯" since 3.1), the A and B handles above the progress bar, and the bar's bookmark ticks
-// and part. Their sheets and actions are in PlayerSheets.kt.
+// and part. Their sheets and actions are :app's: PlayerSheets.kt, and SuggestionSheets.kt for Why this?.
+
+// What the chips say
+
+/** A speed as the player writes it: "1.25", "0.5", "2". */
+@HiddenFromObjC
+fun speedNumber(speed: Float): String {
+    // A float times 100 is exact as a double, so a half rounds up as written.
+    val hundredths = floor(speed.toDouble() * 100 + 0.5).toLong()
+    val part = (hundredths % 100).toString().padStart(2, '0').trimEnd('0')
+    return if (part.isEmpty()) "${hundredths / 100}" else "${hundredths / 100}.$part"
+}
+
+/** Semitones with their sign: "+2", "−3", "0". */
+@HiddenFromObjC
+fun semitonesText(semitones: Int): String = when {
+    semitones > 0 -> "+$semitones"
+    semitones < 0 -> "\u2212${-semitones}"
+    else -> "0"
+}
+
+/** The pitch the speed chip adds after the speed: only a moved one. */
+@HiddenFromObjC
+fun chipPitch(speed: Speed): String? = if (!speed.keepPitch && speed.semitones != 0) semitonesText(speed.semitones) else null
+
+/** Whether [part] is the song's at [path]: its chip and handles show. */
+@HiddenFromObjC
+fun partShown(part: AbPart?, path: String): Boolean = part != null && part.path == path
 
 // The sleep chip
 
 /** What the sleep chip says. */
+@HiddenFromObjC
 sealed interface SleepShown {
     /** "23 min", rounded up. */
     data class Minutes(val minutes: Int) : SleepShown
@@ -98,6 +154,7 @@ sealed interface SleepShown {
 }
 
 /** The chip for [timer] with [leftMs] to go ([sleepLeftMs]). */
+@HiddenFromObjC
 fun sleepShown(timer: SleepTimer, leftMs: Long?, playing: Boolean): SleepShown = when {
     playing && leftMs != null && leftMs <= SLEEP_FADE_MS -> SleepShown.Clock(leftMs, fading = true)
     timer is SleepTimer.BySongs -> if (timer.left > 1) SleepShown.Songs(timer.left) else SleepShown.EndOfSong
@@ -105,9 +162,8 @@ fun sleepShown(timer: SleepTimer, leftMs: Long?, playing: Boolean): SleepShown =
     else -> SleepShown.Clock(leftMs ?: 0)
 }
 
-private const val MINUTE_MS: Long = 60_000
-
 /** Whether [timer] is a [folder] book's End of chapter: End of song's own timer (sleepAfter(1)), its chapter the file playing. */
+@HiddenFromObjC
 fun sleepToChapter(timer: SleepTimer?, folder: Boolean): Boolean = folder && timer is SleepTimer.BySongs && !timer.custom && timer.songs == 1
 
 /** What the sleep chip and the "⋯" row say while a timer runs: the short [text], and the [spoken] sentence for TalkBack. */
@@ -124,36 +180,36 @@ private fun sleepWords(ui: PlayerUi, timer: SleepTimer): SleepWords {
         derivedStateOf { sleepShown(timer, sleepLeftMs(timer, now.value, ui.positionAt(now.value), ui.durationMs, ui.speed), ui.playing).let { if (it is SleepShown.Clock) it.copy(ms = it.ms / 1_000 * 1_000) else it } }
     }.value
     val text = when (shown) {
-        is SleepShown.Minutes -> stringResource(R.string.sleep_minutes_chip, shown.minutes)
+        is SleepShown.Minutes -> stringResource(Res.string.sleep_minutes_chip, plainNumber(shown.minutes.toLong()))
         is SleepShown.Clock -> clock(shown.ms)
-        is SleepShown.Songs -> pluralStringResource(R.plurals.sleep_songs_chip, shown.songs, shown.songs)
-        SleepShown.EndOfSong -> stringResource(if (chapter) R.string.sleep_end_of_chapter else R.string.sleep_end_of_song)
+        is SleepShown.Songs -> pluralStringResource(Res.plurals.sleep_songs_chip, shown.songs, plainNumber(shown.songs.toLong()))
+        SleepShown.EndOfSong -> stringResource(if (chapter) Res.string.sleep_end_of_chapter else Res.string.sleep_end_of_song)
     }
     val spoken = when (shown) {
-        is SleepShown.Minutes -> pluralStringResource(R.plurals.sleep_chip_minutes, shown.minutes, shown.minutes)
-        is SleepShown.Clock -> if (timer is SleepTimer.BySongs) stringResource(if (chapter) R.string.sleep_chip_end_chapter else R.string.sleep_chip_end) else pluralStringResource(R.plurals.sleep_chip_minutes, 1, 1)
-        is SleepShown.Songs -> pluralStringResource(R.plurals.sleep_chip_songs, shown.songs, shown.songs)
-        SleepShown.EndOfSong -> stringResource(if (chapter) R.string.sleep_chip_end_chapter else R.string.sleep_chip_end)
+        is SleepShown.Minutes -> pluralStringResource(Res.plurals.sleep_chip_minutes, shown.minutes, plainNumber(shown.minutes.toLong()))
+        is SleepShown.Clock -> if (timer is SleepTimer.BySongs) stringResource(if (chapter) Res.string.sleep_chip_end_chapter else Res.string.sleep_chip_end) else pluralStringResource(Res.plurals.sleep_chip_minutes, 1, plainNumber(1))
+        is SleepShown.Songs -> pluralStringResource(Res.plurals.sleep_chip_songs, shown.songs, plainNumber(shown.songs.toLong()))
+        SleepShown.EndOfSong -> stringResource(if (chapter) Res.string.sleep_chip_end_chapter else Res.string.sleep_chip_end)
     }
-    return SleepWords(text, if (shown is SleepShown.Clock && shown.fading) stringResource(R.string.sleep_chip_fading, spoken) else spoken)
+    return SleepWords(text, if (shown is SleepShown.Clock && shown.fading) stringResource(Res.string.sleep_chip_fading, spoken) else spoken)
 }
 
 /** The sleep timer's chip in the chips row while it runs, as the speed's: what is left; a tap opens its sheet. */
 @Composable
 private fun SleepChip(ui: PlayerUi, timer: SleepTimer, onOpen: () -> Unit) {
     val words = sleepWords(ui, timer)
-    LyrifyChip(selected = true, onClick = onOpen, role = Role.Button, modifier = Modifier.semantics { contentDescription = words.spoken }, icon = R.drawable.ic_snooze) {
+    LyrifyChip(selected = true, onClick = onOpen, role = Role.Button, modifier = Modifier.semantics { contentDescription = words.spoken }, icon = glyph(Glyph.SNOOZE)) {
         Text(words.text, style = MaterialTheme.typography.labelLarge.tabular(), maxLines = 1)
     }
 }
 
 /** The sleep timer's tile in the player's "⋯" (3.1: its button left the second row): what is left, under its name, while one runs. */
 @Composable
-internal fun RowScope.SleepTile(ui: PlayerUi, onOpen: () -> Unit) {
-    val context = LocalContext.current
-    val timer = remember(context) { PlayerGraph.extras(context) }.sleep.collectAsStateWithLifecycle().value
+fun RowScope.SleepTile(ui: PlayerUi, onOpen: () -> Unit) {
+    val graph = LocalUiGraph.current
+    val timer = remember(graph) { graph.extras }.sleep.collectAsStateWithLifecycle().value
     val words = timer?.let { sleepWords(ui, it) }
-    MenuTile(R.drawable.ic_snooze, stringResource(R.string.sleep_title), onOpen, supporting = words?.text, description = words?.spoken)
+    MenuTile(glyph(Glyph.SNOOZE), stringResource(Res.string.sleep_title), onOpen, supporting = words?.text, description = words?.spoken)
 }
 
 // The chips row
@@ -165,23 +221,18 @@ internal fun RowScope.SleepTile(ui: PlayerUi, onOpen: () -> Unit) {
  * and never moves to or loops a part.
  */
 @Composable
-internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
-    val context = LocalContext.current
-    val toasts = LocalToasts.current
-    val suggestions = rememberSuggestions()
-    // Not now and Never from Why this? finish here, on the player's scope, after the sheet and the row have gone.
-    val scope = rememberCoroutineScope()
-    val state = extras.extras.state.collectAsStateWithLifecycle().value
+fun ExtrasChips(ui: PlayerUi, extras: PlayerExtras, camp: Boolean, onSpeed: () -> Unit, onSleep: () -> Unit, onStopPart: () -> Unit) {
+    val graph = LocalUiGraph.current
+    val why = if (graph.features.suggestions) graph.rememberWhyThis(ui) else null
+    val state = extras.state.collectAsStateWithLifecycle().value
     // Keep this mood (4.2): one chip, "Not feeling it?" after early skips in a row; its words open its drawer, its cross stops it.
-    val mood = ui.queue.mood != null
-    val keeping = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { it.queueId == ui.queue.id }
-    val lost = keeping?.chips == true
+    val mood = why != null && ui.queue.mood != null
+    val lost = why?.lost == true
     // Never beside the mood's chip (the owner on 4.5).
-    val pill = !camp && !mood && ui.song != null && ui.queue.suggests(ui.item)
-    var why by remember(ui.item.uid) { mutableStateOf(false) }
-    val timer = extras.extras.sleep.collectAsStateWithLifecycle().value
+    val pill = !camp && why != null && !mood && ui.song != null && ui.queue.suggests(ui.item)
+    val timer = extras.sleep.collectAsStateWithLifecycle().value
     val path = ui.path()
-    // A book's own speed (BooksScreen.kt).
+    // A book's own speed.
     val speed = rememberBookSpeed(ui)?.speed ?: state.speedOf(path)
     val part = partShown(state.part, path) && !camp
     val reduced = LocalReducedMotion.current
@@ -192,65 +243,76 @@ internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
     AnimatedVisibility(speed.shows && !camp || part || timer != null || mood || pill, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
         ChipsRow {
             AnimatedVisibility(pill, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                SuggestedPill(ui.item.suggested) { why = true }
+                SuggestedPill(ui.item.suggested) { why?.open() }
             }
             AnimatedVisibility(mood, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 Box {
-                    // Before the song is known there is no drawer to open, and none opens later by itself.
-                    LyrifyChip(selected = true, onClick = { why = ui.song != null }, role = Role.Button, icon = R.drawable.ic_graphic_eq) {
-                        Text(stringResource(if (lost) R.string.suggest_mood_lost else R.string.suggest_keep_mood))
-                        Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(16.dp))
+                    LyrifyChip(selected = true, onClick = { why?.open() }, role = Role.Button, icon = glyph(Glyph.GRAPHIC_EQ)) {
+                        Text(stringResource(if (lost) Res.string.suggest_mood_lost else Res.string.suggest_keep_mood))
+                        Icon(painterOf(glyph(Glyph.CLOSE)), contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                     // The cross's own 48 dp target over the chip's end, in the room the chip's touch area already takes.
-                    val stop = stringResource(R.string.suggest_keep_mood_stop)
+                    val stop = stringResource(Res.string.suggest_keep_mood_stop)
                     Box(
                         Modifier
                             .align(Alignment.CenterEnd)
                             .size(TOUCH)
-                            .clickable(interactionSource = null, indication = null, role = Role.Button) { PlayerGraph.connection(context).keepMood(false) }
+                            .clickable(interactionSource = null, indication = null, role = Role.Button) { graph.player.keepMood(false) }
                             .semantics { contentDescription = stop },
                     )
                 }
             }
             AnimatedVisibility(speed.shows && !camp, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 val number = speedNumber(speed.speed)
-                val text = chipPitch(speed)?.let { stringResource(R.string.speed_value_pitch, number, it) } ?: stringResource(R.string.speed_value, number)
-                LyrifyChip(selected = true, onClick = { extras.open = ExtrasSheet.SPEED }, role = Role.Button, icon = R.drawable.ic_speed) { Text(text, style = MaterialTheme.typography.labelLarge.tabular()) }
+                val text = chipPitch(speed)?.let { stringResource(Res.string.speed_value_pitch, number, it) } ?: stringResource(Res.string.speed_value, number)
+                LyrifyChip(selected = true, onClick = onSpeed, role = Role.Button, icon = glyph(Glyph.SPEED)) { Text(text, style = MaterialTheme.typography.labelLarge.tabular()) }
             }
             AnimatedVisibility(part, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                LyrifyChip(selected = true, onClick = extras::stopPart, role = Role.Button, icon = R.drawable.ic_repeat) {
-                    Text(stringResource(R.string.part_chip))
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(16.dp))
+                LyrifyChip(selected = true, onClick = onStopPart, role = Role.Button, icon = glyph(Glyph.REPEAT)) {
+                    Text(stringResource(Res.string.part_chip))
+                    Icon(painterOf(glyph(Glyph.CLOSE)), contentDescription = null, modifier = Modifier.size(16.dp))
                 }
             }
             AnimatedVisibility(timer != null, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                kept.value?.let { running -> SleepChip(ui, running) { extras.open = ExtrasSheet.SLEEP } }
+                kept.value?.let { running -> SleepChip(ui, running, onSleep) }
             }
         }
     }
-    val song = ui.song
-    if (why && song != null) {
-        val before = ui.queue.items.getOrNull(ui.queue.items.indexOfFirst { it.uid == ui.item.uid } - 1)
-        // Keep this mood's songs say which song they are like (4.2): "Because you kept Harbour Glass".
-        val reason = keeping?.reasons?.get(song.path)?.takeIf { ui.item.suggested == Suggested.MOOD }
-        val like = reason?.path?.let { ui.library?.song(it)?.title }
-        WhySheet(
-            song,
-            before?.let { ui.library?.resolver?.find(it.song) },
-            ui.item.suggested,
-            onDismiss = { why = false },
-            reason = when {
-                reason?.kind == ReasonKind.KEPT && like != null -> stringResource(R.string.suggest_mood_kept, like)
-                reason?.kind == ReasonKind.STARTED && like != null -> stringResource(R.string.suggest_mood_started, like)
-                reason?.kind == ReasonKind.EXPLORE -> stringResource(R.string.suggest_mood_explore)
-                reason?.kind == ReasonKind.CHANGED -> stringResource(R.string.suggest_mood_changed)
-                else -> null
-            },
-            keeping = mood,
-            lost = lost,
-            onHold = if (ui.queue.suggests(ui.item)) ({ never -> scope.launch { toasts.hold(context, suggestions, song.ref, never) } }) else null,
-        )
+}
+
+/** A suggestion's pill in the player's chips row ([ExtrasChips]), which opens Why this? ("Suggested by Autoplay · Why this?"). */
+@Composable
+fun SuggestedPill(by: Suggested?, onOpen: () -> Unit) {
+    val mark = when (by) {
+        Suggested.AUTOPLAY -> stringResource(Res.string.suggest_by_autoplay)
+        Suggested.SMART_SHUFFLE -> stringResource(Res.string.suggest_by_smart)
+        // With the mood stopped, a song it picked is a plain suggestion.
+        Suggested.MOOD, null -> stringResource(Res.string.suggest_mark)
     }
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = TOUCH).clip(CircleShape).clickable(role = Role.Button, onClick = onOpen)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.clip(CircleShape).background(LocalBrandColors.current.suggestionContainer).padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Icon(painterOf(glyph(Glyph.EXPLORE)), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.size(16.dp))
+            Text(stringResource(Res.string.suggest_pill, mark), style = MaterialTheme.typography.labelLarge, color = LocalBrandColors.current.suggestion, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The speed of the book playing, for the speed sheet and its chip, and the change of it, kept as the book's own. */
+@HiddenFromObjC
+class BookSpeedUi(val speed: Speed, val set: ((Speed) -> Speed) -> Unit)
+
+/** The book playing's speed ([BookSpeedUi]); null while music plays. */
+@Composable
+fun rememberBookSpeed(ui: PlayerUi): BookSpeedUi? {
+    val graph = LocalUiGraph.current
+    val store = remember(graph) { graph.books }
+    val state = store.state.collectAsStateWithLifecycle().value
+    val book = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid)?.book } ?: return null
+    return BookSpeedUi(state.speedOf(book)) { change -> store.change { it.withSpeed(book, change(it.speedOf(book))) } }
 }
 
 /**
@@ -258,7 +320,7 @@ internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
  * font the ones that do not fit scroll sideways, never a second line taken from the cover (the owner on 4.5).
  */
 @Composable
-internal fun ChipsRow(content: @Composable RowScope.() -> Unit) {
+fun ChipsRow(content: @Composable RowScope.() -> Unit) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -277,14 +339,14 @@ private val HANDLES = 44.dp
  * Earlier and Later). The part is stored when a handle is let go.
  */
 @Composable
-internal fun PartHandles(ui: PlayerUi, extras: PlayerExtrasUi) {
-    val state = extras.extras.state.collectAsStateWithLifecycle().value
+fun PartHandles(ui: PlayerUi, extras: PlayerExtras) {
+    val state = extras.state.collectAsStateWithLifecycle().value
     val part = state.part?.takeIf { partShown(it, ui.path()) } ?: return
     val duration = ui.durationMs.takeIf { it > 0 } ?: return
     // While a handle is dragged the part moves here; it is stored when the handle is let go.
     var dragging by remember { mutableStateOf<AbPart?>(null) }
     val shown = dragging?.takeIf { it.path == part.path } ?: part
-    val commit: (AbPart) -> Unit = { moved -> extras.extras.change { it.copy(part = moved) } }
+    val commit: (AbPart) -> Unit = { moved -> extras.change { it.copy(part = moved) } }
     val done = {
         dragging?.let(commit)
         dragging = null
@@ -300,14 +362,14 @@ internal fun PartHandles(ui: PlayerUi, extras: PlayerExtrasUi) {
 }
 
 @Composable
-internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float, onDrag: (Long) -> Unit, onDone: () -> Unit, onSet: (Long) -> Unit) {
+fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float, onDrag: (Long) -> Unit, onDone: () -> Unit, onSet: (Long) -> Unit) {
     val density = LocalDensity.current
     val brand = LocalBrandColors.current
     val x = width * (ms.toFloat() / durationMs).coerceIn(0f, 1f)
     val half = with(density) { (TOUCH / 2).toPx() }
-    val label = stringResource(if (start) R.string.part_start else R.string.part_end)
-    val earlier = stringResource(R.string.part_earlier)
-    val later = stringResource(R.string.part_later)
+    val label = stringResource(if (start) Res.string.part_start else Res.string.part_end)
+    val earlier = stringResource(Res.string.part_earlier)
+    val later = stringResource(Res.string.part_later)
     val reach = with(density) { (HANDLES + TOUCH / 2).toPx() }
     var dragX by remember { mutableFloatStateOf(x) }
     // The drag outlives recompositions: it reads where the handle is and what to call now.
@@ -363,9 +425,9 @@ internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float
  * under the thumb; touches go to the bar.
  */
 @Composable
-internal fun BarMarks(ui: PlayerUi, camp: Boolean) {
-    val context = LocalContext.current
-    val extras = remember(context) { PlayerGraph.extras(context) }
+fun BarMarks(ui: PlayerUi, camp: Boolean) {
+    val graph = LocalUiGraph.current
+    val extras = remember(graph) { graph.extras }
     val state = extras.state.collectAsStateWithLifecycle().value
     val path = ui.path()
     val duration = ui.durationMs
@@ -390,8 +452,8 @@ internal fun BarMarks(ui: PlayerUi, camp: Boolean) {
 
 /** Whether the song playing has its part repeating: the menu says "Stop the part" then. */
 @Composable
-internal fun rememberPartOn(ui: PlayerUi): Boolean {
-    val context = LocalContext.current
-    val extras = remember(context) { PlayerGraph.extras(context) }
+fun rememberPartOn(ui: PlayerUi): Boolean {
+    val graph = LocalUiGraph.current
+    val extras = remember(graph) { graph.extras }
     return partShown(extras.state.collectAsStateWithLifecycle().value.part, ui.path())
 }

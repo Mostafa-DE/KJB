@@ -27,11 +27,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # A push run restores only its own branch's caches or main's, so each ios/* branch writes its own, and only from a
+        # green run: setup-gradle's cache also saves a failed run's, and what that one lacks stays missing under its key.
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/*.versions.toml') }}
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-provider: basic
-          # A push run restores only its own branch's caches or main's, so each ios/* branch writes its own.
-          cache-read-only: false
+          cache-disabled: true
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.konan
@@ -47,6 +53,30 @@ jobs:
           mkdir -p ~/.android
           [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
+      - name: Gradle warm-up
+        # As main's android-test.yml: configuring resolves the plugins; ciResolve downloads the task-time jars. A disabled
+        # repo lasts one build, so each try is a new one.
+        timeout-minutes: 22
+        env:
+          RESOLVE: >-
+            :app:debugRuntimeClasspath :app:debugUnitTestRuntimeClasspath :app:debugAndroidTestRuntimeClasspath
+            :app:androidLintTool :shared:androidRuntimeClasspath :shared:androidHostTestRuntimeClasspath
+            :shared:androidLintTool :shared:iosArm64CompileKlibraries :shared:iosSimulatorArm64CompileKlibraries
+            :shared:iosSimulatorArm64TestCompileKlibraries :shared-ui:androidRuntimeClasspath
+            :shared-ui:androidHostTestRuntimeClasspath :shared-ui:androidLintTool
+            :shared-ui:iosSimulatorArm64CompileKlibraries :shared-ui:iosSimulatorArm64TestCompileKlibraries
+            :ai-shared:debugUnitTestRuntimeClasspath :ai-addon:debugUnitTestRuntimeClasspath
+            :addon-shared:debugUnitTestRuntimeClasspath :dl-addon:debugUnitTestRuntimeClasspath
+        run: |
+          for try in 1 2 3 4; do
+            ./gradlew --init-script .github/gradle/central-mirror.init.gradle.kts \
+              --init-script .github/gradle/ci-resolve.init.gradle.kts \
+              -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 \
+              --no-configuration-cache ciResolve -PciResolve="$RESOLVE" && break
+            echo "::warning::Gradle warm-up try $try failed"
+            test "$try" -lt 4
+            sleep $((60 * 2 ** (try - 1)))
+          done
       - name: Gradle (gates a, b, c, d, g)
         # gate-v2.sh's task list. Every test task gets --rerun: the read check (test-reads-check.py) lives on legion, and
         # without it gate-v2 reruns them too. -PtestHeap: :app's suite runs in one test JVM here (app/build.gradle.kts).
@@ -60,7 +90,10 @@ jobs:
             :shared:compileCommonMainKotlinMetadata --rerun :shared:compileKotlinIosSimulatorArm64 --rerun :shared:compileKotlinIosArm64 --rerun
             :shared:compileTestKotlinIosSimulatorArm64 ${ui:+:shared-ui:compileTestKotlinIosSimulatorArm64})
           printf '%s\n' "${tests[*]}" "${ui[*]}" > "$RUNNER_TEMP/tests.txt"
-          ./gradlew --continue -PtestHeap=1g "${tasks[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle.log"
+          # Retried (5 tries, 2 s backoff doubling), then the repo is disabled: timeouts, resets, 5xx, 408, 429.
+          ./gradlew --continue --init-script .github/gradle/central-mirror.init.gradle.kts \
+            -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 \
+            -PtestHeap=1g "${tasks[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle.log"
       - name: dexdup
         # handoff/ios/dexdup.sh: no class defined twice across the debug APK's dex files.
         run: |
