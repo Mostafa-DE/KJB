@@ -40,8 +40,8 @@ class LibraryMutantsIosTest {
             "this platform's own inflate gives a stream whole or not at all" to { EmbeddedLyricsTest().let { t -> failed({ t.`this platform's own inflate gives a stream whole or not at all`() }, { t.deleteFolder() }) } },
             "a file that always hangs is asked twice in three scans of one run" to { LibraryGraphIosTest().let { t -> failed({ t.`a file that always hangs is asked twice in three scans of one run`() }, { t.close() }) } },
             "an answer that came in while its time ran out counts" to { LibraryGraphIosTest().let { t -> failed({ t.`an answer that came in while its time ran out counts`() }, { t.close() }) } },
-            "playlistsAndHeartsAreStillThereWhenKjbStartsAgainEachPlaylistWithItsOwnId" to { IosPlaylistsTest().let { t -> failed({ t.open(); t.`playlistsAndHeartsAreStillThereWhenKjbStartsAgainEachPlaylistWithItsOwnId`() }, { t.close() }) } },
-            "withNoFolderNamedTheyAreInApplicationSupportsKjbFolder" to { IosPlaylistsTest().let { t -> failed({ t.open(); t.`withNoFolderNamedTheyAreInApplicationSupportsKjbFolder`() }, { t.close() }) } },
+            "playlistsAndHeartsAreStillThereWhenKjbStartsAgainEachPlaylistWithItsOwnId" to { PlaylistsIosTest().let { t -> failed({ t.open(); t.`playlistsAndHeartsAreStillThereWhenKjbStartsAgainEachPlaylistWithItsOwnId`() }, { t.close() }) } },
+            "withNoFolderNamedTheyAreInApplicationSupportsKjbFolder" to { PlaylistsIosTest().let { t -> failed({ t.open(); t.`withNoFolderNamedTheyAreInApplicationSupportsKjbFolder`() }, { t.close() }) } },
         )
         val mutants = listOf(
             Triple(1, "nothing read is a song", "a broken file is not read and lists by its name"),
