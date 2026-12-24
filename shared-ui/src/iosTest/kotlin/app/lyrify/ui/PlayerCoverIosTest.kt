@@ -1,14 +1,21 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -33,6 +40,8 @@ import app.lyrify.settings.Settings
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * The player's title, its links and its glow on the iPhone (U3c). The cover's swipe reads the Camp, which the iPhone's
@@ -71,6 +80,29 @@ class PlayerCoverIosTest {
     private fun ComposeUiTest.tapLink(tag: String) {
         onNodeWithText("Wren · Harbour Glass").performFirstLinkClick { (it.item as? LinkAnnotation.Clickable)?.tag == tag }
         waitForIdle()
+    }
+
+    @Test
+    fun theCoverGlowsBehindTheTitleAndIsGoneFurtherDownThePage() = runComposeUiTest {
+        appCovers = object : CoverPort {
+            override val versions = MutableStateFlow(emptyMap<String, Int>())
+
+            @Composable
+            override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Box(modifier.background(if (at == CoverAt.BACKDROP && model == SongArt(song.path)) Color.Red else Color.Green))
+
+            @Composable
+            override fun backdropReady(art: SongArt) = false
+        }
+        try {
+            showTitle()
+            val page = onRoot().captureToImage().toPixelMap()
+            val glow = page[page.width / 4, page.height / 4]
+            assertTrue(glow.red > glow.green + 0.2f, "the glow is $glow")
+            val below = page[page.width / 4, page.height * 9 / 10]
+            assertTrue(below.red < below.green + 0.05f, "below it is $below")
+        } finally {
+            appCovers = IosCovers
+        }
     }
 
     @Test

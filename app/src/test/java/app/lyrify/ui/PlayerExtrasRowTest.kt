@@ -362,6 +362,7 @@ class PlayerExtrasRowTest {
     @Test
     fun aBooksCoverOffersTheSwipeAloneAsItHasNoLyrics() = book { part ->
         compose.onNodeWithContentDescription("Cover of ${part.title}. Swipe to skip.").assertExists()
+        compose.onNodeWithContentDescription(sharedWords("player_show_lyrics")).assertDoesNotExist()
     }
 
     @Test
