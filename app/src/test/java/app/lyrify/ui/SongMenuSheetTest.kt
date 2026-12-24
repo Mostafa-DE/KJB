@@ -152,7 +152,7 @@ class SongMenuSheetTest {
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
         // Bounded: its words are read off the main thread, and a toast, if one comes, comes well within this.
-        runCatching { compose.waitUntil(2_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).fetchSemanticsNodes().isNotEmpty() } }
+        runCatching { compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).fetchSemanticsNodes().isNotEmpty() } }
         compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).assertCountEquals(0)
         compose.runOnIdle { gone.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2))) }
         compose.waitForIdle()
@@ -185,7 +185,7 @@ class SongMenuSheetTest {
                     }
                 }
             }
-            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { SongSheetsHost(sheets, ferry) } }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { Box { ToastSlot(); SongSheetsHost(sheets, ferry) } } }
         }
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_remove_from_playlist)).performScrollTo().performClick()
@@ -198,6 +198,10 @@ class SongMenuSheetTest {
         settle()
         assertEquals(listOf(bell.ref), stored.value.library.hiddenSongs)
         assertEquals(1, removed.size)
+        compose.waitUntil(5_000) { listOf(sharedWords("lib_hidden"), text(R.string.lib_undo)).all { compose.onAllNodesWithText(it).fetchSemanticsNodes().size == 1 } }
+        compose.onNodeWithText(text(R.string.lib_undo)).performClick()
+        settle()
+        assertEquals(emptyList<SongRef>(), stored.value.library.hiddenSongs)
     }
 
     @Test(timeout = TIMEOUT_MS)
