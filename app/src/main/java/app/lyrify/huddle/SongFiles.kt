@@ -30,6 +30,7 @@ import app.lyrify.data.LedgerRepository
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
 import app.lyrify.downloads.DownloadFolders
+import app.lyrify.downloads.safeName
 import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.ContentHasher
 import app.lyrify.library.LibraryGraph
@@ -2328,7 +2329,7 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
         val name = listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { context.getString(R.string.huddle_file_name) }
         // Written down by a run stopped before its song was there (c5): only ever the empty name it took, or none.
         val again = at?.let(::File)?.takeIf { it.parentFile == folder && it.length() == 0L }
-        val target = again ?: DownloadFolders.free(folder, DownloadFolders.safeName("$name.$ext", ext))
+        val target = again ?: DownloadFolders.free(folder, safeName("$name.$ext", ext))
         val hidden = File(folder, ".${target.name}.part")
         if (!Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, target.path) || !Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, hidden.path)) return@withContext null
         // Written down before the name is taken: a run stopped from here on finds it ([at]).

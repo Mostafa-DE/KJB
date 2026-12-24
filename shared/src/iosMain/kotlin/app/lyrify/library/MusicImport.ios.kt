@@ -1,0 +1,137 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
+package app.lyrify.library
+
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okio.IOException
+import okio.Path
+import platform.AVFoundation.AVAssetExportPresetAppleM4A
+import platform.AVFoundation.AVAssetExportPresetPassthrough
+import platform.AVFoundation.AVAssetExportSession
+import platform.AVFoundation.AVAssetExportSessionStatusCompleted
+import platform.AVFoundation.AVFileTypeAppleM4A
+import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.metadata
+import platform.AVFoundation.supportedFileTypes
+import platform.Foundation.NSDate
+import platform.Foundation.NSFileAccessIntent
+import platform.Foundation.NSFileCoordinator
+import platform.Foundation.NSFileCoordinatorReadingWithoutChanges
+import platform.Foundation.NSFileCreationDate
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileType
+import platform.Foundation.NSFileTypeDirectory
+import platform.Foundation.NSFileTypeRegular
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSURL
+import platform.Foundation.URLByResolvingSymlinksInPath
+import platform.Foundation.lastPathComponent
+import platform.MediaPlayer.MPMediaItem
+import platform.MediaPlayer.MPMediaLibrary
+import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusAuthorized
+import platform.MediaPlayer.MPMediaQuery
+import kotlin.coroutines.resume
+
+/** A song of the Music app. */
+internal class MusicAppSong(val item: MPMediaItem) {
+    /** Where its audio is; null for a protected song or one not on this iPhone, which can't be added (S-6). */
+    val audio: NSURL? = item.assetURL.takeUnless { item.isCloudItem() || item.hasProtectedAsset() }
+}
+
+/** Copies music from the Files app and the Music app into [library]'s folder (design 6.4). Nothing outside it is changed. */
+internal class MusicImport(private val library: IosLibraryGraph) {
+    private val manager = NSFileManager.defaultManager
+
+    /** Adds the files and folders a document picker gave. What is already in KJB's folder stays as it is. */
+    suspend fun files(urls: List<NSURL>): Imported {
+        val opened = urls.filter { it.startAccessingSecurityScopedResource() }
+        try {
+            val unread = mutableListOf<String>()
+            val picked = withContext(Dispatchers.IO) {
+                urls.flatMap { url ->
+                    try {
+                        download(url)
+                        list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList())
+                    } catch (e: IOException) {
+                        unread += url.lastPathComponent.orEmpty() // told of by name in [Imported.failed]
+                        emptyList()
+                    }
+                }
+            }
+            return add(picked).let { it.copy(failed = unread + it.failed) }
+        } finally {
+            opened.forEach { it.stopAccessingSecurityScopedResource() }
+        }
+    }
+
+    /** The Music app's songs by name, after asking for permission the first time; null without it. */
+    suspend fun musicApp(): List<MusicAppSong>? {
+        val allowed = suspendCancellableCoroutine { done -> MPMediaLibrary.requestAuthorization { done.resume(it == MPMediaLibraryAuthorizationStatusAuthorized) } }
+        if (!allowed) return null
+        return withContext(Dispatchers.IO) { MPMediaQuery.songsQuery().items.orEmpty().filterIsInstance<MPMediaItem>().map(::MusicAppSong) }
+    }
+
+    /** Adds [songs] of the Music app, named "Artist - Title" as received songs are. */
+    suspend fun songs(songs: List<MusicAppSong>): Imported = add(songs.map { song ->
+        Picked(song.item.persistentID.toString(), "${listOfNotNull(song.item.artist, song.item.title).joinToString(" - ")}.m4a") { path ->
+            export(AVURLAsset(uRL = song.audio ?: throw IOException("protected or not on this iPhone"), options = null), path)
+        }
+    })
+
+    private suspend fun add(picked: List<Picked>): Imported = try {
+        library.source.importFiles(picked)
+    } finally {
+        library.repository.refresh()
+    }
+
+    /** Has iOS bring [url] here first when it is in iCloud. */
+    private suspend fun download(url: NSURL) {
+        val error = suspendCancellableCoroutine { done ->
+            val coordinator = NSFileCoordinator()
+            done.invokeOnCancellation { coordinator.cancel() }
+            coordinator.coordinateAccessWithIntents(listOf(NSFileAccessIntent.readingIntentWithURL(url, NSFileCoordinatorReadingWithoutChanges)), NSOperationQueue()) { done.resume(it) }
+        }
+        if (error != null) throw IOException(error.localizedDescription)
+    }
+
+    /** The file at [path], or every file in the folder there, to be kept in [folders]. Hidden ones and links are left out. */
+    private fun list(path: String, folders: List<String>): List<Picked> {
+        val own = checkNotNull(NSURL.fileURLWithPath(library.folder.toString()).URLByResolvingSymlinksInPath?.path)
+        if ("$path/".startsWith("$own/")) return emptyList()
+        val name = path.substringAfterLast('/')
+        return when (manager.attributesOfItemAtPath(path, null)?.get(NSFileType)) {
+            NSFileTypeRegular -> listOf(Picked(path.substringBeforeLast('/'), name, folders) { to -> copy(path, to) })
+            NSFileTypeDirectory -> (manager.contentsOfDirectoryAtPath(path, null) ?: throw IOException("unreadable folder"))
+                .map { it as String }.filterNot { it.startsWith('.') }.sorted().flatMap { list("$path/$it", folders + name) }
+            null -> throw IOException("unreadable")
+            else -> emptyList()
+        }
+    }
+
+    private fun copy(from: String, to: Path) {
+        if (!manager.copyItemAtPath(from, to.toString(), null)) throw IOException("not copied")
+        // A copy keeps the file's own date; the library's "added" is today.
+        manager.setAttributes(mapOf<Any?, Any?>(NSFileCreationDate to NSDate()), to.toString(), null)
+    }
+
+    companion object {
+        /** Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again. */
+        suspend fun export(asset: AVURLAsset, to: Path) {
+            val session = listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)
+                .firstNotNullOfOrNull { preset -> AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes } }
+                ?: throw IOException("no export to M4A")
+            session.outputURL = NSURL.fileURLWithPath(to.toString())
+            session.outputFileType = AVFileTypeAppleM4A
+            session.metadata = asset.metadata
+            suspendCancellableCoroutine { done ->
+                done.invokeOnCancellation { session.cancelExport() }
+                session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) }
+            }
+            if (session.status != AVAssetExportSessionStatusCompleted) throw IOException("export: ${session.error?.localizedDescription}")
+        }
+    }
+}
