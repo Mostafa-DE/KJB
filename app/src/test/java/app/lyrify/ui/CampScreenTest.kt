@@ -97,13 +97,13 @@ class CampScreenTest {
         // them clear of the picker their stems stood in the bar's empty place.
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         // Not in a Camp, whose songs never move to or loop a part (sense audit M-7).
-        assertTrue(Regex("""seek = \{\s*if \(!inCamp\) PartHandles\(ui, extras\)\s*ProgressBar\(""").containsMatchIn(player))
+        assertTrue(Regex("""seek = \{\s*if \(!inCamp\) PartHandles\(ui, extras\.extras\)\s*ProgressBar\(""").containsMatchIn(player))
         // Nor its band on the bar, nor the speed and part chips (sense fix round 1, F3 and F4).
         assertTrue(player.contains("marks = { BarMarks(ui, inCamp); ChapterTicks(ui) }"))
         assertTrue(player.contains("PlayerChips(ui, extras, inCamp)"))
-        val chips = File("src/main/java/app/lyrify/ui/PlayerChips.kt").readText().substringAfter("internal fun BarMarks(")
+        val chips = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerChips.kt").readText().substringAfter("fun BarMarks(")
         assertTrue(chips.contains("state.part?.takeIf { partShown(it, path) && !camp && duration > 0 }"))
-        assertEquals(1, Regex("""PartHandles\(ui, extras\)""").findAll(player).count())
+        assertEquals(1, Regex("""PartHandles\(ui, extras\.extras\)""").findAll(player).count())
     }
 
     @Test
@@ -422,7 +422,7 @@ class CampScreenTest {
         assertTrue(player.contains("if (inCamp) CampHeader("))
         assertTrue(player.contains("if (inCamp) CampRow("))
         // fx5: the Suggested pill leaves its room to the cover in a Camp; out of one it is in the chips row (4.5).
-        assertTrue(File("src/main/java/app/lyrify/ui/PlayerChips.kt").readText().contains("val pill = !camp && "))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerChips.kt").readText().contains("val pill = !camp && "))
         assertTrue(player.contains("CampfireButton("))
         // The Library card sits above the friends row, the bars above the Now bar.
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))
