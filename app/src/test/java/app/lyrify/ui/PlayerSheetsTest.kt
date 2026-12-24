@@ -78,6 +78,11 @@ class PlayerSheetsTest {
             val speed = i / 1_000f
             assertEquals(BigDecimal(speed.toDouble()).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString(), speedNumber(speed))
         }
+        // What the app keeps, whatever it was asked for (Speed.normalised): 0.5 to 2 by 0.05.
+        assertEquals(
+            (50..200 step 5).map { BigDecimal(it).movePointLeft(2).stripTrailingZeros().toPlainString() },
+            (-100..300).map { speedNumber(Speed(it / 100f).normalised().speed) }.distinct(),
+        )
         assertEquals("+2", semitonesText(2))
         assertEquals("−3", semitonesText(-3))
         assertEquals("0", semitonesText(0))
