@@ -60,9 +60,9 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
-// say and messageToast, Android's covers (AndroidCovers and its Coil loader) and rememberDockOffers: the parts of
-// Chrome.kt, Components.kt and BottomBar.kt that still need :app. say moves with the screens that call it;
-// SongCover is shared, its Android loader stays here.
+// say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers and LibraryUnavailable:
+// the parts of Chrome.kt, Components.kt, BottomBar.kt and LibraryScreen.kt that still need :app. say moves with the
+// screens that call it; SongCover is shared, its Android loader stays here.
 
 @Composable
 fun rememberDockOffers(): DockOffers {
