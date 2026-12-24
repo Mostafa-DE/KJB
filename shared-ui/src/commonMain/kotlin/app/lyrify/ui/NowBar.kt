@@ -211,10 +211,11 @@ fun NowBar(
     val reduced = LocalReducedMotion.current
     val kept = remember { Kept(shows) }
     if (shows != NowBarShows.Hidden) kept.value = shows
+    Box(tour)
     AnimatedVisibility(shows != NowBarShows.Hidden, modifier, enter = barEnter(reduced), exit = barExit(reduced)) {
         // The gap above the dock goes with the bar, so nothing is left where it was.
         // The tour's Play a song points at the bar itself, above its gap; a tap there opens the player as the bar does.
-        Box(Modifier.padding(bottom = 8.dp).then(tour)) { BarFor(kept.value, ledger, other, onOpen, onPlayPause, progress, friend) }
+        Box(Modifier.padding(bottom = 8.dp)) { BarFor(kept.value, ledger, other, onOpen, onPlayPause, progress, friend) }
     }
 }
 
@@ -262,7 +263,7 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
                 line = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // Its place is kept while the icon is drawn, so the line does not move when it comes.
-                        if (packageName != null) Box(Modifier.size(14.dp)) { LocalUiGraph.current.rememberOtherAppIcon(packageName, 14.dp)?.let { Image(it, contentDescription = null, modifier = Modifier.size(14.dp).clip(RoundedCornerShape(4.dp))) } }
+                        if (packageName != null) Box(Modifier.size(14.dp)) { LocalUiGraph.current.rememberOtherAppIcon(packageName, 14.dp)?.takeIf { false }?.let { Image(it, contentDescription = null, modifier = Modifier.size(14.dp).clip(RoundedCornerShape(4.dp))) } }
                         BarLine(AnnotatedString(stringResource(Res.string.nowbar_in_app, app)))
                     }
                 },
