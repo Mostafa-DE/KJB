@@ -2,6 +2,8 @@ package app.lyrify.lyrics
 
 import app.lyrify.audio.ReplayGainTags
 import app.lyrify.audio.TagField
+import app.lyrify.books.BookState
+import app.lyrify.books.Chapter
 import app.lyrify.inflate
 import app.lyrify.latin1
 import app.lyrify.tags.PayloadFile
@@ -160,6 +162,29 @@ object EmbeddedLyrics {
         null
     }
 
+    /**
+     * The chapters of the ID3v2 tag [file] starts with, for the iPhone (Media3 reads Android's): its CHAP frames with their
+     * TIT2 titles, in the order the root CTOC lists them, the others after; compressed frames are skipped, as Media3 1.11.1
+     * does. None without a tag, or when it is not well formed. Blocking.
+     */
+    @Throws(IOException::class)
+    internal fun id3Chapters(file: PayloadFile): List<Chapter> = try {
+        val reader = Reader(file)
+        val chapters = ArrayList<Pair<String, Chapter>>()
+        var listed: List<String>? = null
+        fun frame(id: String, data: () -> ByteArray?): Nothing? {
+            when {
+                id == "CHAP" && chapters.size < BookState.MAX_CHAPTERS -> data()?.let { chapter(it, major = reader.read(3, 1)[0].toInt()) }?.let(chapters::add)
+                id == "CTOC" && listed == null -> listed = data()?.let(::rootTable)
+            }
+            return null
+        }
+        id3(reader, 0, ::frame, unpack = false, limit = MAX_CHAPTER_BYTES)
+        chapters.sortedBy { (id, _) -> listed?.lastIndexOf(id)?.takeIf { it >= 0 } ?: Int.MAX_VALUE }.map { (_, chapter) -> chapter }
+    } catch (_: Malformed) {
+        emptyList()
+    }
+
     /** [text] as lyrics: synced when it has timed lines with words, plain otherwise; null when blank. */
     internal fun fromText(text: String): TagLyrics? {
         val tidy = text.replace("\r\n", "\n").replace('\r', '\n').trim { it.isWhitespace() || it == '\u0000' }
@@ -177,8 +202,8 @@ object EmbeddedLyrics {
 
     // ID3v2
 
-    /** What [read] makes of the frames of the ID3v2 tag at [at], in order, compressed ones only when [unpack]; none without a tag there. */
-    private fun <T : Any> id3(file: Reader, at: Long, read: (id: String, data: () -> ByteArray?) -> T?, unpack: Boolean = true): List<T> {
+    /** What [read] makes of the frames of the ID3v2 tag at [at], in order, compressed ones only when [unpack], none over [limit]; none without a tag there. */
+    private fun <T : Any> id3(file: Reader, at: Long, read: (id: String, data: () -> ByteArray?) -> T?, unpack: Boolean = true, limit: Long = MAX_FRAME_BYTES): List<T> {
         if (file.size - at < ID3_HEADER) return emptyList()
         val header = file.read(at, ID3_HEADER)
         if (!header.startsWith(ID3_MAGIC)) return emptyList()
@@ -191,17 +216,17 @@ object EmbeddedLyrics {
         if (wholeUnsync && major < 4) {
             if (size > MAX_UNSYNCED_TAG) return emptyList()
             val bytes = resync(file.read(at + ID3_HEADER, size.toInt()))
-            return frames(ArraySource(bytes), 0, bytes.size.toLong(), major, flags, read, unpack)
+            return frames(ArraySource(bytes), 0, bytes.size.toLong(), major, flags, read, unpack, limit)
         }
-        return frames(file, at + ID3_HEADER, at + ID3_HEADER + size, major, flags, read, unpack)
+        return frames(file, at + ID3_HEADER, at + ID3_HEADER + size, major, flags, read, unpack, limit)
     }
 
     /**
      * What [read] makes of the frames of [source] from [start] to [end], by their id and their data, which is read only when
-     * asked for (null for a frame too big, encrypted, broken, or compressed unless [unpack]); reading stops at the padding or a
+     * asked for (null for a frame over [limit], encrypted, broken, or compressed unless [unpack]); reading stops at the padding or a
      * frame that does not fit.
      */
-    private fun <T : Any> frames(source: Source, start: Long, end: Long, major: Int, flags: Int, read: (id: String, data: () -> ByteArray?) -> T?, unpack: Boolean): List<T> {
+    private fun <T : Any> frames(source: Source, start: Long, end: Long, major: Int, flags: Int, read: (id: String, data: () -> ByteArray?) -> T?, unpack: Boolean, limit: Long): List<T> {
         var at = start
         if (major >= 3 && flags and TAG_EXTENDED != 0 && end - at >= 4) {
             val extended = source.read(at, 4)
@@ -224,7 +249,7 @@ object EmbeddedLyrics {
             if (size < 0 || bodyAt + size > end) break
             val format = if (major == 2) 0 else head[9].toInt() and 0xFF
             read(id) {
-                if (size > MAX_FRAME_BYTES) null else frameData(source.read(bodyAt, size.toInt()), major, format, wholeUnsync = flags and TAG_UNSYNC != 0, unpack)
+                if (size > limit) null else frameData(source.read(bodyAt, size.toInt()), major, format, wholeUnsync = flags and TAG_UNSYNC != 0, unpack)
             }?.let(found::add)
             at = bodyAt + size
         }
@@ -270,6 +295,42 @@ object EmbeddedLyrics {
         val strings = Strings(body[0].toInt(), body, bigEndianUnmarked = true)
         strings.at = 1
         return field(strings.next() ?: return null, false) { strings.next() }
+    }
+
+    /**
+     * CHAP: the chapter's id, its start and end in ms, two byte offsets, then frames of its own, of which the first TIT2 is
+     * its title. Null for one that ends before it starts, as Media3 leaves it out.
+     */
+    private fun chapter(data: ByteArray, major: Int): Pair<String, Chapter>? {
+        val strings = Strings(LATIN1, data)
+        val id = strings.next() ?: return null
+        val inside = strings.at + 16
+        if (inside > data.size) return null
+        val start = int32(data, strings.at).toInt()
+        val end = int32(data, strings.at + 4).toInt()
+        if (start > end) return null
+        var titled = false
+        var title: String? = null
+        fun frame(kind: String, text: () -> ByteArray?): Nothing? {
+            if (titled || kind != "TIT2") return null
+            // Media3 passes over a title it can't read or that is empty.
+            val body = text()?.takeIf { it.isNotEmpty() } ?: return null
+            titled = true
+            title = Strings(body[0].toInt(), body, bigEndianUnmarked = true).apply { at = 1 }.next()
+            return null
+        }
+        frames(ArraySource(data), inside.toLong(), data.size.toLong(), major, flags = 0, ::frame, unpack = false, MAX_FRAME_BYTES)
+        return id to Chapter(start.toLong(), end.toLong(), title)
+    }
+
+    /** CTOC: the table's id, its flags, a count, then the ids it lists; null unless it is the root table and holds them all. */
+    private fun rootTable(data: ByteArray): List<String>? {
+        val strings = Strings(LATIN1, data)
+        strings.next()
+        if (strings.at + 2 > data.size || data[strings.at].toInt() and CTOC_ROOT == 0) return null
+        val count = data[strings.at + 1].toInt() and 0xFF
+        strings.at += 2
+        return List(count) { strings.takeIf { it.at < data.size }?.next() ?: return null }
     }
 
     /** USLT: encoding, language, a description, the text. */
@@ -604,6 +665,10 @@ object EmbeddedLyrics {
 
     /** Larger than any lyrics or gain: a frame (USLT, SYLT, TXXX) or an M4A item's text this big is skipped. */
     private const val MAX_FRAME_BYTES: Long = 512 * 1024
+
+    /** Larger than any chapter with its picture. */
+    private const val MAX_CHAPTER_BYTES: Long = 8L * 1024 * 1024
+    private const val CTOC_ROOT: Int = 0x02
 
     /** Far more than a song has, broken and repeated ones too. */
     private const val MAX_GAIN_FIELDS: Int = 100
