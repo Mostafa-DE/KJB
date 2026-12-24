@@ -81,10 +81,11 @@ sealed interface Adding {
 /**
  * Copies music from the Files app and the Music app into [library]'s folder (design 6.4), one import at a time and in the
  * library's own scope, so it goes on whatever screen is open. Nothing outside the folder is changed. With KJB left it goes
- * on for as long as iOS lets it ([moreTime], asked for with each song), then waits for KJB to be in front again.
+ * on for as long as iOS lets it ([moreTime], asked for with each song), then waits for KJB to be in front again. [fetch] has
+ * iOS bring a file here when it's in iCloud only.
  */
 @HiddenFromObjC
-class MusicImport internal constructor(private val library: IosLibraryGraph, private val moreTime: () -> () -> Unit = ::backgroundTime) {
+class MusicImport internal constructor(private val library: IosLibraryGraph, private val fetch: suspend (NSURL) -> Unit = ::download, private val moreTime: () -> () -> Unit = ::backgroundTime) {
     private val manager = NSFileManager.defaultManager
     private val state = MutableStateFlow<Adding?>(null)
     private var job: Job? = null
@@ -137,7 +138,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             val picked = withContext(Dispatchers.IO) {
                 urls.flatMap { url ->
                     try {
-                        download(url)
+                        fetch(url)
                         list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList(), unread)
                     } catch (_: NoRoomException) {
                         full++
@@ -176,16 +177,6 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         library.repository.refresh()
     }
 
-    /** Has iOS bring [url] here first when it is in iCloud. */
-    private suspend fun download(url: NSURL) {
-        val error = suspendCancellableCoroutine { done ->
-            val coordinator = NSFileCoordinator()
-            done.invokeOnCancellation { coordinator.cancel() }
-            coordinator.coordinateAccessWithIntents(listOf(NSFileAccessIntent.readingIntentWithURL(url, NSFileCoordinatorReadingWithoutChanges)), NSOperationQueue()) { done.resume(it) }
-        }
-        if (error != null) throw failure("not brought here", error)
-    }
-
     /**
      * The file at [path], or every file in the folder there, to be kept in [folders]. Hidden ones and links are left out, and
      * the name of what can't be read goes to [unread].
@@ -196,13 +187,11 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         if ("$path/".startsWith("$own/")) return emptyList()
         val name = path.substringAfterLast('/')
         return when (manager.attributesOfItemAtPath(path, null)?.get(NSFileType)) {
-            NSFileTypeRegular -> listOf(Picked(path.substringBeforeLast('/'), name, folders) { to -> copy(path, to) })
+            NSFileTypeRegular -> listOf(file(path.substringBeforeLast('/'), name, folders))
             NSFileTypeDirectory -> manager.contentsOfDirectoryAtPath(path, null)?.map { it as String }?.sorted()?.flatMap { child ->
                 when {
                     // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
-                    child.startsWith('.') && child.endsWith(".icloud") -> child.removeSurrounding(".", ".icloud").let { real ->
-                        listOf(Picked(path, real, folders + name) { to -> download(NSURL.fileURLWithPath("$path/$real")); copy("$path/$real", to) })
-                    }
+                    child.startsWith('.') && child.endsWith(".icloud") -> listOf(file(path, child.removeSurrounding(".", ".icloud"), folders + name))
                     child.startsWith('.') -> emptyList()
                     else -> list("$path/$child", folders + name, unread)
                 }
@@ -210,6 +199,11 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             null -> emptyList<Picked>().also { unread += name }
             else -> emptyList()
         }
+    }
+
+    private fun file(parent: String, name: String, folders: List<String>) = Picked(parent, name, folders) { to ->
+        fetch(NSURL.fileURLWithPath("$parent/$name"))
+        copy("$parent/$name", to)
     }
 
     private fun copy(from: String, to: Path) {
@@ -222,6 +216,15 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
     }
 
     internal companion object {
+        private suspend fun download(url: NSURL) {
+            val error = suspendCancellableCoroutine { done ->
+                val coordinator = NSFileCoordinator()
+                done.invokeOnCancellation { coordinator.cancel() }
+                coordinator.coordinateAccessWithIntents(listOf(NSFileAccessIntent.readingIntentWithURL(url, NSFileCoordinatorReadingWithoutChanges)), NSOperationQueue()) { done.resume(it) }
+            }
+            if (error != null) throw failure("not brought here", error)
+        }
+
         /**
          * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again.
          * [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more.

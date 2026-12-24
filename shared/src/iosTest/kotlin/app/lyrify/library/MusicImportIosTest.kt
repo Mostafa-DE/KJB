@@ -7,6 +7,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.tags.PayloadHash
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -213,6 +214,27 @@ class MusicImportIosTest {
         assertEquals(listOf("Kite.mp3"), FileSystem.SYSTEM.list(graph.folder).map { it.name })
         // iOS's extra time: asked for at the start and with each song, and all of it given back.
         assertEquals(3 to 0, asked to held)
+    }
+
+    @Test
+    fun `a song iOS cannot bring from iCloud is told of by name and one it is still bringing can be stopped`() = runBlocking {
+        listOf("Kite.mp3", "Paper Lantern.mp3", "Tide Bell.mp3").forEach { write("files/Rips/$it") }
+        val kite = SongRef("kjb-docs:/Rips/Kite.mp3")
+        val waiting = CompletableDeferred<Unit>()
+        val import = MusicImport(graph, fetch = { url ->
+            if (url.lastPathComponent == "Paper Lantern.mp3") throw IOException("no network")
+            if (url.lastPathComponent == "Tide Bell.mp3") {
+                waiting.complete(Unit)
+                awaitCancellation()
+            }
+        }) { {} }
+
+        import.addFiles(listOf(NSURL.fileURLWithPath((temporary / "files/Rips").toString())))
+        withTimeout(10.seconds) { waiting.await() }
+        import.stop()
+
+        assertEquals(Adding.Ended(Imported(listOf(kite), emptyList(), emptyList(), listOf("Paper Lantern.mp3")), stopped = true), import.ended())
+        assertEquals(listOf("Kite.mp3"), FileSystem.SYSTEM.list(graph.folder / "Rips").map { it.name })
     }
 
     private var asked = 0
