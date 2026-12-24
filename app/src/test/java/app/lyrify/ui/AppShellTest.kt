@@ -714,10 +714,10 @@ class AppShellTest {
         try {
             showShell(Tour(), track = null)
             val row = hasContentDescription("Paper Lantern, Wren", substring = true)
-            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() } }
+            compose.waitUntil("the song shows", 5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(row).performTouchInput { doubleClick() }
             val said = hasText("Added to Favourites")
-            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() } }
+            compose.waitUntil("the favourite is said", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(said).assertExists()
             assertTrue(kept())
         } finally {

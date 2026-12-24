@@ -71,6 +71,8 @@ class PlaylistsIosTest {
         assertEquals(PlaylistsState.UNREADABLE, withTimeoutOrNull(5_000) { shown.first { it != null } })
         assertNull(IosPlaylists.store().create("Kitchen"))
         chmod(file.toString(), 0x180u) // 0600
+        // A list opened now reads the file, and that wakes the one still waiting, however far off its own next try is.
+        assertEquals(listOf(drive), IosPlaylists.store().state.first().playlists)
         assertEquals(listOf(drive), withTimeoutOrNull(20_000) { shown.first { it?.playlists?.isNotEmpty() == true } }?.playlists)
         screen.cancel()
     }
