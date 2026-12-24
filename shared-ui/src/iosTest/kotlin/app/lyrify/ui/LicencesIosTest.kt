@@ -2,9 +2,12 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.settings.DockTab
 import kotlin.test.Test
@@ -24,11 +27,12 @@ class LicencesIosTest {
         assertEquals(listOf<Page>(Page.Licence("Notices")), nav.state.pages)
     }
 
-    /** One text missing from the bundle would leave the whole page unreadable. */
+    /** One text missing from the bundle would leave the whole page unreadable; the page ends with the last of them. */
     @Test
     fun theNoticesAndEveryTextTheyNameAreRead() = runComposeUiTest {
         setContent { CompositionLocalProvider(LocalNavigator provides nav) { LyrifyTheme { IosLicencePage(Page.Licence("Notices")) } } }
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Credits").fetchSemanticsNodes().size == 1 }
+        onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Creative Commons may be contacted at creativecommons.org."))
     }
 
     @Test

@@ -203,7 +203,8 @@ class LicencesTest {
             Regex(""""([\w.-]+\.txt)"""").findAll(own).map { it.groupValues[1] }.toSet() + (KOTLIN_SHIPPED + ART_SHIPPED + KJB_LICENCE).flatMap { it.texts },
         )
         File(IPHONE_TEXTS).listFiles().orEmpty().forEach { text ->
-            assertTrue(text.name, text.length() > 0)
+            val words = paragraphs(text.readText()).joinToString(" ")
+            assertTrue("${text.name} is its licence's own words", text.name == "NOTICE.txt" || LICENCE_WORDS.entries.single { text.name.startsWith(it.key) }.value in words)
             // A text Android ships too is that same file.
             if (text.name != "NOTICE.txt" && File(folder, text.name).isFile) assertEquals(File(folder, text.name).canonicalFile, text.canonicalFile)
         }
@@ -305,6 +306,25 @@ class LicencesTest {
             "Skia", "HarfBuzz", "ICU", "libjpeg-turbo", "libpng", "libwebp", "zlib", "Chromium's zlib", "Wuffs", "Expat", "piex", "DNG SDK",
             "Material Symbols", "Bricolage Grotesque", "Roboto Flex", "Noto Animated Emoji", "Noto Emoji",
         ).associateWith { emptyList<String>() }
+
+        /** Words of each licence's grant, by how its file's name begins: a file that only points to the licence lacks them. */
+        val LICENCE_WORDS: Map<String, String> = mapOf(
+            "apache-" to "You may reproduce and distribute copies of the Work",
+            "bsd-" to "Redistribution and use in source and binary forms",
+            "bsl-" to "Permission is hereby granted, free of charge, to any person or organization",
+            "cc-by-" to "the Licensor hereby grants You a worldwide, royalty-free",
+            "dng-sdk" to "Adobe hereby grants you a non-exclusive",
+            "gpl-" to "You may convey verbatim copies of the Program's source code as you receive it",
+            "ijg-" to "Permission is hereby granted to use, copy, modify, and distribute this software",
+            "kjb-" to "grant you additional permission to convey the resulting work",
+            "libjpeg-turbo" to "Redistribution and use in source and binary forms",
+            "libpng" to "Permission is hereby granted to use, copy, modify, and distribute this source code",
+            "mit-" to "Permission is hereby granted, free of charge, to any person obtaining a copy",
+            "ofl-" to "Permission is hereby granted, free of charge, to any person obtaining a copy of the Font Software",
+            "old-mit-" to "Permission is hereby granted, without written agreement",
+            "unicode-" to "Permission is hereby granted, free of charge, to any person obtaining a copy of data files",
+            "zlib" to "Permission is granted to anyone to use this software for any purpose",
+        )
 
         /** The rows Android's NOTICE names otherwise. */
         val NOTICE_NAMES: Map<String, String> = mapOf(
