@@ -43,10 +43,6 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log2
 
-internal var mutant = 0
-internal var scheduled = 0
-@kotlin.concurrent.Volatile internal var handled = 0
-
 /**
  * [NodeGraph] over AVAudioEngine: two player nodes, each through a mixer of its own, into one mixer, then time pitch,
  * varispeed, the equalizer (flat until EqProfiles come, I3-D7), Apple's peak limiter and the output. Segments are read from

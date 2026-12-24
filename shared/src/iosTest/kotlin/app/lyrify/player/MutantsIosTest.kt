@@ -1,6 +1,7 @@
 package app.lyrify.player
 
 import kotlin.test.Test
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -14,9 +15,11 @@ class MutantsIosTest {
 
     @Test
     fun `each mutant`() {
-        val names = listOf("none", "next start one sample late", "boundary not mapped to the shared rate", "next starts at once", "apart off by one buffer", "a stopped slot's clock stands still", "no generation on stop", "done with no render told", "starts kept across an engine start", "no wait for the clocks", "waits only for a clock at all", "an empty clock counted as a new one", "the old time after none counted as new", "a clock that told none never taken", "waits on when the engine stopped", "a join with nothing before it starts at once", "apart always 0", "apart with its sign turned", "apart read over a render", "apart taken from one read", "left running with no render", "never reconnected at the song rate", "reconnected under a playing slot", "only one node reconnected", "surround connected as stereo", "mono connected as is", "rate constant", "varispeed not set", "render before the play counted", "no look-ahead in the delay", "look-ahead the same at any speed", "MP3 not trimmed", "from frame ignored", "gain ignored", "frames in the shared rate not the song", "done not on the main thread", "parks under a Camp follower", "never parks", "parked where it ended", "the park not stored", "no ticks", "Repeat not handed on", "song start not in the book", "place not saved", "pause not stored")
+        val names = listOf("none", "next start one sample late", "boundary not mapped to the shared rate", "next starts at once", "apart off by one buffer", "a stopped slot's clock stands still", "no generation on stop", "done with no render told", "starts kept across an engine start", "no wait for the clocks", "waits only for a clock at all", "an empty clock counted as a new one", "the old time after none counted as new", "a clock that told none never taken", "waits on when the engine stopped", "a join with nothing before it starts at once", "apart always 0", "apart with its sign turned", "apart read over a render", "apart taken from one read", "left running with no render", "never reconnected at the song rate", "reconnected under a playing slot", "only one node reconnected", "surround connected as stereo", "mono connected as is", "rate constant", "varispeed not set", "render before the play counted", "no look-ahead in the delay", "look-ahead the same at any speed", "MP3 not trimmed", "from frame ignored", "gain ignored", "frames in the shared rate not the song", "done not on the main thread", "parks under a Camp follower", "never parks", "parked where it ended", "the park not stored", "no ticks", "Repeat not handed on", "song start not in the book", "place not saved", "pause not stored", "no tick end", "tick end with no path delay")
         val long = listOf(0, 1, 2, 3, 4, 5, 22, 40)
-        for (n in listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)) {
+        val all = TimeSource.Monotonic.markNow()
+        for (n in listOf(0, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46)) {
+            if (all.elapsedNow() > 85.minutes) { println("PROBE not run $n ${names[n]}"); continue }
             mutant = n
             TURNS = if (n in long) 3_000 else 900
             println("PROBE start $n ${names[n]}")
@@ -53,6 +56,7 @@ class MutantsIosTest {
             if (goesOn()) AvNodeGraphIosTest().let { t -> failed(t::`an engine stopped just before a segment's end never reaches done`, t::close)?.let { killed += "an engine stopped just before a segment's end never reaches done [$it]" } }
             if (goesOn()) AvNodeGraphIosTest().let { t -> failed(t::`songs join whatever the frames of a render`, t::close)?.let { killed += "songs join whatever the frames of a render [$it]" } }
             if (goesOn()) AvNodeGraphIosTest().let { t -> failed(t::`a seek near the end joins the next song and one inside the last buffer goes on to it`, t::close)?.let { killed += "a seek near the end joins the next song and one inside the last buffer goes on to it [$it]" } }
+            if (goesOn()) AvNodeGraphIosTest().let { t -> failed(t::`a slot's render goes on counting its song's frames after its segment's end`, t::close)?.let { killed += "a slot's render goes on counting its song's frames after its segment's end [$it]" } }
             if (goesOn()) AvNodeGraphIosTest().let { t -> failed(t::`a song shorter than a render plays and the next one after it`, t::close)?.let { killed += "a song shorter than a render plays and the next one after it [$it]" } }
             if (goesOn()) AvNodeGraphIosTest().let { t -> failed(t::`a slot's mixer tells its node's time whatever stops or starts`, t::close)?.let { killed += "a slot's mixer tells its node's time whatever stops or starts [$it]" } }
             if (goesOn()) AvNodeGraphIosTest().let { t -> failed(t::`an engine that renders nothing plays nothing and the next play sounds`, t::close)?.let { killed += "an engine that renders nothing plays nothing and the next play sounds [$it]" } }
@@ -64,17 +68,28 @@ class MutantsIosTest {
             if (goesOn()) PlayerGraphIosTest().let { t -> failed(t::`Repeat all goes round to the first song and Repeat off ends the queue after it`, t::close)?.let { killed += "Repeat all goes round to the first song and Repeat off ends the queue after it [$it]" } }
             if (n in long && goesOn()) PlayerGraphIosTest().let { t -> failed(t::`the player's own ticks schedule each next song ahead of its start`, t::close)?.let { killed += "the player's own ticks schedule each next song ahead of its start [$it]" } }
             if (goesOn()) PlayerGraphIosTest().let { t -> failed(t::`a queue of one song stores its start once it ended and a new player plays it from there`, t::close)?.let { killed += "a queue of one song stores its start once it ended and a new player plays it from there [$it]" } }
+            if (goesOn()) PlayerGraphIosTest().let { t -> failed(t::`a queue whose last done never comes was heard whole and parks at its start`, t::close)?.let { killed += "a queue whose last done never comes was heard whole and parks at its start [$it]" } }
             if (goesOn()) PlayerGraphIosTest().let { t -> failed(t::`a pause before the first tick stores its place too`, t::close)?.let { killed += "a pause before the first tick stores its place too [$it]" } }
             if (goesOn()) PlayerGraphIosTest().let { t -> failed(t::`a new player goes on from the song and place the one before it paused at`, t::close)?.let { killed += "a new player goes on from the song and place the one before it paused at [$it]" } }
             println("PROBE mutant $n ${names[n]} (${round.elapsedNow().inWholeSeconds} s, $cut not run): ${if (killed.isEmpty()) "ALIVE" else "killed by ${killed.size}: " + killed.joinToString(" | ")}")
+            if (n == 0) {
+                TURNS = 3_000
+                probeHold = true
+                var bad = 0
+                var runs = 0
+                val from = TimeSource.Monotonic.markNow()
+                while (runs < 300 && from.elapsedNow() < 15.minutes) {
+                    runs++
+                    AvNodeGraphIosTest().let { t -> failed(t::`two songs at 1_04 back to back render no silent and no doubled frame`, t::close)?.let { why -> bad++; println("PROBE 1.04 round $runs: $why") } }
+                }
+                probeHold = false
+                println("PROBE 1.04 failed $bad of $runs in ${from.elapsedNow()}, handlers run $handled of $scheduled")
+            }
         }
-        mutant = 0
-        var bad = 0
-        repeat(300) { AvNodeGraphIosTest().let { t -> failed(t::`two songs at 1_04 back to back render no silent and no doubled frame`, t::close)?.let { why -> bad++; println("PROBE 1.04 round $it: $why") } } }
-        println("PROBE 1.04 failed $bad of 300")
         mutant = 35
         AvNodeGraphIosTest().let { t -> println("PROBE mutant $mutant ${names[mutant]}: ${failed(t::`the completion handler runs on the main thread`, t::close) ?: "ALIVE"}") }
         mutant = 0
+        TURNS = 3_000
         println("PROBE done")
     }
 }

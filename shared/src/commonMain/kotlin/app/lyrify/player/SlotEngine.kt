@@ -93,6 +93,11 @@ interface SlotListener {
  */
 private const val NEXT_AHEAD_MS: Long = 5_000
 
+internal var mutant = 0
+internal var probeHold = false
+internal var scheduled = 0
+@kotlin.concurrent.Volatile internal var handled = 0
+
 /**
  * How long after its end was heard a song whose done has not come ends by itself: more than the path's delay was off
  * offline (6 ms at most), so nothing of it is cut and a done on time comes first, and less than a tick.
@@ -267,7 +272,7 @@ class SlotEngine(
         val segment = current ?: return@entry
         val render = rendered(segment) ?: return@entry
         failedInARow = 0
-        if (heard(segment, render, graph.pathDelayUs + END_MARGIN_US) > segment.format.frames) return@entry ended(segment)
+        if (!(mutant == 45) && heard(segment, render, (if ((mutant == 46)) -300_000L else graph.pathDelayUs + END_MARGIN_US)) > segment.format.frames) return@entry probeEnd(segment)
         lookAhead()
     }
 
@@ -434,7 +439,19 @@ class SlotEngine(
     }
 
     /** [segment] played to its end: on to the next song, already scheduled or started now, or the queue's end. */
+    private var due: Pair<Segment, kotlin.time.TimeMark>? = null
+
+    /** Probe: in the loops, holds the tick's end for 5 s to see whether the done comes late or never. */
+    private fun probeEnd(segment: Segment) {
+        val since = due?.takeIf { it.first === segment }?.second ?: kotlin.time.TimeSource.Monotonic.markNow().also { due = segment to it }
+        if (probeHold && since.elapsedNow().inWholeMilliseconds < 5_000) return
+        if (probeHold) println("PROBE NEVER in 5 s, handlers run $handled of $scheduled")
+        due = null
+        ended(segment)
+    }
+
     private fun ended(segment: Segment) {
+        due?.takeIf { it.first === segment }?.let { println("PROBE LATE done came ${it.second.elapsedNow()} after the tick would have ended it"); due = null }
         if (segment !== current) return
         val at = nextIndex()
         if (at < 0) return end()

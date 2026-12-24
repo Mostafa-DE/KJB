@@ -26,7 +26,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * AVAudioEngine's graph as [SlotEngine] drives it, rendered by hand and measured sample by sample (I3-D8). Each fixture
@@ -88,12 +87,6 @@ class AvNodeGraphIosTest {
     private fun playToEnd(blocks: Int = 1) {
         engine.setPlayWhenReady(true)
         val ended = mainUntil(each = { output.render(blocks); engine.tick() }) { "ended" in told }
-        if (!ended) {
-            val from = kotlin.time.TimeSource.Monotonic.markNow()
-            val before = handled
-            val late = mainUntil(within = 60.seconds, turns = 0, each = { output.render(blocks); engine.tick() }) { "ended" in told }
-            println("PROBE LATE mutant $mutant: ended $late after ${from.elapsedNow()} more, handlers run $before then $handled of $scheduled scheduled, told $told")
-        }
         assertTrue(ended, "not ended: $told, last render ${graph.lastRender(0)} ${graph.lastRender(1)}, ${output.heard()}")
         output.render(12)
     }
