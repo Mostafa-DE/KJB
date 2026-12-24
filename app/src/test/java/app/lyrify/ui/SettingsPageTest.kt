@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -122,6 +123,13 @@ class SettingsPageTest {
         compose.onNodeWithText(sharedWords(SettingItem.TABS.title)).assertIsDisplayed()
     }
 
+    @Test
+    fun `the bottom bar's page lists the tabs this phone's KJB has, and no other`() {
+        show(iphone) { BottomBarScreen(Settings(), onChange = {}) {} }
+        val listed = DockTab.entries.filter { compose.onAllNodes(hasText(sharedWords(it.label)) and isToggleable()).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS, DockTab.QUEUES, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
+    }
+
     private val rows = SettingItem.entries.filter { it.page == null }
 
     /** The features UiGraph.ios.kt gives the iPhone. */
@@ -129,7 +137,7 @@ class SettingsPageTest {
         it.copy(
             ai = false, downloads = false, startWhenConnected = false, widgets = false, lockLyrics = false, crossfade = false, updates = false,
             camp = false, player = false, playCounts = false, suggestions = false, backupFiles = false,
-            mediaService = false, phoneAccess = false, crashReports = false,
+            insights = false, books = false, mediaService = false, phoneAccess = false, crashReports = false,
         )
     }
 

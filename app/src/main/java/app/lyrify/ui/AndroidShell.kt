@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lyrify.BuildConfig
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
@@ -283,7 +284,7 @@ fun AppShell(
                                         DockTab.INSIGHTS -> ListeningPage(Page.Listening, root = true)
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
                                         DockTab.SEARCH -> SearchPage()
-                                        DockTab.TOOLS -> ToolsScreen(rows, nav::open)
+                                        DockTab.TOOLS -> AndroidToolsScreen(rows, nav::open)
                                     }
                                     else -> PageContent(page, settings, onSettings, grants, ai, aiActions, aiCounts?.first, aiCounts?.second ?: 0, counts, backup, versionName, checkActions, checkAnswers)
                                 }
@@ -357,7 +358,7 @@ fun AppShell(
         // A Camp: what it says once, the host's answer to Ask to skip, a song tapped in a Camp, another version of its song.
         CampHost()
         // What's new after an update, once, at a calm moment (WhatsNew.kt).
-        WhatsNewHost(settings.nav.whatsNewSeen, settings.nav.tourSeen, rememberCampView().phase, onSettings)
+        WhatsNewHost(settings.nav.whatsNewSeen, settings.nav.tourSeen, rememberCampView().phase, onSettings, BuildConfig.VERSION_CODE)
     }
     // A page that left its stack forgets its saved scroll and fields.
     var kept by remember { mutableStateOf(state) }
@@ -414,8 +415,8 @@ private fun PageContent(
         Page.LibraryTabs -> LibraryTabsScreen(settings, onSettings) { back() }
         is Page.BottomBar -> BottomBarScreen(settings, onSettings, page.found) { back() }
         is Page.WidgetSettings -> WidgetSettingsScreen(settings, onSettings, onOpen = nav::open, found = page.found) { back() }
-        Page.Licences -> LicencesPage()
-        is Page.Licence -> LicencePage(page)
+        Page.Licences -> AndroidLicencesPage()
+        is Page.Licence -> AndroidLicencePage(page)
     }
 }
 

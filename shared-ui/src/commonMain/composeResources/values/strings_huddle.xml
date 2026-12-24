@@ -766,4 +766,5 @@
     <string name="set_huddle_ask_auto">Send automatically</string>
     <string name="set_huddle_ask_on">You choose Send or Not now, in a notification or on the Huddle page</string>
     <string name="set_huddle_ask_off">Songs friends ask for go from your phone at once</string>
+    <string name="huddle_tool_none">Send songs to friends</string>
 </resources>

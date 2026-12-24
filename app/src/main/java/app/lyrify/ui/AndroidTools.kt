@@ -1,23 +1,12 @@
 package app.lyrify.ui
 
 import android.text.format.Formatter
-import androidx.annotation.DrawableRes
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,15 +15,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lyrify.R
@@ -42,32 +26,14 @@ import app.lyrify.addon.AddonState
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.dupes.TrashedSong
-import app.lyrify.huddle.HuddleState
-import app.lyrify.huddle.Received
 import app.lyrify.overnight.NightStatus
-import app.lyrify.settings.DockTab
 import kotlinx.coroutines.launch
 
-/** The rows of Tools, in order: KJB's 2.0 features with Trash after Duplicates and Bookmarks after Tones, Covers & tags, then Insights, Huddle and Settings. */
-enum class Tool(@StringRes val title: Int, @DrawableRes val icon: Int, val page: Page) {
-    CHECK(R.string.check_title, R.drawable.ic_help_fill, Page.Check(null)),
-    DUPLICATES(R.string.dupes_title, R.drawable.ic_content_copy, Page.Duplicates),
-    TRASH(R.string.trash_title, R.drawable.ic_delete, Page.Trash),
-    TONES(R.string.tones_title, R.drawable.ic_ring_volume, Page.Tones),
-    BOOKMARKS(R.string.bookmarks_title, R.drawable.ic_bookmark, Page.Bookmarks),
-    COVERS_TAGS(R.string.tools_covers, R.drawable.ic_sell, Page.CoversTags),
-    DOWNLOADS(R.string.dl_title, R.drawable.ic_download, Page.Downloads),
-    AI(R.string.ai_title, R.drawable.ic_auto_awesome, Page.Ai),
-    INSIGHTS(R.string.stats_title, R.drawable.ic_bar_chart, Page.Listening),
-    HUDDLE(R.string.huddle_title, R.drawable.ic_group, Page.Huddle()),
-    SETTINGS(R.string.settings_title, R.drawable.ic_settings, Page.Settings()),
-}
-
 /**
- * A row's one-line status (on Tools, and the Favourites row on Songs): a string, a plural with its count, a plural with
- * its count and a size ("3 songs · 24 MB"), or the AI tile's value and label.
+ * The status of a row only Android has, in :app's words: a string, a plural with its count, a plural with its count and a
+ * size ("3 songs · 24 MB"), or the AI tile's value and label.
  */
-sealed interface ToolLine {
+sealed interface ToolLine : EntryLine {
     data class Text(@StringRes val res: Int) : ToolLine
 
     data class Count(@PluralsRes val res: Int, val count: Int) : ToolLine
@@ -75,10 +41,15 @@ sealed interface ToolLine {
     data class CountBytes(@PluralsRes val res: Int, val count: Int, val bytes: Long) : ToolLine
 
     data class Ai(val value: TileValue, @StringRes val label: Int) : ToolLine
-}
 
-/** A Tools row: its status [line], a count [badge] (songs to check, groups not opened yet, albums to review), and a [dot] (AI needs the user). */
-data class ToolRow(val tool: Tool, val line: ToolLine?, val badge: Int? = null, val dot: Boolean = false)
+    @Composable
+    override fun text(): String = when (this) {
+        is Text -> stringResource(res)
+        is Count -> pluralStringResource(res, count, count)
+        is CountBytes -> pluralStringResource(res, count, count, Formatter.formatShortFileSize(LocalContext.current, bytes))
+        is Ai -> stringResource(R.string.tools_ai_line, tileText(value), stringResource(label))
+    }
+}
 
 /**
  * The rows of Tools for what each feature says now: [checks] songs to check, Duplicates' [dupes] view and [dupesBadge]
@@ -139,115 +110,29 @@ private fun aiLine(ai: AiState, waiting: Int?): ToolLine? {
     }
 }
 
-/**
- * Huddle's line on Tools: how many friends, with the cards not opened yet among the newest friends sent ([inbox],
- * [app.lyrify.huddle.Huddle.inbox]) as its badge; what it is for before the first.
- */
-fun huddleEntry(state: HuddleState, inbox: List<Received>): EntryRow = when {
-    state.friends.isNotEmpty() -> {
-        val here = state.friends.mapTo(HashSet()) { it.id }
-        EntryRow(ToolLine.Count(R.plurals.huddle_friends, state.friends.size), inbox.count { !it.opened && it.friend in here }.takeIf { it > 0 })
-    }
-    // A friend request in a Camp (F2) is not one of yours waiting.
-    state.invites.any { it.forSelf == null } -> EntryRow(ToolLine.Text(R.string.huddle_tool_waiting), null)
-    else -> EntryRow(ToolLine.Text(R.string.huddle_tool_none), null)
-}
-
-/** The Tools row's state ([huddleEntry]); null until Huddle is read. */
-@Composable
-fun huddleRow(): EntryRow? {
-    val inbox = rememberHuddleInbox()
-    return rememberHuddleState()?.let { huddleEntry(it, inbox.orEmpty()) }
-}
-
-@Composable
-internal fun ToolLine.text(): String = when (this) {
-    is ToolLine.Text -> stringResource(res)
-    is ToolLine.Count -> pluralStringResource(res, count, count)
-    is ToolLine.CountBytes -> pluralStringResource(res, count, count, Formatter.formatShortFileSize(LocalContext.current, bytes))
-    is ToolLine.Ai -> stringResource(R.string.tools_ai_line, tileText(value), stringResource(label))
-}
-
 // The screens
 
 /**
- * Tools, the third tab: Check these, Duplicates, Trash, Tones, Bookmarks, Covers & tags and AI lyrics, each with its status and
- * badge, then Settings on its own. The banners say when the song list can't be read or KJB can't see the music app; while
- * lookups failed, "Retry" is here too, whatever plays (2.0 had it on its Now tab).
+ * Tools on Android: over the rows, the banners say when the song list can't be read or KJB can't see the music app, and
+ * while lookups failed, "Retry" is here too, whatever plays (2.0 had it on its Now tab).
  */
 @Composable
-fun ToolsScreen(rows: List<ToolRow>, onOpen: (Page) -> Unit) {
+fun AndroidToolsScreen(rows: List<ToolRow>, onOpen: (Page) -> Unit) {
     val lyrics = LocalLyrics.current
     val failed = remember(lyrics.ledger) { lyrics.ledger.counts()[LyricsStatus.ERROR] ?: 0 }
     val dupes = rememberDuplicates()
     // Trash's line: what the phone's trash holds now, whichever app moved songs there.
     LaunchedEffect(dupes) { dupes.refreshTrashed() }
-    PageFrame(
-        topBar = { under, backdrop ->
-            MainTopBar(DockTab.TOOLS, under, backdrop)
-        },
-    ) { padding ->
-        val reduced = LocalReducedMotion.current
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp)) {
-            item(key = "banners", contentType = "banners") { LyricsBanners(lyrics, Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 12.dp)) }
-            if (failed > 0) {
-                item(key = "retry", contentType = "retry") {
-                    LyrifyCard(rowMotion(reduced).fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, bottom = 16.dp)) {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { RetryRow(failed, lyrics.retrying, canRetry = lyrics.connected, lyrics.onRetryFailed) }
-                    }
-                }
-            }
-            item(key = "tools", contentType = "group") {
-                GroupedRows(rowMotion(reduced)) {
-                    rows.filter { it.tool != Tool.SETTINGS }.forEachIndexed { index, row -> ToolRowView(row, first = index == 0) { onOpen(row.tool.page) } }
-                }
-            }
-            item(key = "settings", contentType = "settings") {
-                Column(rowMotion(reduced)) {
-                    Spacer(Modifier.height(16.dp))
-                    GroupedRows { rows.filter { it.tool == Tool.SETTINGS }.forEach { row -> ToolRowView(row, first = true) { onOpen(row.tool.page) } } }
+    val reduced = LocalReducedMotion.current
+    ToolsScreen(rows, onOpen) {
+        item(key = "banners", contentType = "banners") { LyricsBanners(lyrics, Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 12.dp)) }
+        if (failed > 0) {
+            item(key = "retry", contentType = "retry") {
+                LyrifyCard(rowMotion(reduced).fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, bottom = 16.dp)) {
+                    Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { RetryRow(failed, lyrics.retrying, canRetry = lyrics.connected, lyrics.onRetryFailed) }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ToolRowView(row: ToolRow, first: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val (tile, onTile) = toolTile(row.tool)
-    val line = row.line?.text()
-    GroupedRow(
-        row.tool.icon,
-        stringResource(row.tool.title),
-        tile = tile,
-        onTile = onTile,
-        first = first,
-        supporting = line?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        onClick = onClick,
-        minHeight = 72.dp,
-        trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.badge?.let { CountBadge(it) }
-                if (row.dot) {
-                    val attention = stringResource(R.string.nav_attention)
-                    DotBadge(Modifier.semantics { contentDescription = attention })
-                }
-                Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
-            }
-        },
-    )
-}
-
-/** The squircle behind a row's icon: Check these in its status tone, AI lyrics in the brand's, the rest neutral. */
-@Composable
-private fun toolTile(tool: Tool): Pair<Color, Color> {
-    val colors = MaterialTheme.colorScheme
-    val brand = LocalBrandColors.current
-    return when (tool) {
-        Tool.CHECK -> LocalStatusColors.current[Tone.CHECK].let { it.container to it.onContainer }
-        Tool.AI -> brand.highlightContainer to brand.onHighlightContainer
-        else -> colors.surfaceContainerHighest to colors.onSurfaceVariant
     }
 }
 

@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalObjCRefinement::class)
-
 package app.lyrify.ui
 
 import androidx.compose.foundation.background
@@ -151,8 +149,6 @@ import app.lyrify.sharedui.settings_advanced
 import app.lyrify.sharedui.settings_done
 import app.lyrify.sharedui.settings_title
 import app.lyrify.sharedui.version_label
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -620,8 +616,7 @@ private val ThemeChoice.detail: StringResource
     }
 
 /** The bar's look in words: Standard or Slim. */
-@HiddenFromObjC
-val DockStyle.label: StringResource
+internal val DockStyle.label: StringResource
     get() = when (this) {
         DockStyle.STANDARD -> Res.string.set_bar_standard
         DockStyle.SLIM -> Res.string.set_bar_slim
