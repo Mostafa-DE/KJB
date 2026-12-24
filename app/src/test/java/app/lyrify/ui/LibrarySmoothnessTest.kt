@@ -1304,9 +1304,10 @@ class LibrarySmoothnessTest {
         compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(graph) { PlaylistsPage() } } } }
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Recently added, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, asked.get())
-        // Most played, Recently played, and Not played, which asks once more over all time.
+        // Most played, Recently played, and Not played, which asks for Most played's over all time.
         compose.runOnIdle { graph = counted(playCounts = true) }
-        compose.waitUntil(10_000) { asked.get() >= 3 }
+        // The count alone never lets Robolectric's main looper draw the new page.
+        compose.waitUntil(10_000) { compose.waitForIdle(); asked.get() >= 3 }
     }
 
     @Test
