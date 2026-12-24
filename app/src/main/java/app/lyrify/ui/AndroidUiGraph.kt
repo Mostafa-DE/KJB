@@ -56,9 +56,9 @@ import kotlinx.datetime.toJavaYearMonth
 /** [UiGraph] on Android: each member forwards to the graphs its screen read before it moved, so what they own stays. */
 class AndroidUiGraph(
     private val context: Context,
-    // Both unread: other branches still pass them. They go once the U3 and U4 lanes have landed.
+    // Unread: other branches still pass it. It goes once the U3 and U4 lanes have landed.
     resources: Resources,
-    toasts: ToastState,
+    private val toasts: ToastState,
 ) : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
