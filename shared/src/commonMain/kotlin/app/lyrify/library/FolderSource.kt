@@ -172,12 +172,13 @@ class FolderSource(
     }
 
     /**
-     * The `.lrc` beside [ref]'s song, read as UTF-8 as on Android; null without one KJB reads ([fileOf], [readSidecar]), and
+     * The `.lrc` beside [ref]'s song, or `.LRC`, read as UTF-8 as on Android; null without one KJB reads ([fileOf], [readSidecar]), and
      * while it cannot be read (the phone is locked), so never keep a null as "no lyrics". Blocking.
      */
     fun readLrc(ref: SongRef): String? = try {
-        LrcFormat.sidecarPath(ref.path)?.takeIf { fileOf(SongRef(it)) != null }
-            ?.let { readSidecar(files, root / it.removePrefix(DOCUMENTS)) }?.decodeToString()
+        LrcFormat.sidecarPath(ref.path)?.removeSuffix(LYRICS)?.let { name ->
+            spellings(LYRICS).firstNotNullOfOrNull { type -> (name + type).takeIf { fileOf(SongRef(it)) != null }?.let { readSidecar(files, root / it.removePrefix(DOCUMENTS)) } }
+        }?.decodeToString()
     } catch (_: IOException) {
         null
     }
@@ -233,11 +234,13 @@ class FolderSource(
                 importing.withLock {
                     fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/"))
                     fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
-                    fun same(at: Path, file: Picked): Boolean = files.exists(at) && content(at) == content(parts.getValue(file))
-                    /** Where [file]'s song is already under [name]; Finder may have put it in with capitals in its type. */
-                    fun held(name: String, file: Picked): Path? = file.type.fold(listOf("")) { made, char -> made.flatMap { listOf(it + char, it + char.uppercaseChar()) } }.distinct().map { folder / "$name.$it" }.firstOrNull { same(it, file) }
+                    /** What has [name] and [file]'s type here. */
+                    fun here(name: String, file: Picked): List<Path> = spellings(file.type).map { folder / "$name.$it" }.filter(files::exists)
+                    fun same(at: Path, file: Picked): Boolean = content(at) == content(parts.getValue(file))
+                    /** Where [file] is already under [name]. */
+                    fun held(name: String, file: Picked): Path? = here(name, file).firstOrNull { same(it, file) }
                     val names = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
-                    val free = names.first { name -> music.all { held(name, it) != null } || left.all { file -> at(name, file).let { !files.exists(it) || same(it, file) } } }
+                    val free = names.first { name -> music.all { held(name, it) != null } || left.all { file -> here(name, file).all { same(it, file) } } }
                     var own = free
                     val before = songs.size
                     for (file in music) {
@@ -255,10 +258,9 @@ class FolderSource(
                         left -= file
                     }
                     for (file in words) {
-                        val to = at(own, file)
                         when {
-                            same(to, file) -> Unit
-                            put(parts.getValue(file), to) -> if (songs.size == before) lyrics++
+                            held(own, file) != null -> Unit
+                            here(own, file).isEmpty() && put(parts.getValue(file), at(own, file)) -> if (songs.size == before) lyrics++
                             // Its song has other lyrics here, which stay.
                             else -> failed += file.name
                         }
@@ -291,6 +293,9 @@ class FolderSource(
             source.buffer().readAll(blackholeSink())
             source.hash.hex()
         }
+
+    /** [type] in every mix of small and capital letters, as Finder may have put a file in; all small first. */
+    private fun spellings(type: String): List<String> = type.fold(listOf("")) { made, char -> made.flatMap { listOf(it + char, it + char.uppercaseChar()) } }.distinct()
 
     /** Moves [part] to [to]; false when something has that name. */
     private fun put(part: Path, to: Path): Boolean {

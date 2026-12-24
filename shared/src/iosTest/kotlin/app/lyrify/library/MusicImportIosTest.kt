@@ -122,7 +122,7 @@ class MusicImportIosTest {
     }
 
     @Test
-    fun `a song with a backslash waits for its lyrics file so the two are never parted`() = runBlocking {
+    fun `a song with a backslash waits for its lyrics file`() = runBlocking {
         listOf("AC\\DC.mp3", "AC\\DC.lrc", "Tide Bell.mp3").forEach { write("library/$it") }
 
         withAttribute("$temporary/library/AC\\DC.lrc", NSFileImmutable, value = true, back = false) {
@@ -140,12 +140,15 @@ class MusicImportIosTest {
         write("files/Wren/Locked/01.mp3")
         // A song still in iCloud, as iOS may list it.
         write("files/Wren/.Paper Lantern.mp3.icloud")
-        // Folders still in iCloud, and a cover, which nobody asked for.
-        listOf("Glass Harbour", "Night Ferry Vol. 2", "cover.jpg").forEach { write("files/Wren/.$it.icloud") }
+        // Folders still in iCloud, S.O.S named as source code is, and a cover and notes, which nobody asked for.
+        listOf("Glass Harbour", "Night Ferry Vol. 2", "S.O.S", "cover.jpg", "notes.txt").forEach { write("files/Wren/.$it.icloud") }
+        // A folder named as a song is, once iOS has brought it here.
+        write("files/Wren/.Tin Roof.mp3.icloud")
+        write("files/Wren/Tin Roof.mp3/cover.jpg")
 
         withAttribute("$temporary/files/Wren/Locked", NSFilePosixPermissions, value = 0, back = 448) {
             val imported = import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Wren")))
-            assertEquals(Imported(listOf(SongRef("kjb-docs:/Wren/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Glass Harbour", "Night Ferry Vol. 2", "Locked", "Paper Lantern.mp3")), imported)
+            assertEquals(Imported(listOf(SongRef("kjb-docs:/Wren/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Glass Harbour", "Night Ferry Vol. 2", "S.O.S", "Locked", "Paper Lantern.mp3", "Tin Roof.mp3")), imported)
         }
     }
 

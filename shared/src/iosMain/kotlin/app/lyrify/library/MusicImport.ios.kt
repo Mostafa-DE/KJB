@@ -61,6 +61,9 @@ import platform.MediaPlayer.MPMediaQuery
 import platform.UIKit.UIApplication
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UniformTypeIdentifiers.UTType
+import platform.UniformTypeIdentifiers.UTTypeImage
+import platform.UniformTypeIdentifiers.UTTypeSourceCode
+import platform.UniformTypeIdentifiers.UTTypeText
 import platform.posix.ENOSPC
 import kotlin.coroutines.resume
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -193,8 +196,9 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                 when {
                     // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
                     child.startsWith('.') && child.endsWith(".icloud") -> file(path, child.removeSurrounding(".", ".icloud"), folders + name).let { file ->
-                        // With a type iOS doesn't know it may be a folder, whose songs can't be seen from here.
-                        if (file.type in FolderSource.READ || UTType.typeWithFilenameExtension(file.type)?.isDynamic() == false) listOf(file) else emptyList<Picked>().also { unread += file.name }
+                        // What isn't plainly a picture or a text may be a folder, whose songs can't be seen from here: R.E.M has source code's type.
+                        val plain = UTType.typeWithFilenameExtension(file.type)?.run { conformsToType(UTTypeImage) || conformsToType(UTTypeText) && !conformsToType(UTTypeSourceCode) }
+                        if (file.type in FolderSource.READ || plain == true) listOf(file) else emptyList<Picked>().also { unread += file.name }
                     }
                     child.startsWith('.') -> emptyList()
                     else -> list("$path/$child", folders + name, unread)
@@ -211,6 +215,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
     }
 
     private fun copy(from: String, to: Path) {
+        if (manager.attributesOfItemAtPath(from, null)?.get(NSFileType) != NSFileTypeRegular) throw IOException("no file") // a folder from iCloud named as a song is
         memScoped {
             val error = alloc<ObjCObjectVar<NSError?>>()
             if (!manager.copyItemAtPath(from, to.toString(), error.ptr)) throw failure("not copied", error.value)
