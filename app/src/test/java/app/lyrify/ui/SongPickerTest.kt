@@ -93,8 +93,18 @@ class SongPickerTest {
         compose.runOnIdle { assertEquals(1, dismissed) }
     }
 
-    private fun show(songs: List<LedgerEntry>) = compose.setContent {
-        CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
+    @Test
+    fun `on a phone whose songs are the KJB folder's, with no songs it says to add them there`() {
+        show(emptyList(), object : UiGraph by uiGraph {
+            override val features = uiGraph.features.copy(otherPlayers = false)
+        })
+        shown("No songs yet")
+        shown("Add songs to the KJB folder in the Files app.")
+        assertEquals(0, compose.onAllNodesWithText("Play a song in any music app.").fetchSemanticsNodes().size)
+    }
+
+    private fun show(songs: List<LedgerEntry>, graph: UiGraph = uiGraph) = compose.setContent {
+        CompositionLocalProvider(LocalToasts provides remember { ToastState() }, LocalUiGraph provides graph) {
             LyrifyTheme { SongPickerScreen(LedgerState(entries = songs.associateBy { it.path }), onDismiss = { dismissed++ }) { picked += it } }
         }
     }

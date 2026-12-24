@@ -274,6 +274,28 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun aSortSheetOffersTheSortsByPlaysOnlyWherePlaysAreKept() {
+        val app = uiGraph
+        var kept by mutableStateOf(true)
+        compose.setContent {
+            val ledger = remember { mutableStateOf(LedgerState()) }
+            Shell(ledger) {
+                val graph = remember(kept) {
+                    object : UiGraph by app {
+                        override val features = app.features.copy(playCounts = kept)
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph) { ListSortSheet(SongList.PLAYLIST, ListSort.OWN, "Custom order", onSort = {}, onDismiss = {}) }
+            }
+        }
+        fun offered() = listOf("Custom order", "Date added", "Play count", "Last played").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { offered().size == 4 }
+        compose.runOnIdle { kept = false }
+        compose.waitForIdle()
+        assertEquals(listOf("Custom order", "Date added"), offered())
+    }
+
+    @Test
     fun favouritesByDateAddedListTheNewestFirstAndTheOtherWayRoundAsTheSheetSays() {
         // Owner's report (2026-12-04): Favourites by Date added, Newest first, did not list the newest first. Chosen in
         // the sheet as the owner does; titles and the favourites' own order are neither date order.
