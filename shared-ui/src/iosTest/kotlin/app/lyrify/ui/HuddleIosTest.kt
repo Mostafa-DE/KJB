@@ -1,6 +1,9 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
@@ -28,8 +31,12 @@ class HuddleIosTest {
         val wren = Friend("f-wren", "Wren", "out-w", "in-w", "ok", "ik", "join-w", addedAt = 1)
         val card = Card(CardKind.SONG, listOf(CardSong("Made-up Tide", "Made-up Band", "Made-up Album", 200_000)))
         val taps = mutableListOf<String>()
+        var plays by mutableStateOf(false)
         setContent {
-            CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
+            val graph = object : UiGraph by IosUiGraph {
+                override val features = IosUiGraph.features.copy(player = plays)
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
                 LyrifyTheme {
                     FromCard(Received("m1", wren.id, 1_000, card), wren, 61_000, null, Modifier, onOpen = { taps += "open $it" }, onSendBack = { taps += "back" }, onHide = { taps += "hide" })
                 }
@@ -37,6 +44,10 @@ class HuddleIosTest {
         }
         onNodeWithText("Wren sent you a song").assertExists()
         onNodeWithText("Made-up Tide").assertExists()
+        // Changed on purpose (U2h-a): no Play until the iPhone has its player (U3h).
+        onNodeWithText("Play").assertDoesNotExist()
+        plays = true
+        waitForIdle()
         onNodeWithText("Play").performClick()
         // Changed on purpose (U2h-a): no song picker on the iPhone until U4b, so nothing to send back with.
         onNodeWithText("Send back").assertDoesNotExist()

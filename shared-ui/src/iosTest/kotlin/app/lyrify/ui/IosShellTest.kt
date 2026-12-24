@@ -80,7 +80,11 @@ class IosShellTest {
     private val offline = OfflineGraph()
 
     @BeforeTest
-    fun open() = own.start()
+    fun open() {
+        // As MainViewController sets it at KJB's launch.
+        coverPort = IosCovers
+        own.start()
+    }
 
     @AfterTest
     fun close() {
