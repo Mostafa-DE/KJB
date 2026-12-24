@@ -92,14 +92,12 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CampPhase
 import app.lyrify.library.Library
 import app.lyrify.library.displayTitle
-import app.lyrify.player.PlayerConnection
-import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -217,7 +215,8 @@ private fun OneQueuePage(id: String) {
     val pageSurface = MaterialTheme.colorScheme.background
     val nav = LocalNavigator.current
     val context = LocalContext.current
-    val connection = remember(context) { PlayerGraph.connection(context) }
+    val graph = LocalUiGraph.current
+    val connection = remember(graph) { graph.player }
     val book by connection.book.collectAsStateWithLifecycle()
     val ui by connection.ui.collectAsStateWithLifecycle()
     val library by connection.library.collectAsStateWithLifecycle()
@@ -442,7 +441,7 @@ internal enum class QueueDialog { RENAME, DELETE, SAVE_AS_PLAYLIST }
  * dialog, the page, and the More sheet Rename is opened from on the Queues page.
  */
 @Composable
-internal fun QueueDialogs(dialog: QueueDialog?, queue: Queue?, book: QueueBook, connection: PlayerConnection, onDone: () -> Unit, onDeleting: (Queue) -> Unit) {
+internal fun QueueDialogs(dialog: QueueDialog?, queue: Queue?, book: QueueBook, connection: PlayerUiPort, onDone: () -> Unit, onDeleting: (Queue) -> Unit) {
     if (dialog == null || queue == null) return
     val context = LocalContext.current
     val nav = LocalNavigator.current
@@ -479,7 +478,7 @@ internal fun QueueDialogs(dialog: QueueDialog?, queue: Queue?, book: QueueBook, 
 }
 
 @Composable
-private fun SaveAsPlaylistDialog(queue: Queue, connection: PlayerConnection, onDone: () -> Unit) {
+private fun SaveAsPlaylistDialog(queue: Queue, connection: PlayerUiPort, onDone: () -> Unit) {
     val context = LocalContext.current
     val toasts = LocalToasts.current
     val resources = LocalResources.current
@@ -530,7 +529,8 @@ fun QueueSheet(onClose: () -> Unit) {
     val sheetSurface = LocalChromeColors.current.sheet
     val nav = LocalNavigator.current
     val context = LocalContext.current
-    val connection = remember(context) { PlayerGraph.connection(context) }
+    val graph = LocalUiGraph.current
+    val connection = remember(graph) { graph.player }
     val book by connection.book.collectAsStateWithLifecycle()
     if (campCopy(rememberCampView(), book.current, playing = true)) {
         CampQueue(onClose, window = false)
@@ -658,7 +658,7 @@ private fun LazyListScope.queueSongs(
     playing: Boolean,
     library: Library?,
     names: LibrarySettings,
-    connection: PlayerConnection,
+    connection: PlayerUiPort,
     reorder: Reorder,
     surface: Color,
     sheets: SongSheets,
@@ -685,7 +685,7 @@ private fun LazyListScope.songs(
     playing: Boolean,
     library: Library?,
     names: LibrarySettings,
-    connection: PlayerConnection,
+    connection: PlayerUiPort,
     reorder: Reorder,
     surface: Color,
     sheets: SongSheets,
@@ -706,8 +706,8 @@ private fun LazyListScope.songs(
 /** "Show file names", for the songs' titles. */
 @Composable
 internal fun rememberNames(): LibrarySettings {
-    val context = LocalContext.current
-    val flow = remember(context) { Lyrify.settings(context).settings.map { it.library } }
+    val graph = LocalUiGraph.current
+    val flow = remember(graph) { graph.settings.settings.map { it.library } }
     return flow.collectAsStateWithLifecycle(initialValue = LibrarySettings()).value
 }
 
@@ -719,7 +719,7 @@ private fun QueueSongRow(
     playing: Boolean,
     library: Library?,
     names: LibrarySettings,
-    connection: PlayerConnection,
+    connection: PlayerUiPort,
     reorder: Reorder,
     surface: Color,
     motion: Modifier,

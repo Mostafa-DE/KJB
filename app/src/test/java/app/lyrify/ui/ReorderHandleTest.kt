@@ -937,6 +937,44 @@ class ReorderHandleTest {
         }
     }
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test(timeout = TIMEOUT_MS)
+    fun playNextOnAQueueTheHostsCampTakesSaysTheSongOrHowManyWereAdded() {
+        // Refused, it says so: QueueUndoTest's playNextOnAQueue tests.
+        val activity = compose.activity
+        val core = PlayerGraph.core(activity)
+        val max = Messages.CAMP_ADD_MAX
+        fun songs(name: String, count: Int) = (1..count).map { SongRef("/storage/emulated/0/Music/KJB test/$name/$name $it.mp3") }
+        val queues = listOf("Paper Lantern" to 6, "Tide Bell" to 1, "Low Water" to max + 1)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        compose.runOnUiThread {
+            core.change {
+                queues.fold(QueueBook()) { book, (name, count) -> book.play(songs(name, count), 0, QueueSource(SourceKind.FOLDER, name, "$name songs"), now = 1).book }
+                    .play(songs("Glass Kite", 2), 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), now = 2).book
+            }
+        }
+        val start = core.book.value
+        campQueue(host = true) { QueuePage(Page.Queues) }
+        HuddleGraph.camp(activity).attach(CampPlayerFake)
+        val before = ids()
+        try {
+            val said = listOf(sharedPlural("camp_added_songs", 6, "6"), sharedWords("camp_added", "Tide Bell 1.mp3"), sharedPlural("camp_added_songs", max, "$max"))
+            queues.zip(said) { (name, _), words ->
+                toasts.current?.dismiss()
+                compose.onNodeWithText("$name songs", substring = true).performCustomAccessibilityActionWithLabel(activity.getString(R.string.lib_more))
+                settle()
+                compose.onNodeWithText(activity.getString(R.string.lib_play_next)).performClick()
+                runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); toasts.current != null } }
+                assertEquals(words, toasts.current?.toast?.text)
+            }
+            val added = queues.flatMap { (name, count) -> (1..minOf(count, max)).map { "$name $it" } }
+            assertEquals(added, HuddleGraph.camp(activity).queue().filter { it.first.id !in before }.map { it.first.card.title })
+            assertEquals("the queue playing as it was", start, core.book.value)
+        } finally {
+            HuddleGraph.camp(activity).attach(null)
+        }
+    }
+
     @Test(timeout = TIMEOUT_MS)
     fun aCardPlayHeldForTheCampsSheetIsANewPickEvenWhenAnEqualOneWaits() {
         // Two equal taps in a row (P-52): the second is held for the sheet too, so New and the note wait for its answer.

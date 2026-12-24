@@ -77,12 +77,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
+import app.lyrify.huddle.Messages
 import app.lyrify.library.Library
 import app.lyrify.library.displayTitle
 import app.lyrify.player.PlayNextTo
-import app.lyrify.player.PlayerConnection
-import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -107,7 +107,8 @@ import kotlin.math.roundToInt
 internal fun QueuesPage(root: Boolean) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
-    val connection = remember(context) { PlayerGraph.connection(context) }
+    val graph = LocalUiGraph.current
+    val connection = remember(graph) { graph.player }
     val book by connection.book.collectAsStateWithLifecycle()
     val ui by connection.ui.collectAsStateWithLifecycle()
     val library by connection.library.collectAsStateWithLifecycle()
@@ -234,12 +235,12 @@ private val PickedQueues = Saver<Set<String>?, ArrayList<String>>(save = { it?.l
  * did is said in the activity's scope ([say]), as the sheet goes.
  */
 @Composable
-private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConnection, say: (String, Int, Undo?) -> Unit, onDismiss: () -> Unit) {
+private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerUiPort, say: (String, Int, Undo?) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
-    val actions = rememberSongActions()
+    val camp = rememberCamp()
     val playNext = rememberPlayNextTo()
     val names = rememberNames()
     var renaming by remember { mutableStateOf(false) }
@@ -262,7 +263,9 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConn
                 if (playNext != null) ActionRow(R.drawable.ic_queue_play_next, stringResource(R.string.lib_play_next), supporting = stringResource(R.string.queue_play_next_line)) {
                     onDismiss()
                     if (playNext == PlayNextTo.CAMP) {
-                        lifecycle.launch { toasts.say(resources, actions.playNext(queue.items.map { it.song }, queue.items.firstOrNull()?.let { item -> connection.library.value?.resolver?.find(item.song)?.let { displayTitle(it, names) } ?: item.song.path.substringAfterLast('/') }.orEmpty())) }
+                        val songs = queue.items.map { it.song }
+                        val title = songs.firstOrNull()?.let { song -> connection.library.value?.resolver?.find(song)?.let { displayTitle(it, names) } ?: song.path.substringAfterLast('/') }.orEmpty()
+                        lifecycle.launch { toasts.show(Toast(campAddedWords(camp.add(songs), minOf(songs.distinctBy { it.path }.size, Messages.CAMP_ADD_MAX), title), R.drawable.ic_local_fire_department)) }
                     } else {
                         connection.playNext(queue.items.map { it.song })?.let { say(resources.getString(R.string.queue_play_next_done), R.drawable.ic_queue_play_next, it) }
                     }
