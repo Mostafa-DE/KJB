@@ -708,7 +708,7 @@ class AppShellTest {
     fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() {
         showShell(Tour(ended = true), track = null)
         val eyebrow = sharedWords("whats_new_eyebrow", RELEASES.first().name).uppercase()
-        runCatching { compose.waitUntil(5_000) { compose.onAllNodesWithText(eyebrow).fetchSemanticsNodes().isNotEmpty() } }
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(eyebrow)).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText(eyebrow).assertExists()
     }
 
