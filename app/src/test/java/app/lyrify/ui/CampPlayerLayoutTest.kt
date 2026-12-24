@@ -28,6 +28,7 @@ import coil3.request.transitionFactory
 import coil3.transition.Transition
 import coil3.request.SuccessResult
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -3484,6 +3485,7 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         val store = Lyrify.settings(activity)
         var open by mutableStateOf(true)
+        fun heartsSent() = runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] ?: 0
         inTheAppsCamp { moments ->
             var passed = false
             try {
@@ -3501,6 +3503,7 @@ class CampPlayerLayoutTest {
                 }
                 compose.onNodeWithContentDescription(sharedWords("camp_react_more")).performClick()
                 compose.waitForIdle()
+                assertEquals("no heart counted before the tap", 0, heartsSent())
                 // Frame by frame, so the float and the bubble are seen before they fade.
                 compose.mainClock.autoAdvance = false
                 compose.onNodeWithContentDescription(sharedWords(HEART_WORDS[0])).performClick()
@@ -3508,13 +3511,26 @@ class CampPlayerLayoutTest {
                     compose.mainClock.advanceTimeByFrame()
                     compose.onAllNodesWithTag(CAMP_REACTION_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.waitUntil(5_000) { runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] == 1 }
+                // DataStore runs the change in its caller's context, here the picker's scope on the test's clock: with no frame
+                // the write never ends, and holds every later one.
+                compose.waitUntil(5_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    heartsSent() == 1
+                }
                 compose.onNodeWithText(sharedWords("camp_cue_riff")).performScrollTo().performClick()
                 compose.waitUntil(5_000) {
                     compose.mainClock.advanceTimeByFrame()
                     compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(listOf(CampMoment.Said("camp-1", "s-wren", "riff")), moments)
+                // Half a second more, for a second write that comes late.
+                runCatching {
+                    compose.waitUntil(500) {
+                        compose.mainClock.advanceTimeByFrame()
+                        heartsSent() > 1
+                    }
+                }.onFailure { if (it !is ComposeTimeoutException) throw it }
+                assertEquals("the heart counted once", 1, heartsSent())
                 passed = true
             } finally {
                 // Bounded: a write stuck on the main looper fails the test instead of holding the shared Gradle lock, and a

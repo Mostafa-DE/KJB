@@ -57,8 +57,9 @@ internal var mutant = 0
  * exact; a node of another rate counts up to a sample too many each render while it waits, and lands early. A slot's times
  * here count its song's frames from its last play, so its node time is its player time.
  *
- * The clock is the slot's mixer, whose time is its node's: Apple says a stopped node's does not go on. An engine started
- * again may go on with its time or begin at 0, and tells the old one till it renders: no sample is kept across a start.
+ * The clock is the slot's mixer. A start needs its time and its node's to agree, also after the node stopped: they do
+ * offline, and I6 checks it on a phone. An engine started again may go on with its time or begin at 0, and tells the old
+ * one, or none, till it renders: no sample is kept across a start.
  */
 internal class AvNodeGraph(
     /** Today's file of a song's path; null for none. */
@@ -145,25 +146,25 @@ internal class AvNodeGraph(
 
     /**
      * An engine that does not start, or renders nothing, plays nothing: SlotEngine then stays on the song at its place,
-     * asked to play but not playing, till the next Play, seek or song.
+     * asked to play but not playing. Another Play alone does nothing there: a pause then Play, a seek or another song
+     * tries again. A next song waits with it, as one to start after a song that does not play has no start.
      */
     override fun play(slot: Int, atNodeFrame: Long?): Long {
         val held = slots[slot]
-        if (!rendering()) return 0
-        val other = slots[1 - slot]
-        val now = held.clock ?: return 0
-        val otherStart = other.start
-        val otherSource = other.source
-        val start = if (!(mutant == 3) && atNodeFrame != null && otherStart != null && otherSource != null) {
-            otherStart + (if ((mutant == 4)) 512 else 0) + apart(held, other) + ceil(if ((mutant == 2)) atNodeFrame.toDouble() else atNodeFrame * rate / otherSource.rate).toLong() + (if ((mutant == 1)) 1 else 0)
+        val start = if (atNodeFrame != null) {
+            val other = slots[1 - slot]
+            val otherStart = other.start ?: return 0
+            val otherSource = other.source ?: return 0
+            otherStart + clocksApart(held::clock, other::clock, pause) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
         } else {
+            if (!rendering()) return 0
             // Two IO buffers on, as a render may run meanwhile.
-            now + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
+            (held.clock ?: return 0) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
         }
         // iOS stops the engine by itself, and playAtTime throws on a stopped one.
         if (!engine.running) return 0
         held.start = start
-        held.askedAt = now
+        held.askedAt = held.clock
         held.node.playAtTime(AVAudioTime(sampleTime = start, atRate = rate))
         return 0
     }
@@ -247,31 +248,14 @@ internal class AvNodeGraph(
             slots.forEach { it.node.lastRenderTime }
             stale = slots.map { it.clock }
         }
-        val before = (if ((mutant == 9)) null else stale) ?: return true
-        repeat(FIRST_RENDER_MS) {
-            if (slots.zip(before).all { (slot, was) -> slot.clock.let { ((mutant == 11) || it != null) && ((mutant == 10) || it != was) } }) {
-                stale = null
-                return true
-            }
-            pause()
+        val before = stale ?: return true
+        if (tellNewTime(before, { slots.map { it.clock } }, engine::running, pause)) {
+            stale = null
+            return true
         }
-        NSLog("KJB: player engine stopped, no render in $FIRST_RENDER_MS ms")
-        if (!(mutant == 12)) engine.stop()
+        NSLog("KJB: player engine stopped before it rendered, or nothing in $FIRST_RENDER_MS ms")
+        engine.stop()
         return false
-    }
-
-    /** How far [held]'s clock is ahead of [other]'s: a render between their two connects leaves them apart, one between two reads only seems to. */
-    private fun apart(held: Slot, other: Slot): Long {
-        fun read() = (held.clock ?: 0) - (other.clock ?: 0)
-        var apart = read()
-        repeat(3) {
-            if (apart == 0L) return 0
-            pause()
-            val again = read()
-            if (again == apart) return apart
-            apart = again
-        }
-        return apart
     }
 
     private fun speed(): Double = timePitch.rate.toDouble() * varispeed.rate
@@ -290,6 +274,43 @@ internal class AvNodeGraph(
         /** What the time pitch unit reads ahead, in [MIX_RATE] samples of the song: this, and this much more at its rate. */
         const val LOOK_AHEAD = 2_048
         const val LOOK_AHEAD_AT_RATE = 1_536
-        const val FIRST_RENDER_MS = 500
     }
 }
+
+private const val FIRST_RENDER_MS = 500
+
+/**
+ * Whether [clocks] tell a new time, each another than in [before], within [FIRST_RENDER_MS] [pause]s and while the engine is
+ * [running]. One that told nothing before may tell the old time first: it has to change once more.
+ */
+internal fun tellNewTime(before: List<Long?>, clocks: () -> List<Long?>, running: () -> Boolean, pause: () -> Unit): Boolean {
+    var old = before
+    repeat(FIRST_RENDER_MS) {
+        if (!running()) return false
+        val told = clocks()
+        if (told.zip(old).all { (now, was) -> now != null && was != null && now != was }) return true
+        old = old.zip(told) { was, now -> was ?: now }
+        pause()
+    }
+    return false
+}
+
+/**
+ * How far the clock [held] is ahead of [other]: a render between their two connects leaves them apart, one between two reads
+ * only seems to. So a read counts when [held] did not move in it, and one that is not 0 when the next such read says the same.
+ */
+internal fun clocksApart(held: () -> Long?, other: () -> Long?, pause: () -> Unit): Long {
+    var told: Long? = null
+    repeat(APART_READS) {
+        val at = held() ?: return 0
+        val apart = at - (other() ?: return 0)
+        if (held() == at) {
+            if (apart == 0L || apart == told) return apart
+            told = apart
+        }
+        pause()
+    }
+    return 0
+}
+
+private const val APART_READS = 5
