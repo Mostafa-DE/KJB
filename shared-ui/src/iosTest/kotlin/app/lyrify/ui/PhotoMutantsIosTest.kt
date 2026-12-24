@@ -37,6 +37,9 @@ class PhotoMutantsIosTest {
             "aPickedPhotoIsGivenOnceOnTheMainThreadAndOneThatCannotBeReadAsNone" to { PhotosIosTest().let { t -> failed({ t.forget(); t.aPickedPhotoIsGivenOnceOnTheMainThreadAndOneThatCannotBeReadAsNone() }, { t.forget() }) } },
             "yourPhotoIsOnYourProfileThroughTheIphonesRoot" to { IosShellTest().let { t -> failed({ t.open(); t.yourPhotoIsOnYourProfileThroughTheIphonesRoot() }, { t.close() }) } },
             "theProfileSheetSaysAPickIsReadAndCancelStopsItWithTheTypedNameKept" to { PhotosIosTest().let { t -> failed({ t.forget(); t.theProfileSheetSaysAPickIsReadAndCancelStopsItWithTheTypedNameKept() }, { t.forget() }) } },
+            "aPhotoOrAFailureThatComesBetweenTheTapOnCancelAndTheNextFrameIsLeftAlone" to { PhotosIosTest().let { t -> failed({ t.forget(); t.aPhotoOrAFailureThatComesBetweenTheTapOnCancelAndTheNextFrameIsLeftAlone() }, { t.forget() }) } },
+            "aPickerStillOpenOnceItsScreenIsGoneReadsNothing" to { PhotosIosTest().let { t -> failed({ t.forget(); t.aPickerStillOpenOnceItsScreenIsGoneReadsNothing() }, { t.forget() }) } },
+            "finishedSetupIsKeptSoTheNextLaunchOpensOnTheShell" to { IosShellTest().let { t -> failed({ t.open(); t.finishedSetupIsKeptSoTheNextLaunchOpensOnTheShell() }, { t.close() }) } },
         )
         val mutants = listOf(
             Triple(1, "no CreateThumbnailFromImageAlways", "aPickedPhotoComesFromItsImageNotTheSmallPreviewItsFileCarries"),
@@ -56,6 +59,9 @@ class PhotoMutantsIosTest {
             Triple(15, "no LocalPhotos in the root", "yourPhotoIsOnYourProfileThroughTheIphonesRoot"),
             Triple(16, "the picker's reads never say reading", "theProfileSheetSaysAPickIsReadAndCancelStopsItWithTheTypedNameKept"),
             Triple(17, "a picker gone does not stop its load", "theProfileSheetSaysAPickIsReadAndCancelStopsItWithTheTypedNameKept"),
+            Triple(18, "a photo after the tap on Cancel still opens the crop", "aPhotoOrAFailureThatComesBetweenTheTapOnCancelAndTheNextFrameIsLeftAlone"),
+            Triple(19, "setup written to the screens' store", "finishedSetupIsKeptSoTheNextLaunchOpensOnTheShell"),
+            Triple(20, "a picker still open reads with its screen gone", "aPickerStillOpenOnceItsScreenIsGoneReadsNothing"),
         )
         val asIs = tests.mapValues { (name, run) -> run().also { println("PROBE as it is: ${it ?: "passes"} | $name") } }
         val verdicts = mutants.associate { (n, what, name) ->

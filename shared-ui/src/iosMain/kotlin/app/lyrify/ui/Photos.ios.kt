@@ -23,6 +23,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
@@ -165,8 +166,8 @@ internal const val PICKED_PIXELS_MAX = 200_000_000L
  */
 @Composable
 internal actual fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
-    val reads = rememberPhotoReads(px, onReading, onPicked)
-    return remember(reads) {
+    val read = rememberPhotoReads(px, onReading, onPicked)
+    return remember(read) {
         {
             topController(keyRoot())?.takeIf { it !is PHPickerViewController }?.let { top ->
                 val picker = PHPickerViewController(
@@ -176,7 +177,7 @@ internal actual fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked
                         preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent
                     },
                 )
-                val pick = PhotoPick(reads::read)
+                val pick = PhotoPick(read)
                 picker.delegate = pick
                 picker.presentationController?.delegate = pick
                 top.presentViewController(picker, animated = true, completion = null)
@@ -185,15 +186,18 @@ internal actual fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked
     }
 }
 
-/** [rememberPhotoPicker]'s reads, let go with the screen; apart from the picker, which a test binary has no window for. */
+/**
+ * Reads the photo picked in [rememberPhotoPicker], let go with the screen: a picker still open then reads nothing more.
+ * Apart from the picker, which a test binary has no window for.
+ */
 @Composable
-internal fun rememberPhotoReads(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): PhotoReads {
+internal fun rememberPhotoReads(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): (NSItemProvider) -> Unit {
     val scope = rememberCoroutineScope()
     val reading by rememberUpdatedState(onReading)
     val picked by rememberUpdatedState(onPicked)
     val reads = remember(px, scope) { PhotoReads(px, { if (!mutant(16)) reading() }) { picture -> scope.launch { picked(picture) } } }
     DisposableEffect(reads) { onDispose { if (!mutant(17)) reads.cancel() } }
-    return reads
+    return remember(reads) { { provider -> if (scope.isActive || mutant(20)) reads.read(provider) } }
 }
 
 /** The photos picked on one screen, read one at a time: a newer one lets the older go. All of it on the main thread but the read. */
