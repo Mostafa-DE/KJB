@@ -117,7 +117,21 @@ object EmbeddedLyrics {
      * The first picture of the FLAC file at [path], for the iPhone, whose AVFoundation gives a FLAC's comments but not its
      * pictures. Null for none, another format, or a file that cannot be read or is not well formed. Blocking.
      */
-    fun flacPicture(path: Path): ByteArray? = null
+    fun flacPicture(path: Path): ByteArray? = try {
+        PayloadHash.handle(path).use { handle -> flacBlock(Reader(handle), FLAC_PICTURE) }?.let { block ->
+            // Its kind, its type and description after their lengths, its size and colours in 16 bytes, then the image.
+            val buffer = Buffer().write(block)
+            fun length(): Long = (buffer.readInt().toLong() and 0xFFFFFFFFL).also { if (it > buffer.size) throw Malformed() }
+            buffer.skip(4)
+            repeat(2) { buffer.skip(length()) }
+            buffer.skip(16)
+            buffer.readByteArray(length())
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: Malformed) {
+        null
+    }
 
     /** [text] as lyrics: synced when it has timed lines with words, plain otherwise; null when blank. */
     internal fun fromText(text: String): TagLyrics? {
@@ -320,21 +334,23 @@ object EmbeddedLyrics {
 
     // FLAC
 
-    /** What [read] makes of the fields of a FLAC file's comment block (after an ID3v2 tag before it, if any). */
-    private fun <T : Any> flac(file: Reader, read: (name: String, value: String) -> T?): List<T> {
+    /** What [read] makes of the fields of a FLAC file's comment block. */
+    private fun <T : Any> flac(file: Reader, read: (name: String, value: String) -> T?): List<T> =
+        flacBlock(file, FLAC_COMMENT, MAX_COMMENT_BYTES)?.let { vorbisComment(it, 0, read) }.orEmpty()
+
+    /** A FLAC file's first metadata block of [type] (after an ID3v2 tag before it, if any); null for none, or one over [max]. */
+    private fun flacBlock(file: Reader, type: Int, max: Long = Long.MAX_VALUE): ByteArray? {
         var at = id3End(file)
-        if (file.size - at < 4 || !file.read(at, 4).contentEquals(FLAC_MAGIC)) return emptyList()
+        if (file.size - at < 4 || !file.read(at, 4).contentEquals(FLAC_MAGIC)) return null
         at += 4
         while (file.size - at >= 4) {
             val head = file.read(at, 4)
             val length = int24(head, 1)
-            if (head[0].toInt() and 0x7F == FLAC_COMMENT) {
-                return if (length <= MAX_COMMENT_BYTES) vorbisComment(file.read(at + 4, length.toInt()), 0, read) else emptyList()
-            }
+            if (head[0].toInt() and 0x7F == type) return if (length <= max) file.read(at + 4, length.toInt()) else null
             if (head[0].toInt() and 0x80 != 0) break
             at += 4 + length
         }
-        return emptyList()
+        return null
     }
 
     private fun id3End(file: Reader): Long {
@@ -542,6 +558,7 @@ object EmbeddedLyrics {
 
     private val LYRICS_FIELDS: Set<String> = setOf("LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS")
     private const val FLAC_COMMENT: Int = 4
+    private const val FLAC_PICTURE: Int = 6
     private const val OGG_HEADER: Int = 27
     private const val MP4_UTF8: Long = 1
     private const val MP4_UTF16: Long = 2
