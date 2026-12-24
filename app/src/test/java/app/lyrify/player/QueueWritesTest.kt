@@ -460,13 +460,15 @@ class QueueWritesTest {
     }
 
     @Test
-    fun `only CampPart writes the host's copy of its Camp queue past the guard`() {
+    fun `only a Camp's follower writes this phone's copy of its Camp queue past the guard`() {
         // Every source set the app is built from (debug's tools too), not the tests, and :shared's code.
         val src = File("src")
         val writers = (src.walkTopDown().onEnter { it.parentFile != src || it.name !in setOf("test", "androidTest") } +
             SHARED_SOURCE_ROOTS.asSequence().flatMap { File(it).walkTopDown() })
             .filter { it.extension == "kt" && Regex("\\bcampWrite\\b") in it.readText() }.map { it.relativeTo(src).invariantSeparatorsPath }.toSet()
-        assertEquals(setOf("main/java/app/lyrify/player/CampPart.kt", "../../shared/src/commonMain/kotlin/app/lyrify/player/PlayerGraph.kt"), writers)
+        // Its door, and the follower's hands on each phone: Android's CampHands and the iPhone's SlotFollow.
+        val shared = "../../shared/src/commonMain/kotlin/app/lyrify/player"
+        assertEquals(setOf("main/java/app/lyrify/player/CampPart.kt", "$shared/PlayerGraph.kt", "$shared/SlotFollow.kt"), writers)
     }
 
     private companion object {

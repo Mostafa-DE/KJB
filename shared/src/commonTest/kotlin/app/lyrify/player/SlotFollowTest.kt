@@ -233,6 +233,8 @@ class SlotFollowTest {
         val kit = listening()
         // Its file's 80 ms and the speaker's 40, seen up to three looks late.
         assertTrue(kit.follower.leadMs(CampSeek.PUT_ON) in 120..150, "${kit.follower.leadMs(CampSeek.PUT_ON)} ms")
+        assertEquals(40, kit.follower.leadMs(CampSeek.START), "the speaker's alone")
+        assertTrue(kit.follower.leadMs(CampSeek.PREPARE) in 80..110, "the file's: ${kit.follower.leadMs(CampSeek.PREPARE)} ms")
     }
 
     @Test
@@ -255,8 +257,11 @@ class SlotFollowTest {
         assertTrue(kit.follow.now().ended)
         assertEquals(PausedBy.CAMP, kit.follow.now().pausedFor)
         assertEquals(refs[0].path, kit.playing)
-        wait(6_000)
+        wait(3_000)
         assertEquals(refs[1].path, kit.playing)
+        // Nothing is scheduled while it waits: its file's 80 ms and the speaker's 40 late, which the Camp's speed takes back.
+        assertTrue(kit.heard.last().aheadMs!! in -130..-100, "${kit.heard.last()}")
+        wait(12_000)
         kit.assertInStep()
         assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
         assertFalse(CampCall.PAUSED in kit.called)
@@ -379,12 +384,16 @@ class SlotFollowTest {
         assertFalse(CampCall.PAUSED in kit.called)
     }
 
-    /** Kit's graph refuses to start: asked for [asks] more Plays, silent in the Camp, and back in step at Kit's own Play. */
-    private fun TestScope.assertFailedOnce(kit: IPhone, asks: Int) {
+    /** Kit's graph refuses to start: paused once its tries are over, no more Plays asked for, and back in step at Kit's own Play. */
+    private fun TestScope.assertFailedOnce(kit: IPhone) {
         val before = kit.asked
         kit.graph.refuses = true
+        wait(5_000)
+        assertFalse(kit.engine.playWhenReady)
+        val asks = kit.asked
+        assertTrue(asks > before)
         wait(10_000)
-        assertEquals(asks, kit.asked - before)
+        assertEquals(asks, kit.asked)
         assertFalse(kit.engine.playWhenReady)
         assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
         assertFalse(CampCall.PAUSED in kit.called)
@@ -398,15 +407,14 @@ class SlotFollowTest {
     fun `a Play the graph refuses is the phone's pause and not asked for again`() = runTest {
         val kit = IPhone(this, camped(own = setOf("kit")))
         kit.follows()
-        assertFailedOnce(kit, asks = 1)
+        assertFailedOnce(kit)
     }
 
     @Test
     fun `a held start the graph refuses is the phone's pause and not asked for again`() = runTest {
         val kit = listening()
         kit.sim["wren"].camp.control(CampAction.NEXT)
-        // The hold and its let-go.
-        assertFailedOnce(kit, asks = 2)
+        assertFailedOnce(kit)
     }
 
     @Test

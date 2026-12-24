@@ -136,8 +136,8 @@ class SlotEngine(
     private val log: (String) -> Unit = {},
     private val following: () -> Boolean = { false },
 ) : PlayerPort {
-    /** What a slot holds of song [uid]: from its [fromFrame] on, from the slot's player time 0. */
-    private class Segment(val slot: Int, val uid: Long, val path: String, val format: SongFormat, val fromFrame: Long)
+    /** What a slot holds of song [uid]: from its [fromFrame] on, from the slot's player time 0; [followsOn], from the last frame of the song before. */
+    private class Segment(val slot: Int, val uid: Long, val path: String, val format: SongFormat, val fromFrame: Long, val followsOn: Boolean = false)
 
     private var items: List<Projected> = emptyList()
     private var current: Segment? = null
@@ -201,12 +201,12 @@ class SlotEngine(
             return current?.let { rendered(it) } != null
         }
 
-    /** Whether the song sounds from the speaker since the last start: [isPlaying], and [positionMs] moves. */
+    /** Whether the player sounds from the speaker since the last start: [isPlaying], and [positionMs] moves or the song before is still heard out. */
     val isHeard: Boolean
         get() {
             entry(::promoteIfStarted)
             val segment = current ?: return false
-            return rendered(segment)?.let { heard(segment, it, graph.pathDelayUs) > segment.fromFrame } == true
+            return rendered(segment)?.let { segment.followsOn || heard(segment, it, graph.pathDelayUs) > segment.fromFrame } == true
         }
 
     /** The song's length as its file has it; 0 till it was opened to play. */
@@ -217,6 +217,9 @@ class SlotEngine(
         }
 
     val speed: Float get() = rate
+
+    /** From a render to the speaker ([NodeGraph.pathDelayUs]). */
+    val pathDelayMs: Long get() = graph.pathDelayUs / 1000
 
     var volume: Float = 1f
         set(value) {
@@ -623,7 +626,7 @@ class SlotEngine(
             unreadable = segment to item
             return
         }
-        val waiting = Segment(1 - segment.slot, item.uid, item.song.path, format, 0)
+        val waiting = Segment(1 - segment.slot, item.uid, item.song.path, format, 0, followsOn = true)
         next = waiting
         graph.setGain(waiting.slot, volume * campGain)
         graph.schedule(waiting.slot, waiting.path, 0) { entry { ended(waiting) } }

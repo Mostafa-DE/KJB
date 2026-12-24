@@ -21,7 +21,9 @@ import kotlin.native.HiddenFromObjC
  * and [pause] go through the session; a [play] that answers false changed nothing, as the phone keeps the sound, and one that
  * starts in none of its tries pauses later, for the phone. It tells [follower] each time the player is heard after a move, so
  * its owner does not.
- * A move of the host's own ([CampMoves.make], [end]'s) is not made: every host follows its Timeline, so none comes.
+ * A move of the host's own ([CampMoves.make], [end]'s) is not made: every host follows its Timeline, so none comes. Nor is
+ * a held song's time to be ready told ([CampMoves.prepareFor]): the graph never says when one is, so a put-on's load stands
+ * for it.
  */
 @HiddenFromObjC
 class SlotFollow(
@@ -43,8 +45,7 @@ class SlotFollow(
     /** The fade out over a start's wait. */
     private var fade: Job? = null
 
-    /** A held song's time to be ready, and a move's time till it is heard, being measured. */
-    private var preparing: Job? = null
+    /** A move's time till it is heard, being measured. */
     private var sounding: Job? = null
 
     private val uid: Long? get() = engine.loaded.getOrNull(engine.index)
@@ -83,7 +84,6 @@ class SlotFollow(
 
     override fun apply(moves: CampMoves, hosting: Boolean): Boolean {
         val holding = engine.campHolding
-        val from = nowMs()
         // A start's first sound is no more to be timed once the player moves again.
         if (moves.hold == true || moves.step?.let { it.play != null || it.seekTo != null } == true) sounding?.cancel()
         moves.calls.forEach { call ->
@@ -129,7 +129,6 @@ class SlotFollow(
                 seekTo != null -> engine.seek(engine.index, seekTo)
             }
         }
-        moves.prepareFor?.let { held -> prepared(from) { path == held } }
         if (moves.rampUp) dip = scope.launch { campRamp({ engine.campGain = it }, up = true, CampFollower.DIP_IN_MS, engine.campGain) }
         if (step != null && source != null) {
             if (step.play == null) {
@@ -161,7 +160,6 @@ class SlotFollow(
     override fun end(waiting: HostMove?) {
         dip?.cancel()
         fade?.cancel()
-        preparing?.cancel()
         sounding?.cancel()
         engine.campWaits = false
         engine.campGain = 1f
@@ -188,15 +186,6 @@ class SlotFollow(
         }
     }
 
-    /** How long a held move's song took from [from] till the player is [there]. */
-    private fun prepared(from: Long, there: () -> Boolean) {
-        preparing?.cancel()
-        preparing = scope.launch {
-            withTimeoutOrNull(CampFollower.PREPARE_LOOK_MS) { while (!there()) delay(DIP_LOOK_MS) }
-            if (there()) follower.prepared(nowMs() - from)
-        }
-    }
-
     /**
      * Tells the follower when the player, [there], is heard after a move, and how long a start's or a put-on's ([timed]) took.
      * Nothing once it went to another song, paused or was held by the phone meanwhile.
@@ -216,7 +205,10 @@ class SlotFollow(
                 while (uid == song && engine.playWhenReady && !phone.suppressed && !engine.isHeard) delay(DIP_LOOK_MS)
                 if (uid != song || phone.suppressed || !engine.isHeard) return@withTimeoutOrNull
                 follower.ready()
-                timed?.let { follower.sounded(it, ready - from, nowMs() - played, move) }
+                val took = nowMs() - played
+                // What a put-on's sound took over the speaker's own delay was its load.
+                val loadMs = if (timed == CampSeek.PUT_ON) (took - engine.pathDelayMs).coerceAtLeast(0) else 0
+                timed?.let { follower.sounded(it, ready - from + loadMs, took - loadMs, move) }
             }
         }
     }
