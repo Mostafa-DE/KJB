@@ -5,6 +5,8 @@ package app.lyrify.books
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.Move
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -15,6 +17,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Switched
 import app.lyrify.player.skipAmounts
 import app.lyrify.settings.PlaybackSettings
+import kotlinx.coroutines.flow.first
 
 /** A book's jumps back and forward, whatever the music's "Skip amounts". */
 const val BOOK_SKIP_MS: Long = 30_000
@@ -186,3 +189,20 @@ fun sleepToChapterEnd(chapters: List<Chapter>, positionMs: Long): SleepTimer.ByC
  * song of a book's [queue], as [playsAsBook] decides then: a book resumed in its queue on a cold start is no music play.
  */
 fun playIsBook(path: String, queue: Queue?, library: Library?): Boolean = isBookPart(path, library) || library == null && inBook(queue)
+
+/**
+ * "Resume" on queue [queueId] from the queues pages ([resumeAsBook]), once the queues are read: an "Opened file" queue's
+ * cache copy is looked up by [copyOf] first, and the place an Opened file queue goes on at as its book is kept in
+ * `books.json` ([books], [keptFor]). False, changing nothing, when another queue started while the copy was looked up:
+ * the later start wins. Like any Resume, a queue started ([Move.START]) for the play counter. Main thread.
+ */
+suspend fun PlayerCore.resumeIntoBook(queueId: String, library: Library?, books: BookStore, copyOf: suspend (String) -> Song?): Boolean {
+    ready.first { it }
+    val was = book.value.currentId
+    val item = book.value.queue(queueId)?.takeIf { it.source.kind == SourceKind.OPENED }?.current?.song
+    val copy = if (library != null && item != null) copyOf(item.path) else null
+    if (book.value.currentId != was) return false
+    switch(Move.START) { it.resumeAsBook(queueId, library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now()) }
+    if (item != null) books.change { it.keptFor(book.value, library, now()) }
+    return true
+}
