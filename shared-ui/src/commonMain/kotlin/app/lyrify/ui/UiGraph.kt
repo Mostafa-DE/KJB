@@ -170,6 +170,9 @@ data class UiFeatures(
     val sendSongs: Boolean,
     /** Play a friend's song or card, and the player it opens: off on the iPhone until its player (U3h). */
     val player: Boolean,
+    val suggestions: Boolean,
+    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing. */
+    val lyricsLookup: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

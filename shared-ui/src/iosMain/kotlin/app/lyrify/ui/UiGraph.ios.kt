@@ -57,7 +57,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, player = false,
+        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, player = false, suggestions = false, lyricsLookup = false,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
