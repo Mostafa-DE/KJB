@@ -3,8 +3,11 @@ package app.lyrify.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -16,6 +19,11 @@ import androidx.compose.ui.test.performTextInput
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.song
+import app.lyrify.settings.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -41,6 +49,7 @@ class SongPickerTest {
         show(listOf(tide, ember, bell))
         shown("3 songs")
         shown("Earlier")
+        assertEquals(4, compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).fetchSemanticsNodes().size)
         assertEquals(1, described("Made-up Ember, No artist, To check, 1 minute"))
         val row = compose.onNodeWithContentDescription("Made-up Tide, Wren, Synced, 5 minutes")
         assertEquals("Choose song", row.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.label)
@@ -95,12 +104,47 @@ class SongPickerTest {
 
     @Test
     fun `on a phone whose songs are the KJB folder's, with no songs it says to add them there`() {
-        show(emptyList(), object : UiGraph by uiGraph {
-            override val features = uiGraph.features.copy(otherPlayers = false)
-        })
+        show(emptyList(), folderPhone(LibraryState.Ready(Library.of(emptyList(), Settings()))))
         shown("No songs yet")
         shown("Add songs to the KJB folder in the Files app.")
         assertEquals(0, compose.onAllNodesWithText("Play a song in any music app.").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `on a phone whose songs are the KJB folder's, it lists the library's, with no word on their lyrics, and a tap picks the file`() {
+        val songs = listOf(
+            song("Music/One/tide.mp3", title = "Made-up Tide", artist = "Wren", durationMs = 300_000),
+            song("Music/Two/tide.mp3", title = "Made-up Tide", artist = "Auk", durationMs = 300_000),
+            song("Music/bell.mp3", title = "Tide Bell", artist = null, durationMs = 120_000),
+        )
+        show(emptyList(), folderPhone(LibraryState.Ready(Library.of(songs, Settings()))))
+        shown("3 songs")
+        assertEquals(1, described("Tide Bell, No artist, 2 minutes"))
+        // None of the four groups' segments ("To check, 1 songs").
+        assertEquals(0, compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).fetchSemanticsNodes().size)
+        compose.onNode(hasSetTextAction()).performTextInput("auk")
+        shown("1 song")
+        compose.onNodeWithContentDescription("Made-up Tide, Auk, 5 minutes").performClick()
+        compose.runOnIdle { assertEquals(listOf(songs[1].path), picked.map { it.path }) }
+    }
+
+    @Test
+    fun `on a phone whose songs are the KJB folder's, a library still being read is not an empty one`() {
+        val read = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        show(emptyList(), object : UiGraph by folderPhone(LibraryState.Loading) {
+            override val library = read
+        })
+        shown("Search songs or artists")
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("No songs yet").fetchSemanticsNodes().size)
+        read.value = LibraryState.Ready(Library.of(listOf(song("Music/tide.mp3", title = "Made-up Tide", artist = "Wren", durationMs = 300_000)), Settings()))
+        shown("1 song")
+    }
+
+    /** A phone KJB hears no other music app on: its songs are [state]'s, and its ledger stays empty. */
+    private fun folderPhone(state: LibraryState) = object : UiGraph by uiGraph {
+        override val features = uiGraph.features.copy(otherPlayers = false)
+        override val library = MutableStateFlow(state)
     }
 
     private fun show(songs: List<LedgerEntry>, graph: UiGraph = uiGraph) = compose.setContent {

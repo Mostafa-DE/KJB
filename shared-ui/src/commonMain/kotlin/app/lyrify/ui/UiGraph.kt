@@ -263,7 +263,7 @@ data class UiFeatures(
     val playCounts: Boolean,
     /** The song sheet, Add to and a selection's verbs: off on the iPhone till U4c brings them. */
     val songSheets: Boolean,
-    /** KJB hears what other music apps play; without it, its songs are the KJB folder's. */
+    /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
     /** The Books tab: off on the iPhone till U3d. */
