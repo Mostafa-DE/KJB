@@ -57,6 +57,8 @@ internal class IosPhoneFiles(
     private val jobs: SongFileJobs,
     /** The name of a song with no title and no artist. */
     private val noName: String,
+    /** Where parts and their maps are made ([UnlockedFiles]). */
+    private val parts: FileSystem,
 ) : FilePhone {
     private val files = FileSystem.SYSTEM
     private val keys = ContentKeys()
@@ -122,7 +124,7 @@ internal class IosPhoneFiles(
     }
 
     override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival =
-        IosArrival(files, { fileAt(part) }, "$part.got".takeIf { keep && !whole }?.toPath(), size, keep, waitMs, window, whole)
+        IosArrival(parts, { fileAt(part) }, "$part.got".takeIf { keep && !whole }?.toPath(), size, keep, waitMs, window, whole)
 
     override fun canSave(): Boolean = true
 

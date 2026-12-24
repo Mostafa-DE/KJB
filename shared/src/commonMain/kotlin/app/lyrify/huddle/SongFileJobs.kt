@@ -35,7 +35,7 @@ internal class SongFileJobs(
     private val log: (String) -> Unit,
     /** The first wait before a run is tried again. */
     private val retryMs: Long = RETRY_MS,
-    /** One run of a file ([SongFiles.upload], [SongFiles.receive]), which calls `between` after each part. */
+    /** One run of a file ([SongFiles.upload], [SongFiles.receive]), which calls `between` where it may stop. */
     private val run: suspend (fileId: String, sending: Boolean, between: suspend () -> Unit) -> FileStep,
 ) {
     private data class Transfer(val fileId: String, val sending: Boolean)
