@@ -1,0 +1,188 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
+package app.lyrify.huddle
+
+import app.lyrify.downloads.safeName
+import app.lyrify.dupes.ContentKeys
+import app.lyrify.library.FolderSource
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.phoneLog
+import app.lyrify.settings.Settings
+import app.lyrify.tags.PayloadHash
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import okio.EOFException
+import okio.FileHandle
+import okio.FileNotFoundException
+import okio.FileSystem
+import okio.IOException
+import okio.Path
+import okio.Path.Companion.toPath
+import okio.use
+import platform.Foundation.NSNumber
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLVolumeAvailableCapacityForImportantUsageKey
+
+/**
+ * The iPhone's parts of song files, as Android's PhoneFiles: a received song is saved into [documents], where the library's
+ * [source] lists it. A song's path is the library's `kjb-docs:/` one, found again ([FolderSource.fileOf]) each time it is
+ * opened, as iOS moves the container; a part's is its own.
+ */
+internal class IosPhoneFiles(
+    /** KJB's folder in Application Support ([IosHuddleGraph.kjbFolder]), on the one volume the songs are on too. */
+    private val folder: Path,
+    private val documents: Path,
+    private val source: FolderSource,
+    private val library: LibraryRepository,
+    private val settings: Flow<Settings>,
+    /** The name of a song with no title and no artist. */
+    private val noName: String,
+) : FilePhone {
+    private val files = FileSystem.SYSTEM
+    private val keys = ContentKeys()
+
+    override suspend fun hash(path: String, size: Long): String? = withContext(Dispatchers.IO) { fileAt(path)?.let { full(it, size) } }
+
+    override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
+        val name = safeName("${listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { noName }}.$ext", ext)
+        val target = try {
+            // Written down by a run stopped before its song was there (c5): only ever the empty name it took, or none.
+            val again = at?.takeIf { it.startsWith(FolderSource.DOCUMENTS) }?.removePrefix(FolderSource.DOCUMENTS)?.takeIf { it.isNotEmpty() && '/' !in it }?.let { documents / it }
+                ?.takeIf { path -> files.metadataOrNull(path).let { it == null || (it.isRegularFile && it.size == 0L) } }
+            val target = again ?: generateSequence(1) { it + 1 }.map { documents / if (it == 1) name else "${name.substringBeforeLast('.')} ($it).$ext" }.first { !files.exists(it) }
+            val hidden = documents / ".${target.name}.part"
+            // Written down before the name is taken: a run stopped from here on finds it ([at]).
+            if (!chosen(FolderSource.DOCUMENTS + target.name)) return@withContext null
+            try {
+                files.copy(part, hidden)
+                // The name is taken by creating it, so nothing is ever replaced.
+                if (again == null || !files.exists(target)) files.write(target, mustCreate = true) {}
+                try {
+                    files.atomicMove(hidden, target)
+                } catch (e: IOException) {
+                    // The name taken goes too, so no empty song stays in Documents (fx17).
+                    files.delete(target)
+                    throw e
+                }
+            } catch (e: IOException) {
+                files.delete(hidden)
+                throw e
+            }
+            target
+        } catch (e: IOException) {
+            phoneLog("song file: not saved (${e::class.simpleName})")
+            return@withContext null
+        }
+        val saved = FolderSource.DOCUMENTS + target.name
+        // Not written down: it goes, so a run that tries again never leaves a second copy (u6).
+        if (!moved(saved)) {
+            try {
+                files.delete(target)
+            } catch (e: IOException) {
+                phoneLog("song file: not taken back (${e::class.simpleName})")
+            }
+            return@withContext null
+        }
+        library.refresh()
+        saved
+    }
+
+    override fun stored(path: String): StoredSong? = try {
+        val file = songAt(path)
+        // [FolderSource.fileOf] has null for a song out of reach too; asked for its metadata, Okio's iPhone throws for that and
+        // answers null only for one not there.
+        if (file == null && path.startsWith(FolderSource.DOCUMENTS)) files.metadataOrNull(documents / path.removePrefix(FolderSource.DOCUMENTS))
+        val found = file?.let(files::metadata)
+        object : StoredSong {
+            override val size: Long = found?.size ?: 0
+            override val modifiedAt: Long = found?.lastModifiedAtMillis ?: 0
+
+            override fun <T> read(body: (SongBytes) -> T): T = files.openReadOnly(songAt(path) ?: throw FileNotFoundException("song file: not there")).use { body(bytes(it)) }
+        }
+    } catch (_: IOException) {
+        null
+    }
+
+    override fun isFile(path: String): Boolean = try {
+        fileAt(path)?.let(files::metadataOrNull)?.isRegularFile == true
+    } catch (_: IOException) {
+        false
+    }
+
+    override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival = TODO("I2d-c1: Arrival's index logic shared")
+
+    override fun canSave(): Boolean = true
+
+    override fun room(size: Long): Boolean =
+        (NSURL.fileURLWithPath(folder.toString()).resourceValuesForKeys(listOf(NSURLVolumeAvailableCapacityForImportantUsageKey), null)?.get(NSURLVolumeAvailableCapacityForImportantUsageKey) as? NSNumber)
+            ?.let { it.longLongValue - size > FilePhone.SPARE_BYTES } == true
+
+    override fun receiveLater(fileId: String, wifiOnly: Boolean, follow: Boolean): Unit = TODO("I2d-c1: one runner per file")
+
+    override fun sendLater(fileId: String): Unit = TODO("I2d-c1: one runner per file")
+
+    override suspend fun wifiOnly(): Boolean = settings.first().huddle.wifiOnly
+
+    override suspend fun askFirst(): Boolean = settings.first().huddle.askFirst
+
+    override suspend fun autoDownload(): Boolean = settings.first().huddle.autoDownload
+
+    // Unreadable (the phone not unlocked since it started) is null, never empty: a friend's ask then waits (fx16).
+    override suspend fun songs(): List<Song>? = (library.state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.songs
+
+    override suspend fun sameAudio(paths: List<String>, hash: String): String? = withContext(Dispatchers.IO) {
+        paths.distinct().firstOrNull { path ->
+            val file = fileAt(path) ?: return@firstOrNull false
+            val size = try {
+                files.metadata(file).size
+            } catch (_: IOException) {
+                null
+            } ?: return@firstOrNull false
+            // Another format (or, for a file that is no known audio, another size) says so in its start: never read whole.
+            val start = PayloadHash.slice(file, ContentKeys.SLICE_BYTES.toLong())?.let { keys.audio(it.format, it.sha256) } ?: read(file, size) { keys.partial(size, it) }
+            start?.substringBeforeLast(':') == hash.substringBeforeLast(':') && full(file, size) == hash
+        }
+    }
+
+    override suspend fun song(ref: SongRef): Song? = (library.state.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library?.resolver?.find(ref)
+
+    override suspend fun lyricsOf(path: String, durationMs: Long): CardLyrics? = TODO("I2d-c1: the iPhone's .lrc files")
+
+    override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?): Unit = TODO("I2d-c1: the iPhone's .lrc files")
+
+    private fun songAt(path: String): Path? = source.fileOf(SongRef(path))
+
+    /** A song's file, or a part's by its own path; null for a song not there or out of reach. */
+    private fun fileAt(path: String): Path? = if (path.startsWith(FolderSource.DOCUMENTS)) songAt(path) else path.toPath()
+
+    /** As Android's ContentHasher.full: the audio's key, else every byte's of a [file] that is [size] long. */
+    private suspend fun full(file: Path, size: Long): String? {
+        val context = currentCoroutineContext()
+        return PayloadHash.of(file) { context.ensureActive() }?.let { keys.audio(it.format, it.sha256) } ?: read(file, size) { keys.full(size, it) }
+    }
+
+    private suspend fun read(file: Path, size: Long, key: suspend (SongBytes) -> String): String? = try {
+        files.openReadOnly(file).use { handle -> if (handle.size() == size) key(bytes(handle)) else null }
+    } catch (_: IOException) {
+        null
+    }
+
+    private fun bytes(handle: FileHandle) = SongBytes { offset, into ->
+        var read = 0
+        while (read < into.size) {
+            val count = handle.read(offset + read, into, read, into.size - read)
+            // Ended early: the file shrank meanwhile.
+            if (count <= 0) throw EOFException()
+            read += count
+        }
+    }
+}

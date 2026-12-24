@@ -140,6 +140,11 @@ interface FilePhone {
      * synced [lyrics] its friend sent written as its `.lrc` where it has none, else the usual lookup.
      */
     suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?)
+
+    companion object {
+        /** The room a received song leaves free, as an opened file's copy does. */
+        const val SPARE_BYTES: Long = 200L * 1024 * 1024
+    }
 }
 
 /** A song of this phone as [FilePhone.stored] found it: its [size] in bytes and its time, as [SentFile] keeps them. */

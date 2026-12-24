@@ -28,6 +28,7 @@ import app.lyrify.data.LedgerRepository
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
 import app.lyrify.downloads.DownloadFolders
+import app.lyrify.downloads.safeName
 import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.ContentHasher
 import app.lyrify.library.LibraryGraph
@@ -168,7 +169,7 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
         val name = listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { context.getString(R.string.huddle_file_name) }
         // Written down by a run stopped before its song was there (c5): only ever the empty name it took, or none.
         val again = at?.let(::File)?.takeIf { it.parentFile == folder && it.length() == 0L }
-        val target = again ?: DownloadFolders.free(folder, DownloadFolders.safeName("$name.$ext", ext))
+        val target = again ?: DownloadFolders.free(folder, safeName("$name.$ext", ext))
         val hidden = File(folder, ".${target.name}.part")
         if (!Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, target.path) || !Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, hidden.path)) return@withContext null
         // Written down before the name is taken: a run stopped from here on finds it ([at]).
@@ -212,7 +213,7 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
 
     override fun room(size: Long): Boolean = listOf(context.noBackupFilesDir, Environment.getExternalStorageDirectory()).all { folder ->
         try {
-            StatFs(folder.path).availableBytes - size > SPARE_BYTES
+            StatFs(folder.path).availableBytes - size > FilePhone.SPARE_BYTES
         } catch (_: IllegalArgumentException) {
             false
         }
@@ -254,8 +255,6 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
     }
 
     private companion object {
-        /** The room a received song leaves free, as an opened file's copy does. */
-        const val SPARE_BYTES: Long = 200L * 1024 * 1024
         const val SCAN_TIMEOUT_MS = 30_000L
     }
 }
