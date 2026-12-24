@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { InviteLanding } from "@/routes/i"
 
 const RELEASES = "https://github.com/Mostafa-DE/KJB/releases/latest"
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15"
 
 describe("GET /i (the invite landing page)", () => {
   it("shows the code to copy and opens KJB with the same link", () => {
@@ -43,8 +44,13 @@ describe("GET /i (the invite landing page)", () => {
     )
   })
 
-  it("on an iPhone tells how to open the link there, with the code to copy, and offers nothing made for Android", () => {
-    const html = renderToStaticMarkup(<InviteLanding code="AbC-123_x.YZ" host="kjb-huddle.up.railway.app" iphone />)
+  it.each([
+    ["Safari", `${IPHONE} (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1`],
+    ["WhatsApp's own browser", `${IPHONE} (KHTML, like Gecko) Mobile/15E148 WhatsApp/25.1`],
+  ])("on an iPhone, in %s, tells how to open the link, with the code, and offers nothing made for Android", (_, userAgent) => {
+    const html = renderToStaticMarkup(
+      <InviteLanding code="AbC-123_x.YZ" host="kjb-huddle.up.railway.app" userAgent={userAgent} />,
+    )
 
     expect(html).toContain("Open this link in Messages or Safari to join in KJB.")
     expect(html).toContain("Ask your friend for a TestFlight invite.")
@@ -56,11 +62,24 @@ describe("GET /i (the invite landing page)", () => {
   })
 
   it("on an iPhone says a broken link is broken", () => {
-    const html = renderToStaticMarkup(<InviteLanding code="a b" host="kjb-huddle.up.railway.app" iphone />)
+    const html = renderToStaticMarkup(<InviteLanding code="a b" host="kjb-huddle.up.railway.app" userAgent={IPHONE} />)
 
     expect(html).toContain("This invite link is incomplete")
     expect(html).not.toContain("Copy code")
     expect(html).not.toContain(RELEASES)
+  })
+
+  it.each([
+    "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15",
+  ])("offers Open in KJB and the download elsewhere: %s", (userAgent) => {
+    const html = renderToStaticMarkup(
+      <InviteLanding code="AbC-123_x.YZ" host="kjb-huddle.up.railway.app" userAgent={userAgent} />,
+    )
+
+    expect(html).toContain("Open in KJB</a>")
+    expect(html).toContain("Download KJB</a>")
+    expect(html).not.toContain("TestFlight")
   })
 
   it("still offers the download before the code is read", () => {

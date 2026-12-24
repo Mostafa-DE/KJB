@@ -11,6 +11,7 @@ type InviteLandingProps = {
   host: string
   /** The page is open on an iPhone, where neither the APK nor Chrome's link to KJB does anything. */
   iphone?: boolean
+  userAgent?: string
 }
 
 function CopyButton({ text }: { text: string }) {

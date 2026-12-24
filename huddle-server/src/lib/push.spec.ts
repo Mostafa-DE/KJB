@@ -219,6 +219,21 @@ describe("wake-ups", () => {
     expect(fcm.sends.map((send) => send.authorization)).toEqual(["Bearer access-1", "Bearer access-2"])
   })
 
+  it("keeps its access token when only Apple's key is refused, and says so in the log", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    const details = [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "THIRD_PARTY_AUTH_ERROR" }]
+    fcm.answer.send = (count) => (count === 1 ? { status: 401, body: { error: { code: 401, status: "UNAUTHENTICATED", details } } } : { status: 200, body: {} })
+    const iphone = await sendWith(pushToken())
+    const android = await sendWith(pushToken())
+    const logged = errors.mock.calls.map((line) => line.join(" "))
+    errors.mockRestore()
+
+    expect(iphone.body.wake).toBe("failed")
+    expect(android.body.wake).toBe("sent")
+    expect(fcm.sends.map((send) => send.authorization)).toEqual(["Bearer access-1", "Bearer access-1"])
+    expect(logged).toEqual(["huddle: wake-up failed: FCM 401 THIRD_PARTY_AUTH_ERROR"])
+  })
+
   it("skips wake-ups, still sending the message, without FCM_SERVICE_ACCOUNT or with one it cannot read", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     delete process.env.FCM_SERVICE_ACCOUNT
