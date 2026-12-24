@@ -848,7 +848,7 @@ class AppShellTest {
     @Test
     fun `a deleted playlist goes back only from its own page on top`() {
         val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        val delete = collections.substringAfter("val deleted = actions.delete(playlist)").substringBefore("toasts.say(resources, deleted)")
+        val delete = collections.substringAfter("val deleted = actions.delete(playlist)").substringBefore("toasts.say(deleted)")
         assertTrue(delete.contains("nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)"))
     }
 

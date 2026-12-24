@@ -90,8 +90,8 @@ composeCompiler {
     stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
 }
 
-// What a failed iPhone test prints and says reaches CI's log only so: the streams as :shared's, and the whole failure
-// (its message too), which :shared doesn't ask for.
+// What a failed iPhone test prints and says reaches CI's log only so: the streams and the whole failure
+// (its message too), as :shared's.
 tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach {
     testLogging.showStandardStreams = true
     testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

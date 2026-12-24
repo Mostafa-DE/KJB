@@ -28,6 +28,7 @@ import app.lyrify.ui.InsightsCardKind.STORIES
 import app.lyrify.ui.InsightsCardKind.TASTE
 import app.lyrify.ui.InsightsCardKind.TIME
 import app.lyrify.ui.InsightsCardKind.TRAITS
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -150,7 +151,7 @@ class ListeningScreenTest {
         assertFalse(page.contains("mostPlayed("))
         assertTrue(page.contains("played?.values?.mapNotNull { plays -> library.resolver.find(plays.song)?.takeIf { library.bookOf(it.path) == null }?.let { it to plays.count } }?.sortedByDescending { it.second }"))
         // The row is Hidden songs' row with a switch in place of its button, one TalkBack stop that switches it.
-        val row = source("LibraryHiding.kt").substringAfter("internal fun HiddenRow(").substringBefore("\n}\n")
+        val row = uiSources().single { it.name == "LibraryHiding.kt" }.readText().substringAfter("\nfun HiddenRow(").substringBefore("\n}\n")
         assertTrue(row.contains("Modifier.toggleable(switch, role = Role.Switch) { onClick() }"))
         assertTrue(row.contains("LyrifySwitch(switch)"))
     }

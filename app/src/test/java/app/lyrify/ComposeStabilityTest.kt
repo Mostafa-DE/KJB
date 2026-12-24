@@ -11,7 +11,7 @@ import java.io.File
  */
 class ComposeStabilityTest {
     @Test
-    fun `the I3a, I4a, U2a, U2c, U2d0a, U3a and U4a moves' lines are listed stable once`() {
+    fun `the I3a, I4a, U2a, U2c, U2d0a, U3a, U4a and U4b moves' lines are listed stable once`() {
         val lines = File("../compose-stability.conf").readLines().map { it.trim() }
         assertEquals(emptyList<String>(), MOVED.filter { name -> lines.count { it == name } != 1 })
     }
@@ -57,6 +57,12 @@ class ComposeStabilityTest {
             "app.lyrify.books.BookEntry",
             // U4a
             "app.lyrify.stats.NoPlays",
+            // U4b
+            "app.lyrify.stats.WhenPlayed.DaysAgo",
+            "app.lyrify.stats.WhenPlayed.Never",
+            "app.lyrify.stats.WhenPlayed.OnDate",
+            "app.lyrify.stats.WhenPlayed.Today",
+            "app.lyrify.stats.WhenPlayed.Yesterday",
         )
     }
 }

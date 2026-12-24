@@ -60,16 +60,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.R
 import app.lyrify.books.Book
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStatus
 import app.lyrify.books.BooksGraph
-import app.lyrify.books.Chapter
 import app.lyrify.books.bookNow
 import app.lyrify.books.bookSource
 import app.lyrify.books.bookStatus
@@ -83,7 +84,6 @@ import app.lyrify.library.Library
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
-import app.lyrify.player.Speed
 import app.lyrify.player.marksOf
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
@@ -373,7 +373,8 @@ private fun SheetAction(icon: Int, text: String, selected: Boolean = false, trai
 
 /**
  * The book playing in the player now; null for music. It follows the chapter playing, looked at twice a second while it
- * plays, and changes (so its callers draw again) only when the chapter does: the player is not redrawn on every tick.
+ * plays and the app is started, and changes (so its callers draw again) only when the chapter does: the player is not
+ * redrawn on every tick.
  */
 @Composable
 internal fun rememberBookNow(ui: PlayerUi): BookNow? {
@@ -381,24 +382,18 @@ internal fun rememberBookNow(ui: PlayerUi): BookNow? {
     val playing = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid) } ?: return null
     val latest by rememberUpdatedState(ui)
     fun look(): BookNow = bookNow(playing.book, playing.partIndex, latest.positionAt(SystemClock.elapsedRealtime()), state)
-    val chapter by produceState(look().chapter, playing, state, ui) {
-        while (true) {
-            value = look().chapter
-            if (!latest.playing) break
-            delay(CHAPTER_LOOK_MS)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val chapter by produceState(look().chapter, playing, state, ui, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = look().chapter
+                if (!latest.playing) break
+                delay(CHAPTER_LOOK_MS)
+            }
         }
     }
     return remember(playing, state, chapter) { look() }
 }
-
-/** A chapter's title, or "Chapter 7" when the file names none. */
-@Composable
-internal fun chapterTitle(chapters: List<Chapter>, index: Int): String =
-    chapters.getOrNull(index)?.title ?: stringResource(R.string.book_chapter, index + 1)
-
-/** "Chapter 7 of 22" for the book playing; null without chapters. */
-@Composable
-internal fun chapterOf(now: BookNow): String? = now.chapter.takeIf { it >= 0 }?.let { stringResource(R.string.book_chapter_of, it + 1, now.chapters.size) }
 
 /** On the progress bar of a single file with chapters: a tick where each chapter starts. Touches go to the bar. */
 @Composable
@@ -459,19 +454,6 @@ internal fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
             }
         }
     }
-}
-
-/** The speed of the book playing, for the speed sheet and its chip, and the change of it, kept as the book's own. */
-internal class BookSpeedUi(val speed: Speed, val set: ((Speed) -> Speed) -> Unit)
-
-/** The book playing's speed ([BookSpeedUi]); null while music plays. */
-@Composable
-internal fun rememberBookSpeed(ui: PlayerUi): BookSpeedUi? {
-    val context = LocalContext.current
-    val state = rememberBooks()
-    val book = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid)?.book } ?: return null
-    val store = remember(context) { BooksGraph.store(context) }
-    return BookSpeedUi(state.speedOf(book)) { change -> store.change { it.withSpeed(book, change(it.speedOf(book))) } }
 }
 
 /** A book card's least width: two columns on a phone held upright, more on a wide screen. */
