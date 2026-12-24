@@ -75,6 +75,8 @@ interface NodeGraph {
     fun keepBuffers(paths: Set<String>)
 }
 
+internal var mutant = 0
+
 /** Why a song could not be played. */
 @HiddenFromObjC
 enum class SlotError { UNREADABLE }
@@ -104,12 +106,6 @@ interface SlotListener {
  * the graph as nothing at all, and after it stops and schedules that slot alone.
  */
 private const val NEXT_AHEAD_MS: Long = 5_000
-
-internal var mutant = 0
-internal var probeHold = false
-internal var scheduled = 0
-@kotlin.concurrent.Volatile internal var handled = 0
-@kotlin.concurrent.Volatile internal var ranOf = emptySet<Int>()
 
 /**
  * How long after its end was heard a song whose done has not come ends by itself: more than the path's delay was off
@@ -274,13 +270,13 @@ class SlotEngine(
     fun playAgain() = entry {
         promoteIfStarted()
         if (!playWhenReady || current == null) return@entry
-        heldMs = positionMs
+        heldMs = if (mutant == 4) 0 else positionMs
         drop()
         begin()
     }
 
     /** How long after a pause its last sound is out, and [rest] cuts nothing. */
-    val restInMs: Long get() = (graph.pathDelayUs + END_MARGIN_US) / 1000
+    val restInMs: Long get() = if (mutant == 6) 0 else (graph.pathDelayUs + END_MARGIN_US) / 1000
 
     /** The graph rests till the next play, unless it is asked to play. */
     fun rest() {
@@ -331,10 +327,10 @@ class SlotEngine(
         // The phone may stop the graph before the next tick.
         heldMs = positionMs
         failedInARow = 0
-        if (!(mutant == 45) && heard(segment, render, (if ((mutant == 46)) -300_000L else graph.pathDelayUs + END_MARGIN_US)) > segment.format.frames) {
+        if (heard(segment, render, graph.pathDelayUs + END_MARGIN_US) > segment.format.frames) {
             log("no done for song ${segment.uid}, ended by the tick")
             // The stop cuts nothing: it ends the slot alone, and what the slot rendered plays out.
-            return@entry probeEnd(segment)
+            return@entry ended(segment)
         }
         lookAhead()
     }
@@ -502,19 +498,7 @@ class SlotEngine(
     }
 
     /** [segment] played to its end: on to the next song, already scheduled or started now, or the queue's end. */
-    private var due: Pair<Segment, kotlin.time.TimeMark>? = null
-
-    /** Probe: in the loops, holds the tick's end for 5 s to see whether the done comes late or never. */
-    private fun probeEnd(segment: Segment) {
-        val since = due?.takeIf { it.first === segment }?.second ?: kotlin.time.TimeSource.Monotonic.markNow().also { due = segment to it }
-        if (probeHold && since.elapsedNow().inWholeMilliseconds < 5_000) return
-        if (probeHold) println("PROBE NEVER in 5 s, its own handler ran: ${segment.slot in ranOf}")
-        due = null
-        ended(segment)
-    }
-
     private fun ended(segment: Segment) {
-        due?.takeIf { it.first === segment }?.let { println("PROBE LATE done came ${it.second.elapsedNow()} after the tick would have ended it"); due = null }
         if (segment !== current) return
         val at = nextIndex()
         if (at < 0) return end()

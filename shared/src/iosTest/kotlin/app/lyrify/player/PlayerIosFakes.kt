@@ -77,7 +77,7 @@ internal fun mainUntil(within: Duration = 10.seconds, turns: Int = TURNS, each: 
 }
 
 /** Some 32 s of song at one block a turn: more than any test here plays. */
-internal var TURNS = 3_000
+private const val TURNS = 3_000
 
 /** An engine that renders by hand, [block] frames at a time, at 48 kHz in stereo, and what came out of it. */
 internal class OfflineOutput(private val block: Int = 512) {
@@ -137,6 +137,26 @@ internal class OfflineOutput(private val block: Int = 512) {
     /** What was heard, for a failure to say. */
     fun heard(): String = span.let { "heard $it, ${it.count()} samples of ${left.size}, longest silent run ${if (it.first < 0) left.size else silence(it)}" }
 
+    /**
+     * The [frames] of a song heard after an engine stopped with sound in it started again, none missing: at most [OLD_SOUND]
+     * of what it held come first, then silence.
+     */
+    fun assertWholeAfterOldSound(frames: Int, what: String): IntRange {
+        val old = left.take(OLD_SOUND).indexOfLast { abs(it) > HEARD }
+        val first = left.drop(OLD_SOUND).indexOfFirst { abs(it) > HEARD }.let { if (it < 0) left.size else it + OLD_SOUND }
+        val song = first..left.indexOfLast { abs(it) > HEARD }
+        val spans = "$what: old sound ${0..old}, silence ${old + 1 until first}, song $song of ${left.size}, $frames expected"
+        println("PROBE $mutant $spans")
+        if (mutant == 0 || mutant >= 9) {
+            println("PROBE $mutant samples 0..159: " + left.take(160).joinToString(" ") { "${(it * 10_000).roundToInt()}" })
+            println("PROBE $mutant peaks by 128 to 7168: " + left.take(7_168).chunked(128).joinToString(" ") { "${(it.maxOf(::abs) * 10_000).roundToInt()}" })
+            println("PROBE $mutant around the song's start: " + left.drop(first - 8).take(24).joinToString(" ") { "${(it * 10_000).roundToInt()}" })
+        }
+        assertTrue(first > OLD_SOUND + block, "no silence after the old sound, $spans")
+        assertTrue(abs(song.count() - frames) <= 80, "${song.count()} samples of the song, $spans")
+        return song
+    }
+
     /** The level and phase (in samples) of the tone of [hz] in ten of its waves from [at]. */
     fun tone(at: Int, hz: Double = TONE): Pair<Double, Double> {
         val turn = 2 * PI * hz / RATE
@@ -164,5 +184,8 @@ internal class OfflineOutput(private val block: Int = 512) {
         const val TONE = 441.0
         const val LEVEL = 0.5
         const val HEARD = 0.01f
+
+        /** Twice what the speed unit was seen to hold back (some 100 samples, 2 ms) when its engine was stopped mid-song. */
+        const val OLD_SOUND = 200
     }
 }

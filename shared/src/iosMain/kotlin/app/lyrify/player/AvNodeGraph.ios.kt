@@ -83,8 +83,7 @@ internal class AvNodeGraph(
         /** Its clock as it was asked to play: nothing rendered since while it tells the same. */
         var askedAt: Long? = null
 
-        var frozen: Long? = null
-        val clock: Long? get() = if ((mutant == 5) && start == null && frozen != null) frozen else mixer.lastRenderTime?.takeIf { it.sampleTimeValid }?.sampleTime
+        val clock: Long? get() = mixer.lastRenderTime?.takeIf { it.sampleTimeValid }?.sampleTime
     }
 
     private val slots = List(2) { Slot(AVAudioPlayerNode(), AVAudioMixerNode()) }
@@ -124,25 +123,19 @@ internal class AvNodeGraph(
     override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) {
         val source = opened?.takeIf { it.first == path }?.second ?: read(path) ?: return
         opened = null
-        if (!(mutant == 21) && source.rate != rate && ((mutant == 22) || slots[1 - slot].source == null)) connect(source.rate)
+        if (source.rate != rate && slots[1 - slot].source == null) connect(source.rate)
         val held = slots[slot]
-        val format = source.file.processingFormat.channelLayout?.takeIf { !(mutant == 24) && source.file.processingFormat.channelCount > 2u }
-            ?.let { AVAudioFormat(standardFormatWithSampleRate = rate, channelLayout = it) } ?: (if ((mutant == 25)) AVAudioFormat(standardFormatWithSampleRate = rate, channels = source.file.processingFormat.channelCount) else stereo(rate))
+        val format = source.file.processingFormat.channelLayout?.takeIf { source.file.processingFormat.channelCount > 2u }
+            ?.let { AVAudioFormat(standardFormatWithSampleRate = rate, channelLayout = it) } ?: stereo(rate)
         if (held.node.outputFormatForBus(0u) != format) engine.connect(held.node, held.mixer, format)
         held.source = source
         val generation = held.generation
         // .dataPlayedBack is never told while the engine renders by hand (tests).
         val told = if (engine.isInManualRenderingMode()) AVAudioPlayerNodeCompletionDataRendered else AVAudioPlayerNodeCompletionDataPlayedBack
-        scheduled++
-        ranOf = ranOf - slot
-        val mine = held.generation
-        held.node.scheduleSegment(source.file, source.first + (if ((mutant == 32)) 0 else fromFrame), (source.frames - fromFrame).toUInt(), null, told) { _ ->
-            handled++
-            if (held.generation == mine) ranOf = ranOf + slot
-            if ((mutant == 35)) return@scheduleSegment done()
+        held.node.scheduleSegment(source.file, source.first + fromFrame, (source.frames - fromFrame - (if (mutant == 1) 480 else 0)).toUInt(), null, told) { _ ->
             dispatch_async(dispatch_get_main_queue()) {
                 // The engine's own stop runs this too: the slot then tells no render, started again or not.
-                if (held.generation == generation && ((mutant == 7) || lastRender(slot) != null)) done()
+                if (held.generation == generation && lastRender(slot) != null) done()
             }
         }
     }
@@ -154,11 +147,11 @@ internal class AvNodeGraph(
      */
     override fun play(slot: Int, atNodeFrame: Long?): Long {
         val held = slots[slot]
-        val start = if (!(mutant == 3) && atNodeFrame != null) {
+        val start = if (atNodeFrame != null) {
             val other = slots[1 - slot]
-            val otherStart = other.start ?: (if ((mutant == 15) && rendering()) (held.clock ?: 0) - clocksApart(held::clock, other::clock, pause) - ceil(atNodeFrame * rate / (other.source ?: return 0).rate).toLong() + 960 else return 0)
+            val otherStart = other.start ?: return 0
             val otherSource = other.source ?: return 0
-            otherStart + (if ((mutant == 4)) 512 else 0) + clocksApart(held::clock, other::clock, pause) + ceil(if ((mutant == 2)) atNodeFrame.toDouble() else atNodeFrame * rate / otherSource.rate).toLong() + (if ((mutant == 1)) 1 else 0)
+            otherStart + clocksApart(held::clock, other::clock, pause) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
         } else {
             if (!rendering()) return 0
             // Two IO buffers on, as a render may run meanwhile.
@@ -174,37 +167,37 @@ internal class AvNodeGraph(
 
     override fun stop(slot: Int) {
         val held = slots[slot]
-        held.frozen = held.clock
-        if (!(mutant == 6)) held.generation++
+        held.generation++
         held.start = null
         held.source = null
-        held.node.stop()
+        if (mutant != 2) held.node.stop()
+        if (mutant == 7) timePitch.reset()
     }
 
     override fun setGain(slot: Int, gain: Float) {
-        if (!(mutant == 33)) slots[slot].node.volume = gain
+        slots[slot].node.volume = gain
     }
 
     override fun setRate(rate: Float, pitch: Float, keepPitch: Boolean) {
-        timePitch.rate = if (keepPitch && !(mutant == 26)) rate else 1f
+        timePitch.rate = if (keepPitch) rate else 1f
         timePitch.pitch = if (keepPitch) CENTS_PER_OCTAVE * log2(pitch) else 0f
-        varispeed.rate = if (keepPitch || (mutant == 27)) 1f else rate
+        varispeed.rate = if (keepPitch) 1f else rate
     }
 
     override fun lastRender(slot: Int): Render? {
         val held = slots[slot]
         val start = held.start ?: return null
         val source = held.source ?: return null
-        if (!(mutant == 28) && held.clock == held.askedAt) return null
+        if (held.clock == held.askedAt) return null
         val time = held.node.lastRenderTime?.takeIf { it.sampleTimeValid } ?: return null
-        val frame = floor(if ((mutant == 34)) (time.sampleTime - start).toDouble() else (time.sampleTime - start) * source.rate / rate).toLong()
+        val frame = floor((time.sampleTime - start) * source.rate / rate).toLong()
         return Render(frame, frame, if (time.hostTimeValid) (AVAudioTime.secondsForHostTime(time.hostTime) * 1e9).toLong() else nowNs)
     }
 
     /** The time pitch unit reads ahead of what it gives out, and its latency does not say so (it says 0). */
     override val pathDelayUs: Long
         get() {
-            val ahead = (if ((mutant == 29)) 0f else LOOK_AHEAD + LOOK_AHEAD_AT_RATE * (if ((mutant == 30)) 1f else timePitch.rate)) / (MIX_RATE * speed())
+            val ahead = ((if (mutant == 8) -1_000f else 0f) + LOOK_AHEAD + LOOK_AHEAD_AT_RATE * timePitch.rate) / (MIX_RATE * speed())
             val units = listOf(timePitch, varispeed, equalizer, limiter).sumOf { it.latency }
             return ((AVAudioSession.sharedInstance().outputLatency + ahead + units) * 1_000_000).toLong() + ioBufferUs
         }
@@ -215,7 +208,7 @@ internal class AvNodeGraph(
 
     override val running: Boolean get() = engine.running
 
-    override fun rest() = engine.pause()
+    override fun rest() = if (mutant == 5) Unit else engine.pause()
 
     override fun release() {
         slots.indices.forEach(::stop)
@@ -233,14 +226,13 @@ internal class AvNodeGraph(
             return null // safe: how an initializer that failed reads in Kotlin; SlotEngine tells the song unreadable
         }
         // iOS trims AAC but not MP3. One it did trim would hardly be whole MPEG frames (1 in 576 is by chance).
-        val trim = if (!(mutant == 31) && file.length % MPEG_FRAMES == 0L) PayloadHash.mp3Gapless(at) else null
+        val trim = if (file.length % MPEG_FRAMES == 0L) PayloadHash.mp3Gapless(at) else null
         return Source(file, trim?.delay?.toLong() ?: 0, file.length - (trim?.let { it.delay + it.padding } ?: 0)).takeIf { it.frames > 0 }
     }
 
     private fun connect(rate: Double) {
         this.rate = rate
         slots.forEachIndexed { bus, slot ->
-            if ((mutant == 23) && bus == 1 && rate != MIX_RATE) return@forEachIndexed
             engine.connect(slot.mixer, songs, 0u, bus.toULong(), stereo(rate))
             engine.connect(slot.node, slot.mixer, stereo(rate))
         }
@@ -250,23 +242,26 @@ internal class AvNodeGraph(
     /** Whether the engine runs, started if it did not, and its clocks tell the time now. */
     private fun rendering(): Boolean {
         if (!engine.running) {
+            if (mutant == 9 || mutant == 10) listOf(timePitch, varispeed).forEach { it.reset() }
+            if (mutant == 10) listOf(equalizer, limiter).forEach { it.reset() }
+            if (mutant == 3) connect(engine.outputNode.inputFormatForBus(0u).sampleRate)
             val started = memScoped {
                 val error = alloc<ObjCObjectVar<NSError?>>()
                 engine.startAndReturnError(error.ptr).also { if (!it) NSLog("KJB: player engine not started (${error.value?.code})") }
             }
             if (!started) return false
-            if (!(mutant == 8)) slots.forEach { it.start = null }
+            slots.forEach { it.start = null }
             // A node tells its time from the render after it was first asked on.
             slots.forEach { it.node.lastRenderTime }
             stale = slots.map { it.clock }
         }
-        val before = (if ((mutant == 9)) null else stale) ?: return true
+        val before = stale ?: return true
         if (tellNewTime(before, { slots.map { it.clock } }, engine::running, pause)) {
             stale = null
             return true
         }
         NSLog("KJB: player engine stopped before it rendered, or nothing in $FIRST_RENDER_MS ms")
-        if (!(mutant == 20)) engine.stop()
+        engine.stop()
         return false
     }
 
@@ -298,10 +293,10 @@ private const val FIRST_RENDER_MS = 500
 internal fun tellNewTime(before: List<Long?>, clocks: () -> List<Long?>, running: () -> Boolean, pause: () -> Unit): Boolean {
     var old = before
     repeat(FIRST_RENDER_MS) {
-        if (!(mutant == 14) && !running()) return false
+        if (!running()) return false
         val told = clocks()
-        if (told.zip(old).all { (now, was) -> ((mutant == 11) || now != null) && ((mutant == 10) || (((mutant == 12) || was != null) && now != was)) }) return true
-        old = old.zip(told) { was, now -> if ((mutant == 13)) was else was ?: now }
+        if (told.zip(old).all { (now, was) -> now != null && was != null && now != was }) return true
+        old = old.zip(told) { was, now -> was ?: now }
         pause()
     }
     return false
@@ -316,9 +311,9 @@ internal fun clocksApart(held: () -> Long?, other: () -> Long?, pause: () -> Uni
     var told: Long? = null
     repeat(APART_READS) {
         val at = held() ?: return 0
-        apart = if ((mutant == 16)) 0L else (at - (other() ?: return 0)) * (if ((mutant == 17)) -1 else 1)
-        if ((mutant == 18) || held() == at) {
-            if ((mutant == 19) || ((mutant == 47) && apart == 0L) || apart == told) return apart
+        apart = at - (other() ?: return 0)
+        if (held() == at) {
+            if (apart == told) return apart
             told = apart
         }
         pause()

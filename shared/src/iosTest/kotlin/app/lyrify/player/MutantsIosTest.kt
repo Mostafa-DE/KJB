@@ -1,21 +1,18 @@
 package app.lyrify.player
 
 import kotlin.test.Test
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-/** Probe: which tests each mutant fails. */
+/** Probe: which of its tests each mutant fails, and what a reset of the speed units does. */
 class MutantsIosTest {
     private fun failed(run: () -> Unit, close: () -> Unit): String? {
-        val bad = try { run(); null } catch (e: Throwable) { "${e.message?.take(160)}".replace("\n", " ") }
+        val bad = try { run(); null } catch (e: Throwable) { "${e::class.simpleName} ${e.message?.take(300)}".replace("\n", " ") }
         try { close() } catch (e: Throwable) { println("PROBE close ${e.message}") }
         return bad
     }
 
     @Test
     fun `each mutant`() {
-        val names = listOf("none", "next start one sample late", "boundary not mapped to the shared rate", "next starts at once", "apart off by one buffer", "a stopped slot's clock stands still", "no generation on stop", "done with no render told", "starts kept across an engine start", "no wait for the clocks", "waits only for a clock at all", "an empty clock counted as a new one", "the old time after none counted as new", "a clock that told none never taken", "waits on when the engine stopped", "a join with nothing before it starts at once", "apart always 0", "apart with its sign turned", "apart read over a render", "apart taken from one read", "left running with no render", "never reconnected at the song rate", "reconnected under a playing slot", "only one node reconnected", "surround connected as stereo", "mono connected as is", "rate constant", "varispeed not set", "render before the play counted", "no look-ahead in the delay", "look-ahead the same at any speed", "MP3 not trimmed", "from frame ignored", "gain ignored", "frames in the shared rate not the song", "done not on the main thread", "parks under a Camp follower", "never parks", "parked where it ended", "the park not stored", "no ticks", "Repeat not handed on", "song start not in the book", "place not saved", "pause not stored", "no tick end", "tick end with no path delay", "0 apart taken at once")
         val every = listOf<Pair<String, () -> String?>>(
             "the engine renders two songs back to back with no silent frame between them" to { AvNodeGraphIosTest().let { t -> failed(t::`the engine renders two songs back to back with no silent frame between them`, t::close) } },
             "two 44100 songs join on a frame of their own" to { AvNodeGraphIosTest().let { t -> failed(t::`two 44100 songs join on a frame of their own`, t::close) } },
@@ -48,6 +45,7 @@ class MutantsIosTest {
             "a seek near the end joins the next song and one inside the last buffer goes on to it" to { AvNodeGraphIosTest().let { t -> failed(t::`a seek near the end joins the next song and one inside the last buffer goes on to it`, t::close) } },
             "a slot's render goes on counting its song's frames after its segment's end" to { AvNodeGraphIosTest().let { t -> failed(t::`a slot's render goes on counting its song's frames after its segment's end`, t::close) } },
             "a slot stopped right after its song's last frame is heard to its end all the same" to { AvNodeGraphIosTest().let { t -> failed(t::`a slot stopped right after its song's last frame is heard to its end all the same`, t::close) } },
+            "after the output's rate changed a song goes on whole with no new connections" to { AvNodeGraphIosTest().let { t -> failed(t::`after the output's rate changed a song goes on whole with no new connections`, t::close) } },
             "a song of another rate started right after a stop leaves the end of the one before whole" to { AvNodeGraphIosTest().let { t -> failed(t::`a song of another rate started right after a stop leaves the end of the one before whole`, t::close) } },
             "a song shorter than a render plays and the next one after it" to { AvNodeGraphIosTest().let { t -> failed(t::`a song shorter than a render plays and the next one after it`, t::close) } },
             "a slot's mixer tells its node's time whatever stops or starts" to { AvNodeGraphIosTest().let { t -> failed(t::`a slot's mixer tells its node's time whatever stops or starts`, t::close) } },
@@ -61,64 +59,35 @@ class MutantsIosTest {
             "the player's own ticks schedule each next song ahead of its start" to { PlayerGraphIosTest().let { t -> failed(t::`the player's own ticks schedule each next song ahead of its start`, t::close) } },
             "a queue of one song stores its start once it ended and a new player plays it from there" to { PlayerGraphIosTest().let { t -> failed(t::`a queue of one song stores its start once it ended and a new player plays it from there`, t::close) } },
             "a queue none of whose dones comes was heard whole and parks at its start" to { PlayerGraphIosTest().let { t -> failed(t::`a queue none of whose dones comes was heard whole and parks at its start`, t::close) } },
+            "the place heard last is stored when the phone stops the engine and a Play goes on from there" to { PlayerGraphIosTest().let { t -> failed(t::`the place heard last is stored when the phone stops the engine and a Play goes on from there`, t::close) } },
+            "a place not rendered from yet is stored when the phone stops the engine" to { PlayerGraphIosTest().let { t -> failed(t::`a place not rendered from yet is stored when the phone stops the engine`, t::close) } },
+            "a pause rests the engine once its sound is out and a Play before that keeps it going" to { PlayerGraphIosTest().let { t -> failed(t::`a pause rests the engine once its sound is out and a Play before that keeps it going`, t::close) } },
+            "a rebuilt player is paused at its place till a Play and a closed one leaves no engine running" to { PlayerGraphIosTest().let { t -> failed(t::`a rebuilt player is paused at its place till a Play and a closed one leaves no engine running`, t::close) } },
             "a pause before the first tick stores its place too" to { PlayerGraphIosTest().let { t -> failed(t::`a pause before the first tick stores its place too`, t::close) } },
             "a new player goes on from the song and place the one before it paused at" to { PlayerGraphIosTest().let { t -> failed(t::`a new player goes on from the song and place the one before it paused at`, t::close) } },
         )
-        val all = TimeSource.Monotonic.markNow()
-        for (n in listOf(0, 45, 16, 17, 18, 19, 47, 4)) {
-            if (all.elapsedNow() > 85.minutes) { println("PROBE not run $n ${names[n]}"); continue }
-            mutant = n
-            TURNS = 3_000
-            println("PROBE start $n ${names[n]}")
-            val killed = mutableListOf<String>()
-            val round = TimeSource.Monotonic.markNow()
-            var sure = false
-            var cut = 0
-            val first = when (n) {
-                45 -> listOf("a queue none of whose dones comes was heard whole and parks at its start" to { PlayerGraphIosTest().let { t -> failed(t::`a queue none of whose dones comes was heard whole and parks at its start`, t::close) } })
-                16 -> listOf("two clocks are as far apart as a read with no render inside it tells" to { AvNodeGraphIosTest().let { t -> failed(t::`two clocks are as far apart as a read with no render inside it tells`, t::close) } }, "songs of alternating rates start on the boundary sample at both joins" to { AvNodeGraphIosTest().let { t -> failed(t::`songs of alternating rates start on the boundary sample at both joins`, t::close) } }, "songs join whatever the frames of a render" to { AvNodeGraphIosTest().let { t -> failed(t::`songs join whatever the frames of a render`, t::close) } })
-                17 -> listOf("two clocks are as far apart as a read with no render inside it tells" to { AvNodeGraphIosTest().let { t -> failed(t::`two clocks are as far apart as a read with no render inside it tells`, t::close) } }, "songs of alternating rates start on the boundary sample at both joins" to { AvNodeGraphIosTest().let { t -> failed(t::`songs of alternating rates start on the boundary sample at both joins`, t::close) } }, "songs join whatever the frames of a render" to { AvNodeGraphIosTest().let { t -> failed(t::`songs join whatever the frames of a render`, t::close) } })
-                18 -> listOf("two clocks are as far apart as a read with no render inside it tells" to { AvNodeGraphIosTest().let { t -> failed(t::`two clocks are as far apart as a read with no render inside it tells`, t::close) } }, "songs of alternating rates start on the boundary sample at both joins" to { AvNodeGraphIosTest().let { t -> failed(t::`songs of alternating rates start on the boundary sample at both joins`, t::close) } }, "songs join whatever the frames of a render" to { AvNodeGraphIosTest().let { t -> failed(t::`songs join whatever the frames of a render`, t::close) } })
-                19 -> listOf("two clocks are as far apart as a read with no render inside it tells" to { AvNodeGraphIosTest().let { t -> failed(t::`two clocks are as far apart as a read with no render inside it tells`, t::close) } }, "songs of alternating rates start on the boundary sample at both joins" to { AvNodeGraphIosTest().let { t -> failed(t::`songs of alternating rates start on the boundary sample at both joins`, t::close) } }, "songs join whatever the frames of a render" to { AvNodeGraphIosTest().let { t -> failed(t::`songs join whatever the frames of a render`, t::close) } })
-                47 -> listOf("two clocks are as far apart as a read with no render inside it tells" to { AvNodeGraphIosTest().let { t -> failed(t::`two clocks are as far apart as a read with no render inside it tells`, t::close) } }, "songs of alternating rates start on the boundary sample at both joins" to { AvNodeGraphIosTest().let { t -> failed(t::`songs of alternating rates start on the boundary sample at both joins`, t::close) } }, "songs join whatever the frames of a render" to { AvNodeGraphIosTest().let { t -> failed(t::`songs join whatever the frames of a render`, t::close) } })
-                4 -> listOf("two clocks are as far apart as a read with no render inside it tells" to { AvNodeGraphIosTest().let { t -> failed(t::`two clocks are as far apart as a read with no render inside it tells`, t::close) } }, "songs of alternating rates start on the boundary sample at both joins" to { AvNodeGraphIosTest().let { t -> failed(t::`songs of alternating rates start on the boundary sample at both joins`, t::close) } }, "songs join whatever the frames of a render" to { AvNodeGraphIosTest().let { t -> failed(t::`songs join whatever the frames of a render`, t::close) } })
-                else -> emptyList()
-            }
-            for ((name, run) in first) {
-                if (sure) break
-                run()?.let { killed += "$name [$it]"; sure = true }
-            }
-            val asked = first.map { it.first }.toSet()
-            for ((name, run) in every) {
-                if (name in asked) continue
-                if (n != 0 && (sure || killed.size > 1)) break
-                if (n != 0 && round.elapsedNow() > 900.seconds) { cut++; continue }
-                run()?.let { killed += "$name [$it]" }
-            }
-            val verdict = when {
-                killed.isNotEmpty() -> "killed by ${killed.size}${if (sure) ", its own test" else ""}: " + killed.joinToString(" | ")
-                cut > 0 -> "UNKNOWN"
-                else -> "ALIVE"
-            }
-            println("PROBE mutant $n ${names[n]} (${round.elapsedNow().inWholeSeconds} s, $cut not run): $verdict")
-            if (n == 0 && false) {
-                TURNS = 3_000
-                probeHold = true
-                var bad = 0
-                var runs = 0
+        val rounds = listOf<Pair<String, List<Int>>>(
+            "none" to listOf(31, 32, 45, 47),
+            "a song ends 480 frames early" to listOf(31, 45, 47),
+            "a slot is not stopped" to listOf(31, 45),
+            "connected anew at the output rate at a start" to listOf(31),
+            "a Play goes on from the start" to listOf(45),
+            "never rests" to listOf(47),
+            "rests at once" to listOf(47),
+            "a stop resets the time pitch" to listOf(32),
+            "look-ahead told 1000 short" to listOf(32),
+            "RESET speed units at a start" to listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50),
+            "RESET the whole chain at a start" to listOf(31, 45),
+        )
+        rounds.forEachIndexed { n, (name, tests) ->
+            for (at in tests) {
+                mutant = n
                 val from = TimeSource.Monotonic.markNow()
-                while (runs < 300 && from.elapsedNow() < 15.minutes) {
-                    runs++
-                    AvNodeGraphIosTest().let { t -> failed(t::`two songs at 1_04 back to back render no silent and no doubled frame`, t::close)?.let { why -> bad++; println("PROBE 1.04 round $runs: $why") } }
-                }
-                probeHold = false
-                println("PROBE 1.04 failed $bad of $runs in ${from.elapsedNow()}, handlers run $handled of $scheduled")
+                val why = every[at].second()
+                println("PROBE result $n $name | ${every[at].first} | ${why ?: "passes"} (${from.elapsedNow().inWholeSeconds} s)")
             }
         }
-        mutant = 35
-        AvNodeGraphIosTest().let { t -> println("PROBE mutant $mutant ${names[mutant]}: ${failed(t::`the completion handler runs on the main thread`, t::close) ?: "ALIVE"}") }
         mutant = 0
-        TURNS = 3_000
         println("PROBE done")
     }
 }

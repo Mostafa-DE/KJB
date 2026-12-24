@@ -193,8 +193,8 @@ class PlayerGraphIosTest {
         output.right.clear()
         player.setPlayWhenReady(true)
         until("parked") { !player.engine.playWhenReady }
-        val heard = output.span
-        assertTrue(heard.count() in ((8_100 - at) * 48).toInt().let { it - 200..it + 200 }, "from $at ms ${output.heard()}")
+        output.render(12)
+        val heard = output.assertWholeAfterOldSound(((8_100 - at) * 48).toInt(), "from $at ms")
         output.assertOneTone(heard.first + 200..heard.last - 200)
     }
 
@@ -242,6 +242,7 @@ class PlayerGraphIosTest {
         output.right.clear()
         player.setPlayWhenReady(true)
         until("parked") { !player.engine.playWhenReady }
+        output.render(12)
         val heard = output.span
         assertTrue(heard.count() in ((8_100 - at) * 48).toInt().let { it - 200..it + 200 }, "from $at ms ${output.heard()}")
         output.assertOneTone(heard.first + 200..heard.last - 200)

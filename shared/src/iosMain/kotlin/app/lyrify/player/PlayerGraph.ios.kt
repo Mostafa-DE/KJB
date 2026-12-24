@@ -64,7 +64,7 @@ internal class IosPlayerGraph(
                 .collect { (book, songs) -> if (songs != null) bridge.sync(book, songs.resolver::find) }
         }
         scope.launch {
-            combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect { if (!(mutant == 41)) engine.setRepeat(it) }
+            combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
     }
@@ -77,7 +77,7 @@ internal class IosPlayerGraph(
         ticks?.cancel()
         ticks = scope.launch {
             while (engine.playWhenReady) {
-                if (!(mutant == 40)) engine.tick()
+                engine.tick()
                 delay(TICK_MS)
             }
             delay(engine.restInMs)
@@ -103,13 +103,13 @@ internal class IosPlayerGraph(
     /** Where the queue playing is (its song and position), into `playback.json`. */
     private fun savePlace() {
         val uid = engine.loaded.getOrNull(engine.index) ?: return
-        if (!(mutant == 43)) core.savePlace(uid, engine.positionMs)
+        core.savePlace(uid, engine.positionMs)
     }
 
     private inner class Follower : SlotListener {
         override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
             if (core.book.value.current?.items?.none { it.uid == uid } != false) return
-            if (!lap && !(mutant == 42)) core.change { it.at(uid, core.now()) }
+            if (!lap) core.change { it.at(uid, core.now()) }
             savePlace()
         }
 
@@ -120,11 +120,11 @@ internal class IosPlayerGraph(
 
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */
         override fun onEnded() {
-            if ((mutant == 37) || engine.loaded.isEmpty() || (!(mutant == 36) && following())) return
+            if (engine.loaded.isEmpty() || following()) return
             engine.setPlayWhenReady(false)
-            if (!(mutant == 38)) engine.seek(0, 0)
+            engine.seek(0, 0)
             // The pause stored the end, and a queue of one song starts no other.
-            if (!(mutant == 39)) savePlace()
+            savePlace()
         }
     }
 
