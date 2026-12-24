@@ -53,6 +53,7 @@ import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.Want
 import app.lyrify.huddle.campPlace
+import app.lyrify.huddle.pausedAt
 import app.lyrify.huddle.playsAt
 import app.lyrify.library.Song
 import app.lyrify.newCollator
@@ -121,7 +122,7 @@ data class FriendNow(val friend: Friend, val play: FriendPlay?, val playing: Boo
 /**
  * Every friend as [FriendNow], the one place every screen reads what friends play: the friends row, the page, their
  * song's sheet, the player, the Now bar and the bar's dot. Playing only while their newest now ([HuddleState.live]) says
- * so ([playsAt]); paused for [PAUSED_KEPT_MS] after the pause; stopped, or past those, as their latest play. Those
+ * so ([playsAt]); paused for 10 minutes after the pause ([pausedAt]); stopped, or past those, as their latest play. Those
  * playing first, the song begun last first, then everyone else, paused or not, by their latest play, the newest first
  * (user 2026-11-23), then those who never shared one, by name. A friend listening in this phone's [camp] (its host, or a
  * member the Camp's state lists as listening, as Who's in the Camp shows them) plays the Camp's song with it, even without
@@ -136,7 +137,7 @@ fun friendsNow(state: HuddleState, now: Long, camp: CampView = CampView(), serve
     return state.friends.map { friend ->
         val live = state.live[friend.id]
         val playing = live != null && playsAt(live, now)
-        val paused = live != null && live.state == NowState.PAUSED && now - live.at <= PAUSED_KEPT_MS
+        val paused = live != null && pausedAt(live, now)
         val camped = place?.takeIf { !playing && friend.id in listening }
         FriendNow(
             friend,
@@ -276,9 +277,6 @@ fun haveOf(match: Match?, some: Pair<Int, Int>?, file: FileStage? = null): Have 
     file != null -> Have.LOST
     else -> Have.NONE
 }
-
-/** A paused friend leaves Listening now this long after the pause. */
-private const val PAUSED_KEPT_MS: Long = 10 * 60_000L
 
 /** How often the times and "Playing now" are worked out again; what friends play comes as it changes. */
 private const val TICK_MS: Long = Huddle.FAST_MS
