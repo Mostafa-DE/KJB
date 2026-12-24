@@ -24,7 +24,7 @@ import kotlinx.datetime.minus
 import org.jetbrains.compose.resources.StringResource
 import kotlin.time.Clock
 
-/** The Songs tab's order: newest first by day, or by title or artist with a section per first letter. */
+/** The song picker's order: newest first by day, or by title or artist with a section per first letter. */
 enum class SongSort(val label: StringResource) {
     RECENT(Res.string.sort_recent),
     TITLE(Res.string.sort_title),
@@ -32,7 +32,7 @@ enum class SongSort(val label: StringResource) {
 }
 
 /**
- * What the Songs tab shows: [text] in the title or the artist, then a [group] (null: all songs) and within it a [status]
+ * What the song picker shows: [text] in the title or the artist, then a [group] (null: all songs) and within it a [status]
  * (null: the whole group), in [sort] order.
  */
 data class SongQuery(val text: String = "", val group: SongGroup? = null, val status: LyricsStatus? = null, val sort: SongSort = SongSort.RECENT) {
@@ -49,7 +49,7 @@ data class SongQuery(val text: String = "", val group: SongGroup? = null, val st
             sort = SongSort.entries.firstOrNull { it.name == saved[3] } ?: SongSort.RECENT,
         )
 
-        /** Kept across configuration changes and process death, so the Now and AI tabs can open Songs already filtered. */
+        /** Kept across configuration changes and process death. */
         val Saver: Saver<SongQuery, Any> = listSaver<SongQuery, String>(save = { save(it) }, restore = { restore(it) })
     }
 }
@@ -71,7 +71,7 @@ sealed interface Section {
 data class SongSection(val section: Section, val songs: List<LedgerEntry>)
 
 /**
- * The Songs tab for a query: [sections] of the songs it shows, [total] songs matching the search, [shown] of them after
+ * The song picker for a query: [sections] of the songs it shows, [total] songs matching the search, [shown] of them after
  * the group and status; [groupCounts] and [statusCounts] for the search alone (the counts on the status bar and chips);
  * [statuses], the status chips (empty when they do not show).
  */

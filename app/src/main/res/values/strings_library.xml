@@ -35,7 +35,6 @@
     <!-- Song rows -->
     <!-- TalkBack name of a row's "⋯". -->
     <string name="lib_select">Select</string>
-    <!-- TalkBack actions of a row in a custom order, where a drag handle moves it. -->
 
     <!-- The tabs and their pages -->
     <string name="lib_unreadable_title">Can\'t read your songs</string>

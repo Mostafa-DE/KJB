@@ -69,6 +69,8 @@ import app.lyrify.library.songOrder
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.ListSort
 import app.lyrify.settings.SongList
+import app.lyrify.settings.SortAlbums
+import app.lyrify.settings.SortArtists
 import app.lyrify.settings.SortSongs
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.lib_after
@@ -220,6 +222,26 @@ fun SortWayChips(ways: SortWays, reversed: Boolean, onReversed: (Boolean) -> Uni
 fun songSorts(): List<SortSongs> {
     val plays = LocalUiGraph.current.features.playCounts
     return SortSongs.entries.filter { plays || !it.needsPlays }
+}
+
+/**
+ * These settings for a phone that keeps no plays ([UiFeatures.playCounts]): a list left sorted by plays, as a backup of a
+ * phone that keeps them can bring, has its default sort ([rememberLibraryUi]).
+ */
+internal fun LibrarySettings.withoutPlays(): LibrarySettings {
+    val defaults = LibrarySettings()
+    val songs = songSort.needsPlays
+    val albums = albumSort == SortAlbums.PLAY_COUNT || albumSort == SortAlbums.LAST_PLAYED
+    val artists = artistSort == SortArtists.PLAY_COUNT || artistSort == SortArtists.LAST_PLAYED
+    return copy(
+        songSort = if (songs) defaults.songSort else songSort,
+        songReversed = songReversed && !songs,
+        albumSort = if (albums) defaults.albumSort else albumSort,
+        albumReversed = albumReversed && !albums,
+        artistSort = if (artists) defaults.artistSort else artistSort,
+        artistReversed = artistReversed && !artists,
+        listSorts = listSorts.filterValues { it.key?.needsPlays != true },
+    )
 }
 
 /** One choice of a few in a sort sheet: the chosen one on the brand's container with a check. */

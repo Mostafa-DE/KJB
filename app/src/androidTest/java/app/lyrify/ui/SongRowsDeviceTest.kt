@@ -38,7 +38,6 @@ import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -66,8 +65,6 @@ import org.junit.runner.RunWith
 class SongRowsDeviceTest {
     @get:Rule
     val compose = createComposeRule()
-
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     private val lantern = made("01 Paper Lantern", "Paper Lantern")
     private val bell = made("02 Tide Bell", "Tide Bell")
