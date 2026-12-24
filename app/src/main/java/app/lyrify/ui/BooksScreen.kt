@@ -2,7 +2,6 @@ package app.lyrify.ui
 
 import android.content.Context
 import android.content.res.Resources
-import android.os.SystemClock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,10 +34,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,18 +62,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.books.Book
-import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStatus
 import app.lyrify.books.BooksGraph
-import app.lyrify.books.bookNow
 import app.lyrify.books.bookSource
 import app.lyrify.books.bookStatus
 import app.lyrify.books.booksInOrder
 import app.lyrify.books.chapterTicks
 import app.lyrify.books.continueBook
 import app.lyrify.books.hoursAndMinutes
-import app.lyrify.books.playingBook
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.player.PlayerConnection
@@ -85,7 +79,6 @@ import app.lyrify.player.PlayerUi
 import app.lyrify.player.marksOf
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Audiobook mode on screen (features 2026-11-15, item 13): "Mark as book" and "Not a book" in the song and folder menus,
@@ -369,26 +362,6 @@ private fun SheetAction(icon: Int, text: String, selected: Boolean = false, trai
 
 // The player in book mode
 
-/**
- * The book playing in the player now; null for music. It follows the chapter playing, looked at twice a second while it
- * plays, and changes (so its callers draw again) only when the chapter does: the player is not redrawn on every tick.
- */
-@Composable
-internal fun rememberBookNow(ui: PlayerUi): BookNow? {
-    val state = rememberBooks()
-    val playing = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid) } ?: return null
-    val latest by rememberUpdatedState(ui)
-    fun look(): BookNow = bookNow(playing.book, playing.partIndex, latest.positionAt(SystemClock.elapsedRealtime()), state)
-    val chapter by produceState(look().chapter, playing, state, ui) {
-        while (true) {
-            value = look().chapter
-            if (!latest.playing) break
-            delay(CHAPTER_LOOK_MS)
-        }
-    }
-    return remember(playing, state, chapter) { look() }
-}
-
 /** On the progress bar of a single file with chapters: a tick where each chapter starts. Touches go to the bar. */
 @Composable
 internal fun ChapterTicks(ui: PlayerUi) {
@@ -455,9 +428,6 @@ private val BOOK_CARD_MIN = 150.dp
 
 /** A row of the chapter sheet. */
 private val CHAPTER_ROW = 52.dp
-
-/** How often the player looks which chapter plays. */
-private const val CHAPTER_LOOK_MS: Long = 500
 
 private const val TRACK_ALPHA = 0.16f
 private const val TICK_ALPHA = 0.7f

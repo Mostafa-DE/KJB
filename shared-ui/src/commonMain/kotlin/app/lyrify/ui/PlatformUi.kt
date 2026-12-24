@@ -82,6 +82,7 @@ internal enum class Glyph {
     MERGE,
     DESCRIPTION,
     BOOKMARK, BOOKMARK_ADD,
+    REMOVE, RESUME, SPEAKER, TIMER_OFF,
 }
 
 /**
