@@ -3,19 +3,15 @@ package app.lyrify.ui
 import android.content.Context
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,7 +19,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,15 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -57,6 +54,7 @@ import app.lyrify.suggestions.MoodChip
 import app.lyrify.suggestions.MoodGraph
 import app.lyrify.suggestions.NOT_NOW_MS
 import app.lyrify.suggestions.Reason
+import app.lyrify.suggestions.ReasonKind
 import app.lyrify.suggestions.Suggestions
 import app.lyrify.suggestions.WhyNow
 import kotlinx.coroutines.launch
@@ -68,29 +66,7 @@ import java.time.ZoneId
 // and the reason on a suggested song, Not now and Never with Undo, Why this?, the player's line, and Autoplay's and Smart
 // shuffle's cards in Up next. The pages are in SuggestionScreens.kt.
 
-// The mark and the reason
-
-/** The suggestion mark: the compass, and [text] ("Suggested") in suggestions' teal, before a suggested song's artist. */
-@Composable
-internal fun SuggestedMark(text: String, modifier: Modifier = Modifier) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = modifier) {
-        Icon(painterResource(R.drawable.ic_explore), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.size(14.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = LocalBrandColors.current.suggestion, maxLines = 1)
-    }
-}
-
-/** A suggestion's reason, the short grey line under it. */
-@Composable
-internal fun ReasonLine(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier.padding(top = 2.dp),
-    )
-}
+// The reason in words
 
 /** The month [month] in words ("October"), with its year when it is not this year's. */
 private fun monthWords(context: Context, month: YearMonth): String =
@@ -294,28 +270,59 @@ private fun reasonIcon(reason: Reason): Int = when (reason) {
     is Reason.Skipped -> R.drawable.ic_skip_next_fill
 }
 
-// The player and Up next
-
-/** A suggestion's pill in the player's chips row ([ExtrasChips]), which opens Why this? ("Suggested by Autoplay · Why this?"). */
+/**
+ * Why this? of the song playing, opened from the player's chips ([ExtrasChips]), and Keep this mood's drawer while the
+ * queue keeps one.
+ */
 @Composable
-internal fun SuggestedPill(by: Suggested?, onOpen: () -> Unit) {
-    val mark = when (by) {
-        Suggested.AUTOPLAY -> stringResource(R.string.suggest_by_autoplay)
-        Suggested.SMART_SHUFFLE -> stringResource(R.string.suggest_by_smart)
-        // With the mood stopped, a song it picked is a plain suggestion.
-        Suggested.MOOD, null -> stringResource(R.string.suggest_mark)
+internal fun rememberWhyThis(ui: PlayerUi): WhyThis {
+    val context = LocalContext.current
+    val toasts = LocalToasts.current
+    val suggestions = rememberSuggestions()
+    // Not now and Never from Why this? finish here, on the player's scope, after the sheet and the row have gone.
+    val scope = rememberCoroutineScope()
+    val mood = ui.queue.mood != null
+    val keeping = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { it.queueId == ui.queue.id }
+    val lost = keeping?.chips == true
+    val shown = remember(ui.item.uid) { mutableStateOf(false) }
+    val song = ui.song
+    if (shown.value && song != null) {
+        val before = ui.queue.items.getOrNull(ui.queue.items.indexOfFirst { it.uid == ui.item.uid } - 1)
+        // Keep this mood's songs say which song they are like (4.2): "Because you kept Harbour Glass".
+        val reason = keeping?.reasons?.get(song.path)?.takeIf { ui.item.suggested == Suggested.MOOD }
+        val like = reason?.path?.let { ui.library?.song(it)?.title }
+        WhySheet(
+            song,
+            before?.let { ui.library?.resolver?.find(it.song) },
+            ui.item.suggested,
+            onDismiss = { shown.value = false },
+            reason = when {
+                reason?.kind == ReasonKind.KEPT && like != null -> stringResource(R.string.suggest_mood_kept, like)
+                reason?.kind == ReasonKind.STARTED && like != null -> stringResource(R.string.suggest_mood_started, like)
+                reason?.kind == ReasonKind.EXPLORE -> stringResource(R.string.suggest_mood_explore)
+                reason?.kind == ReasonKind.CHANGED -> stringResource(R.string.suggest_mood_changed)
+                else -> null
+            },
+            keeping = mood,
+            lost = lost,
+            onHold = if (ui.queue.suggests(ui.item)) ({ never -> scope.launch { toasts.hold(context, suggestions, song.ref, never) } }) else null,
+        )
     }
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = TOUCH).clip(CircleShape).clickable(role = Role.Button, onClick = onOpen)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.clip(CircleShape).background(LocalBrandColors.current.suggestionContainer).padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Icon(painterResource(R.drawable.ic_explore), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.size(16.dp))
-            Text(stringResource(R.string.suggest_pill, mark), style = MaterialTheme.typography.labelLarge, color = LocalBrandColors.current.suggestion, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val known by rememberUpdatedState(song != null)
+    val early by rememberUpdatedState(lost)
+    return remember(shown) {
+        object : WhyThis {
+            override val lost: Boolean get() = early
+
+            // Before the song is known there is no drawer to open, and none opens later by itself.
+            override fun open() {
+                shown.value = known
+            }
         }
     }
 }
+
+// The player and Up next
 
 /**
  * As Autoplay's first song comes on after the queue's end, the message says so, with Turn off: once per song, wherever

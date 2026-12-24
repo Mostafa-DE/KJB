@@ -5,9 +5,6 @@
 
     <!-- The mark on a suggested song, and its reason in grey under it (suggestions/Picks.kt's Reason). -->
     <string name="suggest_mark">Suggested</string>
-    <string name="suggest_by_autoplay">Suggested by Autoplay</string>
-    <string name="suggest_by_smart">Suggested by Smart shuffle</string>
-    <string name="suggest_pill">%1$s · Why this?</string>
     <plurals name="suggest_reason_picked">
         <item quantity="one">You picked this once in %2$s</item>
         <item quantity="other">You picked this %1$d times in %2$s</item>
@@ -72,7 +69,6 @@
     <string name="suggest_mood_changed">Trying a different feel</string>
     <string name="suggest_mood_first">More like the first song</string>
     <string name="suggest_mood_change">Change it up</string>
-    <string name="suggest_mood_lost">Not feeling it?</string>
     <string name="suggest_why">Why this?</string>
     <string name="suggest_why_line">The reasons, and your mix right now</string>
     <string name="suggest_snoozed">Not suggested until %1$s</string>

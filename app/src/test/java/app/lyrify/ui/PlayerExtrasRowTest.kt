@@ -134,7 +134,7 @@ class PlayerExtrasRowTest {
                 assertEquals("${PLACES[at]}'s top at font $scale", before.top.value, now.top.value, 0.5f)
                 assertEquals("${PLACES[at]}'s height at font $scale", before.bottom.value - before.top.value, now.bottom.value - now.top.value, 0.5f)
             }
-            compose.onAllNodesWithText(words(R.string.suggest_mood_lost)).assertCountEquals(1)
+            compose.onAllNodesWithText(sharedWords("suggest_mood_lost")).assertCountEquals(1)
             compose.onAllNodesWithText(words(R.string.suggest_keep_mood), substring = true).assertCountEquals(0)
             compose.onAllNodesWithText(words(R.string.suggest_mood_started, seed.title)).assertCountEquals(0)
             for (help in listOf(R.string.suggest_mood_first, R.string.suggest_mood_change)) compose.onAllNodesWithText(words(help)).assertCountEquals(0)
@@ -159,7 +159,7 @@ class PlayerExtrasRowTest {
         val width = compose.onRoot().fetchSemanticsNode().size.width
         // The details column keeps 24 dp each side (PlayerScreen.kt); laid out, not clipped by the row's scroll.
         val side = with(compose.density) { 24.dp.toPx() }
-        val first = compose.onNodeWithText(words(R.string.suggest_mood_lost)).fetchSemanticsNode()
+        val first = compose.onNodeWithText(sharedWords("suggest_mood_lost")).fetchSemanticsNode()
         assertTrue("the first chip's start ${first.positionInRoot.x + first.size.width} is inside the details' ${width - side}", first.positionInRoot.x + first.size.width <= width - side + 0.5f)
         val cross = compose.onNodeWithContentDescription(words(R.string.suggest_keep_mood_stop)).fetchSemanticsNode()
         assertTrue("the cross ${cross.positionInRoot.x}..${cross.positionInRoot.x + cross.size.width} is inside the details", cross.positionInRoot.x >= side - 0.5f && cross.positionInRoot.x + cross.size.width <= width - side + 0.5f)
@@ -167,9 +167,9 @@ class PlayerExtrasRowTest {
 
     /** The words of each chip [everything] turns on. */
     private fun chipWords(): List<String> = listOf(
-        words(R.string.suggest_mood_lost),
+        sharedWords("suggest_mood_lost"),
         words(R.string.speed_value, speedNumber(1.25f)),
-        words(R.string.part_chip),
+        sharedWords("part_chip"),
         compose.activity.resources.getQuantityString(R.plurals.sleep_songs_chip, SONGS_LEFT, SONGS_LEFT),
     )
 
@@ -177,7 +177,7 @@ class PlayerExtrasRowTest {
     fun notFeelingItOpensTheDrawerWithTheHelpFirstThenWhyThisWithTheStartedReason() {
         player(Suggested.MOOD)
         everything(on = true)
-        compose.onNodeWithText(words(R.string.suggest_mood_lost)).performClick()
+        compose.onNodeWithText(sharedWords("suggest_mood_lost")).performClick()
         whyLoaded()
         val first = compose.onNodeWithText(words(R.string.suggest_mood_first)).getBoundsInRoot()
         val change = compose.onNodeWithText(words(R.string.suggest_mood_change)).getBoundsInRoot()
@@ -244,7 +244,7 @@ class PlayerExtrasRowTest {
     fun anAutoplayPickWithTheMoodOffKeepsItsPillBesideTheSpeedAndItsWhyThisHasNoMoodInIt() {
         player(Suggested.AUTOPLAY)
         everything(on = true)
-        val pill = words(R.string.suggest_pill, words(R.string.suggest_by_autoplay))
+        val pill = sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))
         val top = compose.onNodeWithText(pill).getBoundsInRoot().top
         assertEquals("the pill's top and the speed's", top.value, compose.onNodeWithText(words(R.string.speed_value, speedNumber(1.25f))).getBoundsInRoot().top.value, 1f)
         compose.onAllNodesWithText(words(R.string.suggest_keep_mood), substring = true).assertCountEquals(0)
@@ -323,7 +323,7 @@ class PlayerExtrasRowTest {
     fun neverFromThePillKeepsItsUndoAfterTheNextSongTakesTheRowAway() {
         player(Suggested.AUTOPLAY)
         everything(on = false)
-        compose.onNodeWithText(words(R.string.suggest_pill, words(R.string.suggest_by_autoplay))).performClick()
+        compose.onNodeWithText(sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(words(R.string.suggest_never)).performClick()
         val nevered = words(R.string.suggest_nevered)
@@ -331,7 +331,7 @@ class PlayerExtrasRowTest {
         // Wren's own song comes on: nothing is left in the row, which goes.
         compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.at(it.current!!.items.first().uid, now = 3) } }
         compose.waitForIdle()
-        compose.onAllNodesWithText(words(R.string.suggest_pill, words(R.string.suggest_by_autoplay))).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))).assertCountEquals(0)
         assertEquals("the Never message with its Undo", nevered, toasts.current?.toast?.text)
     }
 
