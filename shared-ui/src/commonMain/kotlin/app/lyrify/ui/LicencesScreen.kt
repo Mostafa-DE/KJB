@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -16,17 +18,23 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.lic_copyright
+import app.lyrify.sharedui.lic_sentence
+import app.lyrify.sharedui.lic_unreadable
+import app.lyrify.sharedui.set_licences
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.stringResource
 
 // Settings > About > Licences: KJB's own licence, and the Notices row: a NOTICE, which names everything this phone's KJB
 // is built with, then the full text of every licence it names. The page lists no third-party rows (user feedback
 // 2026-11-11: no "Built with" list). Each phone gives its rows and reads its texts.
 
 /** The folder the full licence texts ship in. */
+@HiddenFromObjC
 const val LICENCE_DIR: String = "licences"
 
 private const val APACHE: String = "Apache 2.0"
@@ -38,13 +46,16 @@ private const val JETBRAINS: String = "JetBrains s.r.o. and contributors"
  * and artifacts, native libraries, files), its [licence] and copyright holder, and the full texts in [LICENCE_DIR], in
  * the order shown.
  */
+@HiddenFromObjC
 @Immutable
 data class Shipped(val name: String, val parts: String, val licence: String, val copyright: String, val texts: List<String>)
 
 /** KJB itself: the additional permission under GPL section 7 that ends LICENSE, then the GPL. */
+@HiddenFromObjC
 val KJB_LICENCE: Shipped = Shipped("KJB", "This app", "GPL 3.0", "KJB contributors", listOf("kjb-additional-permission.txt", "gpl-3.0.txt"))
 
 /** Kotlin and its libraries, which both phones' KJB is built with. */
+@HiddenFromObjC
 val KOTLIN_SHIPPED: List<Shipped> = listOf(
     Shipped("Kotlin", "org.jetbrains.kotlin: kotlin-stdlib 2.4.21", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("kotlinx.coroutines", "org.jetbrains.kotlinx: kotlinx-coroutines 1.11.0", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
@@ -54,6 +65,7 @@ val KOTLIN_SHIPPED: List<Shipped> = listOf(
 )
 
 /** The icons, the fonts and the Camp reactions' emoji, which both phones' KJB draws. */
+@HiddenFromObjC
 val ART_SHIPPED: List<Shipped> = listOf(
     Shipped("Material Symbols", "The app's icons", APACHE, "Google LLC", listOf(APACHE_TEXT)),
     Shipped("Bricolage Grotesque", "The app's title font", "OFL 1.1", "The Bricolage Grotesque Project Authors", listOf("ofl-1.1.txt")),
@@ -66,6 +78,7 @@ val ART_SHIPPED: List<Shipped> = listOf(
  * [text] as paragraphs for a phone's width: split at blank lines, the hard line breaks within each joined, a byte order
  * mark dropped.
  */
+@HiddenFromObjC
 fun paragraphs(text: String): List<String> =
     text.removePrefix("\uFEFF").replace("\r\n", "\n").split(BLANK_LINES)
         .map { paragraph -> paragraph.lines().joinToString(" ") { it.trim() }.trim() }
@@ -77,12 +90,12 @@ private val BLANK_LINES = Regex("""\n[ \t]*\n""")
 @Composable
 fun LicencesPage(rows: List<Shipped>) {
     val nav = LocalNavigator.current
-    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.set_licences), under, backdrop) { nav.back() } }) { padding ->
+    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(Res.string.set_licences), under, backdrop) { nav.back() } }) { padding ->
         val reduced = LocalReducedMotion.current
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item(key = "sentence", contentType = "sentence") {
                 Text(
-                    stringResource(R.string.lic_sentence),
+                    stringResource(Res.string.lic_sentence),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = rowMotion(reduced).padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 12.dp),
@@ -99,14 +112,14 @@ fun LicencesPage(rows: List<Shipped>) {
 private fun LicenceRow(shipped: Shipped, first: Boolean = false) {
     val nav = LocalNavigator.current
     GroupedRow(
-        R.drawable.ic_description,
+        glyph(Glyph.DESCRIPTION),
         shipped.name,
         tile = MaterialTheme.colorScheme.surfaceContainerHighest,
         onTile = MaterialTheme.colorScheme.onSurfaceVariant,
         first = first,
         supporting = { Text(shipped.licence, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         onClick = { nav.open(Page.Licence(shipped.name)) },
-        trailing = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(20.dp)) },
+        trailing = { Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, modifier = Modifier.size(20.dp)) },
     )
 }
 
@@ -130,13 +143,13 @@ fun LicencePage(name: String, shipped: Shipped?, read: suspend (Shipped) -> List
                 item(key = "about", contentType = "about") {
                     Column(rowMotion(reduced), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(shipped.parts, style = MaterialTheme.typography.bodyMedium)
-                        Text(stringResource(R.string.lic_copyright, shipped.copyright), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(Res.string.lic_copyright, shipped.copyright), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
             val paragraphs = text
             if (paragraphs != null && paragraphs.isEmpty()) {
-                item(key = "unreadable", contentType = "unreadable") { Text(stringResource(R.string.lic_unreadable), rowMotion(reduced), style = MaterialTheme.typography.bodyMedium) }
+                item(key = "unreadable", contentType = "unreadable") { Text(stringResource(Res.string.lic_unreadable), rowMotion(reduced), style = MaterialTheme.typography.bodyMedium) }
             }
             items(paragraphs.orEmpty(), contentType = { "paragraph" }) { paragraph ->
                 Text(paragraph, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

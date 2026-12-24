@@ -8,7 +8,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import app.lyrify.R
 import app.lyrify.settings.DockTab
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -54,7 +53,7 @@ class LicencesPageTest {
 
     @Test
     fun `a licence this version does not list can't be opened`() {
-        val unreadable = compose.activity.getString(R.string.lic_unreadable)
+        val unreadable = sharedWords("lic_unreadable")
         show { AndroidLicencePage(Page.Licence("Hologram")) }
         waitFor(unreadable)
         compose.onNodeWithText(unreadable).assertExists()
@@ -63,7 +62,7 @@ class LicencesPageTest {
 
     @Test
     fun `the page of an add-on that is not installed can't be opened`() {
-        val unreadable = compose.activity.getString(R.string.lic_unreadable)
+        val unreadable = sharedWords("lic_unreadable")
         show { AndroidLicencePage(Page.Licence(DL_NOTICES.name)) }
         waitFor(unreadable)
         compose.onNodeWithText(unreadable).assertExists()
