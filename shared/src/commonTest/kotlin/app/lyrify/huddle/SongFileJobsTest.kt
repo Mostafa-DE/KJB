@@ -261,12 +261,16 @@ class SongFileJobsTest {
 
     @Test
     fun `runs that waited move bytes three at a time again and each gets its turn`() = runTest {
+        var waiting = 0
+        var together = 0
         var moving = 0
         var most = 0
         val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
             repeat(3) {
                 turn.leave()
+                together = maxOf(together, ++waiting)
                 delay(2_000)
+                waiting--
                 turn.take()
                 most = maxOf(most, ++moving)
                 delay(10_000)
@@ -277,6 +281,7 @@ class SongFileJobsTest {
         }
         repeat(8) { jobs.receive("F$it", wifiOnly = false, follow = false) }
         advanceTimeBy(5 * 60_000L)
+        assertEquals(8, together, "a wait holds no place")
         assertEquals(3, most, "at one instant")
         assertEquals(List(8) { "F$it" }, heardSoFar().sorted())
     }
