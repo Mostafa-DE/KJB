@@ -262,8 +262,25 @@ class OkioPlaylistsTest {
         assertNull(store.create("Kitchen", listOf(bell)))
         assertEquals(4, logged.count { it == "playlists not written: IOException" })
         assertEquals(ANDROID_PLAYLISTS, read(file))
+        // Nor does a list show it.
+        assertEquals(PlaylistsJson.decode(ANDROID_PLAYLISTS), store.state.first())
         first.coroutineContext.job.cancelAndJoin()
         assertEquals(PlaylistsJson.decode(ANDROID_PLAYLISTS), store().state.first())
+    }
+
+    @Test
+    fun `an unreadable playlists_json that cannot be started over yet gives not readable and false and never throws`() = runTest {
+        write(file, "{ not playlists")
+        var full = true
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        assertEquals(Result.success(null), runCatching { store.stored() })
+        assertEquals(Result.success(PlaylistsState.UNREADABLE), runCatching { store.state.first() })
+        assertEquals(Result.success(false), runCatching { store.setSongs(listOf(bell), favourite = true) })
+        assertEquals("{ not playlists", read(file))
+
+        full = false
+        assertTrue(store.setSongs(listOf(bell), favourite = true))
+        assertEquals(listOf(bell), store.stored()?.favouriteSongs)
     }
 
     @Test
