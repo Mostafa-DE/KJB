@@ -181,6 +181,21 @@ interface SongFilesPort {
 
     /** "Get <name>'s copy" asks waiting on a friend's phone ([Want]). */
     val wants: StateFlow<List<Want>>
+
+    /** Friends' asks to send a song again, the oldest first. */
+    val asks: StateFlow<List<ResendAsk>>
+
+    /**
+     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
+     * Null while the library cannot be read, which says nothing either way (fx16).
+     */
+    suspend fun canSend(ask: ResendAsk): Boolean?
+
+    /** Sends [ask]'s song to its friend; the ask goes. Null when it was answered already, so nothing is said. */
+    suspend fun sendAgain(ask: ResendAsk): Boolean?
+
+    /** Not now: [ask] goes, its friend told first. False, the ask kept, when that could not reach them. */
+    suspend fun dismiss(ask: ResendAsk): Boolean
 }
 
 /** No friend's song files: nothing goes, nothing comes. */
@@ -206,6 +221,14 @@ object NoSongFiles : SongFilesPort {
     override suspend fun decline(fileId: String): Boolean = false
 
     override val wants: StateFlow<List<Want>> = MutableStateFlow(emptyList<Want>()).asStateFlow()
+
+    override val asks: StateFlow<List<ResendAsk>> = MutableStateFlow(emptyList<ResendAsk>()).asStateFlow()
+
+    override suspend fun canSend(ask: ResendAsk): Boolean? = null
+
+    override suspend fun sendAgain(ask: ResendAsk): Boolean? = null
+
+    override suspend fun dismiss(ask: ResendAsk): Boolean = false
 }
 
 /** What a bucket's link answered: its status and its bytes. */
@@ -255,6 +278,14 @@ data class IncomingFile(
     val stalledAt: Long = 0,
     val card: IncomingFile? = null,
 )
+
+/**
+ * A friend's ask for a song, kept until it is sent or let go: "Ask <name> to send it again" ([CampSignalType.RESEND]) for
+ * the song file [fileId], [song] of [hash]; or "Get <name>'s copy" ([CampSignalType.WANT], item 140, neither [hash] nor
+ * [fileId]) while "Song requests from friends" is on Ask me, or when the copy could not go at once.
+ */
+@Serializable
+data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?, val fileId: String?, val at: Long)
 
 /**
  * "Get <name>'s copy" asked of the friend [friendId] for [song] at [at] (item 140): waiting for their phone, until the song's

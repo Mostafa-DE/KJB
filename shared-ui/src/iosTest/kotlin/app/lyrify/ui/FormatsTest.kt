@@ -34,5 +34,9 @@ class FormatsTest {
 
     @Test fun `a full date matches Android`() = aFullDateMatchesAndroid()
 
+    @Test fun `Song info's date matches Android`() = aSongInfoDateMatchesAndroid()
+
+    @Test fun `a day turns at the next day's first moment`() = aDayTurnsAtTheNextDaysFirstMoment()
+
     @Test fun `a card's time is its clock today and its day before`() = aCardsTimeIsItsClockTodayAndItsDayBefore()
 }

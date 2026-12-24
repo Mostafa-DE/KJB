@@ -1,6 +1,9 @@
 package app.lyrify.ui
 
+import android.Manifest
 import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
@@ -52,6 +55,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import kotlin.random.Random
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 
 /** What KJB's theme takes from Android through PlatformUi: the fonts and the phone's own settings, as before it was shared. */
 @RunWith(RobolectricTestRunner::class)
@@ -107,6 +112,27 @@ class PlatformUiTest {
         Glyph.entries.forEach { which ->
             assertEquals(which.name, "ic_${which.name.lowercase()}", compose.activity.resources.getResourceEntryName(glyph(which)))
         }
+    }
+
+    @Test
+    fun `the clipboard reads as its first item with words, and as none when it has none`() {
+        val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+        clipboard.clearPrimaryClip()
+        assertNull(clipText())
+        clipboard.setPrimaryClip(ClipData.newPlainText("blank", " ").apply { addItem(ClipData.Item("Join Wren on Huddle")) })
+        assertEquals("Join Wren on Huddle", clipText())
+    }
+
+    @Test
+    fun `the notice ask asks for POST_NOTIFICATIONS while KJB may not notify, and nothing once it may`() {
+        var ask: () -> Unit = {}
+        compose.setContent { ask = rememberNoticeAsk() }
+        compose.runOnIdle { ask() }
+        val asked = shadowOf(compose.activity).lastRequestedPermission
+        assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), asked?.requestedPermissions?.toList())
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        compose.runOnIdle { ask() }
+        assertSame("no second ask", asked, shadowOf(compose.activity).lastRequestedPermission)
     }
 
     @Test

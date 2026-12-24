@@ -215,6 +215,36 @@ internal fun aFullDateMatchesAndroid() {
     assertEquals("December 31", fullDate(at(2026, 12, 31, 23, 30), now), "still this year in New York, the next in UTC")
 }
 
+/**
+ * Song info's date: DateUtils' date with the month abbreviated and the year, on the phone's clock. Its zone is
+ * kotlinx-datetime's, which pinFormats does not pin on the iPhone, so the times are the phone's own.
+ */
+internal fun aSongInfoDateMatchesAndroid() {
+    pin()
+    val here = TimeZone.currentSystemDefault()
+    assertEquals("Nov 4, 2026", dateText(at(2026, 11, 4, 12, 0, here)), "a day")
+    assertEquals("Jan 1, 2027", dateText(at(2027, 1, 1, 0, 0, here)), "new year's midnight")
+    assertEquals("Dec 31, 2025", dateText(at(2025, 12, 31, 23, 59, here)), "a minute before")
+}
+
+/** The day turns as Your listening's does (stats/Listening.kt's dayOf, ListeningTest): at the next day's first moment. */
+internal fun aDayTurnsAtTheNextDaysFirstMoment() {
+    val berlin = TimeZone.of("Europe/Berlin")
+    val hour = 3_600_000L
+    // A minute before midnight.
+    val sunday = at(2026, 11, 15, 23, 59, berlin)
+    assertEquals(Day(LocalDate(2026, 11, 15), at(2026, 11, 16, 0, 0, berlin)), dayOf(sunday, berlin))
+    assertEquals(LocalDate(2026, 11, 16), dayOf(dayOf(sunday, berlin).nextStart, berlin).date)
+    // Berlin's clocks went forward on 29 March 2026 (a 23 hour day) and back on 25 October (25 hours).
+    assertEquals(23 * hour, dayOf(at(2026, 3, 29, 0, 0, berlin), berlin).nextStart - at(2026, 3, 29, 0, 0, berlin))
+    assertEquals(25 * hour, dayOf(at(2026, 10, 25, 0, 0, berlin), berlin).nextStart - at(2026, 10, 25, 0, 0, berlin))
+    // São Paulo's clocks jumped from midnight to 01:00 on 4 November 2018: Saturday 23:59 turns a minute later, at 01:00.
+    val saoPaulo = TimeZone.of("America/Sao_Paulo")
+    val night = at(2018, 11, 3, 23, 59, saoPaulo)
+    assertEquals(Day(LocalDate(2018, 11, 3), night + 60_000), dayOf(night, saoPaulo))
+    assertEquals(LocalDate(2018, 11, 4), dayOf(night + 60_000, saoPaulo).date)
+}
+
 internal fun aMonthAndYearMatchesAndroid() {
     pin()
     assertEquals("Nov 2026", monthYear(at(2026, 11, 15, 12, 0)), "november")

@@ -59,6 +59,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.toJavaLocalDate
 
 // Huddle's history, kept on the phone (user 2026-11-23, item 55; lane HY1): what went between you and a friend ("You
 // and <name>"), every card friends sent (Sent to you's View all), and what a friend played in the last year, each read
@@ -318,7 +319,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val state = rememberHuddleState()
     val matcher = rememberCardMatcher()
     val list = rememberLazyListState()
-    val today = rememberToday()
+    val today = rememberToday().toJavaLocalDate()
     val written by huddle.playsWritten.collectAsStateWithLifecycle()
     val plays = rememberPages(list, written, { play -> "play ${play.at} ${play.song} ${play.favourite}" }) { from, limit -> huddle.friendPlays(friendId, from, limit) }.rows
     val resources = LocalResources.current

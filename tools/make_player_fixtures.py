@@ -5,7 +5,7 @@
 
 The pieces are cut from one tone counted in seconds, so two of them played gapless are that tone again whatever their
 rates, and a silent, lost or doubled frame at the boundary is a break in it. first-* is 0 to 0.3 s, second-* 0.3 to
-0.6 s, 48 and 44 the rate (48 and 44.1 kHz). ffmpeg encodes them, bit-exact and with no encoder tag, so a rerun with the
+0.6 s, 48 and 44 the rate (48 and 44.1 kHz); a centre one is 5.1 with the tone in the centre alone. ffmpeg encodes them, bit-exact and with no encoder tag, so a rerun with the
 same ffmpeg gives the same bytes; SHA256SUMS holds their hashes, which AvNodeGraphIosTest checks as it opens them.
 
 Made with ffmpeg n9.0.2. Output: shared/src/iosTest/resources/player/.
@@ -38,13 +38,17 @@ FILES = [
     ("second-44-mono.m4a", 1, 44100, 1, AAC),
     ("first-44-mono.mp3", 0, 44100, 1, LAME),
     ("second-44-mono.mp3", 1, 44100, 1, LAME),
+    ("second-48-centre.flac", 1, 48000, 6, FLAC),
+    ("second-44-centre.m4a", 1, 44100, 6, AAC),
 ]
 
 
 def pcm(piece, rate, channels):
     count = round(SECONDS * rate)
     samples = [round(LEVEL * 32767 * math.sin(2 * math.pi * TONE_HZ * n / rate)) for n in range(piece * count, (piece + 1) * count)]
-    return b"".join(struct.pack("<h", sample) * channels for sample in samples)
+    # ffmpeg reads six channels as 5.1: front left, front right, centre, bass, back left, back right.
+    heard = [0, 0, 1, 0, 0, 0] if channels == 6 else [1] * channels
+    return b"".join(struct.pack("<h", sample * on) for sample in samples for on in heard)
 
 
 def main():

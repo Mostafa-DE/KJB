@@ -10,6 +10,7 @@ import okio.Path
 import okio.Path.Companion.toPath
 import platform.AVFAudio.AVAudioEngine
 import platform.AVFAudio.AVAudioEngineManualRenderingModeOffline
+import platform.AVFAudio.AVAudioEngineManualRenderingStatusCannotDoInCurrentContext
 import platform.AVFAudio.AVAudioEngineManualRenderingStatusSuccess
 import platform.AVFAudio.AVAudioFormat
 import platform.AVFAudio.AVAudioPCMBuffer
@@ -18,11 +19,13 @@ import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
 import platform.posix.getenv
+import platform.posix.usleep
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -39,32 +42,66 @@ internal fun fixture(name: String): Path {
     return folder / name
 }
 
-/** The main queue, run until [done]; false when [within] passed first. [each] runs before every turn. */
-internal fun mainUntil(within: Duration = 10.seconds, each: () -> Unit = {}, done: () -> Boolean): Boolean {
-    val end = TimeSource.Monotonic.markNow() + within
+/** A tone of [LONG_SECONDS] made in [folder], named long-<rate>-<n>.wav: the [n]th piece of the fixtures' one tone, past SlotEngine's look-ahead. */
+internal fun longSong(folder: Path, name: String): Path {
+    val (rate, piece) = name.removePrefix("long-").removeSuffix(".wav").split("-").map { it.toInt() }
+    val count = (LONG_SECONDS * rate).roundToInt()
+    val song = folder / name
+    if (FileSystem.SYSTEM.exists(song)) return song
+    FileSystem.SYSTEM.createDirectories(folder)
+    wav(song, rate, List(count) { OfflineOutput.LEVEL * sin(2 * PI * OfflineOutput.TONE * (piece.toLong() * count + it) / rate) })
+    return song
+}
+
+internal const val LONG_SECONDS = 8.1
+
+/** [samples] as a mono WAV file at [rate]. */
+internal fun wav(at: Path, rate: Int, samples: List<Double>) = FileSystem.SYSTEM.write(at) {
+    writeUtf8("RIFF").writeIntLe(36 + samples.size * 2).writeUtf8("WAVEfmt ").writeIntLe(16)
+    writeShortLe(1).writeShortLe(1).writeIntLe(rate).writeIntLe(rate * 2).writeShortLe(2).writeShortLe(16)
+    writeUtf8("data").writeIntLe(samples.size * 2)
+    samples.forEach { writeShortLe((it * Short.MAX_VALUE).roundToInt()) }
+}
+
+/** The main queue, run until [done]; false when [within] and [turns] passed first: a runner that stalls has not had its turns. [each] runs before every turn. */
+internal fun mainUntil(within: Duration = 10.seconds, turns: Int = TURNS, each: () -> Unit = {}, done: () -> Boolean): Boolean {
+    val start = TimeSource.Monotonic.markNow()
+    var turn = 0
     while (!done()) {
-        if (end.hasPassedNow()) return false
+        if (turn++ > turns && start.elapsedNow() > within) return false
         each()
         NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(0.002))
     }
+    if (start.elapsedNow() > within) println("waited ${start.elapsedNow()} in $turn turns, longer than $within")
     return true
 }
 
-/** An engine that renders by hand, at 48 kHz in stereo, and what came out of it. */
-internal class OfflineOutput {
+/** Some 32 s of song at one block a turn: more than any test here plays. */
+private const val TURNS = 3_000
+
+/** An engine that renders by hand, [block] frames at a time, at 48 kHz in stereo, and what came out of it. */
+internal class OfflineOutput(private val block: Int = 512) {
     private val format = AVAudioFormat(standardFormatWithSampleRate = RATE, channels = 2u)
-    val engine = AVAudioEngine().also { assertTrue(it.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, BLOCK.toUInt(), null), "no manual rendering") }
+    val engine = AVAudioEngine().also { assertTrue(it.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, block.toUInt(), null), "no manual rendering") }
     val left = mutableListOf<Float>()
     val right = mutableListOf<Float>()
 
-    /** [blocks] of [BLOCK] frames rendered; silence while the engine does not run. */
+    /** [blocks] of [block] frames rendered; silence while the engine does not run. */
     fun render(blocks: Int = 1) = repeat(blocks) {
         if (!engine.running) {
-            repeat(BLOCK) { left += 0f; right += 0f }
+            repeat(block) { left += 0f; right += 0f }
             return@repeat
         }
-        val buffer = AVAudioPCMBuffer(pCMFormat = format, frameCapacity = BLOCK.toUInt())
-        assertEquals(AVAudioEngineManualRenderingStatusSuccess, engine.renderOffline(BLOCK.toUInt(), buffer, null))
+        val buffer = AVAudioPCMBuffer(pCMFormat = format, frameCapacity = block.toUInt())
+        var status = engine.renderOffline(block.toUInt(), buffer, null)
+        var again = 0
+        // Apple's sample renders again after this one.
+        while (status == AVAudioEngineManualRenderingStatusCannotDoInCurrentContext && again++ < 1_000) {
+            usleep(1_000u)
+            status = engine.renderOffline(block.toUInt(), buffer, null)
+        }
+        assertEquals(AVAudioEngineManualRenderingStatusSuccess, status, "render status at sample ${left.size} after $again more tries")
+        if (again > 0) println("render at sample ${left.size} took $again more tries")
         val channels = assertNotNull(buffer.floatChannelData)
         val (one, two) = assertNotNull(channels[0]) to assertNotNull(channels[1])
         for (i in 0 until buffer.frameLength.toInt()) {
@@ -72,6 +109,9 @@ internal class OfflineOutput {
             right += two[i]
         }
     }
+
+    /** One render, as an output's own thread would do meanwhile. */
+    fun render1() = render()
 
     /** The first and last sample heard. */
     val span: IntRange get() = left.indexOfFirst { abs(it) > HEARD }..left.indexOfLast { abs(it) > HEARD }
@@ -85,6 +125,9 @@ internal class OfflineOutput {
         }
     }
 
+    /** What was heard, for a failure to say. */
+    fun heard(): String = span.let { "heard $it, ${it.count()} samples of ${left.size}, longest silent run ${if (it.first < 0) left.size else silence(it)}" }
+
     /** The level and phase (in samples) of the tone of [hz] in ten of its waves from [at]. */
     fun tone(at: Int, hz: Double = TONE): Pair<Double, Double> {
         val turn = 2 * PI * hz / RATE
@@ -94,19 +137,19 @@ internal class OfflineOutput {
         return 2 * hypot(s, c) / waves.count() to atan2(c, s) / turn
     }
 
-    /** [range] is the one unbroken tone of the fixtures, each sample within [off] of it, or within [offAt] about sample [join]. */
-    fun assertOneTone(range: IntRange, off: Double = 0.01, join: Int = -1, offAt: Double = off) {
+    /** [range] is the one unbroken tone of the fixtures, each sample within [off] of it, or within [offAt] about the samples [joins]. */
+    fun assertOneTone(range: IntRange, off: Double = 0.01, joins: List<Int> = emptyList(), offAt: Double = off) {
         assertTrue(range.first >= 0 && range.last - range.first > 4_000, "too little was heard: $range")
         val (level, phase) = tone(range.first)
-        assertEquals(LEVEL, level, 0.01, "level at ${range.first}")
+        assertEquals(LEVEL, level, 0.01, "level at ${range.first}, ${heard()}")
         val turn = 2 * PI * TONE / RATE
-        val worst = range.map { at -> at to abs(left[at] - LEVEL * sin(turn * (at + phase))) }.filter { (at, miss) -> miss > if (abs(at - join) <= 64) offAt else off }
-        assertTrue(worst.isEmpty(), "${worst.size} samples off the tone in $range, first ${worst.firstOrNull()}, most ${worst.maxByOrNull { it.second }}")
+        fun miss(it: Pair<Int, Double>) = "sample ${it.first} expected ${LEVEL * sin(turn * (it.first + phase))} was ${left[it.first]}"
+        val worst = range.map { at -> at to abs(left[at] - LEVEL * sin(turn * (at + phase))) }.filter { (at, miss) -> miss > if (joins.any { abs(at - it) <= 64 }) offAt else off }
+        assertTrue(worst.isEmpty(), "${worst.size} samples off the tone in $range, first ${worst.firstOrNull()?.let(::miss)}, most ${worst.maxByOrNull { it.second }?.let(::miss)}, ${heard()}")
     }
 
     companion object {
         const val RATE = 48_000.0
-        const val BLOCK = 512
 
         /** The fixtures' tone and its level. */
         const val TONE = 441.0

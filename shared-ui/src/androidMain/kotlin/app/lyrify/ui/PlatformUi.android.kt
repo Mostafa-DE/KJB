@@ -1,8 +1,11 @@
 package app.lyrify.ui
 
+import android.Manifest
 import android.animation.ValueAnimator
 import android.app.UiModeManager
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -42,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
 import androidx.core.view.WindowCompat
 import app.lyrify.huddle.Messages
@@ -218,6 +222,23 @@ actual val NowCover.picture: ImageBitmap?
             }
         }.value
     }
+
+actual fun clipText(): String? {
+    val context = application()
+    val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return null
+    return (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).coerceToText(context)?.toString()?.takeIf(String::isNotBlank) }
+}
+
+@Composable
+actual fun rememberNoticeAsk(): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    return { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed(context)) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+}
+
+/** True when KJB may post notifications: allowed on Android 13 and later, always on 11 and 12. */
+fun notificationsAllowed(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 @Composable
 internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {

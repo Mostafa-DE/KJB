@@ -10,22 +10,32 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /** The iPhone's player end to end: the queue's book on storage, the bridge, the engine and [AvNodeGraph], rendered by hand. On CI only. */
 class PlayerGraphIosTest {
-    private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-player-graph-${Random.nextLong().toULong()}"
-    private val songs = listOf("first-48-mono.wav", "second-44-stereo.wav").map { song("Music/$it") }
+    private var folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-player-graph-${Random.nextLong().toULong()}"
+    private var songs = listOf("first-48-mono.wav", "second-44-stereo.wav").map { song("Music/$it") }
     private var output = OfflineOutput()
     private var following = false
     private var player: IosPlayerGraph? = null
+
+    /** Each start asked of the graph. */
+    private val plays = mutableListOf<Pair<Int, Long?>>()
+
+    private fun file(path: String) = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else fixture(it) }
 
     private fun player(): IosPlayerGraph {
         output = OfflineOutput()
         return IosPlayerGraph(
             MutableStateFlow(Library.of(songs, Settings())),
-            { fixture(it.path.substringAfterLast('/')) },
+            { file(it.path) },
             folder,
-            AvNodeGraph({ fixture(it.substringAfterLast('/')) }, output.engine),
+            AvNodeGraph(::file, output.engine, output::render1).let { graph ->
+                object : NodeGraph by graph {
+                    override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame }
+                }
+            },
             { following },
         ).also { player = it }
     }
@@ -40,9 +50,9 @@ class PlayerGraphIosTest {
         output.engine.stop()
     }
 
-    private fun IosPlayerGraph.playBoth() {
+    private fun IosPlayerGraph.playAll() {
         core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
-        until("loaded") { engine.loaded.size == 2 }
+        until("loaded") { engine.loaded.size == songs.size }
         setPlayWhenReady(true)
     }
 
@@ -58,7 +68,7 @@ class PlayerGraphIosTest {
     @Test
     fun `the queue's end parks at the first song but for a Camp's follower`() {
         val alone = player()
-        alone.playBoth()
+        alone.playAll()
         until("parked") { !alone.engine.playWhenReady }
         assertEquals(0 to 0L, alone.engine.index to alone.engine.positionMs)
         assertEquals(0, alone.core.book.value.current?.index)
@@ -68,7 +78,7 @@ class PlayerGraphIosTest {
 
         following = true
         val member = player()
-        member.playBoth()
+        member.playAll()
         until("at the last song") { member.engine.index == 1 && member.playing.value }
         until("ended") { !member.playing.value }
         assertEquals(true to 1, member.engine.playWhenReady to member.engine.index)
@@ -79,7 +89,7 @@ class PlayerGraphIosTest {
         val player = player()
         until("the queues read") { player.core.ready.value }
         player.core.setRepeat(Repeat.ALL)
-        player.playBoth()
+        player.playAll()
         until("in the second song") { player.engine.index == 1 }
         until("round at the first") { player.engine.index == 0 }
         assertTrue(player.engine.playWhenReady)
@@ -89,9 +99,54 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `the player's own ticks schedule each next song ahead of its start`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav", "long-48000-2.wav").map { song("Music/$it") }
+        val player = player()
+        player.playAll()
+        until("parked") { !player.engine.playWhenReady }
+        output.render(12)
+        assertEquals(listOf(0 to null, 1 to 388_800L, 0 to 357_210L), plays)
+        val heard = output.span
+        assertTrue(heard.count() in 3 * 388_800 - 60..3 * 388_800 + 60, output.heard())
+        output.assertOneTone(heard.first + 200..heard.last - 200, joins = listOf(1, 2).map { heard.first + it * 388_800 }, offAt = 0.1)
+    }
+
+    @Test
+    fun `a queue of one song stores its start once it ended and a new player plays it from there`() {
+        // Long enough for a tick to tell it playing: its stop then stores a place.
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val first = player()
+        until("the queues read") { first.core.ready.value }
+        first.playAll()
+        until("parked") { !first.engine.playWhenReady }
+        assertEquals(0 to 0L, first.engine.index to first.engine.positionMs)
+        until("told it stopped") { !first.playing.value }
+        // What was asked of the storage by then is written.
+        mainUntil(within = 1.seconds, turns = 0) { false }
+        assertEquals(0L, storedMs(), "the place stored")
+
+        // The process ended here: a close would store the place once more.
+        val stored = folder / "after"
+        FileSystem.SYSTEM.createDirectories(stored)
+        for (name in listOf("queues.json", "playback.json")) FileSystem.SYSTEM.copy(folder / name, stored / name)
+        closed()
+        val all = folder
+        folder = stored
+        val second = player()
+        until("loaded again") { second.engine.loaded.size == 1 }
+        second.setPlayWhenReady(true)
+        until("heard") { output.span.first >= 0 }
+        until("parked again") { !second.engine.playWhenReady }
+        output.render(12)
+        assertTrue(output.span.count() in 388_740..388_860, output.heard())
+        closed()
+        folder = all
+    }
+
+    @Test
     fun `a pause before the first tick stores its place too`() {
         val player = player()
-        player.playBoth()
+        player.playAll()
         output.render(20)
         player.setPlayWhenReady(false)
         val at = player.engine.positionMs
@@ -102,7 +157,7 @@ class PlayerGraphIosTest {
     @Test
     fun `a new player goes on from the song and place the one before it paused at`() {
         val first = player()
-        first.playBoth()
+        first.playAll()
         until("in the second song") { first.engine.index == 1 && first.engine.positionMs > 50 }
         assertEquals(1, first.core.book.value.current?.index, "the book is not on the song playing")
         first.setPlayWhenReady(false)

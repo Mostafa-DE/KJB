@@ -64,7 +64,7 @@ internal class IosPlayerGraph(
                 .collect { (book, songs) -> if (songs != null) bridge.sync(book, songs.resolver::find) }
         }
         scope.launch {
-            combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect { if (!(mutant == 24)) engine.setRepeat(it) }
+            combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
     }
@@ -73,11 +73,11 @@ internal class IosPlayerGraph(
     fun setPlayWhenReady(play: Boolean) {
         engine.setPlayWhenReady(play)
         // A pause before the first tick is no change of [playing].
-        if (!play) return if ((mutant == 27)) Unit else savePlace()
+        if (!play) return savePlace()
         if (ticks?.isActive == true) return
         ticks = scope.launch {
             while (engine.playWhenReady) {
-                if (!(mutant == 23)) engine.tick()
+                engine.tick()
                 delay(TICK_MS)
             }
         }
@@ -94,13 +94,13 @@ internal class IosPlayerGraph(
     /** Where the queue playing is (its song and position), into `playback.json`. */
     private fun savePlace() {
         val uid = engine.loaded.getOrNull(engine.index) ?: return
-        if (!(mutant == 26)) core.savePlace(uid, engine.positionMs)
+        core.savePlace(uid, engine.positionMs)
     }
 
     private inner class Follower : SlotListener {
         override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
             if (core.book.value.current?.items?.none { it.uid == uid } != false) return
-            if (!lap && !(mutant == 25)) core.change { it.at(uid, core.now()) }
+            if (!lap) core.change { it.at(uid, core.now()) }
             savePlace()
         }
 
@@ -111,9 +111,11 @@ internal class IosPlayerGraph(
 
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */
         override fun onEnded() {
-            if ((mutant == 21) || engine.loaded.isEmpty() || (!(mutant == 20) && following())) return
+            if (engine.loaded.isEmpty() || following()) return
             engine.setPlayWhenReady(false)
-            if (!(mutant == 22)) engine.seek(0, 0)
+            engine.seek(0, 0)
+            // The pause stored the end, and a queue of one song starts no other.
+            savePlace()
         }
     }
 

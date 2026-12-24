@@ -1,12 +1,6 @@
 package app.lyrify.ui
 
-import android.Manifest
-import android.os.Build
-import android.content.ClipboardManager
-import android.content.Context
 import android.text.format.DateFormat
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -85,7 +79,6 @@ import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Cancelled
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleBackup
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
@@ -196,12 +189,12 @@ fun huddleRow(): EntryRow? {
  */
 @Composable
 fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit, ledger: LedgerState) {
-    val context = LocalContext.current
+    val graph = LocalUiGraph.current
     val huddle = rememberHuddle()
     val scope = rememberCoroutineScope()
-    LifecycleStartEffect(huddle) {
+    LifecycleStartEffect(huddle, graph) {
         val front = huddle.syncWhileInFront()
-        val shown = HuddleGraph.push(context).inFront()
+        val shown = graph.huddleInFront()
         onStopOrDispose {
             front.cancel()
             shown.cancel()
@@ -209,7 +202,7 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     }
     val settings = rememberSettingsStore()
     val notificationsAsked by remember(settings) { settings.settings.map { it.nav.huddleNotificationsAsked } }.collectAsStateWithLifecycle(initialValue = true)
-    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val askNotifications = rememberNoticeAsk()
     var link by rememberSaveable { mutableStateOf<String?>(null) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
@@ -227,7 +220,7 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
         if (state.friends.isEmpty() || notificationsAsked) return@LaunchedEffect
         settings.update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed(context)) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        askNotifications()
     }
     state.joined.firstNotNullOfOrNull { id -> state.friends.firstOrNull { it.id == id } }?.let { friend ->
         JoinedDialog(
@@ -277,7 +270,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val huddle = rememberHuddle()
-    val files = remember(context) { HuddleGraph.files(context) }
+    val files = LocalUiGraph.current.songFiles
     val asks by files.asks.collectAsStateWithLifecycle()
     val wants by files.wants.collectAsStateWithLifecycle()
     val incoming by files.cards.collectAsStateWithLifecycle()
@@ -307,7 +300,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     // Never in the saved state: the clipboard may hold more than the invite.
     var pasted by remember { mutableStateOf<String?>(null) }
     val paste: () -> Unit = {
-        val text = clipboardText(context)
+        val text = clipText()
         if (text != null && huddle.parse(text) != null) pasted = text else scope.launch { toasts.show(resources.getString(R.string.huddle_paste_none)) }
     }
     val gate = state?.let(::nameGate)
@@ -681,12 +674,6 @@ private fun NameGatePage(modifier: Modifier) {
             enabled = !saving && Invites.cleanName(typed) != null,
         )
     }
-}
-
-/** What the clipboard holds as text, if anything (Android 12+ tells the user KJB read it): only on Paste invite's tap. */
-private fun clipboardText(context: Context): String? {
-    val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return null
-    return (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).coerceToText(context)?.toString()?.takeIf(String::isNotBlank) }
 }
 
 /** An invite no friend joined yet: when it was sent, and Cancel, which takes the link back. 48 dp at least. */
