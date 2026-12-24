@@ -429,7 +429,7 @@ private suspend fun lyricSongs(graph: UiGraph, query: String): List<Song> {
  */
 private suspend fun listRows(library: Library, playlists: PlaylistsState, names: Map<BuiltInList, String>, graph: UiGraph, settings: LibrarySettings): List<ListRow> =
     withContext(Dispatchers.Default) {
-        fun count(list: BuiltInList): Int = when (list) {
+        suspend fun count(list: BuiltInList): Int = when (list) {
             BuiltInList.FAVOURITES -> library.listed(playlists.favouriteSongs).size
             BuiltInList.MOST_PLAYED -> mostPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
             BuiltInList.RECENTLY_PLAYED -> recentlyPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
