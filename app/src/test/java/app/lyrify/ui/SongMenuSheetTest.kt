@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -192,6 +193,12 @@ class SongMenuSheetTest {
         settle()
         assertEquals(listOf("p1" to setOf(1)), removed)
         assertEquals(emptyList<SongRef>(), stored.value.library.hiddenSongs)
+        // Its message floats over the next sheet's last rows, whenever its words are read: it goes before a row is tapped.
+        val said = sharedWords("lib_removed_from", "Night Ferry")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(said).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(said).performSemanticsAction(SemanticsActions.Dismiss)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(said).assertCountEquals(0)
         compose.runOnIdle { sheets.show(OpenSheet.Menu(bell.ref, SheetPlace.Playlist("p1", 1))) }
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_hide)).performScrollTo().performClick()
