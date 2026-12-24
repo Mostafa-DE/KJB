@@ -45,6 +45,9 @@ class PhoneStatesTest {
     private val logged = mutableListOf<String>()
     private var refusals = 0
     private var rebuilt = 0
+
+    /** How long KJB was suspended: the clock went on, its waits did not. */
+    private var asleepMs = 0L
     private val states = PhoneStates(
         engine,
         phone,
@@ -58,7 +61,7 @@ class PhoneStatesTest {
             })
         },
         refused = { refusals++ },
-        nowMs = { time.testScheduler.currentTime },
+        nowMs = { time.testScheduler.currentTime + asleepMs },
         log = { logged += it },
     )
 
@@ -129,6 +132,73 @@ class PhoneStatesTest {
         assertFalse(engine.playWhenReady)
         assertEquals(1, refusals)
         assertEquals(emptyList(), graph.calls)
+    }
+
+    @Test
+    fun `a Play with nothing loaded takes no session and songs that come later stay silent`() {
+        states.play()
+        after(60_000)
+        assertEquals(emptyList(), asked)
+        engine.load(items, 0, 0)
+        after(60_000)
+        assertFalse(engine.playWhenReady, "started by itself")
+        assertEquals(emptyList(), asked)
+        assertEquals(1, logged.size)
+        states.play()
+        assertTrue(engine.playWhenReady)
+    }
+
+    @Test
+    fun `a Play moments before its songs come plays them once they are there`() {
+        states.play()
+        after(1_000)
+        assertEquals(emptyList(), asked)
+        engine.load(items, 1, 30_000)
+        after(100)
+        assertTrue(engine.playWhenReady)
+        assertEquals(listOf("activate true"), asked)
+        assertEquals(30_000L, engine.positionMs)
+        assertEquals(1, graph.calls.count { it.startsWith("schedule 0") })
+        after(60_000)
+        assertEquals(1, graph.calls.count { it.startsWith("schedule 0") })
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `songs that come once KJB was suspended in a Play's wait stay silent`() {
+        states.play()
+        after(1_000)
+        asleepMs = 3 * 60 * 60_000
+        engine.load(items, 0, 0)
+        after(60_000)
+        assertFalse(engine.playWhenReady, "started by itself")
+        assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `a Pause and headphones out and a services reset each end a Play's wait for its songs`() {
+        val ends = listOf("a Pause" to states::pause, "headphones out" to { states.outputChanged(lost = true) }, "a services reset" to states::servicesReset)
+        for ((what, end) in ends) {
+            engine.load(emptyList(), -1, 0)
+            states.play()
+            after(1_000)
+            end()
+            engine.load(items, 0, 0)
+            after(60_000)
+            assertFalse(engine.playWhenReady, what)
+        }
+        assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `a Play whose songs come in a call says that it is refused`() {
+        states.play()
+        after(1_000)
+        phone.free = false
+        engine.load(items, 0, 0)
+        after(100)
+        assertFalse(engine.playWhenReady)
+        assertEquals(1, refusals)
     }
 
     @Test
