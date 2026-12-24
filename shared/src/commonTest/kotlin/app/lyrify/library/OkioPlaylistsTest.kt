@@ -56,6 +56,7 @@ class OkioPlaylistsTest {
         files.deleteRecursively(folder)
     }
 
+    /** In a test's backgroundScope DataStore reads and writes on that test's own thread: whatever the disk takes, the order is the same. */
     private fun store(at: Path = file, scope: CoroutineScope = this.scope, fileSystem: FileSystem = files, sync: (Path) -> Unit = ::syncFile): PlaylistsRepository {
         val tell = { line: String -> log.update { it + line } }
         return PlaylistsRepository(okioPlaylistsStore(fileSystem, at, folder, scope, clock = { NOW }, sync, tell), clock = { NOW }, newId = { "id${++ids}" }, log = tell)
