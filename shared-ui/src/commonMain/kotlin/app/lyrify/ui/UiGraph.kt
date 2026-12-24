@@ -142,6 +142,10 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
+    /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
+    val camp: Boolean,
+    /** Send a friend a song picked from the library: off on the iPhone until its song picker (U4b). */
+    val sendSongs: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
