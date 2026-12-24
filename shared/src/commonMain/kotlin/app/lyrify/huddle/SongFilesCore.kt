@@ -1943,7 +1943,8 @@ class SongFiles(
                 val (friend, message) = lock.withLock { unheard.firstOrNull() } ?: break
                 try {
                     take(friend, message)
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
+                    // An Error too: the ones behind it are nowhere but here.
                     currentCoroutineContext().ensureActive()
                     log("song files: a message kept waiting failed (${e::class.simpleName})")
                 } finally {
