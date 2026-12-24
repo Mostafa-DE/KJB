@@ -146,6 +146,10 @@ class HuddleGraphIosTest {
         /** How many of the PUTs let through next the bucket answers with an error. */
         val errors = MutableStateFlow(0)
 
+        /** The friend's upload is up; and whether a GET of it is answered now, or waits. */
+        val there = MutableStateFlow(true)
+        val gives = MutableStateFlow(true)
+
         override suspend fun exchange(request: HttpRequest): HttpAnswer {
             val name = request.url.substringAfterLast("/api/v1/")
             val links = (0 until parts).joinToString(",") { "\"https://bucket.test/$it\"" }
@@ -157,12 +161,14 @@ class HuddleGraphIosTest {
                     up.update { it + (request.url.substringAfterLast('/').toInt() to checkNotNull(request.body)) }
                     answer(200, "")
                 }
+                request.method == "GET" && !there.value -> answer(404, "")
                 request.method == "GET" -> {
+                    gives.first { it }
                     val (from, to) = request.headers.getValue("Range").removePrefix("bytes=").split('-').map(String::toInt)
                     HttpAnswer.Answered(206, emptyMap(), sealed[request.url.substringAfterLast('/').toInt()].copyOfRange(from, to + 1))
                 }
                 name == "files/create" -> answer(201, """{"file":"F1","parts":$parts,"expiresAt":4000000000000,"urls":[$links]}""")
-                name == "files/download" -> answer(200, """{"size":$size,"parts":$parts,"expiresAt":4000000000000,"complete":true,"urls":[$links]}""")
+                name == "files/download" -> answer(200, """{"size":$size,"parts":$parts,"expiresAt":4000000000000,"complete":${there.value},"urls":[$links]}""")
                 name == "messages/inbox" -> inbox?.let { answer(200, it) }.also { inbox = null } ?: HttpAnswer.Unsent
                 name == "messages/send" -> answer(201, "{}")
                 name.startsWith("files/") || name == "messages/ack" -> answer(200, "{}")
@@ -476,6 +482,29 @@ class HuddleGraphIosTest {
         assertContentEquals(bytes, FileSystem.SYSTEM.read(folder / "Documents" / "Rook - Paper Lantern.mp3") { readByteArray() })
         assertTrue(mainUntil { FileSystem.SYSTEM.list(folder / "huddle" / "received").isEmpty() }, "its part goes")
         assertEquals(listOf("Rook - Paper Lantern.mp3"), FileSystem.SYSTEM.list(folder / "Documents").map { it.name })
+    }
+
+    @Test
+    fun `a song a Camp needs while its job waits in the background comes in time asked of iOS`() = runBlocking {
+        befriend()
+        val server = friendsSong(audio(300_000)).apply {
+            there.value = false
+            gives.value = false
+        }
+        val made = launch(started = true, http = server)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+        assertTrue(mainUntil(20.seconds) { "https://bucket.test/0" in calls.value }, "asked for before it is up: ${calls.value}")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        server.there.value = true
+        // Past its 2 s wait: it gets no place while KJB is in the background.
+        assertFalse(mainUntil(3.seconds) { tasks.isNotEmpty() }, "$tasks")
+        made.files.fetch(made.files.incoming.value.getValue("F1").file, CampFetch.KEEP)
+        assertTrue(mainUntil(20.seconds) { tasks.lastOrNull() == "asked" }, "$tasks")
+        server.gives.value = true
+        assertTrue(mainUntil(20.seconds) { made.files.incoming.value["F1"]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
+        assertTrue(mainUntil(20.seconds) { tasks.lastOrNull() == "given back" }, "$tasks")
     }
 
     /** KJB in front, sending Kit a song of five parts to [server], three of them under way. */

@@ -7877,6 +7877,36 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a had song asked for again as its late ack goes is waited for with its job's turn given back`() = runTest(timeout = 30.seconds) {
+        val bytes = Random(121).nextBytes(200_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        server.files.getValue(fileId).tokens += "t-rook"
+        val receiver = Side("receiver", server, listOf(juniper))
+        val own = receiver.song(bytes, at = "Music/Rips/Paper Lantern.mp3")
+        receiver.phone.library += own
+        val files = receiver.files(backgroundScope)
+        server.acksLeft = 0
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        server.acksLeft = Int.MAX_VALUE
+        receiver.phone.library.clear()
+        assertTrue(File(own.path).delete())
+        assertTrue(files.getCopy(juniper.id, card.songs.single()))
+        var regranted = false
+        server.beforeAck = {
+            if (!regranted) {
+                regranted = true
+                files.received(juniper, Message.Share("m2", 3_000, card))
+                notUploaded(card.file!!, server)
+            }
+        }
+        val turn = FakeTurn()
+        assertEquals(FileStep.RETRY, files.receive(fileId, turn))
+        assertTrue(regranted)
+        assertEquals(listOf("left", "taken"), turn.heard.take(2))
+    }
+
+    @Test
     fun `a had song whose copy moved plays from its new place on Get their copy, the new grant acknowledged, never asked again and again (council)`() = runTest(timeout = 30.seconds) {
         val bytes = Random(85).nextBytes(200_000)
         val server = FakeFiles { 1_000L }
