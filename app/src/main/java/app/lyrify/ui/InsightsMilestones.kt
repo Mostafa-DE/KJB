@@ -626,7 +626,7 @@ internal fun rememberRecapDue(settings: Settings): State<RecapDue?> {
             when {
                 !open -> RecapDue(null)
                 read != null -> RecapDue(read.first.takeIf { recapDue(it, read.second, seen) }?.toKotlinYearMonth())
-                kept != null -> RecapDue(month.takeIf { kept }?.toKotlinYearMonth())
+                kept != null -> null
                 else -> null
             }
         }

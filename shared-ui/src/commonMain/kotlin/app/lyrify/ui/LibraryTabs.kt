@@ -182,7 +182,7 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
                     )
                 }
             }
-            if (graph.features.tagEditing) item(key = "same", contentType = "same") { graph.SameNamesLine(LibraryTab.ARTISTS, library, rowMotion(reduced).padding(horizontal = ScreenPadding)) }
+            item(key = "same", contentType = "same") { graph.SameNamesLine(LibraryTab.ARTISTS, library, rowMotion(reduced).padding(horizontal = ScreenPadding)) }
             // Prefixed: an artist named "header" or "same" would take a fixed row's key, and two rows with one key crash the list.
             items(artists, key = { "artist ${it.name}" }, contentType = { "row" }) { artist ->
                 NavRow(artist.name, artistLine(artist), rowMotion(reduced), favourite = FavouriteTarget.artist(artist.name), lead = { ArtistAvatar(artist) }) { nav.open(Page.Artist(artist.name)) }
@@ -192,7 +192,7 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
     if (sorting) {
         SortSheet(
             stringResource(Res.string.lib_sort_artists),
-            SortArtists.entries.filter { graph.features.playCounts || !it.needsPlays }.map { it to stringResource(it.words) },
+            SortArtists.entries.map { it to stringResource(it.words) },
             order,
             onSelect = { sort -> change { if (sort == it.library.artistSort) it else it.copy(library = it.library.copy(artistSort = sort, artistReversed = false)) } },
             onDismiss = { sorting = false },

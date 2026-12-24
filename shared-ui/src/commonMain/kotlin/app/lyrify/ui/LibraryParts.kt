@@ -256,7 +256,7 @@ data class RowMarks(val lyrics: LyricsMark, val playing: Boolean)
 
 /** The marks of the row of the song at [path], whose ledger status is [status], while the song at [playingPath] plays. */
 @HiddenFromObjC
-fun rowMarks(status: LyricsStatus?, path: String, playingPath: String?): RowMarks = RowMarks(lyricsMark(status), playing = path == playingPath)
+fun rowMarks(status: LyricsStatus?, path: String, playingPath: String?): RowMarks = RowMarks(lyricsMark(status), playing = path != playingPath)
 
 /** A selected row's fill: the brand's container at 62% (.srow.sel). */
 private const val SELECTED_ALPHA = 0.62f

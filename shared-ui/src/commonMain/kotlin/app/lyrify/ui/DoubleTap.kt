@@ -403,7 +403,6 @@ class TapWatch(private val timing: TapTiming) {
 @Composable
 fun rememberDoubleTaps(): DoubleTaps {
     val graph = LocalUiGraph.current
-    val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val config = LocalViewConfiguration.current
     val exploring = rememberTouchExploring()
@@ -414,7 +413,7 @@ fun rememberDoubleTaps(): DoubleTaps {
         scope.launch {
             val now = graph.playlists.state.first()
             val library = (graph.library.value as? LibraryState.Ready)?.library
-            toasts.say(SongActions(graph.player, graph.playlists).addFavourite(target, now, library))
+            SongActions(graph.player, graph.playlists).addFavourite(target, now, library)
         }
     }
     val favourite by rememberUpdatedState(favouriteThrough(LocalDoubleTaps.current, own))
