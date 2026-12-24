@@ -819,7 +819,7 @@ class AppGraphStartsTest(@Suppress("unused") private val start: Int) {
     }
 }
 
-/** MainActivity's own graph is remember(toasts), and its screens read LocalResources, LocalContext's Resources
+/** MainActivity's own graph is remember(toasts, LocalResources.current), and LocalResources is LocalContext's Resources
  * (Compose 1.13): a dark-mode switch made in place (configChanges uiMode) keeps the activity and that Resources, so the
  * graph and the shared helpers' collects stay. Driven by its controller, not a compose rule, which waits for an idle app. */
 @RunWith(RobolectricTestRunner::class)
