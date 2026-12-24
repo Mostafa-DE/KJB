@@ -1,0 +1,106 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import app.lyrify.data.LedgerEntry
+import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** The song picker (a tone's song, a song for a friend): its list, its filters, its search and its order. Made-up names only. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp")
+class SongPickerTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val tide = LedgerEntry("Music/tide.mp3", "Made-up Tide", "Wren", durationMs = 300_000, status = LyricsStatus.SYNCED, updatedAt = 0)
+    private val ember = LedgerEntry("Music/ember.mp3", "Made-up Ember", null, durationMs = 60_000, status = LyricsStatus.NEEDS_CHECK, updatedAt = 0)
+    private val bell = LedgerEntry("Music/bell.mp3", "Tide Bell", "Kit", durationMs = 120_000, status = LyricsStatus.NOT_FOUND, updatedAt = 0)
+    private val picked = mutableListOf<LedgerEntry>()
+    private var dismissed = 0
+
+    @Test
+    fun `the songs show under their day, and a tap picks one`() {
+        show(listOf(tide, ember, bell))
+        shown("3 songs")
+        shown("Earlier")
+        assertEquals(1, described("Made-up Ember, No artist, To check, 1 minute"))
+        val row = compose.onNodeWithContentDescription("Made-up Tide, Wren, Synced, 5 minutes")
+        assertEquals("Choose song", row.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.label)
+        row.performClick()
+        compose.runOnIdle { assertEquals(listOf(tide), picked) }
+    }
+
+    @Test
+    fun `a group's segment narrows the list, and Clear brings it back`() {
+        show(listOf(tide, ember, bell))
+        shown("3 songs")
+        compose.onNodeWithContentDescription("To check, 1 songs").performClick()
+        shown("1 song")
+        assertEquals(0, described("Made-up Tide, Wren, Synced, 5 minutes"))
+        compose.onNodeWithText("Clear").performClick()
+        shown("3 songs")
+    }
+
+    @Test
+    fun `a search with no matches says so, and its button clears it`() {
+        show(listOf(tide, ember, bell))
+        shown("Search songs or artists")
+        compose.onNode(hasSetTextAction()).performTextInput("Rook")
+        shown("No matches")
+        assertEquals(1, described("Clear search"))
+        compose.onNodeWithText("Clear search and filters").performClick()
+        shown("3 songs")
+        assertEquals(0, described("Clear search"))
+    }
+
+    @Test
+    fun `Sort puts the songs under their letters`() {
+        show(listOf(tide, ember, bell))
+        shown("Earlier")
+        compose.onNodeWithContentDescription("Sort").performClick()
+        shown("Recent first")
+        shown("Artist A to Z")
+        compose.onNodeWithText("Title A to Z").performClick()
+        shown("M")
+        shown("T")
+        assertEquals(0, compose.onAllNodesWithText("Earlier").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `with no songs it says what fills it, and Back closes it`() {
+        show(emptyList())
+        shown("No songs yet")
+        shown("Play a song in any music app.")
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.runOnIdle { assertEquals(1, dismissed) }
+    }
+
+    private fun show(songs: List<LedgerEntry>) = compose.setContent {
+        CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
+            LyrifyTheme { SongPickerScreen(LedgerState(entries = songs.associateBy { it.path }), onDismiss = { dismissed++ }) { picked += it } }
+        }
+    }
+
+    /** The list is filtered off the main thread. */
+    private fun shown(text: String) = compose.waitUntil("\"$text\" shows", 5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
+
+    private fun described(words: String): Int = compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().size
+}
