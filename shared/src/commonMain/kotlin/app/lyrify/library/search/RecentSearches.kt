@@ -91,7 +91,7 @@ interface RecentSearchesFile {
 
 /**
  * The iPhone's [RecentSearchesFile], over Okio: what Android's RecentSearchesStore does. [at] is asked where the file is
- * on the first read or write, never on the main thread.
+ * on the first read or write, on its thread: [RecentSearches] reads and writes off the main thread.
  */
 internal class OkioRecentSearches(private val fileSystem: FileSystem, at: () -> Path, private val log: (String) -> Unit) : RecentSearchesFile {
     private val file: Path by lazy(at)

@@ -179,8 +179,11 @@ actual fun isLetterOrDigitCodePoint(codePoint: Int): Boolean = if (codePoint <= 
 }
 
 // [regexText] has a mark or a format character stand for each one above the BMP.
-actual fun isMarkOrFormatCodePoint(codePoint: Int): Boolean =
+actual fun isMarkOrFormatCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
+    codePoint.toChar().category in MARKS_AND_FORMAT
+} else {
     regexText(buildString { Utf16.append(this, codePoint) })[0].category in MARKS_AND_FORMAT
+}
 
 private val MARKS_AND_FORMAT = setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK, CharCategory.FORMAT)
 
