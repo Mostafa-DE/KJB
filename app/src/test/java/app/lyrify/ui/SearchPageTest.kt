@@ -95,19 +95,28 @@ class SearchPageTest {
     }
 
     @Test
-    fun `where plays and lyrics are not kept, no list by plays is found, the field names no lyrics and a song has no menu`() {
-        show(NoLyricsSearch, { it.copy(playCounts = false, lyricsSearch = false, songSheets = false) })
-        shown("Songs, artists, albums")
-        type("most")
-        described(MOST)
-        described("1 result")
-        assertEquals(0, compose.onAllNodesWithContentDescription("More for Most of the Tide").fetchSemanticsNodes().size)
-        // Recently added is no list by plays: it is still found, Recently played is not.
+    fun `where plays are not kept, the lists by plays are not found and Recently added still is`() {
+        show(changed = { it.copy(playCounts = false) })
         type("recently")
         described("Recently added, 0 songs")
         described("1 result")
         type("not played")
         described("0 results")
+    }
+
+    @Test
+    fun `where no lyrics are searched, the field does not name them`() {
+        show(NoLyricsSearch, { it.copy(lyricsSearch = false) })
+        shown("Songs, artists, albums")
+    }
+
+    @Test
+    fun `where the song sheet is off, a song found has no menu`() {
+        show(changed = { it.copy(songSheets = false) })
+        type("most")
+        described("$BELL, $LINE")
+        assertEquals(0, compose.onAllNodesWithContentDescription("More for Most of the Tide").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithContentDescription("More for Tide Bell").fetchSemanticsNodes().size)
     }
 
     @Test
