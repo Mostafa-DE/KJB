@@ -25,7 +25,7 @@ object TagFixtures {
         return out.toByteArray()
     }
 
-    /** An ID3v2 tag ([version] 2.3 or 2.4) holding [body] (any bytes) and [padding] zeros. */
+    /** An ID3v2 tag ([version] 2.2, 2.3 or 2.4) holding [body] (any bytes) and [padding] zeros. */
     fun id3v2(body: ByteArray, version: Int = 3, padding: Int = 0, footer: Boolean = false): ByteArray {
         val size = body.size + padding
         val out = ByteArrayOutputStream()

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Library: the tabs, collection pages, the song sheet and Add to (milestones LC and L1). -->
-<resources xmlns:tools="http://schemas.android.com/tools">
+<resources>
     <!-- The list header -->
     <string name="lib_shuffle">Shuffle</string>
     <string name="lib_play">Play</string>
@@ -127,7 +127,6 @@
     </plurals>
     <string name="lib_gone_title">Not on your phone</string>
     <string name="lib_gone">It was moved, renamed or deleted.</string>
-    <string name="lib_skip_sentence">Songs in a skipped folder stay on your phone but leave your library.</string>
 
     <!-- Collection pages -->
     <string name="lib_favourite_song">Favourite this song</string>
@@ -156,39 +155,14 @@
 
     <!-- The song sheet -->
     <string name="lib_play_next">Play next</string>
-    <string name="lib_add_to">Add to…</string>
     <string name="lib_favourite">Favourite</string>
-    <string name="lib_on">On</string>
-    <string name="lib_lyrics">Lyrics</string>
-    <string name="lib_song_info">Song info</string>
     <string name="lib_edit_tags">Edit tags</string>
-    <string name="lib_remove_from_queue">Remove from queue</string>
-    <string name="lib_remove_from_playlist">Remove from playlist</string>
-    <string name="lib_move_to_trash">Move to trash</string>
-    <string name="lib_trash_text">They leave your music app, its playlists and queues. You can restore them in Tools, Trash for about 30 days.</string>
     <string name="lib_trash_changed">This song changed. Try again.</string>
 
     <!-- The Lyrics row's sheet -->
     <string name="lib_make_synced">Make synced</string>
     <string name="lib_edit_timing">Edit timing</string>
     <string name="lib_lyrics_unknown">KJB looks for lyrics when the song plays.</string>
-
-    <!-- Song info -->
-    <string name="lib_info_title">Title</string>
-    <string name="lib_info_artist">Artist</string>
-    <string name="lib_info_album">Album</string>
-    <string name="lib_info_album_artist">Album artist</string>
-    <string name="lib_info_genre">Genre</string>
-    <string name="lib_info_track">Track</string>
-    <string name="lib_disc">Disc %1$d</string>
-    <string name="lib_info_length">Length</string>
-    <string name="lib_info_file">File</string>
-    <string name="lib_info_format">Format</string>
-    <string name="lib_kbps">%1$d kbps</string>
-    <string name="lib_info_plays">Plays</string>
-    <string name="lib_info_last_played">Last played</string>
-    <string name="lib_info_added">Added</string>
-    <string name="lib_not_looked_up">Not looked up yet</string>
 
     <!-- Add to -->
     <string name="lib_add_to_title">Add to</string>
@@ -197,48 +171,10 @@
     <string name="lib_new_queue">New queue</string>
     <string name="lib_added">Added</string>
 
-    <!-- Where a queue comes from, its name to start with: "Album · Harbour Glass". -->
-    <string name="lib_source_album">Album · %1$s</string>
-    <string name="lib_source_artist">Artist · %1$s</string>
-    <string name="lib_source_folder">Folder · %1$s</string>
-    <string name="lib_source_genre">Genre · %1$s</string>
-    <string name="lib_source_playlist">Playlist · %1$s</string>
-    <string name="lib_source_search">Search · %1$s</string>
-    <string name="lib_source_picked">Picked · %1$s</string>
-
     <!-- Selection -->
-    <plurals name="lib_selected">
-        <item quantity="one">%d selected</item>
-        <item quantity="other">%d selected</item>
-    </plurals>
     <string name="lib_add">Add</string>
     <string name="lib_more">More</string>
 
-    <!-- Toasts after a song action -->
+    <!-- A toast's action after a change that can be taken back -->
     <string name="lib_undo">Undo</string>
-    <string name="lib_plays_next">Plays next</string>
-    <string name="lib_added_to_queue">Added to queue</string>
-    <string name="lib_added_to">Added to %1$s</string>
-    <plurals name="lib_added_songs">
-        <item quantity="one">Added %1$d song to %2$s</item>
-        <item quantity="other">Added %1$d songs to %2$s</item>
-    </plurals>
-    <!-- "Added 5 songs to Road trip, 2 already there": a queue holds a song once. -->
-    <plurals name="lib_added_already" tools:ignore="PluralsCandidate">
-        <item quantity="one">Added %1$d song to %2$s, %3$d already there</item>
-        <item quantity="other">Added %1$d songs to %2$s, %3$d already there</item>
-    </plurals>
-    <string name="lib_already_in">Already in %1$s</string>
-    <plurals name="lib_all_already_in">
-        <item quantity="one">%1$d song is already in %2$s</item>
-        <item quantity="other">All %1$d songs are already in %2$s</item>
-    </plurals>
-    <string name="lib_favourites_added">Added to Favourites</string>
-    <string name="lib_favourites_removed">Removed from Favourites</string>
-    <string name="lib_made">%1$s made</string>
-    <string name="lib_removed_from">Removed from %1$s</string>
-    <string name="lib_removed_from_queue">Removed from queue</string>
-    <string name="lib_renamed">Renamed</string>
-    <string name="lib_playlist_deleted">Playlist deleted</string>
-    <string name="lib_not_saved">Couldn\'t save. Try again.</string>
 </resources>

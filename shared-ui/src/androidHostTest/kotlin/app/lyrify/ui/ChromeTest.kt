@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.BookStore
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -35,9 +36,11 @@ import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
-import app.lyrify.library.PlaylistsState
+import app.lyrify.library.NoPlaylists
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.NavSettings
@@ -53,7 +56,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -644,7 +646,7 @@ class ChromeTest {
             override suspend fun update(change: (Settings) -> Settings): Boolean = stores.also { if (it) now.value = change(now.value) }
         }
         override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
-        override val playlists = flowOf(PlaylistsState())
+        override val playlists = NoPlaylists
         override val favourites = object : FavouritesPort by NoFavourites {
             override val songs: Flow<List<SongRef>> = hearts
 
@@ -664,6 +666,8 @@ class ChromeTest {
         override fun huddleInFront(): Job = Job()
         override suspend fun noticesUndecided(): Boolean = false
         override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
+        override val extras: PlayerExtras get() = error("ChromeTest plays nothing")
+        override val books: BookStore get() = error("ChromeTest reads no books")
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 
         @Composable
@@ -674,6 +678,9 @@ class ChromeTest {
 
         @Composable
         override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = error("ChromeTest shows no other app")
+
+        @Composable
+        override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("ChromeTest suggests nothing")
 
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 
@@ -688,6 +695,9 @@ class ChromeTest {
         override fun Cover(model: Any, at: CoverAt, modifier: Modifier) {
             drawn += model to at
         }
+
+        @Composable
+        override fun backdropReady(art: SongArt): Boolean = false
     }
 
     /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */

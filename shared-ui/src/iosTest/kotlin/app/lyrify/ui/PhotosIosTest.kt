@@ -3,6 +3,7 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,6 +23,7 @@ import app.lyrify.huddle.NowCover
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.cValuesOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
@@ -41,10 +43,13 @@ import platform.CoreFoundation.CFStringRef
 import platform.CoreFoundation.kCFStringEncodingUTF8
 import platform.CoreGraphics.CGBitmapContextCreate
 import platform.CoreGraphics.CGBitmapContextCreateImage
+import platform.CoreGraphics.CGColorCreate
+import platform.CoreGraphics.CGColorRelease
 import platform.CoreGraphics.CGColorSpaceCreateWithName
 import platform.CoreGraphics.CGColorSpaceRelease
 import platform.CoreGraphics.CGContextFillRect
 import platform.CoreGraphics.CGContextRelease
+import platform.CoreGraphics.CGContextSetFillColorWithColor
 import platform.CoreGraphics.CGContextSetRGBFillColor
 import platform.CoreGraphics.CGImageAlphaInfo
 import platform.CoreGraphics.CGImageRelease
@@ -60,7 +65,6 @@ import platform.Foundation.NSDictionary
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSItemProvider
-import platform.Foundation.NSItemProviderRepresentationVisibilityAll
 import platform.Foundation.NSNumber
 import platform.Foundation.NSProgress
 import platform.Foundation.NSRunLoop
@@ -92,10 +96,10 @@ import platform.PhotosUI.PHPickerConfiguration
 import platform.PhotosUI.PHPickerViewController
 import platform.UIKit.UIPresentationController
 import platform.UIKit.UIViewController
-import platform.UniformTypeIdentifiers.UTTypeJPEG
 import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
-import kotlin.concurrent.Volatile
+import platform.posix.QOS_CLASS_UTILITY
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -210,7 +214,7 @@ class PhotosIosTest {
                 LyrifyTheme {
                     ProfileSheet("Auk", null, onDismiss = {}, photoPicker = { px, onReading, onPicked ->
                         val read = rememberPhotoReads(px, onReading, onPicked)
-                        val pick = { read(photos[picks++].provider) }
+                        val pick = { read(photos[picks++]) }
                         pick
                     }, onSave = { _, _ -> })
                 }
@@ -222,12 +226,12 @@ class PhotosIosTest {
         onNodeWithText("Add a photo").performClick()
         waitForIdle()
         assertTrue(shows(getting), "it says the photo is read")
-        assertTrue(mainUntil { photos[0].asked }, "the first is read")
+        assertEquals("public.image", photos[0].asked, "the first is read")
 
         onNodeWithText("Cancel").performClick()
         waitForIdle()
         assertFalse(shows(getting))
-        assertTrue(mainUntil { photos[0].progress.isCancelled() }, "the load is stopped")
+        assertTrue(photos[0].progress.isCancelled(), "the load is stopped")
         photos[0].arrives(imageFile("public.jpeg", 300, 200))
         assertTrue(mainUntil { photos[0].answered }, "the first is answered")
         assertFalse(shows("Use this photo"), "a photo let go opens no crop")
@@ -235,7 +239,7 @@ class PhotosIosTest {
 
         onNodeWithText("Add a photo").performClick()
         waitForIdle()
-        assertTrue(mainUntil { photos[1].asked }, "the second is read")
+        assertNotNull(photos[1].asked, "the second is read")
         photos[1].arrives(imageFile("public.jpeg", 300, 200))
         assertTrue(mainUntil { shows("Use this photo") }, "the second opens the crop")
     }
@@ -244,6 +248,8 @@ class PhotosIosTest {
     fun aPhotoOrAFailureThatComesBetweenTheTapOnCancelAndTheNextFrameIsLeftAlone() = runComposeUiTest {
         val photos = List(3) { SlowPhoto() }
         var picks = 0
+        var pickersGone = 0
+        val reached = mutableListOf<Int>()
         lateinit var toasts: ToastState
         setContent {
             toasts = rememberToastState(null)
@@ -252,8 +258,14 @@ class PhotosIosTest {
             CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) {
                 LyrifyTheme {
                     ProfileSheet("Auk", null, onDismiss = {}, photoPicker = { px, onReading, onPicked ->
-                        val read = rememberPhotoReads(px, onReading) { picture -> scope.launch { onPicked(picture) } }
-                        val pick = { read(photos[picks++].provider) }
+                        DisposableEffect(Unit) { onDispose { pickersGone++ } }
+                        val read = rememberPhotoReads(px, onReading) { picture ->
+                            scope.launch {
+                                reached += pickersGone
+                                onPicked(picture)
+                            }
+                        }
+                        val pick = { read(photos[picks++]) }
                         pick
                     }, onSave = { _, _ -> })
                 }
@@ -262,7 +274,7 @@ class PhotosIosTest {
         for ((photo, file) in photos zip listOf(imageFile("public.jpeg", 300, 200), null)) {
             onNodeWithText("Add a photo").performClick()
             waitForIdle()
-            assertTrue(mainUntil { photo.asked }, "it is read")
+            assertNotNull(photo.asked, "it is read")
             val cancel = checkNotNull(onNodeWithText("Cancel").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
             // No waitForIdle, so no frame, from the tap to the answer.
             cancel()
@@ -275,11 +287,13 @@ class PhotosIosTest {
         // The same answer with no Cancel is said, so the silence above means something.
         onNodeWithText("Add a photo").performClick()
         waitForIdle()
-        assertTrue(mainUntil { photos[2].asked }, "the last is read")
+        assertNotNull(photos[2].asked, "the last is read")
         photos[2].arrives(null)
         assertTrue(mainUntil { photos[2].answered }, "the last is answered")
         waitForIdle()
         assertEquals("Couldn't use that photo", toasts.current?.toast?.text)
+        // Each answer did reach the sheet, and from a picker still there: a frame in between would have let it go.
+        assertEquals(listOf(0, 1, 2), reached)
     }
 
     @Test
@@ -289,28 +303,29 @@ class PhotosIosTest {
         lateinit var read: (NSItemProvider) -> Unit
         setContent { if (shown) read = rememberPhotoReads(1024, { readings++ }) {} }
         waitForIdle()
-        runOnUiThread { read(SlowPhoto().provider) }
+        runOnUiThread { read(SlowPhoto()) }
         assertEquals(1, readings, "on screen it reads")
         shown = false
         waitForIdle()
-        runOnUiThread { read(SlowPhoto().provider) }
+        runOnUiThread { read(SlowPhoto()) }
         assertEquals(1, readings, "with the screen gone it reads nothing")
     }
 
     @Test
     fun aPickedPhotoIsGivenOnceOnTheMainThreadAndOneThatCannotBeReadAsNone() {
         val broken = newFile("jpeg").also { it.write("no picture".encodeToByteArray()) }
-        // No image to load at all: iOS gives no file.
-        val words = newFile("txt").also { it.write("no picture".encodeToByteArray()) }
-        for ((file, size) in listOf(imageFile("public.jpeg", 300, 200) to (300 to 200), broken to null, words to null)) {
+        // The last has no image to load: iOS gives no file.
+        for ((file, size) in listOf(imageFile("public.jpeg", 300, 200) to (300 to 200), broken to null, null to null)) {
             val heard = mutableListOf<String>()
             val reads = PhotoReads(1024, { heard += "reading" }) { picture ->
                 heard += "${picture?.let { it.width to it.height }}, on the main thread: ${NSThread.isMainThread}"
             }
-            reads.read(NSItemProvider(contentsOfURL = file))
+            val photo = SlowPhoto()
+            reads.read(photo)
             assertEquals(listOf("reading"), heard)
-            mainUntil { heard.size > 1 }
-            assertEquals(listOf("reading", "$size, on the main thread: true"), heard, file.lastPathComponent)
+            photo.arrives(file)
+            assertTrue(mainUntil { photo.answered }, "it is answered")
+            assertEquals(listOf("reading", "$size, on the main thread: true"), heard, file?.lastPathComponent)
         }
     }
 
@@ -320,10 +335,8 @@ class PhotosIosTest {
         val reads = PhotoReads(1024, {}) { given += it?.width }
         val first = SlowPhoto()
         val second = SlowPhoto()
-        reads.read(first.provider)
-        assertTrue(mainUntil { first.asked }, "the first is read")
-        reads.read(second.provider)
-        assertTrue(mainUntil { second.asked }, "the second is read")
+        reads.read(first)
+        reads.read(second)
         second.arrives(imageFile("public.jpeg", 200, 100))
         mainUntil { given.isNotEmpty() }
         first.arrives(imageFile("public.jpeg", 300, 200))
@@ -337,13 +350,11 @@ class PhotosIosTest {
         val reads = PhotoReads(1024, {}) { given += it?.width }
         val first = SlowPhoto()
         val second = SlowPhoto()
-        reads.read(first.provider)
-        assertTrue(mainUntil { first.asked }, "the first is read")
-        reads.read(second.provider)
-        assertTrue(mainUntil { first.progress.isCancelled() }, "the first is stopped by the second")
-        assertTrue(mainUntil { second.asked }, "the second is read")
+        reads.read(first)
+        reads.read(second)
+        assertTrue(first.progress.isCancelled(), "the first is stopped by the second")
         reads.cancel()
-        assertTrue(mainUntil { second.progress.isCancelled() }, "the second is stopped with its screen")
+        assertTrue(second.progress.isCancelled(), "the second is stopped with its screen")
         second.arrives(imageFile("public.jpeg", 200, 100))
         assertTrue(mainUntil { second.answered }, "the second is answered")
         assertEquals(emptyList(), given)
@@ -377,37 +388,38 @@ class PhotosIosTest {
     }
 }
 
-/** A photo that comes only when [arrives] brings it, as one from iCloud. */
-private class SlowPhoto {
+/**
+ * A picked photo that comes only when [arrives] brings it, as one from iCloud. It stands in for iOS's own load and nothing
+ * else: that one asks LaunchServices, which a bare test process has no way to (Mac run 51668509243), so a real load is
+ * for a real iPhone (design.md, I6).
+ */
+private class SlowPhoto : NSItemProvider() {
     val progress = NSProgress()
+    private var answer: ((NSURL?, NSError?) -> Unit)? = null
 
-    @Volatile
-    private var answer: ((NSURL?, Boolean, NSError?) -> Unit)? = null
-
-    val asked get() = answer != null
+    /** The type its file was asked for in; null while nobody has. */
+    var asked: String? = null
+        private set
 
     /** What asked has its answer, and what that put on the main queue has run. */
     var answered = false
         private set
 
-    val provider: NSItemProvider = Heard { answered = true }.apply {
-        registerFileRepresentationForTypeIdentifier(UTTypeJPEG.identifier, 0, NSItemProviderRepresentationVisibilityAll) { done ->
-            answer = done
-            progress
-        }
+    override fun loadFileRepresentationForTypeIdentifier(typeIdentifier: String, completionHandler: (NSURL?, NSError?) -> Unit): NSProgress {
+        asked = typeIdentifier
+        answer = completionHandler
+        return progress
     }
 
-    /** The photo in [file], or none. */
-    fun arrives(file: NSURL?) = checkNotNull(answer)(file, false, null)
-}
-
-/** An item that calls [heard] on the main queue once whoever loads its file has heard the answer, after what they put there. */
-private class Heard(private val heard: () -> Unit) : NSItemProvider() {
-    override fun loadFileRepresentationForTypeIdentifier(typeIdentifier: String, completionHandler: (NSURL?, NSError?) -> Unit): NSProgress =
-        super.loadFileRepresentationForTypeIdentifier(typeIdentifier) { url, error ->
-            completionHandler(url, error)
-            dispatch_async(dispatch_get_main_queue()) { heard() }
+    /** The photo in [file], or none, given as iOS does: off the main thread, the file gone once it is heard. */
+    fun arrives(file: NSURL?) {
+        val hear = checkNotNull(answer)
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
+            hear(file, null)
+            file?.let { NSFileManager.defaultManager.removeItemAtURL(it, null) }
+            dispatch_async(dispatch_get_main_queue()) { answered = true }
         }
+    }
 }
 
 /** The main queue, where a picked photo is given, run until [done]; false when 5 seconds passed first. */
@@ -463,7 +475,9 @@ private fun imageFile(
     val context = checkNotNull(
         CGBitmapContextCreate(null, width.convert(), height.convert(), 8u, (width * 4).convert(), colours, CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value or kCGBitmapByteOrder32Big),
     )
-    CGContextSetRGBFillColor(context, red, green, blue, 1.0)
+    // Not CGContextSetRGBFillColor: its numbers are sRGB's, whatever the context's space.
+    val colour = CGColorCreate(colours, cValuesOf(red, green, blue, 1.0))
+    CGContextSetFillColorWithColor(context, colour)
     CGContextFillRect(context, CGRectMake(0.0, 0.0, width.toDouble(), height.toDouble()))
     val image = CGBitmapContextCreateImage(context)
     val target = CFBridgingRetain(url)
@@ -474,6 +488,7 @@ private fun imageFile(
     check(CGImageDestinationFinalize(destination)) { type }
     listOfNotNull(options, destination, kind, target).forEach(::CFRelease)
     CGImageRelease(image)
+    CGColorRelease(colour)
     CGContextRelease(context)
     CGColorSpaceRelease(colours)
     return url

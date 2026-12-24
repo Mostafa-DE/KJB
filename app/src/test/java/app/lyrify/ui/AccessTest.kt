@@ -5,15 +5,19 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.Looper
 import android.provider.Settings as SystemSettings
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -21,6 +25,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
@@ -43,6 +48,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 
@@ -204,6 +210,28 @@ class AccessTest {
             on = off
             assertEquals(all.replace(sentence, ""), said())
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [35])
+    fun `the iPhone's Ready draws its folder on the brand's colour, not on the grey of a grant that is off`() {
+        var brand = 0
+        var grey = 0
+        compose.setContent {
+            LyrifyTheme {
+                brand = LocalBrandColors.current.highlightContainer.toArgb()
+                grey = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
+                CompositionLocalProvider(LocalToasts provides ToastState()) {
+                    OnboardingScreen(Access(notifications = false, allFiles = true), setupDone = false, grants = false, appName = "KJB", {}, {}, {}, onLeave = {}, {})
+                }
+            }
+        }
+        compose.onNodeWithText("Get started").performClick()
+        compose.onNodeWithTag(SETUP_READY_TAG).assertExists()
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val drawn = (0 until pixels.width).flatMap { x -> (0 until pixels.height).map { y -> pixels[x, y].toArgb() } }.toSet()
+        assertEquals("the brand's, the grey", true to false, (brand in drawn) to (grey in drawn))
     }
 
     @Test
