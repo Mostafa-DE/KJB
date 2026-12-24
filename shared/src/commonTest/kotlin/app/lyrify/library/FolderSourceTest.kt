@@ -15,7 +15,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /** The iPhone's library: the songs in KJB's folder, as LibraryReader lists MediaStore's on Android. */
 class FolderSourceTest {
@@ -136,11 +135,11 @@ class FolderSourceTest {
 
     @Test
     fun `an ogg file is listed as not playable`() {
-        val ogg = write("Music/Tide Bell.ogg")
-        val opus = write("Music/Kit Tin Roof.opus")
+        write("Music/Tide Bell.ogg")
+        write("Music/Kit Tin Roof.opus")
         write("Music/Paper Lantern.m4a")
 
-        assertEquals(listOf(opus.toString(), ogg.toString()), source.notPlayable().sorted())
+        assertEquals(listOf("Music/Kit Tin Roof.opus", "Music/Tide Bell.ogg"), source.notPlayable())
         assertEquals(listOf("Paper Lantern"), songs().map { it.title })
     }
 
@@ -218,14 +217,6 @@ class FolderSourceTest {
             }
 
             override fun listOrNull(dir: Path): List<Path> = list(dir)
-
-            // ForwardingFileSystem hands the whole walk to its delegate; walk through this listing, as FileSystem's own default does.
-            override fun listRecursively(dir: Path, followSymlinks: Boolean): Sequence<Path> = sequence {
-                for (child in list(dir)) {
-                    yield(child)
-                    if (metadataOrNull(child)?.isDirectory == true) yieldAll(listRecursively(child, followSymlinks))
-                }
-            }
         }
         val lockedSource = FolderSource(locked, root, lanternTags, emptyFlow())
 
@@ -244,7 +235,7 @@ class FolderSourceTest {
             val after = FolderSource(files, moved, lanternTags, emptyFlow())
 
             assertEquals("Paper Lantern", assertNotNull(SongResolver(assertIs<SongsRead.Songs>(after.read()).songs).find(kept)).title)
-            assertEquals(moved / "Music/Harbour Glass/01 Paper Lantern.mp3", after.fileOf(kept))
+            assertEquals(files.canonicalize(moved) / "Music/Harbour Glass/01 Paper Lantern.mp3", after.fileOf(kept))
             assertNull(after.fileOf(SongRef("kjb-docs:/../Tide Bell.mp3")))
             assertNull(after.fileOf(SongRef("/storage/emulated/0/Music/Tide Bell.mp3")))
         } finally {
@@ -253,18 +244,30 @@ class FolderSourceTest {
     }
 
     @Test
-    fun `a ref that leads out of KJB's folder finds no file and deletes nothing`() {
-        val outside = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-outside-${Random.nextLong().toULong()}"
+    fun `a ref that leads out of KJB's folder finds no file and no song is listed through a link`() {
+        val outside = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "${root.name}-outside"
         val bell = (outside / "Tide Bell.mp3").also { files.createDirectories(outside); files.write(it) { write(ByteArray(3)) } }
         files.createSymlink(root / "Linked", outside)
+        files.createSymlink(root / "Linked Bell.mp3", bell)
         try {
-            for (path in listOf("kjb-docs:/$bell", "kjb-docs:/../${outside.name}/Tide Bell.mp3", "kjb-docs:/Linked/Tide Bell.mp3", bell.toString(), "kjb-docs:/", "kjb-docs:/./Tide Bell.mp3")) {
+            assertEquals(emptyList(), songs())
+            for (path in listOf("kjb-docs:/$bell", "kjb-docs:/../${outside.name}/Tide Bell.mp3", "kjb-docs:/Linked/Tide Bell.mp3", "kjb-docs:/Linked Bell.mp3", bell.toString(), "kjb-docs:/")) {
                 assertNull(source.fileOf(SongRef(path)), path)
-                source.fileOf(SongRef(path))?.let(files::delete)
-                assertTrue(files.exists(bell), path)
             }
         } finally {
             files.deleteRecursively(outside)
         }
+    }
+
+    @Test
+    fun `a ref finds a file by its real path and never a folder`() {
+        val bell = files.canonicalize(write("Music/Tide Bell.mp3"))
+        files.createSymlink(root / "Bells", root / "Music")
+
+        assertEquals(bell, source.fileOf(SongRef("kjb-docs:/Music/Tide Bell.mp3")))
+        assertEquals(bell, source.fileOf(SongRef("kjb-docs:/./Music/Tide Bell.mp3")))
+        assertEquals(bell, source.fileOf(SongRef("kjb-docs:/Bells/Tide Bell.mp3")))
+        assertNull(source.fileOf(SongRef("kjb-docs:/Music")))
+        assertNull(source.fileOf(SongRef("kjb-docs:/Bells")))
     }
 }
