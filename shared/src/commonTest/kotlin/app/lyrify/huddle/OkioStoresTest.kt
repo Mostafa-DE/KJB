@@ -1,18 +1,27 @@
 package app.lyrify.huddle
 
+import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
+import okio.Source
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -25,6 +34,7 @@ import kotlin.test.assertTrue
  * The iPhone's huddle.json and photo files ([OkioHuddleFiles], [OkioHuddlePhotos]), held to what HuddleFiles,
  * HuddleSerializer and HuddlePhotoFiles do on Android (app HuddleStore.kt; BackupSeamsTest, HuddlePhotosTest).
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class OkioStoresTest {
     private val files = FileSystem.SYSTEM
     private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-stores-${Random.nextLong().toULong()}").also { files.createDirectories(it) }
@@ -41,7 +51,13 @@ class OkioStoresTest {
         files.deleteRecursively(folder)
     }
 
-    private fun store(at: Path = file) = OkioHuddleFiles(files, at, folder, scope, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+    private fun store(at: Path = file, scope: CoroutineScope = this.scope, fileSystem: FileSystem = files, sync: (Path) -> Unit = ::syncFile) =
+        OkioHuddleFiles(fileSystem, at, folder, scope, clock = { 1_800_000_000_000L }, sync) { line -> log.update { it + line } }
+
+    /** huddle.json as a phone locked since its restart has it: no read of it works while [locked]. */
+    private inner class Locked(var locked: Boolean = true) : ForwardingFileSystem(files) {
+        override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
+    }
 
     private fun write(path: Path, text: String) {
         files.createDirectories(checkNotNull(path.parent))
@@ -104,6 +120,72 @@ class OkioStoresTest {
         val store = store(folder / "taken" / "huddle.json")
         assertFalse(store.change { wren })
         assertEquals(4, logged.count { it.startsWith("huddle not written: ") })
+    }
+
+    @Test
+    fun `each write of huddle_json is on storage before it takes the old one's place`() = runBlocking {
+        val did = MutableStateFlow<List<String>>(emptyList())
+        val moves = object : ForwardingFileSystem(files) {
+            override fun atomicMove(source: Path, target: Path) {
+                did.update { it + "move ${source.name} ${target.name}" }
+                super.atomicMove(source, target)
+            }
+        }
+        val store = store(fileSystem = moves, sync = { path -> did.update { it + "sync ${path.name} ${files.read(path) { readUtf8() }}" } })
+        assertTrue(store.change { wren })
+        assertEquals(listOf("sync huddle.json.tmp ${HuddleJson.encode(wren)}", "move huddle.json.tmp huddle.json"), did.value)
+    }
+
+    @Test
+    fun `a write of huddle_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+        write(file, HuddleJson.encode(wren.copy(name = "Auk")))
+        val store = store(fileSystem = files, sync = { throw IOException("not synced") })
+        assertFalse(store.change { wren })
+        assertEquals(4, logged.count { it == "huddle not written: IOException" })
+        assertEquals(HuddleJson.encode(wren.copy(name = "Auk")), files.read(file) { readUtf8() })
+        assertEquals(listOf("huddle.json"), files.list(checkNotNull(file.parent)).map { it.name })
+    }
+
+    @Test
+    fun `a screen open while huddle_json cannot be read shows your friends as soon as any read of it works`() = runTest {
+        write(file, HuddleJson.encode(wren))
+        val phone = Locked()
+        val store = store(scope = backgroundScope, fileSystem = phone)
+        val shown = mutableListOf<HuddleState>()
+        backgroundScope.launch { store.state.toList(shown) }
+        advanceTimeBy(8_000)
+        assertEquals(listOf(HuddleState()), shown)
+        assertFalse(store.readable)
+        assertEquals(listOf("huddle unreadable: IOException"), logged)
+
+        // Its next try is at 15 s; Huddle's own sync reads before.
+        phone.locked = false
+        assertEquals(wren, store.state.first())
+        runCurrent()
+        assertEquals(8_000, currentTime)
+        assertEquals(listOf(HuddleState(), wren), shown)
+        assertTrue(store.readable)
+    }
+
+    @Test
+    fun `an empty Huddle standing in for a huddle_json that cannot be read is never changed nor written over it`() = runTest {
+        write(file, HuddleJson.encode(wren))
+        val phone = Locked()
+        val store = store(scope = backgroundScope, fileSystem = phone)
+        val changed = mutableListOf<HuddleState>()
+        val shown = mutableListOf<HuddleState>()
+        backgroundScope.launch { store.state.toList(shown) }
+        runCurrent()
+        assertFalse(store.change { it.also(changed::add).copy(push = "token-wren") })
+        assertEquals(emptyList(), changed)
+        assertEquals(HuddleJson.encode(wren), files.read(file) { readUtf8() })
+
+        phone.locked = false
+        assertTrue(store.change { it.also(changed::add).copy(push = "token-wren") })
+        assertEquals(listOf(wren), changed.distinct())
+        runCurrent()
+        assertEquals(listOf(HuddleState(), wren.copy(push = "token-wren")), shown)
+        assertEquals(HuddleJson.encode(wren.copy(push = "token-wren")), files.read(file) { readUtf8() })
     }
 
     @Test

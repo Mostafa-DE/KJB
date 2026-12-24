@@ -1,12 +1,6 @@
 package app.lyrify.settings
 
-import kotlin.random.Random
-import kotlin.test.AfterTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
+import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,11 +19,20 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.FileHandle
+import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
 import okio.Source
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /**
  * The iPhone's settings.json ([OkioSettingsFiles]), held to what SettingsRepository and SettingsSerializer do on Android
@@ -50,8 +53,8 @@ class OkioSettingsFilesTest {
         files.deleteRecursively(folder)
     }
 
-    private fun store(at: Path = file, scope: CoroutineScope = this.scope, fileSystem: FileSystem = files) =
-        OkioSettingsFiles(fileSystem, at, folder, scope, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+    private fun store(at: Path = file, scope: CoroutineScope = this.scope, fileSystem: FileSystem = files, sync: (Path) -> Unit = ::syncFile) =
+        OkioSettingsFiles(fileSystem, at, folder, scope, clock = { 1_800_000_000_000L }, sync) { line -> log.update { it + line } }
 
     /** The file as a phone locked since its restart has it: no read of it works while [refuses] throws; each is told to [asked]. */
     private inner class Locked(private val asked: () -> Unit = {}, var refuses: (() -> Throwable)?) : ForwardingFileSystem(files) {
@@ -185,6 +188,30 @@ class OkioSettingsFilesTest {
     }
 
     @Test
+    fun `each write of settings_json is on storage before it takes the old one's place`() = runBlocking {
+        val did = MutableStateFlow<List<String>>(emptyList())
+        val moves = object : ForwardingFileSystem(files) {
+            override fun atomicMove(source: Path, target: Path) {
+                did.update { it + "move ${source.name} ${target.name}" }
+                super.atomicMove(source, target)
+            }
+        }
+        val store = store(fileSystem = moves, sync = { path -> did.update { it + "sync ${path.name} ${files.read(path) { readUtf8() }}" } })
+        assertTrue(store.update { asked(Settings()) })
+        assertEquals(listOf("sync settings.json.tmp ${SettingsJson.encode(asked(Settings()))}", "move settings.json.tmp settings.json"), did.value)
+    }
+
+    @Test
+    fun `a write of settings_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+        write(file, ANDROID_SETTINGS)
+        val store = store(fileSystem = files, sync = { throw IOException("not synced") })
+        assertFalse(store.update { asked(Settings()) })
+        assertEquals(4, logged.count { it == "settings not written: IOException" })
+        assertEquals(ANDROID_SETTINGS, files.read(file) { readUtf8() })
+        assertEquals(listOf("settings.json"), files.list(checkNotNull(file.parent)).map { it.name })
+    }
+
+    @Test
     fun `changes made at the same time all stay`() = runBlocking {
         val store = store()
         listOf("Rips", "Calls").map { name ->
@@ -205,6 +232,75 @@ class OkioSettingsFilesTest {
         assertEquals("not settings", read(file))
         assertEquals(setOf("datastore", "settings-started-over"), names())
         assertTrue(logged.first().startsWith("settings unreadable: ") && logged.first().endsWith(", using the defaults"), "$logged")
+    }
+
+    @Test
+    fun `a copy of an unreadable settings_json that the full disk cuts short is removed again`() = runBlocking {
+        write(file, "not settings")
+        val full = object : ForwardingFileSystem(files) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
+                super.openReadWrite(file, mustCreate, mustExist).let { if (file.name.startsWith("settings-corrupt-")) Full(it) else it }
+        }
+        assertEquals(Settings(), store(fileSystem = full).settings.first())
+        assertEquals("not settings", read(file))
+        assertEquals(setOf("datastore", "settings-started-over"), names())
+    }
+
+    @Test
+    fun `a copy made in the same millisecond before is never written over nor removed`() = runBlocking {
+        val before = folder / "settings-corrupt-1800000000000.json"
+        write(before, "from before")
+        write(file, "not settings")
+        assertEquals(Settings(), store().settings.first())
+        assertEquals("not settings" to "from before", read(file) to read(before))
+    }
+
+    @Test
+    fun `a copy from before stays when the folder cannot be listed whether or not the copy can be asked for`() = runBlocking {
+        val before = folder / "settings-corrupt-1800000000000.json"
+        write(before, "from before")
+        write(file, "not settings")
+        for (asked in listOf(true, false)) {
+            val unlisted = object : ForwardingFileSystem(files) {
+                override fun listOrNull(dir: Path): List<Path>? = null
+                override fun metadataOrNull(path: Path): FileMetadata? = if (path == before && !asked) throw IOException("not permitted") else super.metadataOrNull(path)
+            }
+            // One store per file at a time.
+            val own = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            assertEquals(Settings(), store(scope = own, fileSystem = unlisted).settings.first())
+            own.coroutineContext.job.cancelAndJoin()
+            assertEquals("not settings" to "from before", read(file) to read(before))
+        }
+    }
+
+    /** [file] on a disk that takes its first 4 bytes. */
+    private class Full(private val file: FileHandle) : FileHandle(true) {
+        override fun protectedWrite(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) {
+            file.write(fileOffset, array, arrayOffset, 4)
+            throw IOException("no space left")
+        }
+        override fun protectedRead(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int): Int = file.read(fileOffset, array, arrayOffset, byteCount)
+        override fun protectedFlush() = file.flush()
+        override fun protectedResize(size: Long) = file.resize(size)
+        override fun protectedSize(): Long = file.size()
+        override fun protectedClose() = file.close()
+    }
+
+    @Test
+    fun `two screens open while settings_json cannot be read both get the kept settings by the first read that works`() = runTest {
+        write(file, ANDROID_SETTINGS)
+        val locked = Locked { IOException("not permitted") }
+        val store = store(scope = backgroundScope, fileSystem = locked)
+        val shown = List(2) { mutableListOf<Settings>() }
+        backgroundScope.launch { store.settings.toList(shown[0]) }
+        advanceTimeBy(500)
+        backgroundScope.launch { store.settings.toList(shown[1]) }
+        advanceTimeBy(7_500)
+        assertEquals(List(2) { listOf(Settings()) }, shown)
+        locked.refuses = null
+        // The first's next try is at 15 s, the second's at 15.5 s.
+        advanceTimeBy(7_001)
+        assertEquals(List(2) { listOf(Settings(), SettingsJson.decode(ANDROID_SETTINGS)) }, shown)
     }
 
     @Test

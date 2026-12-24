@@ -66,23 +66,18 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.books.Book
 import app.lyrify.books.BookNow
-import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStatus
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.Chapter
 import app.lyrify.books.bookNow
-import app.lyrify.books.bookNowAt
 import app.lyrify.books.bookSource
 import app.lyrify.books.bookStatus
 import app.lyrify.books.booksInOrder
-import app.lyrify.books.chapterPlace
 import app.lyrify.books.chapterTicks
 import app.lyrify.books.continueBook
 import app.lyrify.books.hoursAndMinutes
-import app.lyrify.books.nextChapter
 import app.lyrify.books.playingBook
-import app.lyrify.books.previousChapter
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.player.PlayerConnection
@@ -394,22 +389,6 @@ internal fun rememberBookNow(ui: PlayerUi): BookNow? {
         }
     }
     return remember(playing, state, chapter) { look() }
-}
-
-/**
- * Chapter [index] of the book playing ([now]) plays: a seek in the part playing (a single file's chapters), or its part
- * from the start, put back first when it was taken out of the queue ([PlayerConnection.toChapter]).
- */
-internal fun goToChapter(connection: PlayerConnection, now: BookNow, index: Int) {
-    val place: BookPlace = chapterPlace(now, index)
-    if (place.partIndex == now.partIndex) connection.seekTo(place.positionMs) else connection.toChapter(now, index)
-}
-
-/** The player's Previous and Next in a book: the chapter before (or this one's start) and the one after. */
-internal fun chapterStep(connection: PlayerConnection, ui: PlayerUi, now: BookNow, forward: Boolean) {
-    val fresh = bookNowAt(now, ui.positionAt(SystemClock.elapsedRealtime()))
-    val target = if (forward) nextChapter(fresh) else previousChapter(fresh)
-    if (target != null) goToChapter(connection, fresh, target) else if (!forward) connection.seekTo(0)
 }
 
 /** A chapter's title, or "Chapter 7" when the file names none. */
