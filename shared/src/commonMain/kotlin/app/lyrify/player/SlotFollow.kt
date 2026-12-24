@@ -23,7 +23,7 @@ import kotlin.native.HiddenFromObjC
  * its owner does not.
  * A move of the host's own ([CampMoves.make], [end]'s) is not made: every host follows its Timeline, so none comes. Nor is
  * a held song's time to be ready told ([CampMoves.prepareFor]): the graph never says when one is, so a put-on's load stands
- * for it, and till one was heard the follower's longest lead, early and never late.
+ * for it, and till one was heard the follower's longest lead: early, unless a load takes longer than that.
  */
 @HiddenFromObjC
 class SlotFollow(
@@ -119,6 +119,8 @@ class SlotFollow(
         val step = moves.step
         val source = moves.source
         if (step != null && source != null) {
+            // Before the queue's change: a song that cannot be read fails inside it, and is then the Camp's to go on from.
+            if (moves.following) following(true)
             val song = step.play
             val seekTo = step.seekTo
             if (!step.playing) loading = null else if (song != null) loading = song.path.takeIf { !engine.playWhenReady }
@@ -157,6 +159,7 @@ class SlotFollow(
                 }
             }
         }
+        if (engine.playWhenReady) loading = null
         engine.campWaits = moves.waits
         if (engine.playWhenReady && !engine.campHolding && !engine.isHeard) {
             if (holding) sound(CampSeek.START) else if (sounding?.isActive != true) sound()

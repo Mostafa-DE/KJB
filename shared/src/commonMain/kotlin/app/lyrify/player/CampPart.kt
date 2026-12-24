@@ -583,6 +583,8 @@ class CampTurns(
  * - A player suppressed (a call) for [SUPPRESS_LIMIT_MS] reads as paused by the phone ([PausedBy.PHONE]), as Media3 does.
  * - [apply] keeps CampHands.apply's order: a pause before the gain comes back from a fade or a dip; the hold before the
  *   host's own move is made and its release after it; a start let go only on the Camp's queue song.
+ * - A song put on for a player not asked to play yet reads as [CampPlayerNow.buffering] while it loads: else a filler is no
+ *   song to wait for, and the gain comes back up before the first note.
  */
 interface FollowPort {
     fun now(): CampPlayerNow
