@@ -206,7 +206,7 @@ class VectorIconsTest {
         assertTrue(Regex("""PlayerButton\.QUEUE -> RoundButton\(glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("PlayerControls.kt")))
         assertFalse("ic_queue_music" in ui.getValue("QueueScreens.kt"))
         // Playlists' row for Queues, Add to's queues, a new queue's name, and the toasts of songs added to a queue.
-        assertTrue(Regex("""R\.string\.lib_queues\), [^\n]*Tile\(R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("LibraryScreen.kt")))
+        assertTrue(Regex("""Res\.string\.lib_queues\), [^\n]*Tile\(glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("LibraryScreen.kt")))
         assertTrue(Regex("""is AddTarget\.Queue -> NavRow\([\s\S]*?lead = \{ Tile\(R\.drawable\.ic_queues\) \}""").containsMatchIn(ui.getValue("SongSheets.kt")))
         assertTrue(Regex("""OpenSheet\.NewQueue -> NameDialog\([^\n]*R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("SongSheetsHost.kt")))
         assertTrue("Said.AddedToQueue, is Said.AlreadyIn -> glyph(Glyph.QUEUES)" in ui.getValue("SongActions.kt"))

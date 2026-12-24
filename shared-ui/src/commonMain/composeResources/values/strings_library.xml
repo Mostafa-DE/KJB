@@ -92,4 +92,27 @@
         <item quantity="one">genre</item>
         <item quantity="other">genres</item>
     </plurals>
+    <string name="lib_built_for_you">Built for you</string>
+    <string name="lib_new_playlist">New playlist</string>
+    <string name="lib_no_songs">Songs on your phone show here.</string>
+    <plurals name="lib_noun_playlists">
+        <item quantity="one">playlist</item>
+        <item quantity="other">playlists</item>
+    </plurals>
+    <plurals name="lib_noun_songs">
+        <item quantity="one">song</item>
+        <item quantity="other">songs</item>
+    </plurals>
+    <string name="lib_queues">Queues</string>
+    <plurals name="lib_queues_count">
+        <item quantity="one">%1$s queue</item>
+        <item quantity="other">%1$s queues</item>
+    </plurals>
+    <string name="lib_show">Show</string>
+    <string name="lib_show_all">Show all</string>
+    <string name="lib_sort_filter">Sort and filter</string>
+    <string name="lib_unreadable_title">Can't read your songs</string>
+    <string name="lib_your_playlists">Your playlists</string>
+    <string name="suggest_on_repeat">On Repeat</string>
+    <string name="suggest_weekly">Weekly mix</string>
 </resources>

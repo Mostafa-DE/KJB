@@ -1,6 +1,11 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Dp
@@ -36,7 +41,11 @@ import app.lyrify.player.ShuffleStep
 import app.lyrify.player.Undo
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.LibraryTab
+import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.SuggestionSettings
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.lib_unreadable_title
 import app.lyrify.stats.NoPlays
 import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.Job
@@ -45,6 +54,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.YearMonth
+import org.jetbrains.compose.resources.stringResource
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIPasteboard
@@ -220,6 +230,37 @@ internal object IosUiGraph : UiGraph {
 
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
+
+    /** Never asked till U4i: Insights is off on the iPhone. */
+    @Composable
+    override fun rememberRecapDue(settings: Settings): State<RecapDue?> = error("No recap on the iPhone: ask only while UiFeatures.insights is on.")
+
+    /** Never asked: the iPhone has no suggestions (UiFeatures.suggestions off). */
+    @Composable
+    override fun BuiltForYouShelf(ui: LibraryUi) = Unit
+
+    @Composable
+    override fun rememberWeeklyLine(library: Library, settings: SuggestionSettings): String = ""
+
+    @Composable
+    override fun rememberOnRepeatLine(library: Library): String = ""
+
+    /** Never asked till U3d: no Books tab on the iPhone. */
+    @Composable
+    override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = Unit
+
+    /** Never asked till U4k: no playlist files on the iPhone. */
+    @Composable
+    override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = {}
+
+    /** No way out to offer: KJB's own folder needs no access the user gives. */
+    @Composable
+    override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) {
+        if (state != LibraryState.Unreadable) return
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyState(EmptyArt.Icon(glyph(Glyph.FOLDER_OFF)), stringResource(Res.string.lib_unreadable_title))
+        }
+    }
 
     /** None till U2h-b: no card matcher on the iPhone, so no download is asked about; U2h-b keeps the answer. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit

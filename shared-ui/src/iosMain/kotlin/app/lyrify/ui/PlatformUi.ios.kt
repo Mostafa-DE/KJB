@@ -289,3 +289,6 @@ internal actual fun SheetWindowExit() = Unit
 actual fun PlainDialogWindow(platformDim: Boolean) = Unit
 
 internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false, scrimColor = Color.Transparent)
+
+@Composable
+internal actual fun ReportDrawn() = Unit

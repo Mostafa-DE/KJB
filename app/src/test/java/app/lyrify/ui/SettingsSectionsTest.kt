@@ -27,7 +27,7 @@ class SettingsSectionsTest {
 
     @Test
     fun `Can't read your songs opens Settings at Lyrics, where All files access is, closed at first`() {
-        val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
+        val library = File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText()
         assertTrue(library.contains("nav.open(Page.Settings(SettingsSection.LYRICS))"))
         val lyrics = screen.substring(screen.indexOf("section(SettingsSection.LYRICS"), screen.indexOf("section(SettingsSection.AI"))
         // The row is drawn from its item (SettingsSearch.kt), whose title is All files access.

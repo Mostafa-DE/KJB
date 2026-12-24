@@ -301,7 +301,7 @@ class LibraryListsTest {
         val songsTab = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
         listOf(
             "val today = rememberToday()",
-            "val now = remember(library, today) { System.currentTimeMillis() }",
+            "val now = remember(library, today) { Clock.System.now().toEpochMilliseconds() }",
             "val inputs = listOf(library, ledger, settings, known, today)",
             // Changed on purpose (council round 2): the day is one of what only a ledger write leaves as it was.
             "it[4] === today } == true",
@@ -328,7 +328,8 @@ class LibraryListsTest {
         assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
         val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
         val tab = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
-        listOf(sheet, tab).forEach { assertTrue(it.contains("val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()")) }
+        assertTrue(sheet.contains("val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()"))
+        assertTrue(tab.contains("val queues by remember(playback) { playback.queues }.collectAsStateWithLifecycle()"))
     }
 
     @Test
@@ -665,7 +666,7 @@ class LibraryListsTest {
         // Library's Built for you and the lists Search finds count it over its chip, after Recently added.
         val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.indexOf("BuiltInRow(BuiltInList.RECENTLY_ADDED, added)") < library.indexOf("BuiltInRow(BuiltInList.NOT_PLAYED, unplayed)"))
-        assertTrue(library.contains("notPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED)"))
+        assertTrue(library.contains("notPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED)"))
         val search = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
         assertTrue(search.contains("BuiltInList.NOT_PLAYED to notPlayed(plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED)"))
         // An imported playlist never takes its name.

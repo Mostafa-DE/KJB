@@ -210,27 +210,27 @@ class ListeningScreenTest {
         }
         listOf(
             "LibraryTab.PLAYLISTS -> PlaylistsTab(ui, library, padding, reselect, sheets, inLibrary = true, head)",
-            "LibraryTab.BOOKS -> BooksTab(library, padding, reselect, inLibrary = true, head)",
+            "LibraryTab.BOOKS -> graph.BooksTab(library, padding, reselect, head)",
         ).forEach { assertTrue(it, library.contains(it)) }
         val card = source("InsightsMilestones.kt")
         // Changed on purpose (area council u4): Library reads the month's card before its first row shows (LibraryHead).
         assertTrue(library.contains("val head = rememberLibraryHead(ui.settings, opensOn)"))
         assertEquals(2, Regex(Regex.escape("val month = head.recap?.takeIf { tab == head.opensOn } ?: return")).findAll(card).count())
         // The month turns with the phone's day, so an app kept running across the 1st shows the new month's card (Grok b-ui).
-        assertTrue(library.contains("val month = remember(today) { recapMonthOf(System.currentTimeMillis(), zone) }"))
+        assertTrue(card.contains("val month = remember(today) { recapMonthOf(System.currentTimeMillis(), zone) }"))
         // The months are read again when a song is left out of Insights or let back in (IN4): a month whose plays all left
         // has no recap, so no card.
-        assertTrue(library.contains("produceState<Pair<YearMonth, List<YearMonth>>?>(null, month, settings.library.leftOutOfInsights, open) {"))
-        assertTrue(library.contains("value = if (open) month to withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value ?: (month to emptyList())"))
+        assertTrue(card.contains("produceState<Pair<YearMonth, List<YearMonth>>?>(null, month, settings.library.leftOutOfInsights, open) {"))
+        assertTrue(card.contains("value = if (open) month to withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value ?: (month to emptyList())"))
         // The month's answer is kept only once this month's own read is done (Grok, u4fix round 2): on the 1st the months
         // read last month are still shown, and a watch of them wrote their answer as the new month's.
-        assertFalse(library.contains("snapshotFlow { months }"))
-        val code = library.lines().map { it.trim() }.filterNot { it.startsWith("//") }
+        assertFalse(card.contains("snapshotFlow { months }"))
+        val code = card.lines().map { it.trim() }.filterNot { it.startsWith("//") }
         val read = code.indexOf("value = if (open) month to withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value ?: (month to emptyList())")
         assertEquals(listOf("if (open) {", "val due = recapDue(month, value?.second.orEmpty(), seen)"), code.subList(read + 1, read + 3))
         // Each list is read for its month: on the 1st, last month's list still decides last month's card, never the new
         // month's, until this month's read is done (council round 3, Grok P3).
-        assertTrue(library.contains("val recap = if (open) months.let { read -> if (read != null) read.first.takeIf { recapDue(it, read.second, seen) } else month.takeIf { kept == true } } else null"))
+        assertTrue(card.contains("read != null -> RecapDue(read.first.takeIf { recapDue(it, read.second, seen) }?.toKotlinYearMonth())"))
         // Changed on purpose (IN2U): a tap played the month's story; again in KJB 4.2 (rp1, item 148): it opens the month's
         // recap page, which plays the story from its top.
         assertTrue(card.contains("nav.open(Page.MonthRecap(month.toString()))"))

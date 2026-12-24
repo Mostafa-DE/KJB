@@ -6,4 +6,5 @@
     <string name="library_tab_folders">Folders</string>
     <string name="library_tab_genres">Genres</string>
     <string name="set_skip">Folders to skip</string>
+    <string name="library_tab_playlists">Playlists</string>
 </resources>

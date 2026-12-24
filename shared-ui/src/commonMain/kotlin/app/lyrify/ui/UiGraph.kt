@@ -2,7 +2,9 @@
 
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -26,7 +28,9 @@ import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
+import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.SuggestionSettings
 import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -139,6 +143,40 @@ interface UiGraph {
      */
     suspend fun smartShuffleOneIn(): Int
 
+    /**
+     * The recap the month owes, as the tabs lead with it, once read ([LibraryHead]): asked only while
+     * [UiFeatures.insights] is on; a slot till U4i.
+     */
+    @Composable
+    fun rememberRecapDue(settings: Settings): State<RecapDue?>
+
+    /** Built for you, first on Songs: asked only while [UiFeatures.suggestions] is on, as the two lines; slots till U4j. */
+    @Composable
+    fun BuiltForYouShelf(ui: LibraryUi)
+
+    /** The line under Weekly mix in Playlists: its songs and its day; "" while it is worked out. */
+    @Composable
+    fun rememberWeeklyLine(library: Library, settings: SuggestionSettings): String
+
+    /** The line under On Repeat in Playlists; "" while it is worked out. */
+    @Composable
+    fun rememberOnRepeatLine(library: Library): String
+
+    /** Library's Books tab: asked only while [UiFeatures.books] is on; a slot till U3d. */
+    @Composable
+    fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?)
+
+    /**
+     * Export all and Import, the rows of Playlists' "⋯", each closing the menu: placed on the page, not in the menu, so the
+     * phone's dialogs find it once the menu has closed. Asked only while [UiFeatures.backupFiles] is on; a slot till U4k.
+     */
+    @Composable
+    fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit
+
+    /** While the songs are read, nothing; when they cannot be, why, and what this phone's user can do about it. */
+    @Composable
+    fun LibraryUnavailable(state: LibraryState, modifier: Modifier)
+
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
 
@@ -166,6 +204,10 @@ interface UiGraph {
      */
     fun copyText(label: String, text: String): Boolean
 }
+
+/** A read of the month's recap ([UiGraph.rememberRecapDue]): the [month] whose card is due, null for none. */
+@HiddenFromObjC
+data class RecapDue(val month: YearMonth?)
 
 /** The phone's share sheet (u-plan.md section 3): it grows a member per screen that shares. */
 @HiddenFromObjC

@@ -203,6 +203,8 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SCHEDULE -> R.drawable.ic_schedule
     Glyph.TIMER_OFF -> R.drawable.ic_timer_off
     Glyph.CATEGORY -> R.drawable.ic_category
+    Glyph.CALENDAR_MONTH -> R.drawable.ic_calendar_month
+    Glyph.FLAG -> R.drawable.ic_flag
     Glyph.CHAPTER_NEXT -> R.drawable.ic_chapter_next
     Glyph.CHAPTER_PREVIOUS -> R.drawable.ic_chapter_previous
     Glyph.EXPLORE -> R.drawable.ic_explore
@@ -409,3 +411,6 @@ actual val REACTION_ART: List<Int> = listOf(
     R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_drum,
     R.raw.reaction_mindblown, R.raw.reaction_hearthands, R.raw.reaction_sleepy, R.raw.reaction_cool,
 )
+
+@Composable
+internal actual fun ReportDrawn() = androidx.activity.compose.ReportDrawn()

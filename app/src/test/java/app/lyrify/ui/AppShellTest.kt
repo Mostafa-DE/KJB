@@ -691,6 +691,7 @@ class AppShellTest {
         assertEquals(1, tour.targets.of(TourStop.SEARCH).size)
         assertEquals(1, tour.targets.of(TourStop.TOOLS).size)
         assertEquals(1, tour.targets.chrome().size)
+        assertEquals(1, tour.targets.of(TourStop.TABS).size)
         // Library's Songs marks its rows, for the tour's Play a song.
         runCatching { compose.waitUntil(5_000) { tour.targets.of(TourStop.SONG).isNotEmpty() } }
         assertEquals(1, tour.targets.of(TourStop.SONG).size)

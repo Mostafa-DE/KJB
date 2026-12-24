@@ -270,7 +270,11 @@ fun AppShell(
                             holder.SaveableStateProvider(shown.key) {
                                 when (val page = shown.stack.lastOrNull()) {
                                     null -> when (shown.tab) {
-                                        DockTab.LIBRARY -> LibraryPage()
+                                        DockTab.LIBRARY -> LibraryPage(
+                                            tabsMark = Modifier.tourTarget(TourStop.TABS),
+                                            barMark = { tab -> Modifier.tourTarget(dockStop(tab)) },
+                                            songMark = { title, tap -> Modifier.tourTarget(TourStop.SONG, stringResource(R.string.tour_play_song, title), tap) },
+                                        )
                                         DockTab.PLAYLISTS -> PlaylistsPage()
                                         DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
                                         DockTab.FAVOURITES -> CollectionPage(Page.BuiltIn(BuiltInList.FAVOURITES), root = true)

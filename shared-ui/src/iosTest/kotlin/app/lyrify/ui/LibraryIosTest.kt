@@ -49,6 +49,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** The Library's shared screens on the iPhone (U4b). */
@@ -240,6 +241,38 @@ class LibraryIosTest {
         onNodeWithText("Songs").assertExists()
         onNodeWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").assertExists()
         assertEquals(0, onAllNodesWithContentDescription("More for Made-up Tide").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun libraryAndPlaylistsShowTheirSongsAndOnlyTheListsTheIPhoneKeeps() = runComposeUiTest {
+        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        val graph = object : UiGraph by IosUiGraph {
+            override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(song), Settings())))
+        }
+        var playlists by mutableStateOf(false)
+        coverPort = IosCovers
+        setContent {
+            val ledger = remember { mutableStateOf(LedgerState()) }
+            CompositionLocalProvider(
+                LocalToasts provides rememberToastState(null),
+                LocalUiGraph provides graph,
+                LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
+                LocalLedger provides ledger,
+            ) {
+                LyrifyTheme { if (playlists) PlaylistsPage() else LibraryPage() }
+            }
+        }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, onAllNodesWithText("Built for you").fetchSemanticsNodes().size)
+        assertEquals(0, onAllNodesWithText("Books").fetchSemanticsNodes().size)
+        playlists = true
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
+        listOf("Favourites", "Recently added").forEach { list -> assertEquals(1, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list) }
+        listOf("Weekly mix", "On Repeat", "Most played", "Recently played", "Not played").forEach { list ->
+            assertEquals(0, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list)
+        }
+        assertEquals(0, onAllNodesWithText("New playlist").fetchSemanticsNodes().size)
+        assertEquals(0, onAllNodesWithContentDescription("More options").fetchSemanticsNodes().size)
     }
 
     @Test

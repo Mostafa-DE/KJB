@@ -6,8 +6,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -47,6 +49,7 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.SuggestionSettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
 import app.lyrify.stats.NoPlays
@@ -690,6 +693,27 @@ class ChromeTest {
         override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("ChromeTest suggests nothing")
 
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
+
+        @Composable
+        override fun rememberRecapDue(settings: Settings): State<RecapDue?> = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun BuiltForYouShelf(ui: LibraryUi) = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun rememberWeeklyLine(library: Library, settings: SuggestionSettings): String = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun rememberOnRepeatLine(library: Library): String = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) = error("ChromeTest shows no Library")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
     }

@@ -179,6 +179,28 @@ internal fun rememberOnRepeat(library: Library?): OnRepeat? {
     }.value
 }
 
+/** The line under Weekly mix in Playlists: its songs and the day it was made, or when the first one comes. */
+@Composable
+internal fun weeklyLine(weekly: WeeklyMix?): String =
+    when (weekly) {
+        is WeeklyMix.Made -> listOf(
+            pluralStringResource(R.plurals.lib_songs, weekly.picks.size, weekly.picks.size),
+            DateUtils.formatDateTime(LocalContext.current, weekly.made.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
+        ).joinToString(" · ")
+        is WeeklyMix.Waiting -> stringResource(R.string.suggest_weekly_first, weekdayText(weekly.next))
+        null -> ""
+    }
+
+/** The line under On Repeat in Playlists: its songs, or how many it has so far. */
+@Composable
+internal fun onRepeatLine(repeat: OnRepeat?): String =
+    when {
+        repeat == null -> ""
+        repeat.ready -> listOf(pluralStringResource(R.plurals.lib_songs, repeat.songs.size, repeat.songs.size), stringResource(R.string.suggest_last_30_days)).joinToString(" · ")
+        repeat.played -> pluralStringResource(R.plurals.suggest_so_far, repeat.songs.size, repeat.songs.size)
+        else -> stringResource(R.string.suggest_on_repeat_none_title)
+    }
+
 /** Favourites' card in Built for you, at the top of Songs: how many favourite songs ("120 songs", or "None yet"), and the page it opens. */
 data class FavouritesRow(val line: ToolLine, val page: Page)
 

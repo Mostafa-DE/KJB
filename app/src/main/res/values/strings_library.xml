@@ -9,10 +9,6 @@
         <item quantity="one">song</item>
         <item quantity="other">songs</item>
     </plurals>
-    <plurals name="lib_noun_playlists">
-        <item quantity="one">playlist</item>
-        <item quantity="other">playlists</item>
-    </plurals>
     <plurals name="lib_songs">
         <item quantity="one">%d song</item>
         <item quantity="other">%d songs</item>
@@ -27,14 +23,12 @@
     <string name="lib_after_dot">" · %1$s"</string>
 
     <!-- Sorting -->
-    <string name="lib_sort_filter">Sort and filter</string>
     <string name="lib_sort_title">Title</string>
     <string name="lib_sort_track">Track</string>
     <!-- Favourites' songs and a playlist in the order the user put them in, the one the drag handles change. -->
     <string name="lib_sort_custom">Custom order</string>
     <!-- Not played's own order: the songs never played first, the newest added first, then those played longest ago. -->
     <string name="lib_sort_never_played_first">Never played first</string>
-    <string name="lib_show">Show</string>
     <string name="lib_done">Done</string>
     <!-- The heading for songs without an artist or album, when sorted by them. -->
 
@@ -44,8 +38,6 @@
     <!-- TalkBack actions of a row in a custom order, where a drag handle moves it. -->
 
     <!-- The tabs and their pages -->
-    <string name="lib_no_songs">Songs on your phone show here.</string>
-    <string name="lib_show_all">Show all</string>
     <string name="lib_unreadable_title">Can\'t read your songs</string>
     <string name="lib_unreadable">Turn on All files access in Settings.</string>
     <string name="lib_unknown_album">Unknown album</string>
@@ -53,10 +45,6 @@
     <string name="lib_none_yet">None yet</string>
     <string name="lib_queues">Queues</string>
     <!-- The Queues row's line: every queue, the one playing too. Never shown for none. -->
-    <plurals name="lib_queues_count">
-        <item quantity="one">%d queue</item>
-        <item quantity="other">%d queues</item>
-    </plurals>
     <string name="lib_built_for_you">Built for you</string>
     <string name="lib_favourites">Favourites</string>
     <string name="lib_most_played">Most played</string>
