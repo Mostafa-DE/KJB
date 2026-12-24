@@ -37,8 +37,11 @@ internal object IosUiGraph : UiGraph {
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
 
-    override val settings: SettingsStore
-        get() = IosSettings.store()
+    override val settings: SettingsStore = object : SettingsStore {
+        override val settings: Flow<app.lyrify.settings.Settings> = flowOf(app.lyrify.settings.Settings())
+
+        override suspend fun update(change: (app.lyrify.settings.Settings) -> app.lyrify.settings.Settings): Boolean = true
+    }
 
     override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
 
