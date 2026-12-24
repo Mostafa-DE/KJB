@@ -6,8 +6,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -20,12 +22,15 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookStore
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -671,6 +676,22 @@ class ChromeTest {
 
         @Composable
         override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun SelectableLyrics(
+            lines: List<String>,
+            style: TextStyle,
+            align: TextAlign,
+            gap: Dp,
+            padding: PaddingValues,
+            ui: PlayerUi,
+            entry: LedgerEntry?,
+            quote: MutableState<Quote?>,
+            enabled: Boolean,
+            fade: Boolean,
+            held: HeldLine?,
+            onDone: (() -> Unit)?,
+        ) = error("ChromeTest shows no lyrics")
 
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 

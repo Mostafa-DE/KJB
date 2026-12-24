@@ -1,11 +1,26 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookStore
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -100,6 +115,28 @@ internal object IosUiGraph : UiGraph {
     /** Never asked: the iPhone has no suggestions (UiFeatures.suggestions off). */
     @Composable
     override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    /** Still words till U3f's f-4 lets them be selected: a line held goes straight back to the lines that follow the song. */
+    @Composable
+    override fun SelectableLyrics(
+        lines: List<String>,
+        style: TextStyle,
+        align: TextAlign,
+        gap: Dp,
+        padding: PaddingValues,
+        ui: PlayerUi,
+        entry: LedgerEntry?,
+        quote: MutableState<Quote?>,
+        enabled: Boolean,
+        fade: Boolean,
+        held: HeldLine?,
+        onDone: (() -> Unit)?,
+    ) {
+        LaunchedEffect(held) { if (held != null) onDone?.invoke() }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding), verticalArrangement = Arrangement.spacedBy(gap)) {
+            lines.forEach { Text(it, Modifier.fillMaxWidth(), style = style, textAlign = align, color = MaterialTheme.colorScheme.onSurface) }
+        }
+    }
 
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")

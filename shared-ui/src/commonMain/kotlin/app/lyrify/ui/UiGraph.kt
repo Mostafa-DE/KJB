@@ -2,12 +2,17 @@
 
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookStore
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -109,6 +114,27 @@ interface UiGraph {
      */
     @Composable
     fun rememberWhyThis(ui: PlayerUi): WhyThis
+
+    /**
+     * [lines] as one text to select words in, with Quote and Copy all lyrics ([StillLyrics], and [SyncedLyrics] once a line
+     * is [held]); [onDone] once a held line's text is done with. A slot (u-plan.md 8.1's Slots rule): Android's is
+     * LyricsSelection.kt's SelectableLyrics, till U3f's f-4 moves it and drops this.
+     */
+    @Composable
+    fun SelectableLyrics(
+        lines: List<String>,
+        style: TextStyle,
+        align: TextAlign,
+        gap: Dp,
+        padding: PaddingValues,
+        ui: PlayerUi,
+        entry: LedgerEntry?,
+        quote: MutableState<Quote?>,
+        enabled: Boolean,
+        fade: Boolean,
+        held: HeldLine?,
+        onDone: (() -> Unit)?,
+    )
 
     /**
      * About one song in how many Smart shuffle now makes a suggestion, for its message; asked only as Shuffle turns to it
