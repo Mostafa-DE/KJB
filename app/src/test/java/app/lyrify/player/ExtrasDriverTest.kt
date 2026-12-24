@@ -247,6 +247,22 @@ class ExtrasDriverTest {
         }
     }
 
+    @Test
+    fun `a song's own speed set before song state is read only later goes with the song when its file moves`() = runTest {
+        val disk = FailingRead(SongState(places = mapOf(long.path to 60_000L), ids = mapOf(long.path to 101L)))
+        val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+        runCurrent()
+        extras.change { it.copy(usual = Speed(1.5f)).thisSongOnly(other.song, on = true, usualBefore = Speed()) }
+        disk.fails = false
+        advanceTimeBy(2_000)
+
+        val moved = other.song.copy(path = "/storage/emulated/0/Music/Harbour Glass/Loose Thread.mp3")
+        extras.change { state -> state.refresh { song -> if (song.mediaStoreId == moved.mediaStoreId) moved else song.takeIf { it.path == long.path } } }
+        runCurrent()
+        assertEquals(mapOf(moved.path to Speed(1.5f)), extras.state.value.speeds)
+        assertEquals(extras.state.value, disk.stored)
+    }
+
     // Books (books/BookPlayback.kt)
 
     @Test

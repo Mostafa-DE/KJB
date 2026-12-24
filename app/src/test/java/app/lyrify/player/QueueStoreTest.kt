@@ -627,11 +627,35 @@ class QueueStoreTest {
 
         files.hold!!.complete(Unit)
         runCurrent()
-        assertEquals(made.currentId, core.book.value.currentId)
+        assertEquals(made.currentId to made.current!!.items, core.book.value.currentId to core.book.value.current!!.items)
         assertEquals((made.songs() + book().songs()).toSet(), core.book.value.songs().toSet())
         assertEquals(core.book.value, files.book)
         assertEquals(Repeat.ONE, core.repeat.value)
         assertEquals(made.currentId to Repeat.ONE, files.place?.queueId to files.place?.repeat)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `late queues beside one started meanwhile keep their pins and their order before Shuffle`() = runTest {
+        val kept = book().run { pin(recent.first()) }
+        val files = Files().apply {
+            book = kept
+            reads = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        core.switch { it.play(folderSongs, 0, folderSource, 1_000) }
+        files.reads = true
+        advanceTimeBy(31_000)
+
+        val pinned = core.book.value.pinned.map { id -> core.book.value.queue(id)!!.items.map { it.song } }
+        assertEquals(listOf(kept.queue(kept.pinned.single())!!.items.map { it.song }), pinned)
+        val chores = core.book.value.queues.single { it.name == "Sunday chores" }
+        core.switch { it.resume(chores.id, currentTime) }
+        core.change { it.toggleShuffle(Random(1)) }
+        assertEquals(kept.toggleShuffle(Random(1)).current!!.items.map { it.song }, core.book.value.current!!.items.map { it.song })
+        runCurrent()
+        assertEquals(core.book.value, files.book)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
