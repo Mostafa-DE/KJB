@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -65,11 +64,9 @@ import app.lyrify.sharedui.nowbar_play
 import app.lyrify.sharedui.nowbar_play_in
 import app.lyrify.sharedui.player_no_album
 import app.lyrify.sharedui.player_no_artist
-import app.lyrify.sinceBootNanos
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
 import kotlin.native.HiddenFromObjC
-import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -109,6 +106,7 @@ object NothingLoaded : OwnNowSource {
  * [paths] of its copies on the phone, and the [app] that plays it, null when it is not known.
  */
 @HiddenFromObjC
+@Immutable
 data class OtherNow(val title: String, val cover: Any?, val paths: List<String>, val app: String?, val packageName: String?)
 
 /** What the Now bar shows: KJB's own song, another app's song (companion mode), or nothing. */
@@ -193,7 +191,7 @@ fun barPlayPause(bar: NowBarShows, ownPlayPause: () -> Unit, otherPlayback: Othe
  * Without the other app's session, its Play/Pause is left out. It rises in when a song loads and fades away when
  * nothing is left, keeping its last song while it leaves. [progress]: how far KJB's own song is ([OwnNowSource.progress]),
  * read only where its ring is drawn. [friend]: before Play/Pause on KJB's own song, a friend playing it or its artist now
- * (Huddle's face, [NowBarFriend]). [tour]: the first-run tour's mark on the bar.
+ * (Huddle's face, [NowBarFriend]). [tour]: the first-run tour's mark on the bar, asked of every caller so none forgets it.
  */
 @Composable
 fun NowBar(
@@ -202,10 +200,10 @@ fun NowBar(
     other: OtherPlayback?,
     onOpen: () -> Unit,
     onPlayPause: (() -> Unit)?,
+    tour: Modifier,
     modifier: Modifier = Modifier,
     progress: () -> Float = { 0f },
     friend: (@Composable (OwnNow) -> Unit)? = null,
-    tour: Modifier = Modifier,
 ) {
     val reduced = LocalReducedMotion.current
     val kept = remember { Kept(shows) }
@@ -246,17 +244,12 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
             val orb = nowOrb(shows.track, ledger)
             val packageName = shows.track.packageName
             val app = shows.track.app ?: stringResource(Res.string.nowbar_other_app)
-            val clock by produceState(sinceBootNanos() / 1_000_000, shows.playing) {
-                while (shows.playing) {
-                    value = sinceBootNanos() / 1_000_000
-                    delay(RING_TICK_MS)
-                }
-            }
+            val clock = rememberClockState(shows.playing, RING_TICK_MS)
             BarRow(
                 cover = orb.cover,
                 status = orb.status,
                 // The clock read where the ring is drawn: a tick redraws the ring, not the bar.
-                ring = { other?.let { ringShare(sessionPosition(it.positionMs, it.reportedAt, it.speed, it.playing, clock, it.durationMs), it.durationMs) } ?: 0f },
+                ring = { other?.let { ringShare(sessionPosition(it.positionMs, it.reportedAt, it.speed, it.playing, clock.value, it.durationMs), it.durationMs) } ?: 0f },
                 title = orb.title,
                 line = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
