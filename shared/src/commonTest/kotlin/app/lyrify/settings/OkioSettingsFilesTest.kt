@@ -202,10 +202,12 @@ class OkioSettingsFilesTest {
     }
 
     @Test
-    fun `a write of settings_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+    fun `a write of settings_json that cannot be put on storage is a failed one and the file and the settings before stay`() = runBlocking {
         write(file, ANDROID_SETTINGS)
         val store = store(fileSystem = files, sync = { throw IOException("not synced") })
+        val before = store.settings.first()
         assertFalse(store.update { asked(Settings()) })
+        assertEquals(before, store.settings.first())
         assertEquals(4, logged.count { it == "settings not written: IOException" })
         assertEquals(ANDROID_SETTINGS, files.read(file) { readUtf8() })
         assertEquals(listOf("settings.json"), files.list(checkNotNull(file.parent)).map { it.name })

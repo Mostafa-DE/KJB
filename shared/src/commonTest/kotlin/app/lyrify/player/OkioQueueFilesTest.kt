@@ -107,10 +107,12 @@ class OkioQueueFilesTest {
     }
 
     @Test
-    fun `a write of queues_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+    fun `a write of queues_json that cannot be put on storage is a failed one and the file and the queues before stay`() = runBlocking {
         write(queuesFile, ANDROID_QUEUES)
         val store = queues(fileSystem = files, sync = { throw IOException("not synced") })
+        val before = store.load()
         assertFalse(store.saveBook(QueueBook()))
+        assertEquals(before, store.load())
         assertEquals(4, logged.count { it == "queues not written: IOException" })
         assertEquals(ANDROID_QUEUES, files.read(queuesFile) { readUtf8() })
         assertEquals(listOf("queues.json"), files.list(checkNotNull(queuesFile.parent)).map { it.name })

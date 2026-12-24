@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
@@ -137,13 +138,30 @@ class OkioStoresTest {
     }
 
     @Test
-    fun `a write of huddle_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+    fun `a write of huddle_json that cannot be put on storage is a failed one and the file and the state before stay`() = runBlocking {
         write(file, HuddleJson.encode(wren.copy(name = "Auk")))
         val store = store(fileSystem = files, sync = { throw IOException("not synced") })
+        assertEquals(wren.copy(name = "Auk"), store.state.first())
         assertFalse(store.change { wren })
+        assertEquals(wren.copy(name = "Auk"), store.state.first())
         assertEquals(4, logged.count { it == "huddle not written: IOException" })
         assertEquals(HuddleJson.encode(wren.copy(name = "Auk")), files.read(file) { readUtf8() })
         assertEquals(listOf("huddle.json"), files.list(checkNotNull(file.parent)).map { it.name })
+    }
+
+    @Test
+    fun `an open screen never shows a change that could not be put on storage and shows the next one that could`() = runBlocking {
+        write(file, HuddleJson.encode(wren))
+        var full = true
+        val store = store(sync = { if (full) throw IOException("not synced") })
+        val shown = MutableStateFlow<List<String>>(emptyList())
+        scope.launch { store.state.collect { state -> shown.update { it + state.name } } }
+        withTimeout(10_000) { shown.first { it.isNotEmpty() } }
+        assertFalse(store.change { it.copy(name = "Auk") })
+        full = false
+        assertTrue(store.change { it.copy(name = "Kit") })
+        withTimeout(10_000) { shown.first { "Kit" in it } }
+        assertEquals(listOf("Wren", "Kit"), shown.value.distinct())
     }
 
     @Test
