@@ -308,7 +308,7 @@ class LibrarySmoothnessTest {
         listOf(false to "Sort by Title", true to "Sort by Name").forEach { (tab, chip) ->
             compose.runOnIdle { kept = true; artists = tab }
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription(chip).performClick()
+            compose.onAllNodesWithContentDescription(chip).onFirst().performClick()
             compose.waitUntil(5_000) { offered().size == 3 }
             compose.runOnIdle { kept = false }
             compose.waitForIdle()

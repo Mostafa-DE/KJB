@@ -215,7 +215,7 @@ class ListeningScreenTest {
         val card = source("InsightsMilestones.kt")
         // Changed on purpose (area council u4): Library reads the month's card before its first row shows (LibraryHead).
         assertTrue(library.contains("val head = rememberLibraryHead(ui.settings, opensOn)"))
-        assertEquals(2, Regex(Regex.escape("val month = head.recap?.takeIf { tab == head.opensOn } ?: return")).findAll(card).count())
+        assertEquals(2, Regex(Regex.escape("val month = head.recap?.takeIf { tab == head.opensOn } ?: return")).findAll(library).count())
         // The month turns with the phone's day, so an app kept running across the 1st shows the new month's card (Grok b-ui).
         assertTrue(library.contains("val month = remember(today) { recapMonthOf(System.currentTimeMillis(), zone) }"))
         // The months are read again when a song is left out of Insights or let back in (IN4): a month whose plays all left
