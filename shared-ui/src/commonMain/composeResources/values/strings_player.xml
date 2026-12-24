@@ -70,6 +70,20 @@
     <string name="player_queue_open">Open the queue. Or swipe up.</string>
     <string name="queue_title">Queue</string>
     <string name="queue_close">Close the queue</string>
+    <!-- Bookmarks: the player's, a song's, a book's and Tools > Bookmarks. -->
+    <string name="bookmarks_title">Bookmarks</string>
+    <string name="tools_bookmarks_none">No bookmarks yet</string>
+    <string name="bookmark_at">Bookmark at %1$s</string>
+    <string name="bookmark_save">Save</string>
+    <string name="bookmark_cancel">Cancel</string>
+    <string name="bookmark_note">Note (optional)</string>
+    <string name="bookmark_removed">Bookmark removed</string>
+    <string name="bookmark_no_note">No note</string>
+    <string name="bookmark_play_from">Play from %1$s, %2$s</string>
+    <string name="bookmark_edit">Change the note at %1$s</string>
+    <string name="bookmark_remove">Remove the bookmark at %1$s</string>
+    <string name="bookmarks_empty_text">In the player, tap ⋯ and then Bookmark to mark a spot. It waits here with its note.</string>
+
     <!-- Books: the player's chapter buttons, a book's cover and its chapter in the title's place. -->
     <string name="books_chapters">Chapters</string>
     <string name="book_previous_chapter">Previous chapter</string>

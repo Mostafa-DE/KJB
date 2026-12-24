@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -288,9 +289,9 @@ class PlayerExtrasRowTest {
 
     /**
      * The real player, its library the made-up one, playing [playing] as a suggestion [by] after [seed]: for
-     * [Suggested.MOOD], in the queue that keeps [seed]'s mood.
+     * [Suggested.MOOD], in the queue that keeps [seed]'s mood. [over] is drawn over the player.
      */
-    private fun player(by: Suggested) {
+    private fun player(by: Suggested, over: @Composable () -> Unit = {}) {
         val activity = compose.activity
         val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(seed, playing))), flowOf(Settings()), scope))
         // The player's connection is made once per process, over the library of its time: made again over this one.
@@ -317,7 +318,7 @@ class PlayerExtrasRowTest {
                 fed.at(fed.current!!.items.last().uid, now = 2)
             }
         }
-        compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView(Settings()) } } }
+        compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView(Settings()) }; over() } }
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()
             PlayerGraph.connection(activity).ui.value?.song?.path == playing.path
@@ -387,6 +388,31 @@ class PlayerExtrasRowTest {
             compose.onNodeWithText(words(R.string.speed_value, "1.25")).assertDoesNotExist()
         } finally {
             compose.runOnUiThread { books.change { before } }
+        }
+    }
+
+    @Test
+    fun aBookmarkInTheSongSheetPlaysItsSongFromThereInsideTheQueuePlaying() {
+        var closed = 0
+        player(Suggested.AUTOPLAY) { Column { SongBookmarks(seed.ref) { closed++ } } }
+        val core = PlayerGraph.core(compose.activity)
+        val extras = PlayerGraph.extras(compose.activity)
+        val before = extras.state.value
+        val queue = core.book.value.currentId
+        try {
+            compose.runOnUiThread { extras.change { it.withBookmark(seed.ref, 62_000, "Tide in")!!.first } }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(sharedWords("bookmark_play_from", "1:02", "Tide in")).performClick()
+            compose.waitUntil(10_000) { core.book.value.current?.let { it.items[it.index].song.path } == seed.path }
+            assertEquals(queue, core.book.value.currentId)
+            assertEquals(62_000L, core.book.value.current?.positionMs)
+            assertEquals(seed.path, extras.jumpingTo)
+            assertEquals(1, closed)
+        } finally {
+            compose.runOnUiThread {
+                extras.change { before }
+                extras.jumpingTo = null
+            }
         }
     }
 

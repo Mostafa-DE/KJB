@@ -240,9 +240,21 @@ class PlayerConnection(
         send { it.play() }
     }
 
-    override fun markAlone(song: SongRef, positionMs: Long) = orCamp(picked(), { listOf(song) }) {
+    override fun jumpTo(song: SongRef, positionMs: Long) {
+        val library = library.value
+        val music = library?.bookOf(song.path) == null
+        if (music && ui.value?.path() == song.path) {
+            seekTo(positionMs)
+            return play()
+        }
+        if (music && campCopy(HuddleGraph.camp(context).view.value, core.book.value.current, playing = true)) {
+            return orCamp(picked(), { listOf(song) }) {
+                PlayerGraph.extras(context).jumpingTo = song.path
+                playFrom(listOf(song), 0, positionMs, picked())
+            }
+        }
         PlayerGraph.extras(context).jumpingTo = song.path
-        playFrom(listOf(song), 0, positionMs, picked())
+        if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, picked(), core.now()) }) play()
     }
 
     override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) = orCamp(source, { listOf(song) }) {

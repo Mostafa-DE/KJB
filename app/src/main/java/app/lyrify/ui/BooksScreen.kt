@@ -338,7 +338,7 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
             SectionTitle(stringResource(R.string.bookmarks_title), Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
             BookmarkList(marks, book) { at ->
                 onDismiss()
-                jumpTo(context, at.song, at.mark.positionMs)
+                PlayerGraph.connection(context).jumpTo(at.song, at.mark.positionMs)
                 nav.show(FullScreen.Player)
             }
         }

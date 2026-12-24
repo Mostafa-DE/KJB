@@ -214,6 +214,8 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SPEED -> R.drawable.ic_speed
     Glyph.MERGE -> R.drawable.ic_merge
     Glyph.DESCRIPTION -> R.drawable.ic_description
+    Glyph.BOOKMARK -> R.drawable.ic_bookmark
+    Glyph.BOOKMARK_ADD -> R.drawable.ic_bookmark_add
 }
 
 @Composable

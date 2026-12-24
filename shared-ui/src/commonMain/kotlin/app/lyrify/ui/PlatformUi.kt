@@ -81,6 +81,7 @@ internal enum class Glyph {
     GRAPHIC_EQ, SNOOZE, SPEED,
     MERGE,
     DESCRIPTION,
+    BOOKMARK, BOOKMARK_ADD,
 }
 
 /**

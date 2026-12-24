@@ -726,6 +726,15 @@ fun EmptyState(art: EmptyArt, title: String, modifier: Modifier = Modifier, text
     }
 }
 
+/** A state in the middle of a page, scrolling when the phone's text is large. */
+@Composable
+fun CenteredState(contentPadding: PaddingValues, content: @Composable () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()),
+    ) { content() }
+}
+
 /** Three rounded cards fanned out: two quiet ones behind, the art in front (the app's mark on black, or the icon on its tone). Decorative. */
 @Composable
 private fun CardStack(art: EmptyArt) {

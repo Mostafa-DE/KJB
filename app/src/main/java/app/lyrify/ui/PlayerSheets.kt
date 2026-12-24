@@ -26,15 +26,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -44,7 +39,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,8 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -67,21 +59,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
-import app.lyrify.books.Book
 import app.lyrify.books.BookKind
-import app.lyrify.books.partTitle
 import app.lyrify.books.sleepToChapterEnd
-import app.lyrify.books.toBookmark
 import app.lyrify.huddle.CardKind
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
 import app.lyrify.player.Bookmark
@@ -99,16 +82,11 @@ import app.lyrify.player.SPEEDS
 import app.lyrify.player.SPEED_STEPS_PER_X
 import app.lyrify.player.SleepTimer
 import app.lyrify.player.SongMark
-import app.lyrify.player.SongState
 import app.lyrify.player.Speed
 import app.lyrify.player.abPart
-import app.lyrify.player.campCopy
-import app.lyrify.player.marksOf
 import app.lyrify.player.sleepAfter
 import app.lyrify.player.sleepFor
 import app.lyrify.player.sleepLeftMs
-import app.lyrify.player.pickedSource
-import app.lyrify.player.toSpot
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Target
@@ -118,9 +96,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 // The player's extras (milestone P2), their sheets and actions: the sleep timer's sheets, the Speed sheet, Repeat a
-// part on and off, the bookmark's note dialog and the bookmarks lists (the player's, the song sheet's, and those of Tools
-// and a book's sheet), Play on, the player's Add to, Song info and
-// Make a tone (the library's sheets), and the toasts the service sends. What shows on the player itself is in PlayerChips.kt; player/PlaybackExtras.kt and
+// part on and off, a bookmark made and its note (their lists: BookmarksScreen.kt), Play on, the player's Add to, Song
+// info and Make a tone (the library's sheets), and the toasts the service sends. What shows on the player itself is in PlayerChips.kt; player/PlaybackExtras.kt and
 // player/Sleep.kt hold the rules and the state.
 
 // Rules, as pure functions
@@ -275,7 +252,7 @@ fun PlayerExtrasHost(extras: PlayerExtrasUi, ui: PlayerUi) {
                 extras.extras.change { it.withNote(at.song.path, at.mark.id, note) }
             }
         }
-        ExtrasSheet.BOOKMARKS -> BookmarksSheet(extras, ui)
+        ExtrasSheet.BOOKMARKS -> BookmarksSheet(ui, extras::close)
         null -> Unit
     }
     SongSheetsHost(extras.songSheets)
@@ -537,170 +514,6 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
         }
         Text(stringResource(if (own) R.string.speed_own_sentence else R.string.speed_usual_sentence), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-// Bookmarks
-
-/** "Bookmark at 1:02" with its note to write or change ([mark]'s own to start), the keyboard up at once. */
-@Composable
-private fun BookmarkNoteDialog(mark: Bookmark, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var note by rememberSaveable(mark.id) { mutableStateOf(mark.note) }
-    val focus = remember { FocusRequester() }
-    FocusOnOpen(focus, opens = 1)
-    val save = { onSave(note) }
-    ConfirmDialog(
-        title = stringResource(R.string.bookmark_at, clock(mark.positionMs)),
-        confirm = stringResource(R.string.bookmark_save),
-        dismiss = stringResource(R.string.bookmark_cancel),
-        onConfirm = save,
-        onDismiss = onDismiss,
-        icon = R.drawable.ic_bookmark_add,
-        destructive = false,
-        body = {
-            LyrifyField(
-                note,
-                { note = it.take(SongState.MAX_NOTE) },
-                Modifier.fillMaxWidth().focusRequester(focus),
-                label = stringResource(R.string.bookmark_note),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { save() }),
-            )
-        },
-    )
-}
-
-/** The bookmarks of what plays ([PlayerUi]): the song's, or every part's of the book it is a part of ([SongState.marksOf]). */
-@Composable
-internal fun rememberPlayingMarks(ui: PlayerUi): List<SongMark> {
-    val context = LocalContext.current
-    val state by remember(context) { PlayerGraph.extras(context) }.state.collectAsStateWithLifecycle()
-    val path = ui.path()
-    return remember(state, path, ui.library) { state.marksOf(path, ui.library?.bookOf(path)) }
-}
-
-/** The player's "Bookmarks": what plays has ([rememberPlayingMarks]), each playing from its spot. */
-@Composable
-private fun BookmarksSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
-    val context = LocalContext.current
-    val marks = rememberPlayingMarks(ui)
-    LyrifySheet(onDismiss = extras::close, spacing = 4.dp, padding = 12.dp) {
-        Text(stringResource(R.string.bookmarks_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
-        // The last one removed: the sheet stays open and says so, its Undo on screen.
-        if (marks.isEmpty()) Text(stringResource(R.string.tools_bookmarks_none), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
-        BookmarkList(marks, ui.library?.bookOf(ui.path())) { at ->
-            extras.close()
-            jumpTo(context, at.song, at.mark.positionMs)
-        }
-    }
-}
-
-/**
- * A song's bookmarks in its song sheet (L1's slot): each plays the song from there, inside the queue playing (a book's
- * file: its book's queue). Nothing shows for a song without bookmarks. [close] closes the sheet.
- */
-@Composable
-fun SongBookmarks(song: SongRef, close: () -> Unit) {
-    val context = LocalContext.current
-    val extras = remember(context) { PlayerGraph.extras(context) }
-    val marks = extras.state.collectAsStateWithLifecycle().value.marksOf(song.path, null)
-    if (marks.isEmpty()) return
-    Column {
-        SectionTitle(stringResource(R.string.bookmarks_title), Modifier.padding(bottom = 4.dp))
-        BookmarkList(marks, null) { at ->
-            close()
-            jumpTo(context, at.song, at.mark.positionMs)
-        }
-    }
-}
-
-/**
- * Bookmarks as a list ([marks]: a song's, or a [book]'s parts' in the book's order, a folder book's part named under
- * the note): a tap plays from the spot ([onPlay]); the pencil changes the note in the note dialog; × removes it, with
- * Undo, the bookmark back as it was.
- */
-@Composable
-internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark) -> Unit) {
-    val context = LocalContext.current
-    val toasts = LocalToasts.current
-    val resources = LocalResources.current
-    // The toast outlives the sheet or page the bookmark was removed in: it runs in the activity's scope, not theirs.
-    val scope = LocalLifecycleOwner.current.lifecycleScope
-    var editing by rememberSaveable { mutableStateOf<Long?>(null) }
-    marks.forEach { at ->
-        key(at.mark.id) {
-            BookmarkRow(
-                at.mark,
-                part = book?.takeIf { it.kind == BookKind.FOLDER }?.parts?.firstOrNull { it.path == at.song.path }?.let(::partTitle),
-                onPlay = { onPlay(at) },
-                onEdit = { editing = at.mark.id },
-                onRemove = {
-                    PlayerGraph.extras(context).change { it.withoutBookmark(at.song.path, at.mark.id) }
-                    scope.launch {
-                        val undo = toasts.show(Toast(resources.getString(R.string.bookmark_removed), R.drawable.ic_bookmark, action = resources.getString(R.string.player_undo)))
-                        if (undo) PlayerGraph.extras(context).change { state -> state.withBookmark(at.song, at.mark.positionMs, at.mark.note, at.mark.addedAt)?.first ?: state }
-                    }
-                },
-            )
-        }
-    }
-    marks.firstOrNull { it.mark.id == editing }?.let { at ->
-        BookmarkNoteDialog(at.mark, onDismiss = { editing = null }) { note ->
-            editing = null
-            PlayerGraph.extras(context).change { it.withNote(at.song.path, at.mark.id, note) }
-        }
-    }
-}
-
-/** A bookmark: its time and note (a folder book's [part] under it), one TalkBack stop that plays it; the pencil and ×. */
-@Composable
-private fun BookmarkRow(mark: Bookmark, part: String?, onPlay: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val time = clock(mark.positionMs)
-    val note = mark.note.ifEmpty { stringResource(R.string.bookmark_no_note) }
-    val play = listOfNotNull(stringResource(R.string.bookmark_play_from, time, note), part).joinToString(", ")
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(role = Role.Button, onClick = onPlay)
-                .semantics(mergeDescendants = true) { contentDescription = play }
-                .heightIn(min = TOUCH)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-        ) {
-            Icon(painterResource(R.drawable.ic_bookmark), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.size(20.dp))
-            // An hour or more in, as podcasts and books often are, the time takes the room it needs.
-            Text(time, style = MaterialTheme.typography.bodyLarge.tabular(), modifier = Modifier.widthIn(min = 56.dp))
-            Column(Modifier.weight(1f)) {
-                Text(note, style = MaterialTheme.typography.bodyLarge, color = if (mark.note.isEmpty()) colors.onSurfaceVariant else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                part?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            }
-        }
-        ChromeIconButton(R.drawable.ic_edit, stringResource(R.string.bookmark_edit, time), onEdit, glass = false)
-        ChromeIconButton(R.drawable.ic_close, stringResource(R.string.bookmark_remove, time), onRemove, glass = false)
-    }
-}
-
-/**
- * A bookmark's jump: [song] plays from [positionMs] inside the queue playing (the song playing: a seek; a song not in
- * the queue: Play next first), and it does not also resume at a place kept for it. A book's file plays its book's own
- * queue from there instead ([toBookmark]), as a book always does, also while it plays: as music, reached by playing on,
- * it goes to its book; in its book's queue that is a seek too.
- */
-internal fun jumpTo(context: Context, song: SongRef, positionMs: Long) {
-    val connection = PlayerGraph.connection(context)
-    val library = connection.library.value
-    if (connection.ui.value?.path() == song.path && library?.bookOf(song.path) == null) {
-        connection.seekTo(positionMs)
-        connection.play()
-        return
-    }
-    val core = PlayerGraph.core(context)
-    if (library?.bookOf(song.path) == null && campCopy(HuddleGraph.camp(context).view.value, core.book.value.current, playing = true)) return connection.markAlone(song, positionMs)
-    PlayerGraph.extras(context).jumpingTo = song.path
-    if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, pickedSource(""), core.now()) }) connection.play()
 }
 
 // The toasts the service sends
