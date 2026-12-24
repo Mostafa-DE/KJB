@@ -163,11 +163,13 @@ class PlayerConnection(
         override fun onEvents(player: Player, events: Player.Events) = read(player)
     }
 
+    /** The first screen connects the controller, so the service runs. */
     override fun attach() {
         users++
         connect()
     }
 
+    /** The last screen lets the controller go; playback goes on in the service. */
     override fun detach() {
         users = (users - 1).coerceAtLeast(0)
         if (users == 0 && waiting.isEmpty()) release()
