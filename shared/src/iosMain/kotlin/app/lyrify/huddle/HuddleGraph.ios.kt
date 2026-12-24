@@ -126,7 +126,7 @@ class IosHuddleGraph(
      * The Camp the screens read until I2d's song files (U2h-b): never plugged into [huddle], so no Camp message reaches it
      * and it stays idle, offering no invite to join. Its log is [history], as Android's.
      */
-    val camp = Camp(campLink(huddle), NoCampFiles, scope, ticks = ::sinceBootNanos, bootMs = { sinceBootNanos() / 1_000_000 }, log = log)
+    val camp = Camp(campLink(huddle), NoCampFiles, scope, ticks = ::sinceBootNanos, bootMs = { sinceBootNanos() / 1_000_000 }, log = log).also(huddle::plug)
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
