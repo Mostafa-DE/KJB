@@ -25,6 +25,4 @@
     <string name="set_tabs_opens_chosen">You chose it. Hold a tab in Library to change it.</string>
     <string name="set_tabs_opens_reset">Use the first</string>
     <string name="set_tabs_opens_here">Library opens here</string>
-
-    <!-- Library: hold a tab. -->
 </resources>
