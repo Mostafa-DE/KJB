@@ -42,7 +42,7 @@ internal class ReadAgain {
         emitAll(
             data.onEach { worked() }.retryWhen { e, failures ->
                 if (e !is IOException) return@retryWhen false
-                if (failures == 0L) emit(failed(e))
+                if (failures == 0L) { emit(failed(e)); kotlinx.coroutines.awaitCancellation() }
                 val wait = (FIRST_WAIT_MS shl failures.coerceAtMost(5).toInt()).coerceAtMost(MAX_WAIT_MS)
                 withTimeoutOrNull(wait) { works.first { it != seen } }
                 seen = works.value
