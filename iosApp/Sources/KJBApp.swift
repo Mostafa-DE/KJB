@@ -49,3 +49,5 @@ final class AppDelegate: NSObject, UIApplicationDelegate, MessagingDelegate {
         HuddleGraph_iosKt.pushToken(token: fcmToken)
     }
 }
+
+private let songsFolder = URL.documentsDirectory

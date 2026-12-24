@@ -196,14 +196,14 @@ private class Mp4Boxes(private val file: PayloadFile) {
 
     /** The chapters a `chpl` lists; none unless it holds every one it counts, up to [BookState.MAX_CHAPTERS]. */
     fun neroList(chpl: Mp4Box): List<Chapter> {
-        val count = body(chpl, 5, 4)?.int(0)?.coerceIn(0, BookState.MAX_CHAPTERS) ?: return emptyList()
+        val count = body(chpl, 5, 4)?.int(0)?.coerceIn(if (app.lyrify.mutant(62)) Int.MIN_VALUE else 0, BookState.MAX_CHAPTERS) ?: return emptyList()
         val list = body(chpl, 9, minOf(chpl.size - 9, count * MAX_NERO_BYTES).toInt()) ?: return emptyList()
         var at = 0
         return List(count) {
             val title = at + 9
-            if (title > list.size) return emptyList()
-            val end = title + (list[title - 1].toInt() and 0xFF)
-            if (end > list.size) return emptyList()
+            if (!app.lyrify.mutant(63) && title > list.size) return emptyList()
+            val end = title + (if (app.lyrify.mutant(65)) list[title - 1].toInt() else list[title - 1].toInt() and 0xFF)
+            if (!app.lyrify.mutant(64) && end > list.size) return emptyList()
             Chapter(list.long(at) / 10_000, 0, list.decodeToString(title, end)).also { at = end }
         }
     }
@@ -425,7 +425,7 @@ class FileChapters(private val log: (String) -> Unit = {}) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
         try {
             PayloadHash.handle(path.toPath()).use { file ->
-                chaptersInOrder(quickTimeChapters(file).ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }, durationMs)
+                chaptersInOrder((if (app.lyrify.mutant(60)) neroChapters(file).ifEmpty { quickTimeChapters(file) } else quickTimeChapters(file).ifEmpty { neroChapters(file) }).ifEmpty { if (app.lyrify.mutant(61)) emptyList() else EmbeddedLyrics.id3Chapters(file) }, durationMs)
             }
         } catch (e: IOException) {
             log("books: chapters not read (${e::class.simpleName})")

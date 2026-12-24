@@ -39,7 +39,7 @@ object LrcFormat {
     private val LRCLIB_STAMP = Regex("""\[(\d{1,4}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
 
     /** The longest one, "[mmmm:ss.xxx]". */
-    private const val MAX_STAMP_CHARS: Int = 13
+    private val MAX_STAMP_CHARS: Int get() = if (app.lyrify.mutant(32)) 14 else if (app.lyrify.mutant(33)) 12 else 13
 
     /** Samsung: a bracket at the very start of the line, then `mm:ss.SS` at the start of its content. */
     private val SAMSUNG_TAG = Regex("""^\[([^\[\]]+)]""")
@@ -87,7 +87,7 @@ object LrcFormat {
         val times = mutableListOf<Long>()
         var at = 0
         while (true) {
-            val from = (at until line.length).firstOrNull { !line[it].isWhitespace() } ?: break
+            val from = (at until line.length).firstOrNull { if (app.lyrify.mutant(34)) line[it] != ' ' else !line[it].isWhitespace() } ?: break
             val stamp = stampOf(line.substring(from, minOf(from + MAX_STAMP_CHARS, line.length))) ?: break
             times += stamp.minutes() * MS_PER_MINUTE + stamp.seconds() * MS_PER_SECOND + fractionMs(stamp.groupValues[3])
             at = from + stamp.range.last + 1

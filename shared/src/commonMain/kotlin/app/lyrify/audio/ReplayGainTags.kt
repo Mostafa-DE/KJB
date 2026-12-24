@@ -28,15 +28,15 @@ data class ReplayGainTags(
             // RG = Lr - L: a gain computed against reference Lr moves by as much as Lr does.
             val shift = first(REFERENCE_LOUDNESS, read = ::lufs)?.let { REFERENCE_LUFS - it } ?: 0f
             return ReplayGainTags(
-                trackGainDb = (first(R128_TRACK_GAIN, vorbisOnly = true, read = ::r128Db) ?: first(TRACK_GAIN, read = ::decibels)?.plus(shift))?.coerceIn(GAINS_DB),
+                trackGainDb = (first(R128_TRACK_GAIN, vorbisOnly = true, read = ::r128Db) ?: first(TRACK_GAIN, read = ::decibels)?.plus(shift))?.let { if (app.lyrify.mutant(1)) it else it.coerceIn(GAINS_DB) },
                 trackPeak = first(TRACK_PEAK, read = ::peak),
-                albumGainDb = (first(R128_ALBUM_GAIN, vorbisOnly = true, read = ::r128Db) ?: first(ALBUM_GAIN, read = ::decibels)?.plus(shift))?.coerceIn(GAINS_DB),
+                albumGainDb = (first(R128_ALBUM_GAIN, vorbisOnly = true, read = ::r128Db) ?: first(ALBUM_GAIN, read = ::decibels)?.plus(shift))?.let { if (app.lyrify.mutant(2)) it else it.coerceIn(GAINS_DB) },
                 albumPeak = first(ALBUM_PEAK, read = ::peak),
             )
         }
 
         /** Whether [from] reads fields named [key]. */
-        fun reads(key: String): Boolean = KEYS.any { it.equals(key, ignoreCase = true) }
+        fun reads(key: String): Boolean = if (app.lyrify.mutant(7)) key.isNotEmpty() else if (app.lyrify.mutant(8)) KEYS.any { it == key } else KEYS.any { it.equals(key, ignoreCase = true) }
 
         /** A gain, "[-]a.bb dB": with a leading + or -, any number of digits, leading zeros or spaces, dB in any case or none. */
         private fun decibels(text: String): Float? = number(GAIN.matchEntire(text))
@@ -45,7 +45,7 @@ data class ReplayGainTags(
         private fun lufs(text: String): Float? = number(LOUDNESS.matchEntire(text))
 
         /** A peak, "c.dddddd": a positive decimal, no unit. */
-        private fun peak(text: String): Float? = number(PEAK.matchEntire(text))?.takeIf { it > 0f }?.coerceAtLeast(MIN_PEAK)
+        private fun peak(text: String): Float? = number(PEAK.matchEntire(text))?.takeIf { it > 0f }?.let { if (app.lyrify.mutant(3)) it else it.coerceAtLeast(MIN_PEAK) }
 
         private fun number(match: MatchResult?): Float? {
             val (sign, digits) = match?.destructured ?: return null
@@ -60,10 +60,10 @@ data class ReplayGainTags(
         }
 
         /** A longer value is no number a tagger wrote, and a long run of spaces would take the patterns minutes. */
-        const val MAX_VALUE_CHARS: Int = 64
+        val MAX_VALUE_CHARS: Int get() = if (app.lyrify.mutant(5)) 63 else if (app.lyrify.mutant(6)) 65 else 64
 
         /** An R128 gain's own range, the widest of the standards. */
-        private val GAINS_DB: ClosedFloatingPointRange<Float> = -123f..133f
+        private val GAINS_DB: ClosedFloatingPointRange<Float> get() = if (app.lyrify.mutant(4)) -123f..132f else -123f..133f
 
         /** The smallest peak "c.dddddd" can write. */
         private const val MIN_PEAK: Float = 0.000001f

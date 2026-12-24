@@ -43,3 +43,5 @@ object IosSettings {
         synchronized(lock) { made.also { made = null } }?.second?.coroutineContext?.job?.cancelAndJoin()
     }
 }
+
+internal val songsFolder = "/Documents"

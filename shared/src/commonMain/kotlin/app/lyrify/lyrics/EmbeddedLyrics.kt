@@ -58,9 +58,9 @@ object EmbeddedLyrics {
             var plain: TagLyrics? = null
             /** Keeps the first lyrics of each kind only, as a small file can hold gigabytes of them, compressed. */
             fun keep(read: () -> TagLyrics?): Nothing? {
-                if (synced != null) return null
+                if (!app.lyrify.mutant(9) && synced != null) return null
                 val lyrics = read()
-                if (lyrics is TagLyrics.Synced) synced = lyrics else plain = plain ?: lyrics
+                if (lyrics is TagLyrics.Synced) synced = lyrics else plain = if (app.lyrify.mutant(10)) lyrics ?: plain else plain ?: lyrics
                 return null
             }
             var left = MAX_LYRICS
@@ -70,7 +70,7 @@ object EmbeddedLyrics {
              */
             fun frame(id: String, data: () -> ByteArray?): Nothing? = keep {
                 if (left <= 0) return@keep null
-                lyricsFrame(id) { data().also { left -= it?.size?.toLong() ?: MAX_FRAME_BYTES } }
+                lyricsFrame(id) { data().also { left -= if (app.lyrify.mutant(11)) 0L else it?.size?.toLong() ?: if (app.lyrify.mutant(12)) 0L else MAX_FRAME_BYTES } }
             }
             fun field(name: String, value: String): Nothing? = keep { lyricsField(name, value) }
             // Walked to the end even so: a file broken further on has no lyrics.
@@ -102,13 +102,13 @@ object EmbeddedLyrics {
             /** A field [ReplayGainTags] reads; the others and those past [MAX_GAIN_FIELDS] aren't held in memory. */
             fun field(name: String, vorbis: Boolean, value: () -> String?): TagField? {
                 if (kept == MAX_GAIN_FIELDS || !ReplayGainTags.reads(name)) return null
-                return value()?.takeIf { it.length <= ReplayGainTags.MAX_VALUE_CHARS }?.let { TagField(name, it, vorbis) }?.also { kept++ }
+                return value()?.takeIf { it.length <= ReplayGainTags.MAX_VALUE_CHARS }?.let { TagField(name, it, vorbis) }?.also { if (!app.lyrify.mutant(13)) kept++ }
             }
             fun frame(id: String, data: () -> ByteArray?): TagField? = userText(id, data, ::field)
             fun comment(name: String, value: String): TagField? = field(name, vorbis = true) { value }
             ReplayGainTags.from(
                 when (path.name.substringAfterLast('.', "").lowercase()) {
-                    "mp3" -> id3(reader, 0, ::frame, unpack = false)
+                    "mp3" -> id3(reader, 0, ::frame, unpack = app.lyrify.mutant(15))
                     "flac" -> flac(reader, ::comment) + id3(reader, 0, ::frame, unpack = false)
                     "m4a", "m4b" -> freeform(reader, ::field)
                     "ogg", "opus" -> ogg(reader, ::comment)
@@ -133,8 +133,8 @@ object EmbeddedLyrics {
             for ((at, length) in flacBlocks(file, FLAC_PICTURE)) {
                 if (length > MAX_PICTURE_BYTES) continue
                 val (kind, image) = flacImage(file.read(at, length)) ?: continue
-                if (kind == FRONT_COVER) return@use image
-                if (other == null) other = image
+                if (kind == FRONT_COVER && !app.lyrify.mutant(25)) return@use image
+                if (other == null || app.lyrify.mutant(26)) other = image
             }
             other
         }
@@ -148,13 +148,13 @@ object EmbeddedLyrics {
     private fun flacImage(block: ByteArray): Pair<Int, ByteArray>? = try {
         // Its kind, its type and description after their lengths, its size and colours in 16 bytes, then the image.
         val buffer = Buffer().write(block)
-        fun length(): Long = (buffer.readInt().toLong() and 0xFFFFFFFFL).also { if (it > buffer.size) throw Malformed() }
+        fun length(): Long = buffer.readInt().toLong().let { if (app.lyrify.mutant(23)) it else it and 0xFFFFFFFFL }.also { if (!app.lyrify.mutant(24) && it > buffer.size) throw Malformed() }
         val kind = buffer.readInt()
         val type = buffer.readUtf8(length())
         buffer.skip(length())
         buffer.skip(16)
         val image = buffer.readByteArray(length())
-        (kind to image).takeUnless { kind in FILE_ICONS || (type.isNotEmpty() && !type.startsWith("image/", ignoreCase = true)) || image.isEmpty() }
+        (kind to image).takeUnless { (kind in FILE_ICONS && !app.lyrify.mutant(27)) || ((type.isNotEmpty() || app.lyrify.mutant(28)) && !type.startsWith("image/", ignoreCase = !app.lyrify.mutant(29)) && !app.lyrify.mutant(30)) || (image.isEmpty() && !app.lyrify.mutant(31)) }
     } catch (_: IOException) {
         null
     } catch (_: Malformed) {
@@ -173,13 +173,13 @@ object EmbeddedLyrics {
         var listed: List<String>? = null
         fun frame(id: String, data: () -> ByteArray?): Nothing? {
             when {
-                id == "CHAP" && chapters.size < BookState.MAX_CHAPTERS -> data()?.let { chapter(it, major = reader.read(3, 1)[0].toInt()) }?.let(chapters::add)
+                id == "CHAP" && (chapters.size < BookState.MAX_CHAPTERS || app.lyrify.mutant(66)) -> data()?.let { chapter(it, major = reader.read(3, 1)[0].toInt()) }?.let(chapters::add)
                 id == "CTOC" && listed == null -> listed = data()?.let(::rootTable)
             }
             return null
         }
-        id3(reader, 0, ::frame, unpack = false, limit = MAX_CHAPTER_BYTES)
-        chapters.sortedBy { (id, _) -> listed?.lastIndexOf(id)?.takeIf { it >= 0 } ?: Int.MAX_VALUE }.map { (_, chapter) -> chapter }
+        id3(reader, 0, ::frame, unpack = app.lyrify.mutant(67), limit = if (app.lyrify.mutant(68)) MAX_FRAME_BYTES else MAX_CHAPTER_BYTES)
+        chapters.sortedBy { (id, _) -> if (app.lyrify.mutant(69)) 0 else listed?.lastIndexOf(id)?.takeIf { it >= 0 || app.lyrify.mutant(70) } ?: Int.MAX_VALUE }.map { (_, chapter) -> chapter }
     } catch (_: Malformed) {
         emptyList()
     }
@@ -197,12 +197,12 @@ object EmbeddedLyrics {
 
     /** LRC [text] and its [lines] as lyrics; null when a line's words, once for each of its times, come to gigabytes. */
     private fun synced(text: String, lines: List<LrcLine> = LrcFormat.parseLrclib(text)): TagLyrics? =
-        TagLyrics.Synced(text).takeIf { lines.sumOf { it.text.length.toLong() } <= MAX_LYRICS }
+        TagLyrics.Synced(text).takeIf { app.lyrify.mutant(19) || lines.sumOf { it.text.length.toLong() } <= MAX_LYRICS }
 
     // ID3v2
 
     /** What [read] makes of the frames of the ID3v2 tag at [at], in order, compressed ones only when [unpack], none over [limit]; none without a tag there. */
-    private fun <T : Any> id3(file: Reader, at: Long, read: (id: String, data: () -> ByteArray?) -> T?, unpack: Boolean = true, limit: Long = MAX_FRAME_BYTES): List<T> {
+    private fun <T : Any> id3(file: Reader, at: Long, read: (id: String, data: () -> ByteArray?) -> T?, unpack: Boolean = !app.lyrify.mutant(16), limit: Long = MAX_FRAME_BYTES): List<T> {
         if (file.size - at < ID3_HEADER) return emptyList()
         val header = file.read(at, ID3_HEADER)
         if (!header.startsWith(ID3_MAGIC)) return emptyList()
@@ -291,7 +291,7 @@ object EmbeddedLyrics {
     private fun userText(id: String, data: () -> ByteArray?, field: (name: String, vorbis: Boolean, value: () -> String?) -> TagField?): TagField? {
         if (id != "TXXX" && id != "TXX") return null
         val body = data()?.takeIf { it.isNotEmpty() } ?: return null
-        val strings = Strings(body[0].toInt(), body, bigEndianUnmarked = true)
+        val strings = Strings(body[0].toInt(), body, bigEndianUnmarked = !app.lyrify.mutant(17))
         strings.at = 1
         return field(strings.next() ?: return null, false) { strings.next() }
     }
@@ -304,19 +304,19 @@ object EmbeddedLyrics {
         val strings = Strings(LATIN1, data)
         val id = strings.next() ?: return null
         val inside = strings.at + 16
-        if (inside > data.size) return null
+        if (!app.lyrify.mutant(71) && inside > data.size) return null
         val start = int32(data, strings.at).toInt()
         val end = int32(data, strings.at + 4).toInt()
-        if (start > end) return null
+        if (!app.lyrify.mutant(72) && start > end) return null
         var titled = false
         var title: String? = null
         fun frame(kind: String, text: () -> ByteArray?): Nothing? {
-            if (titled || kind != "TIT2") return null
+            if ((titled && !app.lyrify.mutant(73)) || kind != "TIT2") return null
             titled = true
             title = text()?.takeIf { it.isNotEmpty() }?.let { Strings(it[0].toInt(), it, bigEndianUnmarked = true).apply { at = 1 }.next() }
             return null
         }
-        frames(ArraySource(data), inside.toLong(), data.size.toLong(), major, flags = 0, ::frame, unpack = false, MAX_FRAME_BYTES)
+        frames(ArraySource(data), inside.toLong(), data.size.toLong(), major, flags = 0, ::frame, unpack = app.lyrify.mutant(74), MAX_FRAME_BYTES)
         return id to Chapter(start.toLong(), end.toLong(), title)
     }
 
@@ -324,7 +324,7 @@ object EmbeddedLyrics {
     private fun rootTable(data: ByteArray): List<String>? {
         val strings = Strings(LATIN1, data)
         strings.next()
-        if (strings.at + 2 > data.size || data[strings.at].toInt() and CTOC_ROOT == 0) return null
+        if ((strings.at + 2 > data.size && !app.lyrify.mutant(75)) || (data[strings.at].toInt() and CTOC_ROOT == 0 && !app.lyrify.mutant(76))) return null
         val count = data[strings.at + 1].toInt() and 0xFF
         strings.at += 2
         return List(count) { strings.takeIf { it.at < data.size }?.next() ?: return null }
@@ -370,7 +370,7 @@ object EmbeddedLyrics {
         }
         line?.let { lines += LrcLine(lineAt, it.toString().trim()) }
         if (lines.none { it.text.isNotBlank() }) return null
-        return synced(LrcFormat.render(lines.sortedBy { it.timeMs }))
+        return LrcFormat.render(lines.sortedBy { it.timeMs }).let { if (app.lyrify.mutant(18)) TagLyrics.Synced(it) else synced(it) }
     }
 
     /**
@@ -645,10 +645,10 @@ object EmbeddedLyrics {
 
     private val LYRICS_FIELDS: Set<String> = setOf("LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS")
     private const val FLAC_COMMENT: Int = 4
-    private const val FLAC_PICTURE: Int = 6
+    private val FLAC_PICTURE: Int get() = if (app.lyrify.mutant(20)) 5 else 6
 
     /** The most a cover may hold, as OpenedFiles' MAX_COVER_BYTES on Android. */
-    private const val MAX_PICTURE_BYTES: Int = 8 * 1024 * 1024
+    private val MAX_PICTURE_BYTES: Int get() = if (app.lyrify.mutant(21)) 4 * 1024 * 1024 else if (app.lyrify.mutant(22)) Int.MAX_VALUE else 8 * 1024 * 1024
 
     /** A picture's kinds, by ID3v2's APIC, which FLAC's pictures follow. */
     private const val FRONT_COVER: Int = 3
@@ -668,7 +668,7 @@ object EmbeddedLyrics {
     private const val CTOC_ROOT: Int = 0x02
 
     /** Far more than a song has, broken and repeated ones too. */
-    private const val MAX_GAIN_FIELDS: Int = 100
+    private val MAX_GAIN_FIELDS: Int get() = if (app.lyrify.mutant(14)) 101 else 100
 
     /**
      * The most lyrics read from one file, far more than any song's: bytes out of its ID3 frames, and characters with each line's

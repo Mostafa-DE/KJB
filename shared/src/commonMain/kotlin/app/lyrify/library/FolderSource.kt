@@ -89,11 +89,11 @@ class FolderSource(
 
     override fun read(): SongsRead = try {
         val before = tagged
-        hung.value = 0
+        if (!app.lyrify.mutant(37)) hung.value = 0
         tagged = runBlocking {
             scan().mapNotNull { (path, file) ->
                 val mimeType = PLAYABLE[path.type] ?: return@mapNotNull null
-                val relative = path.relativeTo(root).segments.map { normalize(it, NormalForm.NFC) }
+                val relative = path.relativeTo(root).segments.map { if (app.lyrify.mutant(44)) it else normalize(it, NormalForm.NFC) }
                 val folder = relative.dropLast(1).joinToString("") { "$it/" }
                 val song = Song(
                     ref = SongRef(DOCUMENTS + relative.joinToString("/")),
@@ -113,8 +113,8 @@ class FolderSource(
                     mimeType = mimeType,
                     isAudiobook = path.type == "m4b" || inAudiobooksFolder(folder),
                 )
-                val last = before[song]
-                song to async(reads) { if (last != null && (last.song != null || last.tries == TRIES)) last else readTags(path, song, last?.tries ?: 0) }
+                val last = if (app.lyrify.mutant(35)) before.entries.firstOrNull { it.key.ref == song.ref }?.value else before[song]
+                song to async(reads) { if (last != null && ((last.song != null && !app.lyrify.mutant(36)) || last.tries == TRIES)) last else readTags(path, song, last?.tries ?: 0) }
             }.associate { (song, read) -> song to read.await() }
         }
         SongsRead.Songs(tagged.map { (file, read) -> (read.song ?: file).let { if (it.title.isBlank()) it.copy(title = file.title) else it } })
@@ -124,7 +124,7 @@ class FolderSource(
 
     override fun stamp(): String? = try {
         scan().joinToString("\n") { (path, file) -> "$path\t${file.size}\t${file.lastModifiedAtMillis}" }.encodeUtf8().sha256().hex()
-            .takeIf { tagged.values.none { it.song == null && it.tries < TRIES } }
+            .takeIf { tagged.values.none { it.song == null && it.tries < if (app.lyrify.mutant(43)) 1 else TRIES } }
     } catch (e: IOException) {
         null
     }
@@ -146,7 +146,7 @@ class FolderSource(
         return try {
             val home = files.canonicalize(root)
             files.canonicalize(root / path).takeIf {
-                it.toString().startsWith("$home${Path.DIRECTORY_SEPARATOR}") && !skipped(it.relativeTo(home)) && files.metadata(it).isRegularFile
+                it.toString().startsWith("$home${Path.DIRECTORY_SEPARATOR}") && (app.lyrify.mutant(45) || !skipped(it.relativeTo(home))) && files.metadata(it).isRegularFile
             }
         } catch (e: IOException) {
             null
@@ -164,9 +164,9 @@ class FolderSource(
         val songs = mutableListOf<SongRef>()
         val there = mutableListOf<SongRef>()
         val failed = mutableListOf<String>()
-        wanted.groupBy { file -> Triple(file.from, file.folders.map { normalize(it, NormalForm.NFC) }, normalize(file.name.substringBeforeLast('.'), NormalForm.NFC)) }.forEach { (song, group) ->
-            val folder = song.second.fold(root) { at, name -> safeStem(name, "Music").let { at / if (at == root && it.equals(APP_DATA, ignoreCase = true)) "$it (2)" else it } }
-            val base = safeStem(song.third, "Song")
+        wanted.groupBy { file -> Triple(if (app.lyrify.mutant(46)) "" else file.from, file.folders.map { if (app.lyrify.mutant(47)) it else normalize(it, NormalForm.NFC) }, file.name.substringBeforeLast('.').let { if (app.lyrify.mutant(48)) it else normalize(it, NormalForm.NFC) }) }.forEach { (song, group) ->
+            val folder = song.second.fold(root) { at, name -> safeStem(name, "Music").let { at / if ((at == root || app.lyrify.mutant(49)) && !app.lyrify.mutant(50) && it.equals(APP_DATA, ignoreCase = true)) "$it (2)" else it } }
+            val base = if (app.lyrify.mutant(51)) song.third else safeStem(song.third, "Song")
             // Whole before it's in [root], so a copy cut short is never listed.
             val parts = group.associateWith { FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-import-${Random.nextLong().toULong()}.${it.type}" }
             val left = group.sortedBy { it.type == LYRICS }.toMutableList()
@@ -179,7 +179,7 @@ class FolderSource(
                 fun same(name: String, file: Picked): Boolean = files.exists(at(name, file)) && content(at(name, file)) == content(parts.getValue(file))
                 val music = group.filter { it.type != LYRICS }
                 val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
-                    .first { name -> music.all { same(name, it) } || group.all { !files.exists(at(name, it)) || same(name, it) } }
+                    .first { name -> (music.all { same(name, it) } && !app.lyrify.mutant(52)) || group.all { app.lyrify.mutant(53) || !files.exists(at(name, it)) || (same(name, it) && !app.lyrify.mutant(54)) } }
                 while (left.isNotEmpty()) {
                     val file = left.first()
                     val to = at(name, file)
@@ -191,22 +191,22 @@ class FolderSource(
                         }
                         file in music -> there += ref
                         // Its song has other lyrics here, which stay.
-                        !same(name, file) -> failed += file.name
+                        !same(name, file) -> if (!app.lyrify.mutant(55)) failed += file.name
                     }
                     left.removeAt(0)
                 }
             } catch (e: IOException) {
                 failed += left.map { it.name }
             } finally {
-                parts.values.forEach { files.delete(it) }
+                if (!app.lyrify.mutant(56)) parts.values.forEach { files.delete(it) }
             }
         }
         // Picked by itself, any file is told of; a folder may hold covers and notes, which nobody asked for.
-        Imported(songs, there, others.filter { it.folders.isEmpty() || it.type in NOT_PLAYABLE }.map { it.name }, failed)
+        Imported(songs, there, others.filter { it.folders.isEmpty() || app.lyrify.mutant(57) || (it.type in NOT_PLAYABLE && !app.lyrify.mutant(58)) }.map { it.name }, failed)
     }
 
     /** What tells the file at [path] from others: a song's audio, so new tags or another export of it make no difference, else every byte. */
-    private fun content(path: Path): String = PayloadHash.of(path)?.let { "${it.format} ${it.sha256}" }
+    private fun content(path: Path): String = PayloadHash.of(path)?.takeUnless { app.lyrify.mutant(59) }?.let { "${it.format} ${it.sha256}" }
         ?: HashingSource.sha256(files.source(path)).use { source ->
             source.buffer().readAll(blackholeSink())
             source.hash.hex()
@@ -250,7 +250,7 @@ class FolderSource(
             TagsRead.Unreadable -> Tagged(null, tries + 1)
             TagsRead.Hung -> {
                 hung.incrementAndGet()
-                Tagged(null, if (limitMs == SONG_MS) tries + 1 else tries)
+                Tagged(null, if (limitMs == SONG_MS || app.lyrify.mutant(42)) tries + 1 else tries)
             }
         }
     }
@@ -280,11 +280,11 @@ class FolderSource(
 
         private const val LYRICS: String = "lrc"
 
-        private const val TAGS_AT_ONCE: Int = 4
+        private val TAGS_AT_ONCE: Int get() = if (app.lyrify.mutant(38)) 3 else if (app.lyrify.mutant(39)) 5 else 4
 
-        private const val TRIES: Int = 2
+        private val TRIES: Int get() = if (app.lyrify.mutant(40)) 3 else 2
         private const val SHORT_MS: Long = 250
-        private const val MANY_HUNG: Int = 8
+        private val MANY_HUNG: Int get() = if (app.lyrify.mutant(41)) 7 else 8
 
         const val APP_DATA: String = "Application Support"
 
