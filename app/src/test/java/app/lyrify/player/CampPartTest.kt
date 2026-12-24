@@ -1138,6 +1138,15 @@ class CampPartTest {
         assertTrue("looked for 5 s, heard for ${loop.heard.size * Loop.TICK_MS} ms, the Camp's gain ${loop.engine.campGain}", loop.heard.size * Loop.TICK_MS >= 4_000)
         loop.follow(found, 1_500)
         loop.assertInStep(1, found.state!!)
+        // On a song it has, a Play is silent again till placed (cs1 item 14).
+        val before = loop.heardOffMs
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(found)
+        loop.follow(found.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 10_000)
+        loop.engine.setPlayWhenReady(true)
+        loop.follow(found, 1_500)
+        assertEquals(before, loop.heardOffMs)
+        loop.assertInStep(1, found.state!!)
     }
 
     @Test
