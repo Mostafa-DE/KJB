@@ -671,8 +671,6 @@ class LibrarySmoothnessTest {
         assertEquals(listOf(sharedWords("lib_rename"), sharedWords("lib_delete_playlist")), menu())
     }
 
-||||||| b53cef83b
-
     /** With the app's own graph, so its rows reach Android's rename, merge, Covers & tags and Mark as book. */
     @Test(timeout = 60_000)
     fun theCollectionMenusOpenTheAppsOwnRenameMergeCoversAndBooks() {
