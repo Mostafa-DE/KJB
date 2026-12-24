@@ -3376,9 +3376,10 @@ class SongFilesTest {
                 assertTrue(files.getCopy(juniper.id, lantern))
                 // The landing's second look at the library comes after it read the row: the card sent again with a new token then.
                 val looks = AtomicInteger()
+                var again: Job? = null
                 receiver.phone.beforeSongs = {
                     if (looks.incrementAndGet() == 2) runBlocking {
-                        scope.launch { files.received(juniper, Message.Share("m2", 3_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-card2")))) }
+                        again = scope.launch { files.received(juniper, Message.Share("m2", 3_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-card2")))) }
                         withTimeoutOrNull(10_000) { while (files.incoming.value[camp.fileId]?.card?.file?.token != "t-card2") delay(10) }
                     }
                 }
@@ -3389,6 +3390,8 @@ class SongFilesTest {
                 files.resume()
                 assertTrue("given back at the next resume", "t-card" in server.ackTokens)
                 assertEquals("off the book", emptyList<String>(), receiver.owed())
+                // It saves the Camp's copy as theirs: over before the folder goes.
+                withTimeout(10_000) { again!!.join() }
             }
         } finally {
             scope.cancel()
