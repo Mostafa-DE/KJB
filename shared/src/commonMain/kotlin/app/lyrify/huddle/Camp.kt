@@ -3818,6 +3818,7 @@ class Camp(
                 if (resumeGapMs == null || lock.withLock { gate?.also { it.handOver = friend.id to signal.bye } } == null) takeOver(handedOver = true, bye = signal.bye)
             signal.type == CampSignalType.NOT_IN && friend.id == v.hostId && v.phase == CampPhase.JOINING -> lock.withLock {
                 stop()
+                files.ended()
                 _view.update { it.copy(phase = if (it.invites.any { invite -> invite.campId == it.campId }) CampPhase.INVITED else CampPhase.NONE) }
                 _said.tryEmit(CampSaid.NotLetIn(friend.shownName))
             }
@@ -3858,7 +3859,10 @@ class Camp(
                 return@withLock true
             }
             val demoted = own
-            if (demoted) stop()
+            if (demoted) {
+                stop()
+                files.ended()
+            }
             _view.update {
                 it.copy(
                     invites = it.invites.filterNot { old -> old.campId == invite.campId } + invite,
@@ -3877,7 +3881,10 @@ class Camp(
             // A join still waiting (asking an Ask to join host, cm1) only puts the invite away: Invite only took it back.
             val joining = v.campId == campId && v.phase == CampPhase.JOINING
             val over = v.campId == campId && v.phase in MEMBER && !joining
-            if (joining) stop()
+            if (joining) {
+                stop()
+                files.ended()
+            }
             if (over) {
                 stop()
                 files.ended()
@@ -4956,6 +4963,7 @@ class Camp(
                 CampPhase.JOINING -> when {
                     now - joinedAt >= joinWait -> {
                         stop()
+                        files.ended()
                         _view.update { it.copy(phase = if (it.invites.any { invite -> invite.campId == it.campId }) CampPhase.INVITED else CampPhase.NONE) }
                         _said.tryEmit(CampSaid.CouldNotReach(v.hostName.orEmpty()))
                         log("camp: join heard nothing")
