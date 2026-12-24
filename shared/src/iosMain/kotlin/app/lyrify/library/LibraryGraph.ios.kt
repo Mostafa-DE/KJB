@@ -154,13 +154,13 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
 
         /** Says in [folder] what it's for while nothing else is there: the Files app doesn't show an empty one. */
         internal fun putHint(folder: Path) {
-            if (FileSystem.SYSTEM.list(folder).any { !it.name.startsWith('.') }) return
             try {
+                if (FileSystem.SYSTEM.list(folder).any { !it.name.startsWith('.') }) return
                 FileSystem.SYSTEM.write(folder / "Put your songs here.txt", mustCreate = true) {
                     writeUtf8("KJB plays the songs you put in this folder. Lyrics go next to their song, in a .lrc file with the same name.\n")
                 }
             } catch (_: IOException) {
-                // safe: a full phone, and the next start tries again
+                // safe: a folder that can't be listed or a full phone, and the next start tries again
             }
         }
 
