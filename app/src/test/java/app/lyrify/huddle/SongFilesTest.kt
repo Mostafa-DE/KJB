@@ -6144,6 +6144,20 @@ class SongFilesTest {
         assertTrue("no file left open", open() < before + 5)
     }
 
+    @Test
+    fun `a part that could not be put on storage leaves its map as it was`() {
+        val part = File(folder.newFolder("unsynced"), "x.mp3")
+        val arrival = Arrival(part, 2L * FileSeal.RECORD_BYTES, keep = true, waitMs = 1_000)
+        arrival.put(0, ByteArray(FileSeal.RECORD_BYTES))
+        arrival.keepMap()
+        arrival.put(1, ByteArray(FileSeal.RECORD_BYTES))
+        // An interrupted thread can't sync a file.
+        Thread.currentThread().interrupt()
+        arrival.keepMap()
+        assertTrue(Thread.interrupted())
+        assertArrayEquals(byteArrayOf(1, 0), File(part.path + ".got").readBytes())
+    }
+
     // The 4.2 release review (fx17)
 
     @Test
@@ -6422,7 +6436,7 @@ class SongFilesTest {
     fun `a save whose last move fails lets go of the name it took, so no empty song stays in the kjb folder`() {
         // Finding 11: the save takes its name by creating the file, then moves the copy over it; a move that failed left a
         // 0-byte "<Artist> - <Title>.<ext>" in the kjb folder. PhoneFiles needs the phone's storage, so its text is read.
-        val save = File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("override suspend fun save(").substringBefore("\n    override fun room(")
+        val save = File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("override suspend fun save(").substringBefore("\n    override fun stored(")
         assertTrue(save.substringAfter("Files.createFile(target.toPath())").substringBefore("return@withContext null").contains("if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()"))
     }
 
@@ -7071,6 +7085,30 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp copy neither written down nor put back is logged and stays under way`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (file) = campFiles(server, scope, 69)
+            val receiver = Side("receiver", server, listOf(juniper))
+            val logs = CopyOnWriteArrayList<String>()
+            val files = receiver.files(scope, windowRecords = 8, log = { logs += it })
+            // Its part is with the Camp's copies by now: the disk is full, and a folder has the part's old place.
+            server.beforeAck = {
+                receiver.full(true)
+                File(receiver.dir, "${file.fileId}.${file.ext}/x").mkdirs()
+            }
+            files.fetch(file, CampFetch.TEMPORARY)
+            withTimeout(10_000) {
+                while (logs.none { it.startsWith("song file: a part not put back (") }) delay(10)
+            }
+            assertEquals(FileStage.RECEIVING, files.incoming.value.getValue(file.fileId).stage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a Camp Save whose last book write fails once the song is kept still says saved (Grok review)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -7364,7 +7402,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a link to a song counts as the song being there, a folder, a link to nothing and nothing do not`() {
+    fun `isFile of the phone counts a link to a song, and no folder, link to nothing or nothing`() {
         val phone = PhoneFiles(object : ContextWrapper(null) {})
         val song = File(folder.root, "Paper Lantern.mp3").apply { writeBytes(byteArrayOf(1)) }
         val link = Files.createSymbolicLink(File(folder.root, "link.mp3").toPath(), song.toPath())
@@ -8097,7 +8135,7 @@ class SongFilesTest {
             this.friends,
             server,
             server,
-            phone.also { it.savedIn = File(root, "saved") },
+            phone.also { it.savedIn = File(root, "saved") }.also { it.onDisk = onDisk },
             dir.toOkioPath(),
             File(root, "huddle-files.json").toOkioPath(),
             host,
@@ -8111,7 +8149,6 @@ class SongFilesTest {
             io = io,
             askMs = askMs,
             lookMs = lookMs,
-            isFile = { onDisk(File(it)) },
             log = log,
         )
 
@@ -8165,6 +8202,9 @@ class SongFilesTest {
 
     private class FakePhone : FilePhone {
         var savedIn: File? = null
+
+        /** Whether a file is there ([isFile]): a look held, or its file gone under it (c5). */
+        @Volatile var onDisk: (File) -> Boolean = File::isFile
         var wrongHash = false
         var hashFails = false
         var hashes = 0
@@ -8243,7 +8283,7 @@ class SongFilesTest {
 
         override fun stored(path: String): StoredSong? = StoredFile(File(path))
 
-        override fun isFile(path: String): Boolean = File(path).isFile
+        override fun isFile(path: String): Boolean = onDisk(File(path))
 
         override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival = Arrival(File(part), size, keep, waitMs, window, whole)
 
