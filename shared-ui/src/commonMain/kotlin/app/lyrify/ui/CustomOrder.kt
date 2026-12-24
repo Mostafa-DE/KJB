@@ -226,8 +226,8 @@ fun songSorts(): List<SortSongs> {
 
 /**
  * These settings for a phone that keeps no plays ([UiFeatures.playCounts]): a list left sorted by plays, as a backup of a
- * phone that keeps them can bring, has its default sort ([rememberLibraryUi]). A tab's way round is stored with its key,
- * so the sort by plays goes once the user turns the default round.
+ * phone that keeps them can bring, has its default sort. Not Most played and Recently played, whose default is by plays:
+ * that phone has neither.
  */
 internal fun LibrarySettings.withoutPlays(): LibrarySettings {
     val defaults = LibrarySettings()
@@ -244,6 +244,12 @@ internal fun LibrarySettings.withoutPlays(): LibrarySettings {
         listSorts = listSorts.filterValues { it.key?.needsPlays != true },
     )
 }
+
+/**
+ * These settings as a phone with [features] shows them ([rememberLibraryUi]). A tab stores its way round with the key this
+ * has, so a stored sort by plays goes once its stand-in is turned round.
+ */
+internal fun LibrarySettings.shownWith(features: UiFeatures): LibrarySettings = if (features.playCounts) this else withoutPlays()
 
 /** One choice of a few in a sort sheet: the chosen one on the brand's container with a check. */
 @Composable

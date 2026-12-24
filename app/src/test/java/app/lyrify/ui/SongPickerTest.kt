@@ -138,9 +138,8 @@ class SongPickerTest {
             override val library = read
         })
         shown("Search songs or artists")
-        // Bounded: the list is worked out off the main thread, and "No songs yet", if it comes, comes well within this.
-        runCatching { compose.waitUntil(2_000) { compose.onAllNodesWithText("No songs yet").fetchSemanticsNodes().isNotEmpty() } }
-        assertEquals(0, compose.onAllNodesWithText("No songs yet").fetchSemanticsNodes().size)
+        // Blank meanwhile; that it never says "No songs yet" is SongListTest's.
+        assertEquals(0, compose.onAllNodesWithText("Can't read your songs").fetchSemanticsNodes().size)
         read.value = LibraryState.Ready(Library.of(listOf(song("Music/tide.mp3", title = "Made-up Tide", artist = "Wren", durationMs = 300_000)), Settings()))
         shown("1 song")
     }

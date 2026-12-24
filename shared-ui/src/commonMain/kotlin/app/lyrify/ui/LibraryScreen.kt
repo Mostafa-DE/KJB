@@ -389,10 +389,10 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
             title = stringResource(Res.string.lib_sort_filter),
             options = songSorts().map { it to stringResource(it.words) },
             selected = settings.songSort,
-            onSelect = { sort -> if (sort != settings.songSort) change { it.copy(library = it.library.copy(songSort = sort, songReversed = false)) } },
+            onSelect = { sort -> change { if (sort == it.library.songSort) it else it.copy(library = it.library.copy(songSort = sort, songReversed = false)) } },
             onDismiss = { sorting = false },
         ) {
-            SortWayChips(settings.songSort.ways, settings.songReversed) { reversed -> change { it.copy(library = it.library.copy(songSort = settings.songSort, songReversed = reversed)) } }
+            SortWayChips(settings.songSort.ways, settings.songReversed) { reversed -> change { it.copy(library = it.library.copy(songSort = it.library.shownWith(graph.features).songSort, songReversed = reversed)) } }
             SectionTitle(stringResource(Res.string.lib_show), Modifier.padding(top = 16.dp, bottom = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LyricsFilter.entries.forEach { filter ->
