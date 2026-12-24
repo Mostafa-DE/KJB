@@ -15,11 +15,14 @@ import platform.AVFoundation.AVAssetExportPresetAppleM4A
 import platform.AVFoundation.AVAssetExportPresetPassthrough
 import platform.AVFoundation.AVAssetExportSession
 import platform.AVFoundation.AVAssetExportSessionStatusCompleted
+import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFileTypeAppleM4A
+import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.metadata
 import platform.AVFoundation.supportedFileTypes
 import platform.Foundation.NSDate
+import platform.Foundation.NSError
 import platform.Foundation.NSFileAccessIntent
 import platform.Foundation.NSFileCoordinator
 import platform.Foundation.NSFileCoordinatorReadingWithoutChanges
@@ -150,19 +153,27 @@ internal class MusicImport(private val library: IosLibraryGraph) {
     }
 
     companion object {
-        /** Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again. */
-        suspend fun export(asset: AVURLAsset, to: Path) {
+        /**
+         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again.
+         * [run] runs an export and gives its error.
+         */
+        suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             val session = listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)
                 .firstNotNullOfOrNull { preset -> AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes } }
                 ?: throw IOException("no export to M4A")
             session.outputURL = NSURL.fileURLWithPath(to.toString())
             session.outputFileType = AVFileTypeAppleM4A
             session.metadata = asset.metadata
+            val error = run(session)
+            if (error != null) throw IOException("export: ${error.localizedDescription}")
+        }
+
+        private suspend fun exported(session: AVAssetExportSession): NSError? {
             suspendCancellableCoroutine { done ->
                 done.invokeOnCancellation { session.cancelExport() }
                 session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) }
             }
-            if (session.status != AVAssetExportSessionStatusCompleted) throw IOException("export: ${session.error?.localizedDescription}")
+            return if (session.status == AVAssetExportSessionStatusCompleted) null else session.error ?: NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
         }
     }
 }

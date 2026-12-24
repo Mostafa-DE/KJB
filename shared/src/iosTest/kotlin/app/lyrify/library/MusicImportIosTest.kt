@@ -8,6 +8,7 @@ import app.lyrify.tags.PayloadHash
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -17,9 +18,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
+import okio.IOException
 import okio.Path
+import platform.AVFoundation.AVAssetExportPresetAppleM4A
+import platform.AVFoundation.AVAssetExportPresetPassthrough
+import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
+import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVURLAsset
 import platform.Foundation.NSDate
+import platform.Foundation.NSError
 import platform.Foundation.NSFileCoordinator
 import platform.Foundation.NSFileCreationDate
 import platform.Foundation.NSFileImmutable
@@ -37,6 +44,8 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -194,6 +203,50 @@ class MusicImportIosTest {
         assertEquals("Paper Comet, Mira Solen, Glass Harbour Sessions", song.run { "$title, $artist, $album" })
         assertTrue(song.durationMs in 1_900..2_200, "${song.durationMs}")
         assertNotNull(PayloadHash.of(file))
+    }
+
+    @Test
+    fun `an export that iOS says it can pass through and then fails is encoded instead`() = runBlocking {
+        val to = temporary / "Tide Bell.m4a"
+        val tried = mutableListOf<String>()
+        suspend fun export(works: String?) = MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), to) { session ->
+            assertFalse(FileSystem.SYSTEM.exists(to), "iOS writes over no file")
+            FileSystem.SYSTEM.write(to) { writeUtf8(session.presetName) }
+            tried += session.presetName
+            if (session.presetName == works) null else NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+        }
+
+        export(works = AVAssetExportPresetPassthrough)
+        assertEquals(listOf(AVAssetExportPresetPassthrough), tried)
+        FileSystem.SYSTEM.delete(to)
+
+        tried.clear()
+        export(works = AVAssetExportPresetAppleM4A)
+        assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A), tried)
+        assertEquals(AVAssetExportPresetAppleM4A, FileSystem.SYSTEM.read(to) { readUtf8() })
+        FileSystem.SYSTEM.delete(to)
+
+        tried.clear()
+        assertFailsWith<IOException> { export(works = null) }
+        assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A), tried)
+        assertFalse(FileSystem.SYSTEM.exists(to))
+    }
+
+    @Test
+    fun `an export that is stopped is not tried another way`() = runBlocking {
+        var runs = 0
+        val waiting = CompletableDeferred<Unit>()
+        val running = launch {
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), temporary / "Tide Bell.m4a") {
+                runs++
+                waiting.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        withTimeout(10.seconds) { waiting.await() }
+        withTimeout(10.seconds) { running.cancelAndJoin() }
+
+        assertEquals(1, runs)
     }
 
     @Test
