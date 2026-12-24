@@ -25,13 +25,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
-import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.ListSort
+import app.lyrify.settings.Settings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
 import kotlin.test.AfterTest
@@ -39,6 +40,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** The Library's shared screens on the iPhone (U4b). */
@@ -122,21 +124,24 @@ class LibraryIosTest {
     }
 
     @Test
-    fun theSongPickerFiltersByGroupAndATapPicks() = runComposeUiTest {
-        val tide = LedgerEntry("Music/tide.mp3", "Made-up Tide", "Wren", durationMs = 300_000, status = LyricsStatus.SYNCED, updatedAt = 0)
-        val bell = LedgerEntry("Music/bell.mp3", "Tide Bell", null, durationMs = 120_000, status = LyricsStatus.NEEDS_CHECK, updatedAt = 0)
-        val picked = mutableListOf<LedgerEntry>()
+    fun theSongPickerListsTheLibrarysSongsAndATapPicksTheFile() = runComposeUiTest {
+        val songs = listOf("One" to "Wren", "Two" to "Auk").map { (folder, artist) ->
+            Song(SongRef("Music/$folder/tide.mp3"), "Made-up Tide", artist, null, null, 300_000, null, null, null, null, "Music/$folder/", null, null, 4_000_000, "audio/mpeg")
+        }
+        val graph = object : UiGraph by IosUiGraph {
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
+        }
+        val picked = mutableListOf<String>()
+        coverPort = IosCovers
         setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
-                LyrifyTheme { SongPickerScreen(LedgerState(entries = listOf(tide, bell).associateBy { it.path }), onDismiss = {}) { picked += it } }
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                LyrifyTheme { SongPickerScreen(LedgerState(), onDismiss = {}) { picked += it.path } }
             }
         }
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("2 songs").fetchSemanticsNodes().size == 1 }
-        onNodeWithContentDescription("To check, 1 songs").performClick()
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("1 song").fetchSemanticsNodes().size == 1 }
-        onNodeWithContentDescription("Tide Bell, No artist, To check, 2 minutes").performClick()
+        onNodeWithContentDescription("Made-up Tide, Auk, 5 minutes").performClick()
         waitForIdle()
-        assertEquals(listOf(bell), picked)
+        assertEquals(listOf("Music/Two/tide.mp3"), picked)
     }
 
     @Test

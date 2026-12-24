@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.lyrics.TrackNames
@@ -80,14 +81,24 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** The song picker: the songs with their search, filters and covers, full screen; a tap picks one (a tone's, a song for a friend). */
+/**
+ * The song picker: the songs with their search, filters and covers, full screen; a tap picks one (a tone's, a song for a
+ * friend). They are [ledger]'s; on a phone KJB hears no other music app on, the library's ([librarySongs]).
+ */
 @Composable
 fun SongPickerScreen(ledger: LedgerState, onDismiss: () -> Unit, onPick: (LedgerEntry) -> Unit) {
+    val graph = LocalUiGraph.current
+    val songs = if (graph.features.otherPlayers) {
+        ledger
+    } else {
+        val library by graph.library.collectAsStateWithLifecycle()
+        remember(library) { librarySongs(library) }
+    }
     FullScreen(onDismiss) {
         var query by rememberSaveable(stateSaver = SongQuery.Saver) { mutableStateOf(SongQuery()) }
         Column(Modifier.fillMaxSize()) {
             SongSearchBar(query, { query = it }, onBack = onDismiss)
-            Box(Modifier.weight(1f)) { SongsScreen(ledger, query, { query = it }, onPick) }
+            Box(Modifier.weight(1f)) { SongsScreen(songs, query, { query = it }, onPick) }
             // Messages float over the end of the list, above the keyboard.
             ToastSlot(Modifier.navigationBarsPadding().imePadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
         }
@@ -164,7 +175,7 @@ private fun SongsScreen(ledger: LedgerState, query: SongQuery, onQuery: (SongQue
     Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         // An unreadable song list is not an empty library: nothing is known, so nothing shows.
         list?.takeIf { ledger.readable }?.let { songs ->
-            StatusBar(songs, query, onQuery, Modifier.padding(horizontal = ScreenPadding))
+            if (LocalUiGraph.current.features.otherPlayers) StatusBar(songs, query, onQuery, Modifier.padding(horizontal = ScreenPadding))
             if (songs.statuses.isNotEmpty()) StatusChips(songs, query, onQuery)
             ResultLine(songs.shown, query, onQuery)
             SongSections(songs, ledger.entries.isEmpty(), query, onQuery, listState) { path -> ledger.entries[path]?.let(onPick) }
@@ -321,11 +332,12 @@ private fun SectionHeader(section: Section) {
     }
 }
 
-/** One TalkBack stop: "title, artist, status, length"; the cover and its badge are decorative. */
+/** One TalkBack stop: "title, artist, status, length" (no status for [librarySongs]); the cover and its badge are decorative. */
 @Composable
 private fun SongRow(entry: LedgerEntry, modifier: Modifier, onOpen: () -> Unit) {
     val artist = artistOf(entry)
-    val description = listOfNotNull(entry.title, artist, stringResource(entry.status.style.label), lengthWords(entry.durationMs).ifEmpty { null }).joinToString(", ")
+    val status = entry.status.takeIf { LocalUiGraph.current.features.otherPlayers }
+    val description = listOfNotNull(entry.title, artist, status?.let { stringResource(it.style.label) }, lengthWords(entry.durationMs).ifEmpty { null }).joinToString(", ")
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -339,7 +351,7 @@ private fun SongRow(entry: LedgerEntry, modifier: Modifier, onOpen: () -> Unit) 
             .heightIn(min = 64.dp)
             .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
-        SongCover(SongArt(entry.path), status = entry.status)
+        SongCover(SongArt(entry.path), status = status)
         Column(Modifier.weight(1f)) {
             Text(entry.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {

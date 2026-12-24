@@ -7,6 +7,7 @@ import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.nameLetter
 import app.lyrify.library.nameOrder
 import app.lyrify.lyrics.TrackNames
@@ -128,6 +129,19 @@ fun groupCounts(counts: Map<LyricsStatus, Int>): Map<SongGroup, Int> = SongGroup
 fun ledgerWithoutBooks(ledger: LedgerState, library: Library?): LedgerState {
     val songs = ledger.entries.filterKeys { !isBookPart(it, library) }
     return if (songs.size == ledger.entries.size) ledger else ledger.copy(entries = songs)
+}
+
+/**
+ * The library's songs as the song picker lists them on a phone with no ledger of its own ([UiFeatures.otherPlayers]
+ * off): the newest added first. Their status is not known, so the picker shows none. Unreadable until the library is read.
+ */
+internal fun librarySongs(library: LibraryState): LedgerState = when (library) {
+    is LibraryState.Ready -> LedgerState(
+        entries = library.library.songs.associate { song ->
+            song.path to LedgerEntry(song.path, song.title, song.artist, song.album, song.durationMs, LyricsStatus.NOT_FOUND, updatedAt = song.addedAt ?: 0)
+        },
+    )
+    LibraryState.Loading, LibraryState.Unreadable -> LedgerState(readable = false)
 }
 
 /** The songs of the "Check these" screen: those waiting for the user to pick lyrics, with something to pick, newest first. */

@@ -139,7 +139,7 @@ data class UiFeatures(
     val photos: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played. */
     val playCounts: Boolean,
-    /** KJB hears what other music apps play; without it, its songs are the KJB folder's. */
+    /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
