@@ -2,6 +2,11 @@
 
 package app.lyrify.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import app.lyrify.huddle.Messages
@@ -17,6 +22,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.launch
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorSpace
@@ -48,10 +54,13 @@ import platform.CoreGraphics.CGImageRelease
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.kCGBitmapByteOrder32Big
 import platform.CoreGraphics.kCGColorSpaceSRGB
+import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSLock
+import platform.Foundation.NSURL
 import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
 import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
+import platform.ImageIO.CGImageSourceCreateWithURL
 import platform.ImageIO.CGImageSourceRef
 import platform.ImageIO.kCGImagePropertyPixelHeight
 import platform.ImageIO.kCGImagePropertyPixelWidth
@@ -59,6 +68,21 @@ import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
 import platform.ImageIO.kCGImageSourceCreateThumbnailWithTransform
 import platform.ImageIO.kCGImageSourceShouldCacheImmediately
 import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
+import platform.PhotosUI.PHPickerConfiguration
+import platform.PhotosUI.PHPickerConfigurationAssetRepresentationModeCurrent
+import platform.PhotosUI.PHPickerFilter
+import platform.PhotosUI.PHPickerResult
+import platform.PhotosUI.PHPickerViewController
+import platform.PhotosUI.PHPickerViewControllerDelegateProtocol
+import platform.UIKit.UIAdaptivePresentationControllerDelegateProtocol
+import platform.UIKit.UIApplication
+import platform.UIKit.UIPresentationController
+import platform.UIKit.UIWindowScene
+import platform.UIKit.presentationController
+import platform.UniformTypeIdentifiers.UTTypeImage
+import platform.darwin.NSObject
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.max
 import kotlin.math.min
@@ -108,6 +132,85 @@ private fun coverPicture(jpeg: ByteArray): ImageBitmap? {
     CFRelease(data)
     return source?.let { picture(it, turned = false) { _, longer -> if (longer > COVER_CLAIM_MAX) null else coverSample(longer, longer, Messages.COVER_PX)?.let { longer / it } } }
 }
+
+/**
+ * The photo in the file at [url] (a picked one), turned as the camera held it, its shorter side scaled to [px] (never
+ * up) and its longer side to at most [LONGEST_PX]; drawn in sRGB, so nothing of the file but its pixels is kept.
+ */
+internal fun photoAt(url: NSURL, px: Int): ImageBitmap? {
+    val file = CFBridgingRetain(url) ?: return null
+    val source = CGImageSourceCreateWithURL(file.reinterpret(), null)
+    CFRelease(file)
+    return source?.let {
+        picture(it, turned = true) { shorter, longer -> min(if (shorter <= px) longer else ((longer.toLong() * px + shorter - 1) / shorter).toInt(), LONGEST_PX) }
+    }
+}
+
+/** A panorama's longest side: 4096 x 1024 x 4 bytes is 16 MB at most. */
+internal const val LONGEST_PX = 4096
+
+/**
+ * PHPickerViewController over the key window's top screen, for one photo, with no permission asked: [onPicked] gets it
+ * ([photoAt] at [px]) once, on the main thread, or null when it can't be read; nothing on Cancel or a swipe down, nor
+ * once the screen that opened it is gone.
+ */
+@Composable
+internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val picked by rememberUpdatedState(onPicked)
+    return remember(px, scope) {
+        {
+            val root = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController
+            topController(root)?.takeIf { it !is PHPickerViewController }?.let { top ->
+                val picker = PHPickerViewController(
+                    PHPickerConfiguration().apply {
+                        filter = PHPickerFilter.imagesFilter
+                        selectionLimit = 1
+                        preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent
+                    },
+                )
+                val pick = PhotoPick(px) { picture -> scope.launch { picked(picture) } }
+                picker.delegate = pick
+                picker.presentationController?.delegate = pick
+                top.presentViewController(picker, animated = true, completion = null)
+            }
+        }
+    }
+}
+
+/** One open picker's delegate, held in [pickers] until it ends, as UIKit holds it weakly. */
+internal class PhotoPick(private val px: Int, private val deliver: (ImageBitmap?) -> Unit) :
+    NSObject(), PHPickerViewControllerDelegateProtocol, UIAdaptivePresentationControllerDelegateProtocol {
+    init {
+        pickers += this
+    }
+
+    override fun picker(picker: PHPickerViewController, didFinishPicking: List<*>) {
+        if (this !in pickers) return
+        picker.dismissViewControllerAnimated(true, completion = null)
+        val provider = (didFinishPicking.firstOrNull() as? PHPickerResult)?.itemProvider
+        if (provider == null) {
+            pickers -= this
+            return
+        }
+        provider.loadFileRepresentationForTypeIdentifier(UTTypeImage.identifier) { url, _ ->
+            // The file goes when this returns, so it is read here, off the main thread; an iCloud photo may take long.
+            val picture = url?.let { photoAt(it, px) }
+            dispatch_async(dispatch_get_main_queue()) {
+                pickers -= this
+                deliver(picture)
+            }
+        }
+    }
+
+    /** A swipe down, which ends it as Cancel does; not called when [picker] dismisses it. */
+    override fun presentationControllerDidDismiss(presentationController: UIPresentationController) {
+        pickers -= this
+    }
+}
+
+/** The pickers open, on the main thread. */
+internal val pickers = mutableSetOf<PhotoPick>()
 
 /**
  * The first image of [source], released after: its size read from its header, then ImageIO's thumbnail from the image
