@@ -29,7 +29,7 @@ class InteractionLog(
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val log: (String) -> Unit = {},
-) : InteractionsQuery, InteractionSource {
+) : InteractionsQuery, InteractionSource, InteractionsPort {
     private val work = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     /** The time given to the last interaction noted. */
@@ -42,8 +42,7 @@ class InteractionLog(
         scope.launch { for (job in work) job() }
     }
 
-    /** A search for [words], with the [result] tapped (none: the search key or View all). Blank words are no search. */
-    fun searched(words: String, result: Target? = null) {
+    override fun searched(words: String, result: Target?) {
         val typed = words.trim().takeIf(String::isNotEmpty) ?: return
         val now = now()
         work.trySend {
@@ -73,8 +72,7 @@ class InteractionLog(
         work.trySend { note(interaction(now, InteractionKind.LYRICS, Target(TargetKind.SONG, path))) }
     }
 
-    /** A search removed from Recent searches: the words of every search of [words] are forgotten, the searches kept. */
-    fun forget(words: String) {
+    override fun forget(words: String) {
         val folded = fold(words)
         work.trySend {
             if (search?.words?.let(::fold) == folded) search = null

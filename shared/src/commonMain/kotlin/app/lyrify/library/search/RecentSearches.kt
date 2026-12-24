@@ -1,9 +1,12 @@
 package app.lyrify.library.search
 
+import app.lyrify.data.STARTED_OVER_SUFFIX
+import app.lyrify.data.writeSynced
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,6 +18,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import okio.FileSystem
+import okio.IOException
+import okio.Path
+import kotlin.concurrent.Volatile
 
 /** How many recent searches Search keeps. */
 const val MAX_RECENT_SEARCHES: Int = 8
@@ -62,17 +69,75 @@ object RecentSearchesJson {
     private const val SEARCHES_KEY: String = "searches"
 }
 
+/** The file the recent searches are in, written whole or not at all. Blocking. */
+interface RecentSearchesFile {
+    /**
+     * Whether the file was read, or there is none: false while the one there cannot be, until a save writes over it, so
+     * a backup leaves the searches out rather than keep none.
+     */
+    val readable: Boolean
+
+    /** The searches stored, the newest first; none when there is no file, or it cannot be read. */
+    fun load(): List<String>
+
+    /** False when they could not be written; the file before stays then. */
+    fun save(searches: List<String>): Boolean
+}
+
+/** The iPhone's [RecentSearchesFile], over Okio: what Android's RecentSearchesStore does, its started-over note beside the file too. */
+internal class OkioRecentSearches(private val fileSystem: FileSystem, private val file: Path, private val log: (String) -> Unit) : RecentSearchesFile {
+    @Volatile
+    override var readable: Boolean = false
+        private set
+
+    override fun load(): List<String> {
+        val text = try {
+            readable = !fileSystem.exists(file)
+            if (readable) return emptyList()
+            fileSystem.read(file) { readUtf8() }
+        } catch (e: IOException) {
+            log("recent searches: not readable (${e::class.simpleName}), starting over")
+            return emptyList()
+        }
+        val searches = RecentSearchesJson.decode(text) ?: return emptyList<String>().also {
+            try {
+                writeSynced(fileSystem, checkNotNull(file.parent) / "search-history$STARTED_OVER_SUFFIX", ByteArray(0))
+                log("recent searches: stored file unreadable (${text.length} chars), starting over")
+                save(emptyList())
+            } catch (e: IOException) {
+                log("recent searches: stored file unreadable (${text.length} chars), starting over, no note made (${e::class.simpleName})")
+            }
+        }
+        readable = true
+        return searches
+    }
+
+    override fun save(searches: List<String>): Boolean {
+        val aside = checkNotNull(file.parent) / "${file.name}.tmp"
+        return try {
+            fileSystem.createDirectories(checkNotNull(file.parent))
+            writeSynced(fileSystem, aside, RecentSearchesJson.encode(searches).encodeToByteArray())
+            fileSystem.atomicMove(aside, file)
+            readable = true
+            true
+        } catch (e: IOException) {
+            log("recent searches: not written (${e::class.simpleName})")
+            false
+        }
+    }
+}
+
 /**
  * Search's recent searches, read once from [store] on [io], then changed in the order asked and written after each
- * change. Built once per process by [SearchGraph].
+ * change. Built once per process: SearchGraph on Android, IosSearch on the iPhone.
  */
-class RecentSearches(private val store: RecentSearchesStore, scope: CoroutineScope, private val io: CoroutineDispatcher = Dispatchers.IO) {
+class RecentSearches(private val store: RecentSearchesFile, scope: CoroutineScope, private val io: CoroutineDispatcher = Dispatchers.IO) {
     private val _state = MutableStateFlow<List<String>?>(null)
 
     /** The newest first; null until the stored ones are read. */
     val state: StateFlow<List<String>?> = _state.asStateFlow()
 
-    /** Whether the stored ones were read ([RecentSearchesStore.readable]), for a backup. */
+    /** Whether the stored ones were read ([RecentSearchesFile.readable]), for a backup. */
     val readable: Boolean get() = store.readable
 
     /** A change, and for one that counts only once stored (a restore's), where to say whether it was. */

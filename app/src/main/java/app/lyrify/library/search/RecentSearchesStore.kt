@@ -12,16 +12,12 @@ import java.nio.file.StandardCopyOption
  * all (written aside, then moved over). One that cannot be read is logged by its size only, and the list starts over.
  * Blocking.
  */
-class RecentSearchesStore(private val file: File, private val log: (String) -> Unit = {}) {
-    /**
-     * Whether the file was read, or there is none: false while the one there cannot be, until a save writes over it, so
-     * a backup leaves the searches out rather than keep none.
-     */
+class RecentSearchesStore(private val file: File, private val log: (String) -> Unit = {}) : RecentSearchesFile {
     @Volatile
-    var readable: Boolean = false
+    override var readable: Boolean = false
         private set
 
-    fun load(): List<String> {
+    override fun load(): List<String> {
         readable = !file.isFile
         if (!file.isFile) return emptyList()
         val text = try {
@@ -45,8 +41,7 @@ class RecentSearchesStore(private val file: File, private val log: (String) -> U
         return searches
     }
 
-    /** False when they could not be written; the file before stays then. */
-    fun save(searches: List<String>): Boolean {
+    override fun save(searches: List<String>): Boolean {
         val aside = File(file.path + TMP)
         return try {
             file.parentFile?.mkdirs()

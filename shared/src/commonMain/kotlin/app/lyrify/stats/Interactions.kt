@@ -36,6 +36,21 @@ interface InteractionsQuery {
     suspend fun interactions(from: Long? = null, until: Long? = null): List<Interaction>
 }
 
+/** Where the screens note what the user does besides playing: Android's InteractionLog. */
+interface InteractionsPort {
+    /** A search for [words], with the [result] tapped (none: the search key or View all). Blank words are no search. */
+    fun searched(words: String, result: Target? = null)
+
+    /** A search removed from Recent searches: the words of every search of [words] are forgotten, the searches kept. */
+    fun forget(words: String)
+}
+
+/** Nothing is noted: tests, and the iPhone till it keeps `plays.db`. */
+object NoInteractions : InteractionsPort {
+    override fun searched(words: String, result: Target?) = Unit
+    override fun forget(words: String) = Unit
+}
+
 /**
  * An interaction as `plays.db` or a backup keeps it, read as leniently as [loggedPlayOf]: one without a time, or of a
  * kind this version does not know, is dropped; a target of a kind it does not know, or without its key, is none, and so

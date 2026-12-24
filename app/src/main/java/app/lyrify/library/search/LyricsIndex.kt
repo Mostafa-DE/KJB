@@ -40,9 +40,6 @@ data class IndexedSong(val path: String, val modifiedAt: Long, val lines: List<L
 /** The line a song's lyrics were found by. */
 data class StoredLine(val song: String, val timeMs: Long?, val text: String)
 
-/** A song found by its lyrics: its [title] as shown, the first [line] that matched, when it is sung, and where it matched. */
-data class LyricHit(val song: Song, val title: String, val line: String, val timeMs: Long?, val match: Match)
-
 /** The lyrics index's storage: SQLite FTS4 in the app ([SqliteLyricsIndexStore]), in memory in tests. Blocking, except [find]; failures throw an IOException. */
 interface LyricsIndexStore {
     /** Every song indexed, by its path, with the modified time of the `.lrc` it was read from. */
@@ -133,18 +130,16 @@ class LyricsIndex(
     private val files: LrcFiles,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String) -> Unit = {},
-) {
+) : LyricsSearch {
     private val syncing = Mutex()
 
     private val _version = MutableStateFlow(0)
 
-    /** Moves each time the index changes: results found before may be out of date. */
-    val version: StateFlow<Int> = _version.asStateFlow()
+    override val version: StateFlow<Int> = _version.asStateFlow()
 
     private val _building = MutableStateFlow(false)
 
-    /** True while `.lrc` files are being read: In lyrics may be missing songs. */
-    val building: StateFlow<Boolean> = _building.asStateFlow()
+    override val building: StateFlow<Boolean> = _building.asStateFlow()
 
     /**
      * Brings the index up to [songs]: reads the `.lrc` of each song that is new or whose `.lrc` changed since it was
@@ -202,7 +197,7 @@ class LyricsIndex(
      * applies to names ([SearchIndex]), not to lyrics, which have no inside-a-word matches at all ("anterns" finds no
      * "Lanterns"; the tests hold this).
      */
-    suspend fun find(query: String, library: Library, settings: LibrarySettings, from: Int = 0, limit: Int = Int.MAX_VALUE): List<LyricHit> {
+    override suspend fun find(query: String, library: Library, settings: LibrarySettings, from: Int, limit: Int): List<LyricHit> {
         val folded = fold(query)
         if (folded.isEmpty()) return emptyList()
         val lines = try {
@@ -222,7 +217,7 @@ class LyricsIndex(
      * How many songs [find] has for [query] in all, without reading their lines; songs the library left count until the
      * next sync. 0 when the index cannot be read.
      */
-    suspend fun count(query: String): Int {
+    override suspend fun count(query: String): Int {
         val folded = fold(query)
         if (folded.isEmpty()) return 0
         return try {
