@@ -755,6 +755,23 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `new outputs while the Camp's next song is waited for are no stops and one fallen back to the speaker still pauses`() {
+        playing()
+        following = true
+        graph.formats.clear()
+        repeat(PhoneStates.MAX_RETRIES + 2) {
+            configurationChanges()
+            after(PhoneStates.SETTLE_MS)
+        }
+        assertTrue(engine.playWhenReady)
+        assertEquals(emptyList(), logged)
+        phone.output = OutputKey.SPEAKER
+        configurationChanges()
+        after(1_000)
+        assertPaused(PausedBy.USER)
+    }
+
+    @Test
     fun `a pause the player made itself and told gives the session back and no call's end undoes it`() {
         playing()
         states.inFront(false)
@@ -1809,10 +1826,13 @@ class PhoneStatesTest {
         after(100)
         camp.starts = false
         states.inFront(false)
-        assertEquals("silence starts false", asked.last { it.startsWith("silence") })
+        val left = listOf("activate true", "silence starts false", "task begins", "deactivate, engine running false", "task ends")
+        after(0)
+        assertEquals(left, asked)
         camp.starts = true
         after(1_000)
-        assertEquals("silence starts true", asked.last())
+        assertEquals(left + listOf("activate true", "silence starts true"), asked)
+        assertTrue(camp.sounds)
     }
 
     @Test
