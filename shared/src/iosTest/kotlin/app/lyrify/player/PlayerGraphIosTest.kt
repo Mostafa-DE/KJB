@@ -10,6 +10,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -229,8 +230,11 @@ class PlayerGraphIosTest {
         player.setPlayWhenReady(false)
         val paused = output.span.last
         player.setPlayWhenReady(true)
-        // To just before a tick: the pause's own wait is timed below, not the rest of the tick's.
-        mainUntil(within = 1.2.seconds, turns = 0, each = { output.render() }) { !engine.running }
+        // A tick tells it, each 250 ms: to just before the second one after, past the first pause's rest. The pause's own wait
+        // is timed below, not the rest of a tick's.
+        until("on again") { player.playing.value || !engine.running }
+        val tick = TimeSource.Monotonic.markNow()
+        until("past the first pause's rest") { !engine.running || tick.elapsedNow() > 450.milliseconds }
         assertTrue(engine.running && player.engine.isPlaying, "rested under a song playing")
 
         val restIn = player.engine.restInMs
