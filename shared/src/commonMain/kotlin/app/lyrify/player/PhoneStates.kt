@@ -100,6 +100,9 @@ class PhoneStates(
      */
     private var untilPerson = false
 
+    /** The Camp's Play leaves another app its sound: since KJB left the front or a call began, till the person asks for KJB's. */
+    private var yields = false
+
     /** Held by the phone (a call), still asked to play. */
     val suppressed: Boolean get() = held && engine.playWhenReady
 
@@ -142,16 +145,19 @@ class PhoneStates(
 
     /**
      * The Camp's own Play, [release] letting its held start go or beginning the hold. HELD: the phone keeps the sound, or KJB
-     * waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so in a call or in the
-     * background it takes no other app's sound. FAILED: the engine did not start, and KJB is paused for the phone.
+     * waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
+     * app's sound the person did not ask KJB for ([yields]). FAILED: the engine did not start, and KJB is paused for the phone.
      */
     fun campPlay(release: () -> Unit = {}): CampStart {
-        if (untilPerson || (held || !front) && phone.othersSound || !phone.activate()) return CampStart.HELD
+        if (untilPerson || yields && phone.othersSound || !phone.activate()) return CampStart.HELD
         return if (start(release)) CampStart.STARTED else CampStart.FAILED
     }
 
     /** The person joined, started or came back into a Camp: they ask for its sound, also over another app's. */
-    fun askedForCamp() = Unit
+    fun askedForCamp() {
+        yields = false
+        untilPerson = false
+    }
 
     /** The Camp's own Pause (paused for everyone): in a call its end plays nothing then, but the Camp may. */
     fun campPause() {
@@ -195,6 +201,7 @@ class PhoneStates(
         if (!engine.playWhenReady && (held || !holds)) return
         stopWaiting()
         held = true
+        yields = true
         resumes = engine.playWhenReady
         camp?.stop()
         limit = scope.launch {
@@ -282,6 +289,7 @@ class PhoneStates(
         leaving?.cancel()
         if (!front) {
             camp?.front(false)
+            yields = true
             return when {
                 held && (engine.playWhenReady || holds) -> holdInBackground()
                 holds || !engine.playWhenReady -> silent()
@@ -307,6 +315,7 @@ class PhoneStates(
         held = false
         resumes = false
         untilPerson = false
+        yields = !front
         camp?.stop()
         output = phone.output
         // Before the Play: a hold that begins in it is not heard.
