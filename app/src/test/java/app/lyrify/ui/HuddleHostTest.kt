@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -60,6 +61,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
@@ -336,7 +338,29 @@ class HuddleHostTest {
         runBlocking { HuddleFiles.of(activity).change { it.copy(friends = listOf(wren)) } }
         runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
-        assertTrue(runBlocking { Lyrify.settings(activity).settings.first().nav.huddleNotificationsAsked })
+        compose.waitUntil(5_000) { runBlocking { Lyrify.settings(activity).settings.first().nav.huddleNotificationsAsked } }
+    }
+
+    @Test
+    fun huddleAsksToNotifyEvenWhenTheAskedMarkReachesTheScreenBeforeItsWriteReturns() {
+        val activity = compose.activity
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) }
+            Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false)) }
+        }
+        compose.setContent {
+            // The stored settings reach the screen a frame before the store's update returns, as on a busy phone.
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    override val settings = object : SettingsStore by app.settings {
+                        override suspend fun update(change: (Settings) -> Settings) = app.settings.update(change).also { repeat(2) { withFrameNanos { } } }
+                    }
+                }
+            }) { HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState()) }
+        }
+        runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
+        assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
+        compose.waitUntil(5_000) { runBlocking { Lyrify.settings(activity).settings.first().nav.huddleNotificationsAsked } }
     }
 
     @Test
