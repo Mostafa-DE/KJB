@@ -19,6 +19,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.AbPart
 import app.lyrify.player.PlayerExtras
@@ -63,10 +64,11 @@ class PlayerChipsIosTest {
     private val opened = mutableListOf<String>()
     private var camp by mutableStateOf(false)
 
-    private fun ComposeUiTest.showChips() {
+    private fun ComposeUiTest.showChips(mood: String? = null) {
         val item = QueueItem(1, SongRef(SONG), suggested = Suggested.AUTOPLAY)
-        val queue = Queue("q1", SongsTabSource, listOf(item))
-        val ui = PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, null, playing = false, positionMs = 50_000, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
+        val queue = Queue("q1", SongsTabSource, listOf(item), mood = mood)
+        val song = Song(item.song, "Paper Lantern", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/flac")
+        val ui = PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, song, playing = false, positionMs = 50_000, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
         setContent {
             CompositionLocalProvider(LocalUiGraph provides graph) {
                 LyrifyTheme {
@@ -115,6 +117,15 @@ class PlayerChipsIosTest {
         extras.sleep.value = sleepAfter(3)
         showChips()
         onNodeWithText("3 songs").assertExists()
+        onNodeWithText("Why this?", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aQueueThatKeepsAMoodHasNoMoodChipWhereThePhoneHasNoSuggestions() = runComposeUiTest {
+        extras.sleep.value = sleepAfter(3)
+        showChips(mood = SONG)
+        onNodeWithText("3 songs").assertExists()
+        onNodeWithText("Keep this mood").assertDoesNotExist()
         onNodeWithText("Why this?", substring = true).assertDoesNotExist()
     }
 

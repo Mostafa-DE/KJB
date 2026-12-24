@@ -39,6 +39,7 @@ import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
@@ -176,7 +177,7 @@ class PlayerExtrasRowTest {
         sharedWords("suggest_mood_lost"),
         words(R.string.speed_value, speedNumber(1.25f)),
         sharedWords("part_chip"),
-        compose.activity.resources.getQuantityString(R.plurals.sleep_songs_chip, SONGS_LEFT, SONGS_LEFT),
+        sharedPlural("sleep_songs_chip", SONGS_LEFT, plainNumber(SONGS_LEFT.toLong())),
     )
 
     @Test
@@ -339,6 +340,68 @@ class PlayerExtrasRowTest {
         compose.waitForIdle()
         compose.onAllNodesWithText(sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))).assertCountEquals(0)
         assertEquals("the Never message with its Undo", nevered, toasts.current?.toast?.text)
+    }
+
+    @Test
+    fun theNextSongClosesWhyThisOfTheSongBefore() {
+        player(Suggested.MOOD)
+        everything(on = false)
+        compose.onNodeWithText(words(R.string.suggest_keep_mood)).performClick()
+        whyLoaded()
+        compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.at(it.current!!.items.first().uid, now = 3) } }
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            PlayerGraph.connection(compose.activity).ui.value?.song?.path == seed.path
+        }
+        compose.waitForIdle()
+        // The queue still keeps its mood: only the chip is left of it.
+        compose.onAllNodesWithText(words(R.string.suggest_keep_mood)).assertCountEquals(1)
+        compose.onAllNodesWithText(words(R.string.suggest_why)).assertCountEquals(0)
+    }
+
+    @Test
+    fun aTapBeforeTheSongIsKnownOpensNothingThenOrOnceItIs() {
+        var ui by mutableStateOf(moodUi(song = null))
+        compose.setContent { Shell(1f) { ExtrasChips(ui, PlayerGraph.extras(compose.activity), camp = false, onSpeed = {}, onSleep = {}, onStopPart = {}) } }
+        val chip = compose.onNodeWithText(words(R.string.suggest_keep_mood))
+        chip.performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(words(R.string.suggest_why)).assertCountEquals(0)
+        ui = ui.copy(song = seed)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(words(R.string.suggest_why)).assertCountEquals(0)
+        chip.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(words(R.string.suggest_why)).assertExists()
+    }
+
+    @Test
+    fun whereSuggestionsAreOffAMoodHasNoChipAndASuggestedSongNoPill() {
+        var on by mutableStateOf(false)
+        var ui by mutableStateOf(moodUi(seed))
+        compose.setContent {
+            Shell(1f) {
+                val app = LocalUiGraph.current
+                val graph = remember(app) { object : UiGraph by app { override val features get() = app.features.copy(suggestions = on) } }
+                CompositionLocalProvider(LocalUiGraph provides graph) {
+                    ExtrasChips(ui, PlayerGraph.extras(compose.activity), camp = false, onSpeed = {}, onSleep = {}, onStopPart = {})
+                }
+            }
+        }
+        compose.onAllNodesWithText(words(R.string.suggest_keep_mood)).assertCountEquals(0)
+        ui = ui.copy(queue = ui.queue.copy(mood = null), item = ui.item.copy(suggested = Suggested.AUTOPLAY))
+        compose.waitForIdle()
+        val pill = sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))
+        compose.onAllNodesWithText(pill).assertCountEquals(0)
+        on = true
+        compose.waitForIdle()
+        compose.onNodeWithText(pill).assertExists()
+    }
+
+    /** [seed] playing in a queue that keeps its mood; [song]: as the library knows it, null before it does. */
+    private fun moodUi(song: Song?): PlayerUi {
+        val book = QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book.moodOn()
+        return PlayerUi(book, book.current!!, book.current!!.items[0], song, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
     }
 
     @Test

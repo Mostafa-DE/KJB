@@ -75,9 +75,9 @@ class NowBarIosTest {
             }
         }
         val bar = onNodeWithContentDescription("Open the player, Paper Lantern", substring = true)
-        // The ring's middle at three and nine o'clock: 48 dp wide, 8 dp in, its stroke 2.5 dp.
-        fun sides(): List<Color> = bar.captureToImage().toPixelMap().let { shot ->
-            listOf(54.75f, 9.25f).map { x -> shot[(x * density.density).toInt(), shot.height / 2] }
+        // The ring at three and nine o'clock, its 2.5 dp stroke whole at any density: 48 dp wide, 8 dp in.
+        fun sides(): List<List<Color>> = bar.captureToImage().toPixelMap().let { shot ->
+            listOf(52..57, 7..12).map { dp -> ((dp.first * density.density).toInt()..(dp.last * density.density).toInt()).map { x -> shot[x, shot.height / 2] } }
         }
         val (right, left) = sides()
         share = 0.5f
