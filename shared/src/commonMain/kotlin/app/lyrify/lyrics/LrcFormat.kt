@@ -36,14 +36,14 @@ object LrcFormat {
     const val DURATION_SLACK_MS: Long = 5_000
 
     /** An LRCLIB timestamp: `[mm:ss]`, `[mm:ss.x]`, `[mm:ss.xx]` or `[mm:ss.xxx]` (also with `:` before the fraction). */
-    private val LRCLIB_STAMP = Regex("""\[(\d{1,4}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+    private val LRCLIB_STAMP = Regex("""\[(\p{Nd}{1,4}):(\p{Nd}{1,2})(?:[.:](\p{Nd}{1,3}))?]""")
 
     /** The longest one, "[mmmm:ss.xxx]". */
     private const val MAX_STAMP_CHARS: Int = 13
 
     /** Samsung: a bracket at the very start of the line, then `mm:ss.SS` at the start of its content. */
     private val SAMSUNG_TAG = Regex("""^\[([^\[\]]+)]""")
-    private val SAMSUNG_TIME = Regex("""^(\d{1,9}):(\d{1,9})\.(\d{1,9})""")
+    private val SAMSUNG_TIME = Regex("""^(\p{Nd}{1,9}):(\p{Nd}{1,9})\.(\p{Nd}{1,9})""")
     private val ANY_TAG = Regex("""\[[^\[\]]+]""")
     private val UNPRINTABLE = Regex("""[\p{Cc}\p{Cf}]""")
 

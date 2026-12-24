@@ -233,6 +233,18 @@ class LyricsIndexTest {
     }
 
     @Test
+    fun `a line whose time makes no number is indexed without one, and the songs after it are indexed`() = runTest {
+        files.put(lrc(lantern), 100, "[0:\uD835\uDFCE]Harbour lights are calling\n[٠٠:٠٣.٥]Hold the line\n")
+        files.put(lrc(ember), 100, emberLyrics)
+        val index = index()
+        index.sync(listOf(lantern, ember))
+
+        assertEquals(mapOf(lantern.path to 100L, ember.path to 100L), store.indexed())
+        val library = library(lantern, ember)
+        assertEquals(listOf("harbour" to null, "hold" to 3_500L, "ember" to 2_000L), listOf("harbour", "hold", "ember").map { it to index.find(it, library, settings).single().timeMs })
+    }
+
+    @Test
     fun `an lrc that changes while it is read waits for the next sync`() = runTest {
         files.put(lrc(lantern), 100, lanternLyrics)
         // Written again while it is read: what was read may be half of either.

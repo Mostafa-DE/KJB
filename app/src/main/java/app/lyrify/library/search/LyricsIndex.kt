@@ -116,7 +116,7 @@ private fun fractionMs(digits: String): Long = when (digits.length) {
 }
 
 /** A line's timestamp at its start: `[mm:ss]`, `[mm:ss.x]` to `[mm:ss.xxx]`, also with `:` before the fraction. */
-private val LINE_STAMP = Regex("""^\s*\[(\d{1,4}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+private val LINE_STAMP = Regex("""^\s*\[(\p{Nd}{1,4}):(\p{Nd}{1,2})(?:[.:](\p{Nd}{1,3}))?]""")
 private val WORD_STAMP = Regex("""<\d{1,4}:\d{1,2}(?:[.:]\d{1,3})?>""")
 private val BRACKETS = Regex("""\[[^\[\]]*]""")
 private val CONTROL = Regex("""\p{Cc}""")

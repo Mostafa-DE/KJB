@@ -1191,6 +1191,15 @@ class CardsTest {
     }
 
     @Test
+    fun `a friend's lyrics are read and sent only with times that make a number`() {
+        val untold = "[00:01.000][0:\uD835\uDFCE]Made-up dawn\n[00:02.000]Made-up noon\n[00:03.000]Made-up dusk\n"
+        val told = CardLyrics("[00:01.000]Made-up dawn\n[00:02.000]Made-up noon\n[00:03.000]Made-up dusk\n", LyricsStatus.SYNCED)
+        val share = Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file), CardLyrics(untold, LyricsStatus.SYNCED))
+        assertEquals(share.copy(lyrics = told), Messages.decode(Messages.encode(share)))
+        for (between in listOf("", "\u200B")) assertEquals(told, Messages.lyrics(untold.replace("[0:", "$between[0:"), lantern.durationMs, null))
+    }
+
+    @Test
     fun `a song's card with the longest lyrics its longest tags and note still fits a message within the server's 64 KiB card 4_3`() {
         // Every character JSON writes as two, every tag and note character as six.
         val worst = "\"".repeat(Messages.LYRICS_MAX_BYTES)
