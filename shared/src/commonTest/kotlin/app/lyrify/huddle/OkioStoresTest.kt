@@ -154,7 +154,7 @@ class OkioStoresTest {
         write(file, HuddleJson.encode(wren))
         var full = true
         val store = store(sync = { if (full) throw IOException("not synced") })
-        val shown = MutableStateFlow<List<String>>(emptyList())
+        val shown = MutableStateFlow<List<String?>>(emptyList())
         scope.launch { store.state.collect { state -> shown.update { it + state.name } } }
         withTimeout(10_000) { shown.first { it.isNotEmpty() } }
         assertFalse(store.change { it.copy(name = "Auk") })
