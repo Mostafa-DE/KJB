@@ -244,7 +244,7 @@ class LibraryListsTest {
 
     @Test
     fun `the Songs tab starts with Huddle's friends, then Built for you with Favourites in it, then the list's header, and Covers and tags is no longer there`() {
-        val screen = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        val screen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         val songsTab = screen.substringAfter("private fun SongsTab(").substringBefore("\n}\n")
         val items = Regex("""item\(key = "([^"]+)"[,)]""").findAll(songsTab).map { it.groupValues[1] }.toList()
         // Huddle's friends row and a card a friend sent (the tab Library opens on), then Built for you (For you's card in
@@ -258,7 +258,7 @@ class LibraryListsTest {
 
     @Test
     fun `the Songs tab sorts only while Library shows, and catches up once when it shows again`() {
-        val songsTab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
+        val songsTab = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
         // Kept behind another dock destination or a page, or under the player or Companion Now, a ledger write during a
         // sweep sorts nothing (area council u1); the list it had stays, so coming back shows no load or fade, only the
         // catch-up sort, and none when nothing changed. The rows' keys are made once per sort.
@@ -284,7 +284,7 @@ class LibraryListsTest {
         // Only the open sort sheet reads it, for its counts.
         assertFalse(songsTab.substringBefore("if (sorting) {").contains("val ledger = ui.ledger"))
         // Library > Songs with a lyrics filter: by title once, off the main thread, a write filtering it again there.
-        val page = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("fun SongsPage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("fun SongsPage(").substringBefore("\n}\n")
         listOf(
             "val all = withContext(Dispatchers.Default) { sortSongs(library.songs, SortSongs.TITLE, settings) }",
             "snapshotFlow { Kept(ui.ledger) }.collectLatest { kept ->",
@@ -298,7 +298,7 @@ class LibraryListsTest {
         // Kept from the library's change alone, the headings said yesterday's Today until the library changed again
         // (area council u4, P3-10). The day comes from the phone's clock, as Insights' does, and a list whose songs are
         // the same is headed again when the day has turned.
-        val songsTab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
+        val songsTab = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
         listOf(
             "val today = rememberToday()",
             "val now = remember(library, today) { System.currentTimeMillis() }",
@@ -327,7 +327,7 @@ class LibraryListsTest {
         assertFalse(parts.substringAfter("class LibraryUi(").substringBefore(")").contains("queues"))
         assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
         val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
-        val tab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
+        val tab = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
         listOf(sheet, tab).forEach { assertTrue(it.contains("val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()")) }
     }
 
@@ -335,7 +335,7 @@ class LibraryListsTest {
     fun `the Playlists tab finds its songs and counts off the main thread, and shows once they are found`() {
         // Favourites, every playlist's songs and each row's count were found on the main thread, a row's on each draw
         // (area council u4, P3-6). Found together off it, the rows never read 0 first.
-        val tab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
+        val tab = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
         val found = tab.substringAfter("val listed by produceState<").substringBefore("\n    }\n")
         assertTrue(found.contains("value = withContext(Dispatchers.Default) {"))
         // Every lookup is in that producer.
@@ -663,7 +663,7 @@ class LibraryListsTest {
         // Its own order is named in the head's chip and the sort sheet (only Not played has one among these lists).
         assertEquals(2, Regex("""R\.string\.lib_sort_never_played_first""").findAll(page).count())
         // Library's Built for you and the lists Search finds count it over its chip, after Recently added.
-        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.indexOf("BuiltInRow(BuiltInList.RECENTLY_ADDED, added)") < library.indexOf("BuiltInRow(BuiltInList.NOT_PLAYED, unplayed)"))
         assertTrue(library.contains("notPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED)"))
         val search = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()

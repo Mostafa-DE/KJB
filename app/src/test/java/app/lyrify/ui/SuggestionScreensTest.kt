@@ -76,7 +76,7 @@ class SuggestionScreensTest {
             Regex("""forYouHiddenUntil[^,)]*""").findAll(screens.substringAfter("private fun ForYouPage(").substringBefore("\n}\n")).map { it.value }.toList(),
         )
         // Library's Songs tab has the shelf where the For you card was.
-        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.contains("BuiltForYouShelf(ui)"))
         assertFalse(screens.contains("fun ForYouCard("))
     }

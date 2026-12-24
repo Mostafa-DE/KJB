@@ -817,7 +817,7 @@ class AppShellTest {
         assertTrue(shell.substringAfter("private fun backFromPages(").substringBefore("\n}\n").contains("nav.back()"))
         val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
         assertTrue(Regex("""ic_arrow_back[^\n]*\{ nav\.back\(\) }""").containsMatchIn(collections))
-        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(Regex("""glyph\(Glyph\.ARROW_BACK\)[^\n]*onBack\)""").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()))
         assertTrue("BackTopBar(title, under, backdrop) { nav.back() }" in library)
     }

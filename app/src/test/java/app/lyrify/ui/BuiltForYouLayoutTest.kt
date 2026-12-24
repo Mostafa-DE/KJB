@@ -148,7 +148,7 @@ class BuiltForYouLayoutTest {
         compose.onNode(cardNode("Favourites")).performClick()
         compose.runOnIdle { assertEquals(Page.BuiltIn(BuiltInList.FAVOURITES), nav.state.pages.last()) }
         // Songs has no Favourites row of its own any more.
-        val songsTab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
+        val songsTab = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
         assertFalse("item(key = \"favourites\"" in songsTab)
     }
 

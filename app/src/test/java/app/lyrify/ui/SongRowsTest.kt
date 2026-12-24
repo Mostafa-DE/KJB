@@ -138,7 +138,7 @@ class SongRowsTest {
         val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
         assertTrue("rememberInOrder(" in collections)
         assertFalse(Regex("""(?<![A-Za-z])inOrder\(""").containsMatchIn(collections))
-        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.substringAfter("private fun SongsTab(").substringBefore("\n}\n").contains("val known = plays ?: return@produceState"))
     }
 
