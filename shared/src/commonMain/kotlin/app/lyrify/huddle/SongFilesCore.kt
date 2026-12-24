@@ -2,56 +2,23 @@
 
 package app.lyrify.huddle
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.content.Context
-import android.content.pm.ServiceInfo
-import android.media.MediaScannerConnection
-import android.os.Environment
-import android.os.StatFs
-import android.util.Log
-import androidx.work.BackoffPolicy
-import androidx.work.Constraints
-import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
-import androidx.work.ForegroundInfo
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import androidx.work.WorkerParameters
-import androidx.work.workDataOf
 import app.lyrify.ConcurrentMap
-import app.lyrify.LOG_TAG
-import app.lyrify.Lyrify
-import app.lyrify.R
 import app.lyrify.SecureRandom
 import app.lyrify.backup.SongMatcher
 import app.lyrify.cut.CutFormats
-import app.lyrify.data.LedgerRepository
-import app.lyrify.data.SharedWrite
-import app.lyrify.data.SharedWrites
 import app.lyrify.data.writeSynced
-import app.lyrify.downloads.DownloadFolders
-import app.lyrify.dupes.AudioFile
-import app.lyrify.dupes.ContentHasher
-import app.lyrify.library.LibraryGraph
-import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
-import app.lyrify.lyrics.LocalTrack
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.TrackNames
-import app.lyrify.models.inForeground
 import app.lyrify.readIfThere
-import app.lyrify.ui.readLrc
-import kotlinx.coroutines.CancellationException
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -73,29 +40,20 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okio.FileSystem
+import okio.IOException
 import okio.Path
-import okio.Path.Companion.toOkioPath
 import okio.Path.Companion.toPath
-import java.io.File
-import java.io.IOException
-import java.io.RandomAccessFile
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.fetchAndIncrement
 import kotlin.concurrent.atomics.incrementAndFetch
-import kotlin.concurrent.withLock
-import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.time.TimeSource
 
@@ -115,19 +73,28 @@ interface FilePhone {
     suspend fun hash(path: String, size: Long): String?
 
     /**
-     * [part] copied into the kjb folder ([SongFiles.kjbFolder]) as "<Artist> - <Title>.<ext>": its path; null when not saved.
+     * [part] copied into the kjb folder as "<Artist> - <Title>.<ext>": its path; null when not saved.
      * [chosen] hears that path before anything goes there (c5): false, not written down, saves nothing. [at], a path
      * written down so by a run stopped part way, is taken again while it holds no song: never a second copy, nor an empty one.
      * [moved] hears that path as soon as the copy is there, before the scan (u6): false, not written down, takes it back.
      */
-    suspend fun save(part: File, song: CardSong, ext: String, at: String? = null, chosen: suspend (String) -> Boolean = { true }, moved: suspend (String) -> Boolean = { true }): String?
+    suspend fun save(part: Path, song: CardSong, ext: String, at: String? = null, chosen: suspend (String) -> Boolean = { true }, moved: suspend (String) -> Boolean = { true }): String?
 
     /**
      * The song at [path] as it is now, one look for all of it; null while it cannot be reached, which says nothing of it.
      * One gone has size and time 0, as java.io says it. The time is java.io's on Android, never Okio's: File.lastModified
      * has whole seconds before Android 14, and those are in the books of songs still waiting to go.
      */
-    fun stored(path: String): StoredSong? = StoredFile(File(path))
+    fun stored(path: String): StoredSong?
+
+    /** Whether the song or part at [path] is there, a file; never an error. */
+    fun isFile(path: String): Boolean
+
+    /**
+     * The song file of [size] bytes arriving at [part] ([SongArrival]): with a map of its records beside it ([keep]), else a
+     * [window] of them in memory. Its reader waits [waitMs] for a record. [whole]: a file already here.
+     */
+    fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int = SongArrival.WINDOW_RECORDS, whole: Boolean = false): SongArrival
 
     /** Whether a song of [size] bytes fits on the disk, with room to spare. */
     fun room(size: Long): Boolean
@@ -187,7 +154,7 @@ interface StoredSong {
 /** How a background job's run went: done, to be tried again, or over for good. */
 enum class FileStep { DONE, RETRY, FAILED }
 
-/** A song file as the player reads it ([app.lyrify.player.ReceivedFileDataSource]). */
+/** A song file as the player reads it. */
 interface RecordSource {
     val size: Long
 
@@ -197,11 +164,61 @@ interface RecordSource {
      */
     fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int
 
-    /** A reader opened it ([app.lyrify.player.ReceivedFileDataSource.open]). */
+    /** A reader opened it. */
     fun hold()
 
-    /** That reader let go of it ([app.lyrify.player.ReceivedFileDataSource.close]). */
+    /** That reader let go of it. */
     fun release()
+}
+
+/**
+ * A song file as its fetch fills it, record by record, while the player may read it: the phone's own
+ * ([FilePhone.arrival]). Thread-safe.
+ */
+interface SongArrival : RecordSource {
+    /** How many records it has in all. */
+    val records: Int
+
+    /** Its records stay on the disk; else only a window of them, in memory. */
+    val keep: Boolean
+
+    /** Records here: on disk, or fetched once. */
+    val count: Int
+    val complete: Boolean
+
+    /** The player moved or waits: the fetch looks again ([next]). */
+    val moved: StateFlow<Long>
+
+    /** The file will not come (tampered, gone, or let go): readers and the fetch stop waiting. */
+    var failed: Boolean
+
+    fun has(record: Int): Boolean
+
+    /** Whether [records] are here, and the first: a Camp song not playing yet plays from them without waiting (C). */
+    fun readyAt(records: IntRange): Boolean
+
+    /** The record to fetch next; null for none now. */
+    fun next(): Int?
+
+    /** The last record of one fetch from [first] (one GET). */
+    fun runEnd(first: Int): Int
+
+    /** Record [record], opened. */
+    fun put(record: Int, plain: ByteArray)
+
+    /** Writes down which records are on disk, after the records themselves ([keepRecords]). */
+    fun keepMap()
+
+    /** Lets go of the file (a window's records too); the files on disk stay. */
+    fun close()
+
+    /** Deletes its part and map: now, or once the player reading it lets go. */
+    fun delete()
+
+    companion object {
+        /** A window's records: 4 MiB, the full disk's small cache. */
+        const val WINDOW_RECORDS: Int = 64
+    }
 }
 
 /**
@@ -309,8 +326,8 @@ class SongFiles(
     private val bucket: Bucket,
     private val phone: FilePhone,
     /** Where songs arriving are kept: `noBackupFilesDir/received`. */
-    dir: File,
-    book: File,
+    private val dir: Path,
+    private val book: Path,
     /** The server new files go to: Huddle's. */
     private val host: String,
     /** The servers files are fetched from: Huddle's own. */
@@ -323,21 +340,19 @@ class SongFiles(
     private val retryMs: List<Long> = RETRY_MS,
     /** How long the player waits for a record. */
     private val waitMs: Long = WAIT_MS,
-    private val windowRecords: Int = Arrival.WINDOW_RECORDS,
+    private val windowRecords: Int = SongArrival.WINDOW_RECORDS,
     /** Where a stream the Camp moved past is let go ([played]). */
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** How long a file on request waits for its friends' answers before it goes up all the same (u6). */
     private val askMs: Long = ASK_MS,
     /** How old a look at a saved song's file may be before [playable] looks again (c5). */
     private val lookMs: Long = LOOK_MS,
-    /** Whether a song's copy is on the disk: [File.isFile]; a test holds a look there (c5). */
-    private val isFile: (File) -> Boolean = File::isFile,
+    /** Whether a song's copy is on the disk; a test holds a look there (c5). */
+    private val isFile: (String) -> Boolean = phone::isFile,
     /** The book's bytes, null only when there is none; an IOException while it cannot be read. A test fails a read there. */
-    private val readBook: (File) -> ByteArray? = { readIfThere(it.toOkioPath()) },
+    private val readBook: (Path) -> ByteArray? = ::readIfThere,
     private val fileSystem: FileSystem = FileSystem.SYSTEM,
 ) : HuddleFeatures, CampFiles, SongFilesPort {
-    private val dir: Path = dir.toOkioPath()
-    private val book: Path = book.toOkioPath()
     private val lock = Mutex()
 
     @Volatile
@@ -391,13 +406,16 @@ class SongFiles(
     val arriving: StateFlow<Map<String, Song>> = _arriving.asStateFlow()
 
     /** Files kept as they arrive, by id. */
-    private val arrivals = ConcurrentMap<String, Arrival>()
+    private val arrivals = ConcurrentMap<String, SongArrival>()
 
     /** When each upload last went on, by file id: made, or a part of it gone up ([uploading]). */
     private val uploadedAt = ConcurrentMap<String, Long>()
 
     /** A full disk's Camp songs, by id, with their file: in memory only. */
-    private val streams = ConcurrentMap<String, Pair<SongFile, Arrival>>()
+    private val streams = ConcurrentMap<String, Pair<SongFile, SongArrival>>()
+
+    /** Held to add a stream or take one out of [streams]. */
+    private val streamLock = SynchronizedObject()
 
     private val _streaming = MutableStateFlow<Map<String, String>>(emptyMap())
 
@@ -411,13 +429,13 @@ class SongFiles(
     private val landing = Mutex()
 
     /** A Camp's temporary copies (fx14): the app's own folder beside [dir], never the library's or the kjb folder. */
-    private val temporaryDir = checkNotNull(this.dir.parent) / "camp"
+    private val temporaryDir = checkNotNull(dir.parent) / "camp"
 
     /** By file id, the last look at a saved row's copies ([stat]). */
     private val looked = ConcurrentMap<String, Look>()
 
     /** Held for each look, from its clock read through its keep ([keepLook]). */
-    private val lookLock = Any()
+    private val lookLock = SynchronizedObject()
     private val looking = ConcurrentMap<String, Unit>()
 
     /** The file ids a look was asked for and not begun yet ([look]). */
@@ -853,7 +871,7 @@ class SongFiles(
                     // was left on the server is fetched again; a saved one whose file is gone (deleted, or a had copy moved, council)
                     // too, or kept as had where the same audio now is.
                     val taken = before == null || book.wants.any { it.friendId == friend.id && it.song == song && it.at > before.at }
-                    added = taken && (before == null || before.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY) || (before.stage == FileStage.SAVED && copy?.path != before.saved && before.saved?.let { File(it).isFile } != true))
+                    added = taken && (before == null || before.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY) || (before.stage == FileStage.SAVED && copy?.path != before.saved && before.saved?.let(phone::isFile) != true))
                     // A token no longer used goes, so the server can let the file go: a card sent again with another one and not
                     // taken (council), or the one a row taken again held (Grok review); owed till its ack answers (c5).
                     unused = (if (added) before?.file else file.takeIf { before != null })?.let { gone -> gone.token?.takeIf { before?.file?.token != token && it != busy }?.let { OwedAck(file.fileId, it, gone.expiresAt) } }
@@ -1066,7 +1084,7 @@ class SongFiles(
     }
 
     /** [entry]'s file kept as it arrives, made once per process, from the records on disk. */
-    private fun arrival(entry: IncomingFile): Arrival = arrivals.getOrPutAtomic(entry.fileId) { Arrival((dir / "${entry.fileId}.${entry.file.ext}").toFile(), entry.file.size, keep = true, waitMs = waitMs) }
+    private fun arrival(entry: IncomingFile): SongArrival = arrivals.getOrPutAtomic(entry.fileId) { phone.arrival((dir / "${entry.fileId}.${entry.file.ext}").toString(), entry.file.size, keep = true, waitMs = waitMs) }
 
     /**
      * The whole song arrived: its hash checked, saved into the KJB folder (a Camp's temporary copy into the app's own folder,
@@ -1074,7 +1092,7 @@ class SongFiles(
      * (4.3): the synced ones that came with it, else the usual lookup; a temporary copy's `.lrc` lies beside it, where the
      * lyrics panel reads it, and goes with it ([keep], [ended], [start]), and no lookup is made for it.
      */
-    private suspend fun finish(entry: IncomingFile, arrival: Arrival): FileStep {
+    private suspend fun finish(entry: IncomingFile, arrival: SongArrival): FileStep {
         val part = dir / "${entry.fileId}.${entry.file.ext}"
         arrival.keepMap()
         // A library not read: tried again before the whole part is read for its hash (c5), as below.
@@ -1147,7 +1165,7 @@ class SongFiles(
                 // The same audio landed meanwhile (a friend's copy of it saved first, u6): nothing saved, as [received] does.
                 // A friend's lyrics before the book says the song is here: the Camp then plays it, and the queue's lookup
                 // must not write LRCLIB's first (Grok review).
-                had ?: (kept ?: phone.save(part.toFile(), entry.song, entry.file.ext, at = now.saved, chosen = { path -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(saved = path) else it }) } != null }))
+                had ?: (kept ?: phone.save(part, entry.song, entry.file.ext, at = now.saved, chosen = { path -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(saved = path) else it }) } != null }))
                     ?.also { if (now.lyrics != null) phone.lyrics(it, now.song, now.lyrics) }
             } ?: run {
                 // Tried again while All files access is not given; else only so often (c5): then failed, or no room on a full disk.
@@ -1226,7 +1244,7 @@ class SongFiles(
      * one GET, each opened on arrival. A part not uploaded yet is asked again every [MISSING_PART_MS] while the upload is
      * not done, by the links it has; an expired link brings new ones. [got] hears how many records are here after each run.
      */
-    private suspend fun pull(file: SongFile, arrival: Arrival, got: suspend (Int) -> Unit): Pulled {
+    private suspend fun pull(file: SongFile, arrival: SongArrival, got: suspend (Int) -> Unit): Pulled {
         // All here already (a save that did not go before): nothing to ask, even once the server let it go.
         if (arrival.keep && arrival.complete) return Pulled.DONE
         val key = file.key?.let(HuddleCrypto::decode) ?: return Pulled.BROKEN
@@ -1338,7 +1356,7 @@ class SongFiles(
         return change { book -> book.copy(wants = book.wants.filterNot { it.friendId == friendId && it.song == song } + Want(friendId, song, clock())) } != null
     }
 
-    override suspend fun onDisk(path: String): Boolean = withContext(io) { isFile(File(path)) }
+    override suspend fun onDisk(path: String): Boolean = withContext(io) { isFile(path) }
 
     /**
      * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
@@ -1506,7 +1524,7 @@ class SongFiles(
     }
 
     /** Whether [entry]'s saved copy (in the kjb folder, or as had) and its copy kept for a Camp are on the disk now: the one look (c5). */
-    private fun stat(entry: IncomingFile) = Look(TimeSource.Monotonic.markNow(), entry.saved, entry.saved?.let { isFile(File(it)) } == true, isFile((temporaryDir / "${entry.fileId}.${entry.file.ext}").toFile()))
+    private fun stat(entry: IncomingFile) = Look(TimeSource.Monotonic.markNow(), entry.saved, entry.saved?.let(isFile) == true, isFile((temporaryDir / "${entry.fileId}.${entry.file.ext}").toString()))
 
     /**
      * [entry] looked at and kept, one look at a time: the last to look at the disk is the one kept, never an older look (c5).
@@ -1557,9 +1575,9 @@ class SongFiles(
     override fun fetch(file: SongFile, how: CampFetch) {
         if (file.host !in hosts || file.key == null || file.token == null) return
         if (how == CampFetch.STREAM) {
-            val arrival = Arrival((dir / file.fileId).toFile(), file.size, keep = false, waitMs = waitMs, window = windowRecords)
+            val arrival = phone.arrival((dir / file.fileId).toString(), file.size, keep = false, waitMs = waitMs, window = windowRecords)
             // With [streaming] at once: a Camp moving past the song in between leaves no stream named there (Grok review).
-            synchronized(streams) {
+            synchronized(streamLock) {
                 if (file.fileId in streams) return
                 streams[file.fileId] = file to arrival
                 _streaming.update { it + (file.fileId to file.hash) }
@@ -1675,7 +1693,7 @@ class SongFiles(
     override fun played(hash: String) {
         streams.entries.filter { it.value.first.hash == hash }.forEach { (fileId, stream) ->
             // Let go once: the follower's and the Camp's end may both come for it.
-            synchronized(streams) {
+            synchronized(streamLock) {
                 streams.remove(fileId) ?: return@forEach
                 _streaming.update { it - fileId }
             }
@@ -1726,7 +1744,7 @@ class SongFiles(
                 // stopped half way by the activity's scope going (council): the lyrics are handed on after it, below.
                 else -> entry.saved?.let { temporary ->
                     withContext(NonCancellable) {
-                        phone.save(File(temporary), entry.song, entry.file.ext, moved = { path ->
+                        phone.save(temporary.toPath(), entry.song, entry.file.ext, moved = { path ->
                             change { book ->
                                 book.copy(
                                     incoming = book.incoming.map {
@@ -1880,7 +1898,7 @@ class SongFiles(
         return when (entry.stage) {
             // Theirs kept for the Camp beside this phone's copy of it (council P1): read at their offsets, never this phone's file,
             // also once the Camp is over (Grok review).
-            FileStage.SAVED -> ((temporaryDir / "$fileId.${entry.file.ext}").toFile().takeIf { it.isFile } ?: entry.saved?.takeUnless { entry.had }?.let(::File))?.let { Arrival(it, entry.file.size, keep = true, waitMs = waitMs, whole = true) }
+            FileStage.SAVED -> ((temporaryDir / "$fileId.${entry.file.ext}").toString().takeIf(phone::isFile) ?: entry.saved?.takeUnless { entry.had })?.let { phone.arrival(it, entry.file.size, keep = true, waitMs = waitMs, whole = true) }
             FileStage.WAITING, FileStage.RECEIVING -> arrival(entry).also { scope.launch { receive(fileId) } }
             else -> null
         }
@@ -1892,12 +1910,12 @@ class SongFiles(
     }
 
     /** The book's song files received set to [incoming], written as a download's change writes them: for tests. */
-    internal suspend fun putIncoming(incoming: List<IncomingFile>) {
+    suspend fun putIncoming(incoming: List<IncomingFile>) {
         checkNotNull(change { it.copy(incoming = incoming) }) { "song files: the book was not written" }
     }
 
     /** A full disk's Camp songs ([streaming]) set to [streams], as a fetch sets them: for tests. */
-    internal fun putStreaming(streams: Map<String, String>) {
+    fun putStreaming(streams: Map<String, String>) {
         _streaming.value = streams
     }
 
@@ -1972,7 +1990,7 @@ class SongFiles(
      */
     private suspend fun loaded(): FileBook? = kept ?: withContext(Dispatchers.IO) {
         try {
-            val bytes = readBook(book.toFile()) ?: return@withContext FileBook()
+            val bytes = readBook(book) ?: return@withContext FileBook()
             try {
                 JSON.decodeFromString(FileBook.serializer(), bytes.decodeToString())
             } catch (e: IllegalArgumentException) {
@@ -2047,14 +2065,6 @@ class SongFiles(
          */
         fun inKjbFolder(path: String): Boolean = songInKjbFolder(path)
 
-        /**
-         * Where received songs are saved on the volume at [root] (item 139): the kjb folder there is, in any case, at the
-         * top or in Music, the top one first; else a new Music/kjb.
-         */
-        fun kjbFolder(root: File): File = listOf(root, File(root, MUSIC)).firstNotNullOfOrNull { folder ->
-            folder.listFiles().orEmpty().filter { it.isDirectory && it.name.equals(KJB, ignoreCase = true) }.minByOrNull { it.name }
-        } ?: File(root, "$MUSIC/$KJB")
-
         /** The scheme a song arriving plays by: `kjbfile://<fileId>` ([source]). */
         const val SCHEME: String = SONG_FILE_SCHEME
 
@@ -2092,10 +2102,8 @@ class SongFiles(
         private const val SAME_LENGTH_MAX = 8
 
         /** The runs a song all here is tried to be saved in, All files access given (c5): then it failed. */
-        internal const val SAVE_TRIES = 5
+        const val SAVE_TRIES = 5
 
-        private const val KJB = KJB_FOLDER
-        private const val MUSIC = "Music"
         private const val KEY_BYTES = 32
         private const val PARALLEL_PARTS = 3
         private const val DONE_ROUNDS = 4

@@ -246,7 +246,7 @@ class LyricsPipeline(
     }
 
     /**
-     * Writes the synced [lrc] a friend's KJB sent with [track]'s song file (4.3, huddle/SongFiles.kt) as its `.lrc`, through
+     * Writes the synced [lrc] a friend's KJB sent with [track]'s song file (4.3, huddle/SongFilesCore.kt) as its `.lrc`, through
      * the same marker, exclusive create and hash as LRCLIB's, so KJB can remove it; recorded as [status], the sender's
      * ([LyricsStatus.SYNCED], or the AI's two), as from the song file itself ([LyricsSource.TAGS]: they came with it, never
      * this phone's AI, so a write that fails is looked up again and one the app's death cut short reads as synced). Only where the song has no `.lrc` and no lyrics the user made or removed, and only lyrics Samsung Music shows

@@ -18,6 +18,7 @@ import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.Path
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -121,9 +122,9 @@ class SongFilesUnreadableTest {
         wren.queued.clear()
         var reads = 0
         val files = SongFiles(
-            wren, server, server, wren, File(wren.root, "received"), File(wren.root, SongFilesGoldenPhone.BOOK), GoldenServer.HOST, listOf(GoldenServer.HOST),
+            wren, server, server, wren, File(wren.root, "received").toOkioPath(), wren.book().toOkioPath(), GoldenServer.HOST, listOf(GoldenServer.HOST),
             { GoldenServer.END + 1 }, SecureRandom(), backgroundScope, retryMs = listOf(1),
-            readBook = { book -> if (reads++ == 0) throw IOException("out of reach") else book.readBytes() },
+            readBook = { book -> if (reads++ == 0) throw IOException("out of reach") else book.toFile().readBytes() },
         )
         files.start()
         assertTrue("its part stays", part.isFile)
@@ -257,8 +258,8 @@ class SongFilesUnreadableTest {
 
     /** [wren]'s KJB, its book read by [readBook] and again after a second; its work in [scope]. */
     private fun started(wren: SongFilesGoldenPhone, scope: CoroutineScope, phone: FilePhone = wren, fileSystem: FileSystem = FileSystem.SYSTEM, readBook: (File) -> ByteArray?) = SongFiles(
-        wren, server, server, phone, File(wren.root, "received"), wren.book(), GoldenServer.HOST, listOf(GoldenServer.HOST),
-        { SongFilesGoldenPhone.NOW }, SecureRandom(), scope, retryMs = listOf(1_000), readBook = readBook, fileSystem = fileSystem,
+        wren, server, server, phone, File(wren.root, "received").toOkioPath(), wren.book().toOkioPath(), GoldenServer.HOST, listOf(GoldenServer.HOST),
+        { SongFilesGoldenPhone.NOW }, SecureRandom(), scope, retryMs = listOf(1_000), readBook = { readBook(it.toFile()) }, fileSystem = fileSystem,
     )
 
     private fun ask(number: Int) = Message.CampSignal(

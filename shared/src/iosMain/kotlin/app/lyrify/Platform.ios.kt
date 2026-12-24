@@ -135,7 +135,7 @@ internal actual fun syncFile(path: Path) {
 }
 
 // Okio's open here throws FileNotFoundException for ENOENT alone.
-actual fun readIfThere(path: Path): ByteArray? = try {
+internal actual fun readIfThere(path: Path): ByteArray? = try {
     FileSystem.SYSTEM.read(path) { readByteArray() }
 } catch (_: FileNotFoundException) {
     null

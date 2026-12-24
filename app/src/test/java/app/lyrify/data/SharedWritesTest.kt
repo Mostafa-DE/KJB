@@ -416,7 +416,7 @@ class SharedWritesTest {
             "cut/CutFiles.kt",
             "downloads/DownloadRunner.kt",
             "dupes/SongTrash.kt",
-            "huddle/SongFiles.kt",
+            "huddle/PhoneFiles.kt",
             "lyrics/LrcEdits.kt",
             "lyrics/LyricsPipeline.kt",
             "tags/SafeWriter.kt",
