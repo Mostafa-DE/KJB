@@ -25,11 +25,11 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
-import okio.Sink
 import okio.Source
 
 /**
@@ -219,7 +219,7 @@ class OkioSettingsFilesTest {
     fun `a change that leaves the settings as they are writes no file so one that cannot be written does not fail it`() = runBlocking {
         write(file, SettingsJson.encode(asked(Settings())))
         val unwritable = object : ForwardingFileSystem(files) {
-            override fun sink(file: Path, mustCreate: Boolean): Sink = throw IOException("made up")
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle = throw IOException("made up")
         }
         val store = store(fileSystem = unwritable)
         assertTrue(store.update { it.copy() })
