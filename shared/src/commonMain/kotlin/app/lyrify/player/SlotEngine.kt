@@ -436,16 +436,16 @@ class SlotEngine(
      * The graph kept running with nothing to sound, for a live Camp's hold in the background: iOS then keeps KJB going, and
      * [rest] is refused. False when it did not start.
      */
-    fun stayAwake(on: Boolean): Boolean {
+    fun stayAwake(on: Boolean): Boolean = entry {
         awake = on && (graph.running || graph.start())
-        return awake
+        awake
     }
 
     /** The graph rests till the next play; false, and it does not, while it is asked to play or a live Camp holds or waits at a song's end. */
-    fun rest(): Boolean {
-        if (playWhenReady || awake || campWaits && atItemEnd) return false
+    fun rest(): Boolean = entry {
+        if (playWhenReady || awake || campWaits && atItemEnd) return@entry false
         if (graph.running) graph.rest()
-        return true
+        true
     }
 
     /** Ticked while it is asked to play, then rested once its last sound is out and [rest] is not refused. */
@@ -469,7 +469,7 @@ class SlotEngine(
     }
 
     /** Stopped for good, its [graph] too. */
-    fun release() {
+    fun release() = entry {
         drop()
         graph.release()
     }
@@ -534,6 +534,7 @@ class SlotEngine(
         } finally {
             told.clear()
             entered = false
+            _rendering.value = graph.running
         }
     }
 
