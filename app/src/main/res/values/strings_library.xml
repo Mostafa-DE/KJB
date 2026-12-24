@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Library: the tabs, collection pages, the song sheet and Add to (milestones LC and L1). -->
-<resources xmlns:tools="http://schemas.android.com/tools">
+<resources>
     <!-- The list header -->
     <string name="lib_shuffle">Shuffle</string>
     <string name="lib_play">Play</string>
@@ -9,33 +9,9 @@
         <item quantity="one">song</item>
         <item quantity="other">songs</item>
     </plurals>
-    <plurals name="lib_noun_albums">
-        <item quantity="one">album</item>
-        <item quantity="other">albums</item>
-    </plurals>
-    <plurals name="lib_noun_artists">
-        <item quantity="one">artist</item>
-        <item quantity="other">artists</item>
-    </plurals>
-    <plurals name="lib_noun_folders">
-        <item quantity="one">folder</item>
-        <item quantity="other">folders</item>
-    </plurals>
-    <plurals name="lib_noun_playlists">
-        <item quantity="one">playlist</item>
-        <item quantity="other">playlists</item>
-    </plurals>
-    <plurals name="lib_noun_genres">
-        <item quantity="one">genre</item>
-        <item quantity="other">genres</item>
-    </plurals>
     <plurals name="lib_songs">
         <item quantity="one">%d song</item>
         <item quantity="other">%d songs</item>
-    </plurals>
-    <plurals name="lib_albums">
-        <item quantity="one">%d album</item>
-        <item quantity="other">%d albums</item>
     </plurals>
     <plurals name="lib_minutes">
         <item quantity="one">%d min</item>
@@ -47,46 +23,18 @@
     <string name="lib_after_dot">" · %1$s"</string>
 
     <!-- Sorting -->
-    <string name="lib_sort">Sort</string>
-    <string name="lib_sort_filter">Sort and filter</string>
-    <string name="lib_sort_albums">Sort albums</string>
-    <string name="lib_sort_artists">Sort artists</string>
     <string name="lib_sort_title">Title</string>
-    <string name="lib_sort_artist">Artist</string>
-    <string name="lib_sort_album">Album</string>
-    <string name="lib_sort_year">Year</string>
-    <string name="lib_sort_name">Name</string>
-    <string name="lib_sort_most_songs">Most songs</string>
     <string name="lib_sort_track">Track</string>
     <!-- Favourites' songs and a playlist in the order the user put them in, the one the drag handles change. -->
     <string name="lib_sort_custom">Custom order</string>
     <!-- Not played's own order: the songs never played first, the newest added first, then those played longest ago. -->
     <string name="lib_sort_never_played_first">Never played first</string>
-    <string name="lib_show">Show</string>
-    <string name="lib_filter_all">All</string>
-    <string name="lib_filter_plain">Plain lyrics</string>
-    <string name="lib_filter_plain_short">Plain</string>
-    <string name="lib_filter_none">No lyrics</string>
     <string name="lib_done">Done</string>
-    <string name="lib_this_month">This month</string>
-    <!-- The heading for songs without an artist or album, when sorted by them. -->
-    <string name="lib_no_name">Unnamed</string>
 
     <!-- Song rows -->
-    <string name="lib_mark_synced">Synced lyrics</string>
-    <string name="lib_mark_plain">Lyrics</string>
-    <string name="lib_playing">Playing</string>
-    <string name="lib_mark_synced_short">Synced</string>
-    <!-- TalkBack name of a row's "⋯". -->
-    <string name="lib_more_for">More for %1$s</string>
     <string name="lib_select">Select</string>
-    <!-- TalkBack actions of a row in a custom order, where a drag handle moves it. -->
-    <string name="lib_move_up">Move up</string>
-    <string name="lib_move_down">Move down</string>
 
     <!-- The tabs and their pages -->
-    <string name="lib_no_songs">Songs on your phone show here.</string>
-    <string name="lib_show_all">Show all</string>
     <string name="lib_unreadable_title">Can\'t read your songs</string>
     <string name="lib_unreadable">Turn on All files access in Settings.</string>
     <string name="lib_unknown_album">Unknown album</string>
@@ -94,10 +42,6 @@
     <string name="lib_none_yet">None yet</string>
     <string name="lib_queues">Queues</string>
     <!-- The Queues row's line: every queue, the one playing too. Never shown for none. -->
-    <plurals name="lib_queues_count">
-        <item quantity="one">%d queue</item>
-        <item quantity="other">%d queues</item>
-    </plurals>
     <string name="lib_built_for_you">Built for you</string>
     <string name="lib_favourites">Favourites</string>
     <string name="lib_most_played">Most played</string>
@@ -127,7 +71,6 @@
     </plurals>
     <string name="lib_gone_title">Not on your phone</string>
     <string name="lib_gone">It was moved, renamed or deleted.</string>
-    <string name="lib_skip_sentence">Songs in a skipped folder stay on your phone but leave your library.</string>
 
     <!-- Collection pages -->
     <string name="lib_favourite_song">Favourite this song</string>
@@ -197,15 +140,6 @@
     <string name="lib_new_queue">New queue</string>
     <string name="lib_added">Added</string>
 
-    <!-- Where a queue comes from, its name to start with: "Album · Harbour Glass". -->
-    <string name="lib_source_album">Album · %1$s</string>
-    <string name="lib_source_artist">Artist · %1$s</string>
-    <string name="lib_source_folder">Folder · %1$s</string>
-    <string name="lib_source_genre">Genre · %1$s</string>
-    <string name="lib_source_playlist">Playlist · %1$s</string>
-    <string name="lib_source_search">Search · %1$s</string>
-    <string name="lib_source_picked">Picked · %1$s</string>
-
     <!-- Selection -->
     <plurals name="lib_selected">
         <item quantity="one">%d selected</item>
@@ -214,31 +148,6 @@
     <string name="lib_add">Add</string>
     <string name="lib_more">More</string>
 
-    <!-- Toasts after a song action -->
+    <!-- A toast's action after a change that can be taken back -->
     <string name="lib_undo">Undo</string>
-    <string name="lib_plays_next">Plays next</string>
-    <string name="lib_added_to_queue">Added to queue</string>
-    <string name="lib_added_to">Added to %1$s</string>
-    <plurals name="lib_added_songs">
-        <item quantity="one">Added %1$d song to %2$s</item>
-        <item quantity="other">Added %1$d songs to %2$s</item>
-    </plurals>
-    <!-- "Added 5 songs to Road trip, 2 already there": a queue holds a song once. -->
-    <plurals name="lib_added_already" tools:ignore="PluralsCandidate">
-        <item quantity="one">Added %1$d song to %2$s, %3$d already there</item>
-        <item quantity="other">Added %1$d songs to %2$s, %3$d already there</item>
-    </plurals>
-    <string name="lib_already_in">Already in %1$s</string>
-    <plurals name="lib_all_already_in">
-        <item quantity="one">%1$d song is already in %2$s</item>
-        <item quantity="other">All %1$d songs are already in %2$s</item>
-    </plurals>
-    <string name="lib_favourites_added">Added to Favourites</string>
-    <string name="lib_favourites_removed">Removed from Favourites</string>
-    <string name="lib_made">%1$s made</string>
-    <string name="lib_removed_from">Removed from %1$s</string>
-    <string name="lib_removed_from_queue">Removed from queue</string>
-    <string name="lib_renamed">Renamed</string>
-    <string name="lib_playlist_deleted">Playlist deleted</string>
-    <string name="lib_not_saved">Couldn\'t save. Try again.</string>
 </resources>

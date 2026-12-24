@@ -395,7 +395,7 @@ class CampScreenTest {
         val cover = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun CoverFace(").substringBefore("\n}\n")
         assertTrue(cover.contains("campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable("))
         // The app's double taps say the reason, with no favourite kept.
-        assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason, target.icon))"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason, target.icon))"))
     }
 
     @Test

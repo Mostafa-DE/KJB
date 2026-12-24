@@ -7,9 +7,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -18,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -27,6 +32,8 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -39,8 +46,10 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -152,17 +161,80 @@ class SongMenuSheetTest {
         compose.setContent { Shell { Box { ToastSlot(); SongSheetsHost(gone, ui) } } }
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
-        settle()
-        compose.onAllNodesWithText(text(R.string.lib_removed_from_queue)).assertCountEquals(0)
+        // Bounded: its words are read off the main thread, and a toast, if one comes, comes well within this.
+        runCatching { compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).assertCountEquals(0)
         compose.runOnIdle { gone.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2))) }
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
         settle()
         assertEquals(listOf(1L), book().items.map { it.uid })
-        compose.onNodeWithText(text(R.string.lib_removed_from_queue)).assertExists()
+        // Its words are read off the main thread.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithText(text(R.string.lib_undo)).performClick()
         settle()
         assertEquals(listOf(1L, 2L), book().items.map { it.uid })
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun hideAndRemoveFromPlaylistChangeTheGraphsOwnSettingsAndPlaylists() {
+        val stored = MutableStateFlow(Settings())
+        val removed = mutableListOf<Pair<String, Set<Int>>>()
+        val ferry = LibraryUi(ui.state, ui.settings, PlaylistsState(playlists = listOf(Playlist("p1", "Night Ferry", listOf(lantern.ref, bell.ref), createdAt = 1))), ledgerState = mutableStateOf(LedgerState()))
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Playlist("p1", 1)))
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val settings = object : SettingsStore {
+                        override val settings = stored
+                        override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value) }
+                    }
+                    override val playlists = object : PlaylistStore by app.playlists {
+                        override suspend fun removeAt(id: String, positions: Set<Int>) = removed.add(id to positions)
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { Box { ToastSlot(); SongSheetsHost(sheets, ferry) } } }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_remove_from_playlist)).performScrollTo().performClick()
+        settle()
+        assertEquals(listOf("p1" to setOf(1)), removed)
+        assertEquals(emptyList<SongRef>(), stored.value.library.hiddenSongs)
+        // Its message floats over the next sheet's last rows, whenever its words are read: it goes before a row is tapped.
+        val said = sharedWords("lib_removed_from", "Night Ferry")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(said).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(said).performSemanticsAction(SemanticsActions.Dismiss)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(said).assertCountEquals(0)
+        compose.runOnIdle { sheets.show(OpenSheet.Menu(bell.ref, SheetPlace.Playlist("p1", 1))) }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_hide)).performScrollTo().performClick()
+        settle()
+        assertEquals(listOf(bell.ref), stored.value.library.hiddenSongs)
+        assertEquals(1, removed.size)
+        compose.waitUntil(5_000) { listOf(sharedWords("lib_hidden"), text(R.string.lib_undo)).all { compose.onAllNodesWithText(it).fetchSemanticsNodes().size == 1 } }
+        compose.onNodeWithText(text(R.string.lib_undo)).performClick()
+        settle()
+        assertEquals(emptyList<SongRef>(), stored.value.library.hiddenSongs)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theSelectionsBarAddsItsSongsAsPickedWithHowMany() {
+        val sheets = SongSheets()
+        lateinit var nav: Navigator
+        compose.setContent {
+            Shell {
+                nav = LocalNavigator.current
+                SelectionHost(SongSelection(setOf(lantern.path, bell.path)), listOf(lantern, bell), loaded = true, ui, sheets) {}
+                nav.selectionBar?.invoke()
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_add)).performClick()
+        compose.waitForIdle()
+        assertEquals(OpenSheet.AddTo(listOf(lantern.ref, bell.ref), QueueSource(SourceKind.PICKED, "picked", "2 songs"), "Picked · 2 songs"), sheets.open)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -240,6 +312,38 @@ class SongMenuSheetTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun withNoSongSheetsARowHasNoMoreAHoldPicksNothingAndTheHeaderHasNoAddAll() {
+        val app = uiGraph
+        var sheets by mutableStateOf(true)
+        compose.setContent {
+            val graph = remember(sheets) {
+                object : UiGraph by app {
+                    override val features = app.features.copy(songSheets = sheets)
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell {
+                    SongListFrame(ui, listOf(lantern, bell), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }) { list ->
+                        item { ListHeader(2, "songs", list::shuffle, { list.play() }, onAddAll = list::addAll) }
+                        songRows(list)
+                    }
+                }
+            }
+        }
+        fun holds() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes().size
+        fun mores() = compose.onAllNodesWithContentDescription(sharedWords("lib_more_for", "Tide Bell")).fetchSemanticsNodes().size
+        fun addAlls() = compose.onAllNodesWithContentDescription("Add all 2 songs").fetchSemanticsNodes().size
+        compose.waitForIdle()
+        assertEquals(1 to 2, mores() to holds())
+        assertEquals(1, addAlls())
+        sheets = false
+        compose.waitForIdle()
+        assertEquals(0 to 0, mores() to holds())
+        assertEquals(0, addAlls())
+        compose.onNodeWithContentDescription("Tide Bell", substring = true).assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun shareOnASongWithLyricsAsksSongOrLyricsThenSharesTheWordsOrTheFile() {
         val folder = createTempDirectory("kjb-lyrics").toFile()
         try {
@@ -306,7 +410,7 @@ class SongMenuSheetTest {
     }
 
     private fun more(title: String) {
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_more_for, title)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("lib_more_for", title)).performClick()
         compose.waitForIdle()
     }
 

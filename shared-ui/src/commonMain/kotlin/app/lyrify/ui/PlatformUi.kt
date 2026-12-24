@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
@@ -74,15 +75,16 @@ internal enum class Glyph {
     PHOTO_LIBRARY, HIDE_IMAGE,
     BLUETOOTH, DRAG_INDICATOR, HEADPHONES, LOCAL_FIRE_DEPARTMENT, LOGOUT, PERSON, SKIP_NEXT_FILL, STOP_CIRCLE,
     ADD_REACTION, EXPAND_LESS, EXPAND_MORE, MAIL, SETTINGS,
-    ALBUM, CHECK_CIRCLE, EDIT, HISTORY, SWAP_HORIZ, VISIBILITY_OFF,
-    CHECKLIST,
+    ALBUM, CHECK_CIRCLE, EDIT, HISTORY, SWAP_HORIZ, VISIBILITY_OFF, FOLDER_OFF,
+    CHECKLIST, MERGE, PLAYLIST_REMOVE, QUEUE_PLAY_NEXT, GRAPHIC_EQ,
+    FOLDER_FILL, SCHEDULE, TIMER_OFF,
+    CATEGORY, CALENDAR_MONTH, FLAG,
     CHAPTER_NEXT, CHAPTER_PREVIOUS, EXPLORE, FORMAT_LIST_NUMBERED, FORWARD_5, FORWARD_10, FORWARD_15, FORWARD_30,
     REPEAT, REPEAT_ONE, REPLAY_5, REPLAY_10, REPLAY_15, REPLAY_30, SKIP_PREVIOUS_FILL,
-    GRAPHIC_EQ, SNOOZE, SPEED,
-    MERGE,
+    SNOOZE, SPEED,
     DESCRIPTION,
     BOOKMARK, BOOKMARK_ADD,
-    REMOVE, RESUME, SPEAKER, TIMER_OFF,
+    REMOVE, RESUME, SPEAKER,
 }
 
 /**
@@ -197,6 +199,9 @@ internal fun nameScriptOf(letter: String): NameScript {
 @HiddenFromObjC
 expect fun rememberTouchExploring(): Boolean
 
+/** Test tags under this node are resource ids too, as UiAutomator finds them on Android; nothing on the iPhone. */
+internal expect fun SemanticsPropertyReceiver.tagsAsResourceIds()
+
 /** Keeps the system's back gesture off this area, as Android's systemGestureExclusion; nothing on the iPhone. */
 internal expect fun Modifier.systemGestureExclusion(): Modifier
 
@@ -266,3 +271,7 @@ private val NAME_SCRIPTS = intArrayOf(
     0x2A700, 0x2B739, 6, 0x2B740, 0x2B81D, 6, 0x2B820, 0x2CEA1, 6, 0x2CEB0, 0x2EBE0, 6,
     0x2F800, 0x2FA1D, 6, 0x30000, 0x3134A, 6, 0x31350, 0x323AF, 6,
 )
+
+/** Tells the phone a start is done, what it opened on in view: Android's "fully drawn"; nothing on the iPhone. */
+@Composable
+internal expect fun ReportDrawn()

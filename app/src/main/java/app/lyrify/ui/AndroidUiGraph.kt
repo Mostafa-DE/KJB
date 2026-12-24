@@ -6,9 +6,12 @@ import android.content.Intent
 import android.content.res.Resources
 import android.media.MediaRouter2
 import android.os.Build
-import android.provider.Settings
+import android.provider.Settings as SystemSettings
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Dp
 import app.lyrify.Lyrify
@@ -16,7 +19,6 @@ import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
-import app.lyrify.data.LedgerState
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -25,51 +27,56 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFilesPort
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
-import app.lyrify.library.PlaylistsState
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.settings.LibraryTab
+import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.SuggestionSettings
+import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Target
 import app.lyrify.stats.TargetKind
 import app.lyrify.suggestions.SuggestionsGraph
+import app.lyrify.tags.NameKind
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.datetime.YearMonth
+import kotlinx.datetime.toJavaYearMonth
 
 /** [UiGraph] on Android: each member forwards to the graphs its screen read before it moved, so what they own stays. */
 class AndroidUiGraph(
     private val context: Context,
-    private val resources: Resources,
-    private val toasts: ToastState,
+    // Both unread: other branches still pass them. They go once the U3 and U4 lanes have landed.
+    resources: Resources,
+    toasts: ToastState,
 ) : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, suggestions = true,
+        huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, otherPlayers = true, songSheets = true, suggestions = true,
+        books = true, newPlaylists = true, backupFiles = true,
     )
-
-    override suspend fun addFavourite(target: FavouriteTarget) {
-        val playlists = LibraryGraph.playlists(context)
-        val now = playlists.state.first()
-        val library = (LibraryGraph.repository(context).state.value as? LibraryState.Ready)?.library
-        toasts.say(resources, SongActions(Lyrify.playback(context), playlists).addFavourite(target, now, library))
-    }
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
     override val settings: SettingsStore get() = Lyrify.settings(context)
 
     override val library: StateFlow<LibraryState> get() = LibraryGraph.repository(context).state
 
-    override val playlists: Flow<PlaylistsState> get() = LibraryGraph.playlists(context).state
+    override val playlists: PlaylistStore get() = LibraryGraph.playlists(context)
+
+    override val plays: PlaysQuery get() = Lyrify.plays(context)
+
+    override val playsWritten: StateFlow<Int> get() = StatsGraph.counter(context).written
 
     override val favourites: FavouritesPort get() = LibraryGraph.favourites(context)
 
@@ -86,6 +93,8 @@ class AndroidUiGraph(
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
 
     override fun huddleInFront(): Job = HuddleGraph.push(context).inFront()
+
+    override suspend fun noticesUndecided(): Boolean = false
 
     override val player: PlayerUiPort get() = PlayerGraph.connection(context)
 
@@ -109,7 +118,18 @@ class AndroidUiGraph(
     }
 
     @Composable
-    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = SongPickerScreen(ledger, onDismiss) { onPick(it.path) }
+    override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = SongSheetsHost(sheets, ui, onActed)
+
+    @Composable
+    override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) =
+        SelectionHost(selection, list, loaded, ui, sheets, onChange)
+
+    @Composable
+    override fun RecapCard(month: YearMonth, modifier: Modifier) = RecapStartCard(month.toJavaYearMonth(), modifier)
+
+    @Composable
+    override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) =
+        app.lyrify.ui.SameNamesLine(if (tab == LibraryTab.ALBUMS) NameKind.ALBUM else NameKind.ARTIST, library, modifier)
 
     @Composable
     override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = rememberAppIcon(packageName, size)
@@ -130,7 +150,7 @@ class AndroidUiGraph(
     override fun playOn(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && MediaRouter2.getInstance(context).showSystemOutputSwitcher()) return true
         val panel = Intent(MEDIA_OUTPUT_PANEL).putExtra(MEDIA_OUTPUT_PACKAGE, context.packageName)
-        return listOf(panel, Intent(Settings.ACTION_BLUETOOTH_SETTINGS)).any { intent ->
+        return listOf(panel, Intent(SystemSettings.ACTION_BLUETOOTH_SETTINGS)).any { intent ->
             try {
                 context.startActivity(intent)
                 true
@@ -139,6 +159,30 @@ class AndroidUiGraph(
             }
         }
     }
+
+    @Composable
+    override fun rememberRecapDue(settings: Settings): State<RecapDue?> = app.lyrify.ui.rememberRecapDue(settings)
+
+    @Composable
+    override fun BuiltForYouShelf(ui: LibraryUi) = app.lyrify.ui.BuiltForYouShelf(ui)
+
+    @Composable
+    override fun rememberWeeklyLine(library: Library, settings: SuggestionSettings): String = weeklyLine(rememberWeekly(library, settings))
+
+    @Composable
+    override fun rememberOnRepeatLine(library: Library): String = onRepeatLine(rememberOnRepeat(library))
+
+    @Composable
+    override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = app.lyrify.ui.BooksTab(library, padding, reselect, inLibrary = true, head)
+
+    @Composable
+    override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit {
+        val m3u = rememberM3uActions()
+        return { close -> PlaylistsM3uRows(m3u, close) }
+    }
+
+    @Composable
+    override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) = app.lyrify.ui.LibraryUnavailable(state, modifier)
 
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Downloads.answer(context, song, path, yes)
 
