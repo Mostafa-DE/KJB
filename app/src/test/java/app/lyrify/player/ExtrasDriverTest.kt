@@ -166,14 +166,18 @@ class ExtrasDriverTest {
         assertEquals(listOf(mark), storage.stored.bookmarksOf(short.path))
     }
 
-    /** `song-state.json` whose read fails, as a busy or failing disk does: nothing may be written after such a read. */
-    private class FailingRead : DataStore<SongState> {
+    /** `song-state.json` whose reads fail while [fails], as a busy or failing disk's do: nothing may be written after such a read. */
+    private class FailingRead(var stored: SongState = SongState()) : DataStore<SongState> {
+        var fails = true
         var writes = 0
-        override val data: Flow<SongState> = flow { throw IOException("read failed") }
+        override val data: Flow<SongState> = flow {
+            if (fails) throw IOException("read failed")
+            emit(stored)
+        }
 
         override suspend fun updateData(transform: suspend (t: SongState) -> SongState): SongState {
             writes++
-            return transform(SongState())
+            return transform(stored).also { stored = it }
         }
     }
 
@@ -193,6 +197,24 @@ class ExtrasDriverTest {
         assertEquals(0, disk.writes)
         assertFalse(extras.readable)
         assertEquals(listOf("song state not read: IOException"), logs)
+    }
+
+    @Test
+    fun `song state that can be read only after the start is left out for the run, as it was, and only what was set meanwhile shows`() = runTest {
+        val kept = SongState(usual = Speed(1.25f), places = mapOf(long.path to 60_000L))
+        val disk = FailingRead(kept)
+        val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+        runCurrent()
+        extras.change { it.withPlace(other.song, 30_000) }
+
+        disk.fails = false
+        advanceTimeBy(600_000)
+
+        assertEquals(mapOf(other.path to 30_000L), extras.state.value.places)
+        assertEquals(Speed(), extras.state.value.usual)
+        assertFalse(extras.readable)
+        assertEquals(0, disk.writes)
+        assertEquals(kept, disk.stored)
     }
 
     // Books (books/BookPlayback.kt)

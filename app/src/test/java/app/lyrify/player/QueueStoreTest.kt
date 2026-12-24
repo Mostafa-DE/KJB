@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
@@ -492,10 +493,14 @@ class QueueStoreTest {
         assertEquals(emptyList<String>(), logs)
     }
 
-    /** `queues.json` on disk whose first read fails, as a busy or failing disk does; the writes after it reach the file. */
+    /** `queues.json` on disk whose reads fail while [fails], as a busy or failing disk's do; the writes after it reach the file. */
     private class FailingRead(private val disk: DataStore<QueueBook>) : DataStore<QueueBook> by disk {
+        var fails = true
         var writes = 0
-        override val data: Flow<QueueBook> = flow { throw IOException("read failed") }
+        override val data: Flow<QueueBook> = flow {
+            if (fails) throw IOException("read failed")
+            emitAll(disk.data)
+        }
 
         override suspend fun updateData(transform: suspend (t: QueueBook) -> QueueBook): QueueBook {
             writes++
@@ -527,5 +532,29 @@ class QueueStoreTest {
         assertEquals(before, file.readText())
         assertFalse(places.exists())
         assertEquals(listOf("queues not read: IOException"), logs)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues json that can be read only after the start is left out for the run, as it was, and only what was played meanwhile shows`() = runTest {
+        val file = File(folder.root, "queues.json")
+        val disk = FailingRead(queuesStore(file, folder.root, scope, clock = { 7 }) {}.also { it.updateData { book() } })
+        val before = file.readText()
+        val core = PlayerCore(QueueFiles(disk, PlaceFile(File(folder.root, "playback.json")), StandardTestDispatcher(testScheduler)) { logs += it }, backgroundScope, wall = { currentTime }, log = { logs += it })
+        core.ready.first { it }
+        core.switch { it.play(folderSongs, 0, folderSource, currentTime) }
+        val made = core.book.value
+
+        disk.fails = false
+        repeat(20) {
+            advanceTimeBy(30_000)
+            // The store itself works, off the test's clock.
+            assertEquals(book().queues.size, disk.data.first().queues.size)
+        }
+
+        assertEquals(made, core.book.value)
+        assertFalse(core.stored)
+        assertEquals(0, disk.writes)
+        assertEquals(before, file.readText())
     }
 }
