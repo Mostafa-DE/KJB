@@ -10,6 +10,7 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -168,6 +169,34 @@ class IosShellTest {
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         // Playlists' own page: Library's pager also places that list, off the screen, before the tap.
         waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("2 playlists") and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aRowWhosePageIsNotOnTheIPhoneYetOpensOneWithAWayBack() = runComposeUiTest {
+        val graph = object : UiGraph by offline {
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(emptyList(), Settings())))
+        }
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        waitForIdle()
+        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
+        // Library's pager also places that list, off the screen.
+        val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
+        val favourites = hasContentDescription("Favourites, ", substring = true) and hasClickAction() and onScreen
+        waitFor(favourites)
+        onNode(favourites).performClick()
+        waitFor(hasContentDescription("Back"))
+        onNodeWithContentDescription("Back").performClick()
+        waitFor(hasContentDescription("2 playlists") and onScreen)
+        onNodeWithContentDescription("Back").assertDoesNotExist()
     }
 
     @Test
