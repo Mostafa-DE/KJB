@@ -312,7 +312,8 @@ class SlotEngine(
 
     /**
      * The song goes on from the place last heard, after the phone stopped the graph (a call, a new output): up to a tick's
-     * time of it is heard twice, none is skipped. Nothing while paused, or once the queue ended; a held start stays silent.
+     * time of it is heard twice, none is skipped. Nothing while paused, or with no song under way (a queue that ended still
+     * asked to play, a song that cannot be read); a held start stays silent.
      */
     fun playAgain() = entry {
         promoteIfStarted()
@@ -363,10 +364,10 @@ class SlotEngine(
         private set
 
     /**
-     * Holds the player for a live Camp's start, the graph running and the song scheduled, or lets it go to play. With no song
-     * to schedule (at a song's end or on its last frame, one not to be read, none on) the let-go schedules; one in a call leaves
-     * it all to the call's end. A Pause ends the hold; a Play leaves it. The phone's session, needed from the hold on, and the
-     * owner's [tick]s are the caller's to start.
+     * Holds the player for a live Camp's start, the graph running and the song scheduled, or lets it go to play. Only at a
+     * song's end does the let-go schedule, the next song; on a last frame the song ends then, and with none on, or one not to
+     * be read, nothing plays. One in a call leaves it all to the call's end. A Pause ends the hold; a Play leaves it. The
+     * phone's session, needed from the hold on, and the owner's [tick]s are the caller's to start.
      */
     fun campHold(hold: Boolean) = entry {
         promoteIfStarted()

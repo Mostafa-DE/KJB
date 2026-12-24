@@ -1483,6 +1483,7 @@ class SlotEngineTest {
     fun `the queue's song taken out in a held start after the player went on by itself holds the next song's start`() {
         val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
         var (bridge, book, uids) = wentOnByItself()
+        engine.setPauseAtEndOfItems(true)
         engine.campHold(true)
         heard.clear()
         book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
@@ -1491,9 +1492,33 @@ class SlotEngineTest {
         assertEquals(listOf("schedule 0 03 from 0"), graph.scheduled(0))
         assertEquals(emptyList(), plays)
         assertTrue(engine.campHolding)
+        assertEquals(0L, engine.positionMs)
         graph.calls.clear()
         engine.campHold(false)
         assertEquals(listOf("play 0 now"), graph.calls)
+    }
+
+    @Test
+    fun `the queue's song taken out in a held start during a call plays the next song from its start once the call is over`() {
+        val find: (SongRef) -> Song? = { ref -> songs.firstOrNull { it.path == ref.path } }
+        var (bridge, book, uids) = wentOnByItself()
+        engine.setPauseAtEndOfItems(true)
+        engine.campHold(true)
+        engine.suppressed = true
+        graph.stopItself()
+        graph.calls.clear()
+        book = assertNotNull(book.remove(assertNotNull(book.currentId), uids[1])).book
+        bridge.sync(book, find)
+        engine.campHold(false)
+        assertEquals(emptyList(), graph.scheduled(0))
+        assertEquals(emptyList(), plays)
+        assertFalse(engine.running)
+        assertEquals(0L, engine.positionMs)
+        engine.suppressed = false
+        engine.playAgain()
+        assertEquals(listOf("schedule 0 03 from 0"), graph.scheduled(0))
+        assertEquals(listOf("play 0 now"), plays)
+        assertEquals(0L, engine.positionMs)
     }
 
     /** Song 1 played to its end in a live Camp, which paused the player there; calls and heard cleared. */
