@@ -86,10 +86,11 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val density = LocalDensity.current
             var bottom by remember { mutableStateOf(0.dp) }
             val ledger = remember { mutableStateOf(LedgerState()) }
+            val doubleTaps = rememberDoubleTaps()
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
             PagesBack(nav, pages, swipe, reduced)
-            CompositionLocalProvider(LocalNavigator provides nav, LocalLedger provides ledger, LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive())) {
-                SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLedger provides ledger, LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()), LocalDoubleTaps provides doubleTaps) {
+                SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).doubleTapHost(doubleTaps)) {
                     Box(Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
@@ -120,6 +121,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                             dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier }) },
                         )
                     }
+                    HeartPops(doubleTaps)
                 }
                 // No player on the iPhone until U3h, and no card it could play: nothing here shows one.
                 HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = ledger.value)
