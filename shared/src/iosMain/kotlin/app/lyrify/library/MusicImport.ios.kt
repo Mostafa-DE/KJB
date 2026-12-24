@@ -28,8 +28,10 @@ import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileType
 import platform.Foundation.NSFileTypeDirectory
 import platform.Foundation.NSFileTypeRegular
+import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsDirectoryKey
 import platform.Foundation.URLByResolvingSymlinksInPath
 import platform.Foundation.lastPathComponent
 import platform.MediaPlayer.MPMediaItem
@@ -114,15 +116,15 @@ internal class MusicImport(private val library: IosLibraryGraph) {
         if ("$path/".startsWith("$own/")) return emptyList()
         val name = path.substringAfterLast('/')
         return when (manager.attributesOfItemAtPath(path, null)?.get(NSFileType)) {
-            NSFileTypeRegular -> listOf(Picked(path.substringBeforeLast('/'), name, folders) { to -> copy(path, to) })
+            NSFileTypeRegular -> listOf(file(path.substringBeforeLast('/'), name, folders))
             NSFileTypeDirectory -> manager.contentsOfDirectoryAtPath(path, null)?.map { it as String }?.sorted()?.flatMap { child ->
                 when {
                     // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
-                    child.startsWith('.') && child.endsWith(".icloud") -> child.removeSurrounding(".", ".icloud").let { real ->
-                        val file = Picked(path, real, folders + name) { to -> download(NSURL.fileURLWithPath("$path/$real")); copy("$path/$real", to) }
-                        // What isn't plainly a picture or a text may be a folder, whose songs can't be seen from here: R.E.M has source code's type.
-                        val plain = UTType.typeWithFilenameExtension(file.type)?.run { conformsToType(UTTypeImage) || conformsToType(UTTypeText) && !conformsToType(UTTypeSourceCode) }
-                        if (file.type in FolderSource.READ || plain == true) listOf(file) else emptyList<Picked>().also { unread += real }
+                    child.startsWith('.') && child.endsWith(".icloud") -> file(path, child.removeSurrounding(".", ".icloud"), folders + name).let { file ->
+                        // The songs of a folder can't be seen from here. Where iOS doesn't say, what isn't plainly a picture or a text may be one: R.E.M has source code's type.
+                        val folder = (NSURL.fileURLWithPath("$path/${file.name}").promisedItemResourceValuesForKeys(listOf(NSURLIsDirectoryKey), null)?.get(NSURLIsDirectoryKey) as? NSNumber)?.boolValue
+                            ?: (file.type !in FolderSource.READ && UTType.typeWithFilenameExtension(file.type)?.run { conformsToType(UTTypeImage) || conformsToType(UTTypeText) && !conformsToType(UTTypeSourceCode) } != true)
+                        if (folder) emptyList<Picked>().also { unread += file.name } else listOf(file)
                     }
                     child.startsWith('.') -> emptyList()
                     else -> list("$path/$child", folders + name, unread)
@@ -131,6 +133,12 @@ internal class MusicImport(private val library: IosLibraryGraph) {
             null -> emptyList<Picked>().also { unread += name }
             else -> emptyList()
         }
+    }
+
+    /** Asks iOS for the file before the copy, which would hold its thread, deaf to Stop, while a file listed by its own name came from iCloud. */
+    private fun file(parent: String, name: String, folders: List<String>) = Picked(parent, name, folders) { to ->
+        download(NSURL.fileURLWithPath("$parent/$name"))
+        copy("$parent/$name", to)
     }
 
     private fun copy(from: String, to: Path) {
