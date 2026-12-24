@@ -57,7 +57,8 @@ import app.lyrify.stats.Target
 import app.lyrify.stats.TargetKind
 import kotlinx.coroutines.launch
 
-// Slots other milestones fill
+// The song sheet, Add to, Song info, Move to trash and the selection's bar, over any page that opens them; what each
+// action does is SongActions.kt's.
 
 /**
  * The song sheet's rows that other milestones fill (plan section 4), each with a one-line change here; until then a slot
