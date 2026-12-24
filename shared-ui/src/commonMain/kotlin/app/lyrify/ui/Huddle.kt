@@ -34,7 +34,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
@@ -55,6 +58,7 @@ import app.lyrify.huddle.Want
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.pausedAt
 import app.lyrify.huddle.playsAt
+import app.lyrify.library.FolderSource
 import app.lyrify.library.Song
 import app.lyrify.newCollator
 import app.lyrify.sharedui.Res
@@ -64,6 +68,7 @@ import app.lyrify.sharedui.huddle_copy_not_here
 import app.lyrify.sharedui.huddle_download
 import app.lyrify.sharedui.huddle_file_ask_again
 import app.lyrify.sharedui.huddle_file_asked
+import app.lyrify.sharedui.huddle_file_cannot_play
 import app.lyrify.sharedui.huddle_file_expired
 import app.lyrify.sharedui.huddle_file_failed
 import app.lyrify.sharedui.huddle_file_getting
@@ -210,6 +215,12 @@ fun peekOffer(match: Match?, said: Boolean?): PeekOffer = when (match) {
     Match.Missing -> PeekOffer.Missing
 }
 
+/** A song saved where this phone can't play it (an .opus or .ogg on the iPhone): its library never lists it. */
+private val IncomingFile.cannotPlay: Boolean get() = stage == FileStage.SAVED && saved?.let { FolderSource.notPlayable(it) } == true
+
+/** The stage a chip and a note count it by: one that [cannotPlay] is not to be had, as one that failed. */
+val IncomingFile.shown: FileStage get() = if (cannotPlay) FileStage.FAILED else stage
+
 /** Where "Get <name>'s copy" stands for a friend's song you do not have (item 140), as [copyState] reads it. */
 sealed interface CopyState {
     /** Get <name>'s copy: their phone answers. */
@@ -320,15 +331,18 @@ fun whenSent(at: Long, now: Long): String = if (isToday(at)) clockTime(at) else 
 
 /**
  * The wall clock, worked out again every [everyMs]; read only where it shows, so only that redraws. It stops while its
- * layer is hidden (a kept dock root that is not showing) and catches up as it comes back.
+ * layer is hidden (a kept dock root that is not showing) or the app is stopped, and catches up as it comes back.
  */
 @Composable
 fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
     val shown = LocalLayerHeaded.current
-    return produceState(Clock.System.now().toEpochMilliseconds(), everyMs, shown) {
-        while (shown) {
-            value = Clock.System.now().toEpochMilliseconds()
-            delay(everyMs)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(Clock.System.now().toEpochMilliseconds(), everyMs, shown, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (shown) {
+                value = Clock.System.now().toEpochMilliseconds()
+                delay(everyMs)
+            }
         }
     }
 }
@@ -359,7 +373,7 @@ fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (
         FileStage.WAITING -> stringResource(if (wifiOnly) Res.string.huddle_file_wifi else Res.string.huddle_file_waiting)
         FileStage.RECEIVING -> stringResource(Res.string.huddle_file_getting, plainNumber(copy.file.got * 100L / FileSeal.records(copy.file.file.size).coerceAtLeast(1)))
         // The same audio here already (u6): nothing was saved, and it is in your library as any song you have.
-        FileStage.SAVED -> stringResource(if (copy.file.had) Res.string.huddle_found else Res.string.huddle_file_saved)
+        FileStage.SAVED -> stringResource(if (copy.file.had) Res.string.huddle_found else if (copy.file.cannotPlay) Res.string.huddle_file_cannot_play else Res.string.huddle_file_saved)
         FileStage.OTHER_COPY -> stringResource(Res.string.huddle_file_other_copy)
         FileStage.EXPIRED -> stringResource(Res.string.huddle_file_expired)
         FileStage.FAILED -> stringResource(Res.string.huddle_file_failed)
@@ -424,7 +438,7 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
                 FileStage.RECEIVING -> stringResource(Res.string.huddle_get_percent, plainNumber(file.got * 100L / FileSeal.records(file.file.size).coerceAtLeast(1))) to null
                 // Its audio here once (u6), or saved and its file deleted since: their copy, asked for anew (council). A file still
                 // on the disk the library has not listed yet is being added.
-                FileStage.SAVED -> if (file.had || produceState(false, file.saved) { value = file.saved?.let { !files.onDisk(it) } == true }.value) stringResource(Res.string.huddle_get_copy, name) to get else stringResource(Res.string.huddle_file_saved) to null
+                FileStage.SAVED -> if (file.had || produceState(false, file.saved) { value = file.saved?.let { !files.onDisk(it) } == true }.value) stringResource(Res.string.huddle_get_copy, name) to get else stringResource(if (file.cannotPlay) Res.string.huddle_file_cannot_play else Res.string.huddle_file_saved) to null
                 FileStage.HELD -> stringResource(Res.string.huddle_download) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
                 // Another version here (u6): theirs too, as Download fetches one left on the server.
                 FileStage.OTHER_COPY -> stringResource(Res.string.huddle_get_it) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }

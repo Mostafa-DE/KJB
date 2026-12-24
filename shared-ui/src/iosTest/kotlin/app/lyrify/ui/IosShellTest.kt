@@ -125,7 +125,7 @@ class IosShellTest {
     @Test
     fun yourHuddleProfileOffersAPhotoThroughTheIphonesGraph() = runComposeUiTest {
         // U2h-c: the profile sheet's photo row, there through the iPhone's graph. Not tapped: the picker asks UIKit's app for
-        // its window, and a test binary has no app, only KJB does. With no window nothing opens: shareFrom's test, below.
+        // its window, and a test binary has no app, only KJB does. What a tap opens is for a real iPhone (design.md, I6).
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
                 LyrifyTheme { ProfileSheet("Auk", null, onDismiss = {}, onSave = { _, _ -> }) }

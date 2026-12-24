@@ -373,7 +373,6 @@ class HuddleProfileTest {
     @Test
     fun aPhotoThatComesAfterTheTapOnCancelButBeforeTheNextFrameOpensNoCrop() {
         assertNull(inTheFrameOfCancel { picked, _ -> picked(Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).asImageBitmap()) })
-        compose.waitForIdle()
         compose.onNodeWithText("Use this photo").assertDoesNotExist()
         compose.onNodeWithText("Add a photo").assertExists()
     }
@@ -387,14 +386,13 @@ class HuddleProfileTest {
     fun aPhotoPickedInAPickerStillOpenAtCancelBringsNoBarBack() {
         // Council r3 (Opus 4): the bar came back, and stayed, for a photo that could reach nobody.
         assertNull(inTheFrameOfCancel { _, reading -> reading() })
-        compose.waitForIdle()
         compose.onNodeWithText("Getting your photo…").assertDoesNotExist()
         compose.onNodeWithText("Add a photo").assertExists()
     }
 
     /**
      * Cancel tapped in the sheet while it reads a photo, then [late] in that same frame, the old picker not gone yet: it
-     * gets what that picker answers with and what it says as it starts to read. The toast on screen right after.
+     * gets what that picker answers with and what it says as it starts to read. The toast on screen right after, or once the next frames are drawn.
      */
     private fun inTheFrameOfCancel(late: (picked: (ImageBitmap?) -> Unit, reading: () -> Unit) -> Unit): Toast? {
         val toasts = ToastState()
@@ -426,7 +424,8 @@ class HuddleProfileTest {
             late({ answer(it) }, reading)
             said = toasts.current?.toast
         }
-        return said
+        compose.waitForIdle()
+        return said ?: toasts.current?.toast
     }
 
     @Test

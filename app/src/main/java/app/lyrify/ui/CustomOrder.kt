@@ -32,27 +32,19 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +62,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.lyrify.settings.SongList
 import app.lyrify.stats.StatsGraph
+import app.lyrify.stats.dateOf
 import app.lyrify.R
 import app.lyrify.library.RECENTLY_ADDED_DAYS
 import app.lyrify.library.Song
@@ -87,10 +80,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
-import java.time.Instant
-import java.time.ZoneId
 
 // Custom order (user feedback 2026-11-13): Favourites' songs and every playlist list in their custom order by default,
 // the order the rows' handles change. A handle (at the row's start, before the cover) dragged lifts its row at once with
@@ -268,7 +262,7 @@ sealed interface ListSection {
 }
 
 /** [song]'s heading under [sort], with "Recently added" and "Last played" by [now]'s day in [zone], the plays from [plays]. */
-fun listSection(song: Song, sort: SortSongs, settings: LibrarySettings, now: Long, zone: ZoneId, plays: Map<String, SongPlays> = emptyMap()): ListSection = when (sort) {
+fun listSection(song: Song, sort: SortSongs, settings: LibrarySettings, now: Long, zone: TimeZone, plays: Map<String, SongPlays> = emptyMap()): ListSection = when (sort) {
     SortSongs.TITLE -> ListSection.Letter(nameLetter(displayTitle(song, settings)))
     SortSongs.FILE_NAME -> ListSection.Letter(nameLetter(song.fileName))
     SortSongs.ARTIST -> ListSection.Name(song.artist?.trim()?.takeIf(String::isNotEmpty))
@@ -280,13 +274,13 @@ fun listSection(song: Song, sort: SortSongs, settings: LibrarySettings, now: Lon
 }
 
 /** Whether [at] is today, this week, this month (the last 30 days) or earlier, by [now]'s day in [zone]. */
-private fun sinceWhen(at: Long, now: Long, zone: ZoneId): AddedWhen {
-    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    val day = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+private fun sinceWhen(at: Long, now: Long, zone: TimeZone): AddedWhen {
+    val today = dateOf(now, zone)
+    val day = dateOf(at, zone)
     return when {
-        !day.isBefore(today) -> AddedWhen.TODAY
-        !day.isBefore(today.minusDays(WEEK_DAYS - 1)) -> AddedWhen.THIS_WEEK
-        !day.isBefore(today.minusDays(RECENTLY_ADDED_DAYS - 1)) -> AddedWhen.THIS_MONTH
+        day >= today -> AddedWhen.TODAY
+        day >= today.minus(WEEK_DAYS - 1, DateTimeUnit.DAY) -> AddedWhen.THIS_WEEK
+        day >= today.minus(RECENTLY_ADDED_DAYS - 1, DateTimeUnit.DAY) -> AddedWhen.THIS_MONTH
         else -> AddedWhen.EARLIER
     }
 }
@@ -497,7 +491,6 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val rows by rememberUpdatedState(places)
     val latest by rememberUpdatedState(store)
     val reorder = remember(state, haptics, entries) {
@@ -510,7 +503,7 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
                 scope.launch {
                     var failed: Outcome? = null
                     entries.write(songs) { shown -> latest(shown).also { failed = it } == null }
-                    failed?.let { toasts.say(resources, it) }
+                    failed?.let { toasts.say(it) }
                 }
             },
         )
@@ -623,33 +616,6 @@ fun LazyItemScope.reorderMotion(reorder: SongReorder, key: Any, lift: State<Floa
             if (up > 0f) drawOutline(RowFillShape.createOutline(size, layoutDirection, this), raised, alpha = up)
         }
 }
-
-// Row fills: a highlighted row's, and a held row's lift
-
-/**
- * Where a highlighted row's fill (a selected song, the queue's song here) goes in a row of [size]: its own rounded
- * rectangle, [ROW_FILL_INSET] in from the sides and [ROW_FILL_GAP] from the top and the bottom, corners [ROW_FILL_CORNER],
- * so two highlighted neighbours read as separate rows (user feedback 2026-11-13). The row and its touch target keep their size.
- */
-fun rowFill(size: Size, density: Density): RoundRect = with(density) {
-    val inset = ROW_FILL_INSET.toPx()
-    val gap = ROW_FILL_GAP.toPx()
-    RoundRect(inset, gap, size.width - inset, size.height - gap, CornerRadius(ROW_FILL_CORNER.toPx()))
-}
-
-/** [rowFill] as a shape: the queue's song here, and a held row's lift and shadow. */
-val RowFillShape: Shape = object : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = Outline.Rounded(rowFill(size, density))
-}
-
-/** Draws a highlighted row's fill ([rowFill]); a clear [color] draws nothing. */
-fun DrawScope.drawRowFill(color: Color) {
-    if (color.alpha > 0f) drawOutline(Outline.Rounded(rowFill(size, this)), color)
-}
-
-val ROW_FILL_INSET = 8.dp
-val ROW_FILL_GAP = 2.dp
-val ROW_FILL_CORNER = 12.dp
 
 /** The round check's test tag: TalkBack has it on the row, so device tests find it by this. */
 const val CHECK_TAG: String = "song check"

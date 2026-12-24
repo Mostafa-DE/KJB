@@ -95,7 +95,7 @@ class HuddleScreenTest {
         assertEquals(2, Regex("""playCards\(graph, lifecycle, toasts, cards, cardsSource\(cards, names, title\), shuffle\)""").findAll(sent).count())
         assertEquals(2, Regex("""val title = stringResource\(Res\.string\.huddle_title\)""").findAll(sent).count())
         assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("SourceKind.HUDDLE -> return context.getString(R.string.huddle_from, source.name)"))
-        assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("SourceKind.HUDDLE -> resources.getString(R.string.huddle_from, source.name)"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("SourceKind.HUDDLE -> stringResource(Res.string.huddle_from, source.name)"))
         // The player's own line is "From <name>" already: the friend's name goes in it as it is.
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("val queueName = ui.queue.name ?: ui.queue.source.name.takeIf { ui.queue.source.kind == SourceKind.HUDDLE } ?: sourceLabel("))
@@ -692,7 +692,8 @@ class HuddleScreenTest {
         assertEquals(Have.MAYBE, haveOf(Match.Maybe(mine), null, FileStage.RECEIVING))
         // The card opened tells its file's words on the chip, once, and a card alone keeps Get <name>'s copy.
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText().also { assertTrue("private fun ReceivedSheet(", "private fun ReceivedSheet(" in it) }.substringAfter("private fun ReceivedSheet(").also { assertTrue("return\n    }\n    LyrifySheet(", "return\n    }\n    LyrifySheet(" in it) }.substringBefore("return\n    }\n    LyrifySheet(")
-        assertTrue(sheet.contains("file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })"))
+        // Changed on purpose (U2h-c): the stage shown, which is a failed one for a file the iPhone can't play; on Android it is the file's own.
+        assertTrue(sheet.contains("file = arriving?.let { it.shown to copyWords(CopyState.File(it), from, wifiOnly) })"))
         // A had copy asked for again as a new file (Grok review): the chip's had is the file it shows, not the card's first.
         assertTrue(sheet.contains("had = arriving?.had == true,"))
         assertFalse(sheet.contains("Text(copyWords(CopyState.File(arriving)"))
@@ -702,7 +703,8 @@ class HuddleScreenTest {
         // says where their copy is, shows no chip and tells TalkBack no Not in your library meanwhile.
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText()
         // Changed on purpose (council): a postcard follows the newest file of its friend's song, as its card opened does.
-        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },"))
+        // Changed on purpose (U2h-c): the stage shown, as the opened card's above.
+        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.shown to copyWords(CopyState.File(it), name, wifiOnly) },"))
         // Changed on purpose (u6 round 3, Grok review): a song whose audio was here already has the check of In your library.
         assertTrue(parts.also { assertTrue("fun Postcard(", "fun Postcard(" in it) }.substringAfter("fun Postcard(").also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringBefore("fun KeptPostcard(").contains("HaveChip(have, Modifier.padding(top = 2.dp), some, file, had)"))
         assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.had == true,"))
