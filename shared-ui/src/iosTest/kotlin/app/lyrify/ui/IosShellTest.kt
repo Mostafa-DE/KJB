@@ -71,7 +71,7 @@ import kotlin.test.Test
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b), and Huddle (U2h-a). */
 @OptIn(ExperimentalTestApi::class)
 class IosShellTest {
-    private val own = OwnSettings()
+    private val own = OwnSettings(library = true)
     private val offline = OfflineGraph()
 
     @BeforeTest
@@ -165,6 +165,26 @@ class IosShellTest {
         for (title in listOf("Tide", "Glass", "Lamp")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Made-up $title, Wren, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty() }
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun librarysSongsAreTheFilesInKjbsFolder() {
+        // No audio in them, so each lists by its file's name.
+        for (name in listOf("Tide", "Glass")) FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
+        own.start()
+        runComposeUiTest {
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            waitForIdle()
+            onNodeWithText("Get started").performClick()
+            waitForIdle()
+            onNodeWithText("Skip tour").performClick()
+            for (name in listOf("Tide", "Glass")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("$name, No artist", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        }
     }
 
     @Test

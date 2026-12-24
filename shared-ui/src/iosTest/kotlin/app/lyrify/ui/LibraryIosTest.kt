@@ -57,7 +57,7 @@ import kotlinx.coroutines.launch
 /** The Library's shared screens on the iPhone (U4b). */
 @OptIn(ExperimentalTestApi::class)
 class LibraryIosTest {
-    private val own = OwnSettings()
+    private val own = OwnSettings(library = true)
 
     @BeforeTest
     fun open() = own.start()
