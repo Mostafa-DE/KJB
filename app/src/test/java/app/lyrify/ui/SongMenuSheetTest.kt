@@ -198,9 +198,9 @@ class SongMenuSheetTest {
     private fun book(): Queue = PlayerGraph.core(compose.activity).book.value.queue("made-up queue")!!
 
     private fun settle() {
-        compose.waitForIdle()
+        compose.idle()
         shadowOf(Looper.getMainLooper()).idle()
-        compose.waitForIdle()
+        compose.idle()
     }
 
     @Test(timeout = TIMEOUT_MS)

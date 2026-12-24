@@ -3015,7 +3015,7 @@ class CampPlayerLayoutTest {
     /** The app's Camp as this phone sees it, set as its own changes set it: the Camp lives on past the test, so it ends out of one. */
     private fun camp(view: CampView) {
         HuddleGraph.camp(compose.activity).putView(view)
-        compose.waitForIdle()
+        compose.idle()
     }
 
     /** A phone with Android's [navigation] bar and [gestures] area at its foot, drawn edge to edge as KJB is. */
@@ -3037,7 +3037,7 @@ class CampPlayerLayoutTest {
     /** The app's song files' streams on a full disk, as its fetches set them: the files live on past the test, so it ends with none. */
     private fun streaming(streams: Map<String, String>) {
         HuddleGraph.files(compose.activity).putStreaming(streams)
-        compose.waitForIdle()
+        compose.idle()
     }
 
     /**
@@ -3062,7 +3062,7 @@ class CampPlayerLayoutTest {
             // Twice, apart: the start may come in between.
             repeat(2) {
                 Thread.sleep(BOOK_SETTLE_MS)
-                compose.waitForIdle()
+                compose.idle()
             }
             if (files.incoming.value.keys == incoming.mapTo(HashSet()) { it.fileId }) return
         }
@@ -3072,7 +3072,7 @@ class CampPlayerLayoutTest {
     /** The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. */
     private fun incoming(files: Map<String, IncomingFile>) {
         runBlocking { HuddleGraph.files(compose.activity).putIncoming(files.values.toList()) }
-        compose.waitForIdle()
+        compose.idle()
     }
 
     /** Sense audit M-7: a live Camp plays at its own speed and never moves to or loops a part (PlaybackExtras.kt). */
@@ -4779,7 +4779,7 @@ class CampPlayerLayoutTest {
             runBlocking { withTimeout(30.seconds) { assertTrue(storage.change { it.copy(name = "Wren", self = "s-wren", friends = friends) }) } }
             val sent = SystemClock.elapsedRealtimeNanos()
             assertTrue(clock.add(ClockSample(sent, System.currentTimeMillis().toDouble(), sent + 1_000_000)))
-            compose.waitForIdle()
+            compose.idle()
             test(moments)
         } finally {
             creating.complete(Unit)
