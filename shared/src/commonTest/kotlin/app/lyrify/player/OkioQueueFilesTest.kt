@@ -92,6 +92,7 @@ class OkioQueueFilesTest {
         assertEquals(emptyList(), logged)
     }
 
+    /** What catches a sync at DataStore's flush: the file is not whole yet then. */
     @Test
     fun `each write of queues_json is on storage before it takes the old one's place`() = runBlocking {
         val did = MutableStateFlow<List<String>>(emptyList())
@@ -106,11 +107,14 @@ class OkioQueueFilesTest {
         assertEquals(listOf("sync queues.json.tmp ${QueuesJson.encode(book())}", "move queues.json.tmp queues.json"), did.value)
     }
 
+    /** DataStore's memory is what the second load() reads. */
     @Test
-    fun `a write of queues_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+    fun `a write of queues_json that cannot be put on storage is a failed one and the file and the queues before stay`() = runBlocking {
         write(queuesFile, ANDROID_QUEUES)
         val store = queues(fileSystem = files, sync = { throw IOException("not synced") })
+        val before = store.load()
         assertFalse(store.saveBook(QueueBook()))
+        assertEquals(before, store.load())
         assertEquals(4, logged.count { it == "queues not written: IOException" })
         assertEquals(ANDROID_QUEUES, files.read(queuesFile) { readUtf8() })
         assertEquals(listOf("queues.json"), files.list(checkNotNull(queuesFile.parent)).map { it.name })
