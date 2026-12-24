@@ -1,0 +1,8 @@
+huddle-files.json
+received/
+received/F1xxxxxxxxxxxxxxxxxxxx.mp3 2167152 d45085c477701c7caf5170998dc4138064b7f4bf7d6b55139b63601c75ebcd52
+received/F1xxxxxxxxxxxxxxxxxxxx.mp3.got 34 d891da1515b09db345eaf7b04e5b8d67597018130fe493cb239d380e8327d4d0
+saved/
+saved/Kit Calloway - Paper Lantern.mp3 2167152 d45085c477701c7caf5170998dc4138064b7f4bf7d6b55139b63601c75ebcd52
+
+{"sent":[],"incoming":[{"fileId":"F1xxxxxxxxxxxxxxxxxxxx","friendId":"f-Kit","song":{"title":"Paper Lantern","artist":"Kit Calloway","album":"Harbour Glass","durationMs":201000},"file":{"hash":"test:d45085c477701c7caf5170998dc4138064b7f4bf7d6b55139b63601c75ebcd52","ext":"mp3","fileId":"F1xxxxxxxxxxxxxxxxxxxx","host":"kjb-huddle.up.railway.app","size":2167152,"parts":3,"expiresAt":1700259200000,"key":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI","token":"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM","campId":null,"onRequest":false},"stage":"RECEIVING","got":0,"saved":"<root>/saved/Kit Calloway - Paper Lantern.mp3","at":1700000000000,"temporary":false,"lyrics":null,"had":false,"tries":0,"yes":false,"stalledAt":0,"card":null}],"asks":[],"wants":[],"owed":[]}
