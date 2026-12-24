@@ -23,10 +23,16 @@ class AndroidFileHandleTest {
         assertTrue(opensHandle("val handle = FileSystem.SYSTEM.openReadOnly(path)"))
         assertTrue(opensHandle("PayloadHash.handle(path).use { }"))
         assertTrue(opensHandle("import okio.Path.Companion.toOkioPath\nval lyrics = EmbeddedLyrics.read(file.toOkioPath())"))
+        assertTrue(opensHandle("import okio.*\nfun hash(path: Path) = PayloadHash.of(path)"))
+        assertTrue(opensHandle("fun gains(path: okio.Path) = EmbeddedLyrics.replayGain(path)"))
+        assertTrue(opensHandle("val handle = FileSystem.SYSTEM.openReadWrite(path)"))
+        assertEquals(false, opensHandle("/**\n * An okio.Path would do.\n */\n// okio.Path\nval hash = PayloadHash.of(file.toPath())"))
         assertEquals(false, opensHandle("import java.nio.file.Path\nval hash = PayloadHash.of(file.toPath())"))
     }
 
-    private fun opensHandle(source: String): Boolean =
-        "openReadOnly(" in source || "PayloadHash.handle(" in source ||
-            ("import okio.Path" in source && ("PayloadHash" in source || "EmbeddedLyrics" in source))
+    private fun opensHandle(source: String): Boolean {
+        val code = source.lines().filterNot { line -> listOf("//", "/*", "*").any(line.trimStart()::startsWith) }.joinToString("\n")
+        return listOf("openReadOnly(", "openReadWrite(", "PayloadHash.handle(").any(code::contains) ||
+            (("okio.Path" in code || "import okio.*" in code) && ("PayloadHash" in code || "EmbeddedLyrics" in code))
+    }
 }
