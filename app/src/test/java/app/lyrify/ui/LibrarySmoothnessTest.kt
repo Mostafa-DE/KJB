@@ -583,19 +583,19 @@ class LibrarySmoothnessTest {
             override val plays = counted ?: app.plays
             override val settings = object : SettingsStore {
                 override val settings = read
-                override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value); changes++ }
+                override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value); changes.incrementAndGet() }
             }
         }
     }
 
     /** How often [phoneOf]'s settings were asked to change, also where they stayed the same. */
-    private var changes = 0
+    private val changes = AtomicInteger()
 
     /** [tap], and its change of the settings made. */
     private fun changed(tap: () -> Unit) {
-        val before = changes
+        val before = changes.get()
         tap()
-        compose.waitUntil(10_000) { changes > before }
+        compose.waitUntil(10_000) { changes.get() > before }
     }
 
     /** Songs (Library as it opens), Albums or Artists of [graph]'s [library]. */
@@ -1332,8 +1332,8 @@ class LibrarySmoothnessTest {
             effects = rememberCoroutineScope().coroutineContext.job.parent!!
             Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(graph) { PlaylistsPage() } } }
         }
-        // Not played asks on Dispatchers.Default. What an effect does there is a child of its Job until it has ended, so
-        // with none left every ask the page shown makes is in.
+        // Most played and Recently played ask on the composition's own dispatcher: they are in by waitForIdle. Not played
+        // asks on Dispatchers.Default, in a child of its effect's Job until that has ended: it is in once none is left.
         fun Job.offMain(): Boolean = children.any { (it as? CoroutineScope)?.coroutineContext?.get(ContinuationInterceptor) == Dispatchers.Default || it.offMain() }
         fun asks(): Set<String> {
             compose.waitUntil("Playlists shows, with no work left off the main thread", 10_000) {
