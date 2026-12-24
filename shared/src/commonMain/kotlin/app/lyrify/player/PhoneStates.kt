@@ -185,10 +185,10 @@ class PhoneStates(
         hold()
     }
 
-    /** [CampHold.holds] turned false and nothing plays: the Camp ended, KJB left it, or the hold reached its cap. */
+    /** [CampHold.holds] turned false: a song plays, the Camp ended, KJB left it, or the hold reached its cap. */
     fun holdEnded() {
         camp?.stop()
-        if (!front && !engine.playWhenReady) leave()
+        if (!front && !engine.sounds) leave()
     }
 
     /** iOS ends the background task before its time. */
@@ -342,8 +342,9 @@ class PhoneStates(
         player(true)
         // iOS may have stopped the engine for a new output just then: tried again.
         if (engine.stalled) return settle(tries)
-        // The Camp's next song is not here yet, or its held start waits for the let-go: iOS keeps no silent KJB going.
-        if (!front && engine.playWhenReady && !engine.running) return silent()
+        // The Camp's next song is not here yet, or its held start waits for the let-go: a graph still running for the last
+        // sound is not kept going for that.
+        if (!front && engine.playWhenReady && !engine.sounds) return silent()
         startedMs = nowMs()
         // Paused again in there (the queue's end), the task lasts till the session is back.
         if (leaving?.isActive != true) endTask()
@@ -398,7 +399,7 @@ class PhoneStates(
             if (engine.running) delay(engine.restInMs)
             while (!engine.rest() && phone.taskLeftMs > TASK_SPARE_MS) {
                 delay(TASK_LOOK_MS)
-                if (engine.playWhenReady && engine.running) return@launch endTask()
+                if (engine.sounds && engine.running) return@launch endTask()
             }
             if (engine.playWhenReady) {
                 pausedFor = PausedBy.PHONE
