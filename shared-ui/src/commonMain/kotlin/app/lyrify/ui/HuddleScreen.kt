@@ -267,8 +267,9 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     val state = rememberHuddleState() ?: return
     LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
         if (state.friends.isEmpty() || notificationsAsked) return@LaunchedEffect
-        settings.update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
+        // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns.
         askNotifications()
+        settings.update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
     }
     state.joined.firstNotNullOfOrNull { id -> state.friends.firstOrNull { it.id == id } }?.let { friend ->
         JoinedDialog(
