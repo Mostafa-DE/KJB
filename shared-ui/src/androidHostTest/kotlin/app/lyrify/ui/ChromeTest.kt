@@ -58,9 +58,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -526,6 +529,30 @@ class ChromeTest {
             runCatching { compose.waitUntil { heart?.first == stores } }
             assertEquals("$stores", stores, heart?.first)
         }
+    }
+
+    @Test
+    fun `a heart that shows off after a failed read offers no Undo on a song that is a favourite already`() {
+        val kit = SongRef("/music/Kit.mp3")
+        val kept = FakeGraph().also { it.hearts.value = listOf(kit) }
+        var screens = 0
+        val graph = object : UiGraph by kept {
+            override val favourites = object : FavouritesPort by kept.favourites {
+                // The player's own read failed and waits for its next try; the file can be read again.
+                override val songs: Flow<List<SongRef>> = flow { if (screens++ == 0) emit(emptyList()).also { awaitCancellation() } else emitAll(kept.hearts) }
+            }
+        }
+        val toasts = ToastState()
+        var heart: Pair<Boolean, () -> Unit>? = null
+        compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(kit) } } }
+        compose.runOnIdle {
+            assertEquals(1, screens)
+            assertEquals(false, heart?.first)
+            heart?.second?.invoke()
+        }
+        compose.waitUntil("the heart is said", 5_000) { toasts.current != null }
+        assertEquals(Toast("Added to Favourites", glyph(Glyph.FAVORITE)), toasts.current?.toast)
+        assertTrue(kit in kept.hearts.value)
     }
 
     @Test
