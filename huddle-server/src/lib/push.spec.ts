@@ -63,6 +63,36 @@ describe("wake-ups", () => {
     ])
   })
 
+  it("shows an iPhone one alert that names no one and nothing, kept as long, with Android's block as it was", async () => {
+    const before = Math.floor(Date.now() / 1000)
+    await sendWith(pushToken(), "card")
+    await sendWith(pushToken(), "signal")
+    const after = Math.ceil(Date.now() / 1000)
+
+    const messages = fcm.sends.map((send) => (send.body as { message: Record<string, unknown> }).message)
+    expect(messages.map((message) => message.android)).toEqual([
+      { priority: "HIGH", ttl: "86400s", collapseKey: "kjb" },
+      { priority: "HIGH", ttl: "600s", collapseKey: "kjb" },
+    ])
+    // iOS shows the alert itself, as KJB does not run then: the same words whatever came, so Google and Apple learn nothing.
+    for (const message of messages)
+      expect(message.apns).toEqual({
+        headers: { "apns-priority": "10", "apns-expiration": expect.stringMatching(/^\d+$/), "apns-collapse-id": "kjb" },
+        payload: {
+          aps: {
+            alert: { title: "KJB", body: "Your friends sent something. Open KJB to see it." },
+            sound: "default",
+            "mutable-content": 1,
+          },
+        },
+      })
+    const kept = messages.map((message) => Number((message.apns as { headers: Record<string, string> }).headers["apns-expiration"]))
+    for (const [i, seconds] of [86_400, 600].entries()) {
+      expect(kept[i]).toBeGreaterThanOrEqual(before + seconds)
+      expect(kept[i]).toBeLessThanOrEqual(after + seconds)
+    }
+  })
+
   it("signs its own RS256 token for the service account, an hour long, and exchanges it at token_uri", async () => {
     const before = Math.floor(Date.now() / 1000)
     await sendWith(pushToken())
