@@ -50,6 +50,7 @@ import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_time
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
@@ -76,6 +77,9 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()
 
     companion object {
+        /** From a change of the library to the graph's own next look. */
+        internal val NEXT_LOOK = 3.seconds
+
         private val lock = SynchronizedObject()
         private var made: IosLibraryGraph? = null
 

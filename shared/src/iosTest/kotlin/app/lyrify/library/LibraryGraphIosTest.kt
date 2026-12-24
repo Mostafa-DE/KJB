@@ -13,6 +13,7 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -99,6 +100,30 @@ class LibraryGraphIosTest {
         write("Paper Lantern.mp3")
         assertEquals(listOf("Paper Lantern", "Tide Bell"), titlesInFront(2))
         assertEquals(listOf("Tide Bell.mp3", "Paper Lantern.mp3"), read)
+    }
+
+    @Test
+    fun `a song still being copied and the next one are listed whole while KJB stays in front`() = runBlocking {
+        titles(0)
+        write("Tide Bell.mp3", ByteArray(10))
+        assertEquals(listOf("Tide Bell"), titlesInFront(1))
+
+        // Told to nobody: only the graph's own next look can find them.
+        write("Tide Bell.mp3", ByteArray(20))
+        write("Paper Lantern.mp3")
+        assertEquals(listOf("Paper Lantern", "Tide Bell"), titles(2))
+        assertEquals(20L, (graph.repository.state.value as LibraryState.Ready).library.all.single { it.title == "Tide Bell" }.sizeBytes)
+    }
+
+    @Test
+    fun `a song copied in long after the last one is listed at the next look`() = runBlocking {
+        titles(0)
+        delay(IosLibraryGraph.NEXT_LOOK * 2)
+        write("Tide Bell.mp3")
+        assertNull(withTimeoutOrNull(IosLibraryGraph.NEXT_LOOK * 2) { titles(1) })
+
+        graph.repository.look()
+        assertEquals(listOf("Tide Bell"), titles(1))
     }
 
     @Test

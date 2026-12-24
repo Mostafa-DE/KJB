@@ -170,6 +170,25 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun `a look reads the songs again only when they may have changed`() = runTest {
+        val repository = repository()
+        runCurrent()
+        val before = repository.library()
+        source.result = SongsRead.Songs(listOf(lantern, bell))
+
+        repository.look()
+        runCurrent()
+        assertEquals(1, source.reads)
+        assertSame(before, repository.library())
+
+        source.stampNow = "v1:2"
+        repository.look()
+        runCurrent()
+        assertEquals(2, source.reads)
+        assertEquals(listOf(lantern, bell), repository.library().songs)
+    }
+
+    @Test
     fun `the log has counts and causes only never names or paths`() = runTest {
         repository()
         runCurrent()
