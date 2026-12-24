@@ -88,7 +88,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.knownBookPart
@@ -405,13 +408,16 @@ fun SyncedLyrics(
     var woken by remember { mutableStateOf(0L, neverEqualPolicy()) }
     val latest by rememberUpdatedState(position)
     val at by remember(lines) { derivedStateOf { currentLine(lines, latest(maxOf(clock.value, woken))) } }
-    LaunchedEffect(lines, at, playing) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lines, at, playing, lifecycle) {
         val next = nextStart(lines, at)
         if (!playing || next >= lines.size) return@LaunchedEffect
         // One wake a line: one that comes early (a slower speed) or never sees the song move (a test's clock, a line past
-        // the song's end) leaves it to the tick, never waits again and again.
-        delay(lines[next].timeMs - latest(SystemClock.elapsedRealtime()))
-        woken = SystemClock.elapsedRealtime()
+        // the song's end) leaves it to the tick, never waits again and again. None while the app is stopped, as the clock.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            delay(lines[next].timeMs - latest(SystemClock.elapsedRealtime()))
+            woken = SystemClock.elapsedRealtime()
+        }
     }
     // Opened at the line playing, never at the top to scroll from (u5fix).
     val list = rememberLazyListState(initialFirstVisibleItemIndex = at.coerceAtLeast(0))
