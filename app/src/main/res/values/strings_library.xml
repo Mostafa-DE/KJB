@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Library: the tabs, collection pages, the song sheet and Add to (milestones LC and L1). -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- The list header -->
     <string name="lib_shuffle">Shuffle</string>
     <string name="lib_play">Play</string>
@@ -47,11 +47,13 @@
     <string name="lib_after_dot">" · %1$s"</string>
 
     <!-- Sorting -->
+    <string name="lib_sort">Sort</string>
     <string name="lib_sort_filter">Sort and filter</string>
     <string name="lib_sort_albums">Sort albums</string>
     <string name="lib_sort_artists">Sort artists</string>
     <string name="lib_sort_title">Title</string>
     <string name="lib_sort_artist">Artist</string>
+    <string name="lib_sort_album">Album</string>
     <string name="lib_sort_year">Year</string>
     <string name="lib_sort_name">Name</string>
     <string name="lib_sort_most_songs">Most songs</string>
@@ -79,6 +81,8 @@
     <string name="lib_more_for">More for %1$s</string>
     <string name="lib_select">Select</string>
     <!-- TalkBack actions of a row in a custom order, where a drag handle moves it. -->
+    <string name="lib_move_up">Move up</string>
+    <string name="lib_move_down">Move down</string>
 
     <!-- The tabs and their pages -->
     <string name="lib_no_songs">Songs on your phone show here.</string>
@@ -123,6 +127,7 @@
     </plurals>
     <string name="lib_gone_title">Not on your phone</string>
     <string name="lib_gone">It was moved, renamed or deleted.</string>
+    <string name="lib_skip_sentence">Songs in a skipped folder stay on your phone but leave your library.</string>
 
     <!-- Collection pages -->
     <string name="lib_favourite_song">Favourite this song</string>
@@ -192,6 +197,15 @@
     <string name="lib_new_queue">New queue</string>
     <string name="lib_added">Added</string>
 
+    <!-- Where a queue comes from, its name to start with: "Album · Harbour Glass". -->
+    <string name="lib_source_album">Album · %1$s</string>
+    <string name="lib_source_artist">Artist · %1$s</string>
+    <string name="lib_source_folder">Folder · %1$s</string>
+    <string name="lib_source_genre">Genre · %1$s</string>
+    <string name="lib_source_playlist">Playlist · %1$s</string>
+    <string name="lib_source_search">Search · %1$s</string>
+    <string name="lib_source_picked">Picked · %1$s</string>
+
     <!-- Selection -->
     <plurals name="lib_selected">
         <item quantity="one">%d selected</item>
@@ -200,6 +214,31 @@
     <string name="lib_add">Add</string>
     <string name="lib_more">More</string>
 
-    <!-- A toast's action after a change that can be taken back -->
+    <!-- Toasts after a song action -->
     <string name="lib_undo">Undo</string>
+    <string name="lib_plays_next">Plays next</string>
+    <string name="lib_added_to_queue">Added to queue</string>
+    <string name="lib_added_to">Added to %1$s</string>
+    <plurals name="lib_added_songs">
+        <item quantity="one">Added %1$d song to %2$s</item>
+        <item quantity="other">Added %1$d songs to %2$s</item>
+    </plurals>
+    <!-- "Added 5 songs to Road trip, 2 already there": a queue holds a song once. -->
+    <plurals name="lib_added_already" tools:ignore="PluralsCandidate">
+        <item quantity="one">Added %1$d song to %2$s, %3$d already there</item>
+        <item quantity="other">Added %1$d songs to %2$s, %3$d already there</item>
+    </plurals>
+    <string name="lib_already_in">Already in %1$s</string>
+    <plurals name="lib_all_already_in">
+        <item quantity="one">%1$d song is already in %2$s</item>
+        <item quantity="other">All %1$d songs are already in %2$s</item>
+    </plurals>
+    <string name="lib_favourites_added">Added to Favourites</string>
+    <string name="lib_favourites_removed">Removed from Favourites</string>
+    <string name="lib_made">%1$s made</string>
+    <string name="lib_removed_from">Removed from %1$s</string>
+    <string name="lib_removed_from_queue">Removed from queue</string>
+    <string name="lib_renamed">Renamed</string>
+    <string name="lib_playlist_deleted">Playlist deleted</string>
+    <string name="lib_not_saved">Couldn\'t save. Try again.</string>
 </resources>

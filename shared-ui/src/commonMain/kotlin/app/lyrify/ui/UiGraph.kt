@@ -5,6 +5,7 @@ package app.lyrify.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import app.lyrify.audio.OutputKey
+import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -13,12 +14,12 @@ import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
-import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.SettingsStore
-import app.lyrify.stats.PlaysQuery
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -39,13 +40,9 @@ interface UiGraph {
     /** The settings ([rememberSettings], [rememberSettingsStore], [rememberSettingsChange]). */
     val settings: SettingsStore
 
-    /** The library as read, and the playlists and Favourites ([rememberLibraryUi], [rememberSongActions]). */
+    /** The library as read, and the playlists and Favourites ([rememberLibraryUi]). */
     val library: StateFlow<LibraryState>
-    val playlists: PlaylistStore
-
-    /** Each song's plays, and how many times the play log was written, for the lists sorted by plays ([rememberPlays]). */
-    val plays: PlaysQuery
-    val playsWritten: StateFlow<Int>
+    val playlists: Flow<PlaylistsState>
 
     /** Favourites, for a song's heart ([rememberHeart]). */
     val favourites: FavouritesPort
@@ -73,11 +70,19 @@ interface UiGraph {
 
     /**
      * Move to trash's sheets, placed once where a screen asks for them (the Camp's Delete mine); [onActed] once one went
-     * ahead. Asked only while [UiFeatures.trash] is on (u-plan.md 8.1's Slots rule): Android's are SongSheetsHost.kt's, till
+     * ahead. Asked only while [UiFeatures.trash] is on (u-plan.md 8.1's Slots rule): Android's are SongActions.kt's, till
      * U4c moves them and drops this.
      */
     @Composable
     fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
+
+    /**
+     * The song picker, full screen, for a song to send a friend (Huddle's Send <name> a song); [onPick] gets the song's
+     * path. A slot (u-plan.md 8.1's Slots rule): Android's is TonesScreen.kt's SongPickerScreen, till U4b moves it and
+     * drops this; the iPhone draws none.
+     */
+    @Composable
+    fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit)
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
@@ -137,10 +142,6 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
-    /** KJB keeps each song's plays: the sorts by Play count and Last played. */
-    val playCounts: Boolean,
-    /** KJB hears what other music apps play; without it, its songs are the KJB folder's. */
-    val otherPlayers: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

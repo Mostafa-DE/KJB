@@ -52,7 +52,7 @@ class BooksUiTest {
 
     @Test
     fun `labels are three words or fewer, the status lines are the spec's, and no text has an em-dash`() {
-        val lines = setOf("book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_no_lyrics")
+        val lines = setOf("book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_source", "book_no_lyrics")
         val sentences = setOf("speed_book_sentence", "book_looks_like", "book_cover")
         strings.filterKeys { it !in lines + sentences }.forEach { (name, text) -> assertTrue("$name: $text", text.split(' ').size <= 3) }
         assertEquals("Chapter 7 of 22", strings.getValue("book_chapter_of").replace("%1\$d", "7").replace("%2\$d", "22"))

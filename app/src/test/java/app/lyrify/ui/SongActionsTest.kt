@@ -371,10 +371,10 @@ class SongActionsTest {
         assertTrue(SheetRow.PLAY_NEXT in sheetRows(SheetPlace.List, album = true, artist = true, coversTags = true))
         assertEquals(albumRows(artistPage = true, coversTags = true) - CollectionRow.PLAY_NEXT, albumRows(artistPage = true, coversTags = true, playNext = false))
         assertEquals(artistRows() - CollectionRow.PLAY_NEXT, artistRows(playNext = false))
-        val host = File("src/main/java/app/lyrify/ui/SongSheetsHost.kt").readText()
+        val host = File("src/main/java/app/lyrify/ui/SongActions.kt").readText()
         assertTrue(host.contains("val playNext = rememberPlayNextTo() != null"))
         assertTrue(host.contains("rows = sheetRows(step.place, album != null, artists.isNotEmpty(), SongSheetSlots.coversTags != null, cut, suggested, playNext),"))
-        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs)"))
+        assertTrue(host.contains("camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs)"))
         val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
         assertTrue(collections.contains("if (rememberPlayNextTo() == null) return null"))
         assertTrue(collections.contains("playNext = playSongsNext != null),"))
@@ -683,7 +683,7 @@ class SongActionsTest {
 
     @Test
     fun `the toasts say Hidden, how many songs, and Hidden songs is a short label`() {
-        val strings = File("src/main/res/values/strings_library_extras.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
+        val strings = File("src/main/res/values/strings_library_extras.xml").readText()
         assertTrue("""<string name="lib_hidden">Hidden</string>""" in strings)
         assertTrue("""<string name="lib_hide">Hide</string>""" in strings)
         assertTrue("""<string name="set_hidden">Hidden songs</string>""" in strings)

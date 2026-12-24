@@ -760,12 +760,12 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
             val read = (library as? LibraryState.Ready)?.library
             val picked = sheet.song
             when {
-                picked == null -> SongPickerScreen(ledger.value, onDismiss = close) { onSheet(sheet.copy(song = it.path)) }
+                picked == null -> graph.SongPicker(ledger.value, onDismiss = close) { path -> onSheet(sheet.copy(song = path)) }
                 // Picked while the library is read: Send to waits for it.
                 read == null -> Unit
                 // Gone from the library meanwhile: pick again.
                 else -> read.song(picked)?.let { SendToFriendSheet(listOf(it), CardKind.SONG, null, to = sheet.friend, onDismiss = close) }
-                    ?: SongPickerScreen(ledger.value, onDismiss = close) { onSheet(sheet.copy(song = it.path)) }
+                    ?: graph.SongPicker(ledger.value, onDismiss = close) { path -> onSheet(sheet.copy(song = path)) }
             }
         }
         is HuddleSheet.Rename -> {

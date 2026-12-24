@@ -44,14 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -67,9 +60,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -137,7 +128,7 @@ fun rememberLibraryUi(): LibraryUi? {
     val graph = LocalUiGraph.current
     val state by remember(graph) { graph.library }.collectAsStateWithLifecycle()
     val settings by remember(graph) { graph.settings.settings }.collectAsStateWithLifecycle(null)
-    val playlists by remember(graph) { graph.playlists.state }.collectAsStateWithLifecycle(PlaylistsState())
+    val playlists by remember(graph) { graph.playlists }.collectAsStateWithLifecycle(PlaylistsState())
     val ledger = LocalLedger.current
     val read = settings ?: return null
     return remember(state, read, playlists, ledger) { LibraryUi(state, read, playlists, ledger) }
@@ -718,30 +709,3 @@ fun QueueHandle(
 
 /** How long the order a drag left waits for the queue to say the same before the queue's own order shows. */
 private const val CATCH_UP_MS = 1_500L
-
-// Row fills: a highlighted row's, and a held row's lift
-
-/**
- * Where a highlighted row's fill (a selected song, the queue's song here) goes in a row of [size]: its own rounded
- * rectangle, [ROW_FILL_INSET] in from the sides and [ROW_FILL_GAP] from the top and the bottom, corners [ROW_FILL_CORNER],
- * so two highlighted neighbours read as separate rows (user feedback 2026-11-13). The row and its touch target keep their size.
- */
-fun rowFill(size: Size, density: Density): RoundRect = with(density) {
-    val inset = ROW_FILL_INSET.toPx()
-    val gap = ROW_FILL_GAP.toPx()
-    RoundRect(inset, gap, size.width - inset, size.height - gap, CornerRadius(ROW_FILL_CORNER.toPx()))
-}
-
-/** [rowFill] as a shape: the queue's song here, and a held row's lift and shadow. */
-val RowFillShape: Shape = object : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = Outline.Rounded(rowFill(size, density))
-}
-
-/** Draws a highlighted row's fill ([rowFill]); a clear [color] draws nothing. */
-fun DrawScope.drawRowFill(color: Color) {
-    if (color.alpha > 0f) drawOutline(Outline.Rounded(rowFill(size, this)), color)
-}
-
-val ROW_FILL_INSET = 8.dp
-val ROW_FILL_GAP = 2.dp
-val ROW_FILL_CORNER = 12.dp

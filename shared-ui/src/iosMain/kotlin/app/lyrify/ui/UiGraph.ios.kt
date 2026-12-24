@@ -3,6 +3,7 @@ package app.lyrify.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.lyrify.audio.OutputKey
+import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -13,17 +14,16 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
-import app.lyrify.library.NoPlaylists
-import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.SettingsStore
-import app.lyrify.stats.NoPlays
-import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import platform.UIKit.UIPasteboard
 
 /** Its settings are kept ([IosSettings]); the rest is idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
@@ -32,7 +32,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = false, photos = false, playCounts = false, otherPlayers = false,
+        insights = false, huddle = false, photos = false,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -42,11 +42,7 @@ internal object IosUiGraph : UiGraph {
 
     override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
 
-    override val playlists: PlaylistStore = NoPlaylists
-
-    override val plays: PlaysQuery = NoPlays
-
-    override val playsWritten: StateFlow<Int> = MutableStateFlow(0)
+    override val playlists: Flow<PlaylistsState> = flowOf(PlaylistsState())
 
     override val favourites: FavouritesPort = NoFavourites
 
@@ -82,6 +78,10 @@ internal object IosUiGraph : UiGraph {
 
         override fun show(songs: List<SongRef>) = Unit
     }
+
+    /** None till U4b moves the song picker: Huddle is off on the iPhone. */
+    @Composable
+    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = Unit
 
     /** None till U2h: Huddle is off on the iPhone; U2h keeps the answer for the iPhone's matcher. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit

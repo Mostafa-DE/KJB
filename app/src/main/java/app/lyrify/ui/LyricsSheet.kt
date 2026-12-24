@@ -34,6 +34,7 @@ import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.lyrics.Removal
+import app.lyrify.lyrics.TrackNames
 import app.lyrify.lyrics.canRemove
 import app.lyrify.media.Player
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +125,10 @@ fun RemoveLyricsDialog(removal: RemovalState) {
         onDismiss = removal::dismiss,
     )
 }
+
+/** The song's artist, or "No artist" when its tags name none. */
+@Composable
+fun artistOf(entry: LedgerEntry): String = entry.artist?.takeIf { TrackNames.cleanArtist(it) != null } ?: stringResource(R.string.check_no_artist)
 
 /**
  * A song's lyrics: the head, the status pill and its sentence, three facts, and the actions that fit pinned under them:

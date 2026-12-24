@@ -207,8 +207,8 @@ class VectorIconsTest {
         // Playlists' row for Queues, Add to's queues, a new queue's name, and the toasts of songs added to a queue.
         assertTrue(Regex("""R\.string\.lib_queues\), [^\n]*Tile\(R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("LibraryScreen.kt")))
         assertTrue(Regex("""is AddTarget\.Queue -> NavRow\([\s\S]*?lead = \{ Tile\(R\.drawable\.ic_queues\) \}""").containsMatchIn(ui.getValue("SongSheets.kt")))
-        assertTrue(Regex("""OpenSheet\.NewQueue -> NameDialog\([^\n]*R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("SongSheetsHost.kt")))
-        assertTrue("Said.AddedToQueue, is Said.AlreadyIn -> glyph(Glyph.QUEUES)" in ui.getValue("SongActions.kt"))
+        assertTrue(Regex("""OpenSheet\.NewQueue -> NameDialog\([^\n]*R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("SongActions.kt")))
+        assertTrue("Said.AddedToQueue, is Said.AlreadyIn -> R.drawable.ic_queues" in ui.getValue("SongActions.kt"))
         // Companion Now's line for getting lyrics for the queue playing.
         assertTrue("if (sweep.paused) R.drawable.ic_pause else R.drawable.ic_queues" in ui.getValue("CompanionNowScreen.kt"))
         // A playlist with no covers yet keeps the playlists' icon, in the mosaic's size and corner (fx7).

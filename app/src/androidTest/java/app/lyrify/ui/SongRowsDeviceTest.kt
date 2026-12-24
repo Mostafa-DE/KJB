@@ -39,6 +39,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -169,7 +170,7 @@ class SongRowsDeviceTest {
         val moves = mutableListOf<List<SongRef>>()
         compose.setContent { Shell { Rows(listOf(lantern, bell, water), moves) } }
 
-        row("Tide Bell").performCustomAccessibilityActionWithLabel("Move down")
+        row("Tide Bell").performCustomAccessibilityActionWithLabel(context.getString(R.string.lib_move_down))
         compose.waitForIdle()
 
         assertEquals(listOf(listOf(lantern, water, bell).map { it.ref }), moves)

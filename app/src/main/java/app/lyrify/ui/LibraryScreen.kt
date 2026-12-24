@@ -91,7 +91,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.TimeZone
 import java.text.Collator
 import java.time.ZoneId
 import java.time.YearMonth
@@ -344,7 +343,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
             value = withContext(Dispatchers.Default) {
                 val songs = songsTab(library.songs, { ledger?.entries?.get(it.path)?.status }, settings, known, sorted = all)
                 if (onlyLedger && songs == before?.first) return@withContext before
-                val sections = sectionsOf(songs, settings, now, TimeZone.currentSystemDefault(), known)
+                val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
                 val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
                 Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
             }
@@ -403,7 +402,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         val counted = counts ?: return
         SortSheet(
             title = stringResource(R.string.lib_sort_filter),
-            options = songSorts().map { it to stringResource(it.words) },
+            options = SortSongs.entries.map { it to stringResource(it.words) },
             selected = settings.songSort,
             onSelect = { sort -> if (sort != settings.songSort) change { it.copy(library = it.library.copy(songSort = sort, songReversed = false)) } },
             onDismiss = { sorting = false },
@@ -427,7 +426,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
 }
 
 /** The Songs tab's rows by heading: each heading, where its songs start in [songs], and its songs. */
-private fun sectionsOf(songs: List<Song>, settings: LibrarySettings, now: Long, zone: TimeZone, plays: Map<String, SongPlays>): List<Triple<ListSection, Int, List<Song>>> {
+private fun sectionsOf(songs: List<Song>, settings: LibrarySettings, now: Long, zone: ZoneId, plays: Map<String, SongPlays>): List<Triple<ListSection, Int, List<Song>>> {
     val out = ArrayList<Triple<ListSection, Int, List<Song>>>()
     var start = 0
     while (start < songs.size) {
@@ -463,7 +462,7 @@ private val AddedWhen.words: Int
 /** The Songs tab's chip: "Title", "Year · Oldest first" reversed, or "Title · Synced" while a filter is on. */
 @Composable
 private fun songsOrder(settings: LibrarySettings): String {
-    val sort = sortChip(stringResource(settings.songSort.words), settings.songSort.ways, settings.songReversed)
+    val sort = sortChip(settings.songSort.words, settings.songSort.ways, settings.songReversed)
     return if (settings.songFilter == LyricsFilter.ALL) sort else stringResource(R.string.lib_after, sort, stringResource(settings.songFilter.short))
 }
 
@@ -533,7 +532,7 @@ private fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, paddi
                         onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
                         onPlay = { playback.play(songs.map { it.ref }, 0, source) },
                         songs = songs.size,
-                        sort = sortChip(stringResource(order.words), order.ways, reversed),
+                        sort = sortChip(order.words, order.ways, reversed),
                         onSort = { sorting = true },
                         gutter = 0.dp,
                     )
@@ -640,7 +639,7 @@ private fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padd
                         onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
                         onPlay = { playback.play(songs.map { it.ref }, 0, source) },
                         songs = songs.size,
-                        sort = sortChip(stringResource(order.words), order.ways, reversed),
+                        sort = sortChip(order.words, order.ways, reversed),
                         onSort = { sorting = true },
                     )
                 }
@@ -742,17 +741,17 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     val today = rememberToday()
     // Null until read, so no row reads 0 first.
     val most by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = mostPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size
+        value = mostPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size
     }
     val played by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = recentlyPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size
+        value = recentlyPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size
     }
     // Off the main thread: over all time each may be the whole library.
     val added by produceState<Int?>(null, library, ui.settings.library, today) {
-        value = withContext(Dispatchers.Default) { recentlyAdded(library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_ADDED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size }
+        value = withContext(Dispatchers.Default) { recentlyAdded(library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_ADDED), System.currentTimeMillis(), ZoneId.systemDefault())).size }
     }
     val unplayed by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = withContext(Dispatchers.Default) { notPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size }
+        value = withContext(Dispatchers.Default) { notPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size }
     }
     val weekly = rememberWeekly(library, ui.settings.suggestions)
     val repeat = rememberOnRepeat(library)

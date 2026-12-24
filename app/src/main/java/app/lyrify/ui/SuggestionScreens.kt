@@ -104,7 +104,6 @@ import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
-import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toJavaDayOfWeek
 import kotlinx.datetime.toJavaLocalDate
 import kotlinx.datetime.toKotlinDayOfWeek
@@ -174,7 +173,7 @@ internal fun rememberOnRepeat(library: Library?): OnRepeat? {
     val today = rememberToday()
     return produceState<OnRepeat?>(null, library, today) {
         val shown = library ?: return@produceState
-        val repeat = Lyrify.plays(context).onRepeat(System.currentTimeMillis(), TimeZone.currentSystemDefault())
+        val repeat = Lyrify.plays(context).onRepeat(System.currentTimeMillis(), ZoneId.systemDefault())
         value = repeat.copy(songs = repeat.songs.mapNotNull { played -> shown.resolver.find(played.song)?.takeIf(shown::shows)?.let { played.copy(song = it.ref) } })
     }.value
 }

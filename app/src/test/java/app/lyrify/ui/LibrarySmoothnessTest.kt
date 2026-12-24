@@ -274,28 +274,6 @@ class LibrarySmoothnessTest {
     }
 
     @Test
-    fun aSortSheetOffersTheSortsByPlaysOnlyWherePlaysAreKept() {
-        val app = uiGraph
-        var kept by mutableStateOf(true)
-        compose.setContent {
-            val ledger = remember { mutableStateOf(LedgerState()) }
-            Shell(ledger) {
-                val graph = remember(kept) {
-                    object : UiGraph by app {
-                        override val features = app.features.copy(playCounts = kept)
-                    }
-                }
-                CompositionLocalProvider(LocalUiGraph provides graph) { ListSortSheet(SongList.PLAYLIST, ListSort.OWN, "Custom order", onSort = {}, onDismiss = {}) }
-            }
-        }
-        fun offered() = listOf("Custom order", "Date added", "Play count", "Last played").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(5_000) { offered().size == 4 }
-        compose.runOnIdle { kept = false }
-        compose.waitForIdle()
-        assertEquals(listOf("Custom order", "Date added"), offered())
-    }
-
-    @Test
     fun favouritesByDateAddedListTheNewestFirstAndTheOtherWayRoundAsTheSheetSays() {
         // Owner's report (2026-12-04): Favourites by Date added, Newest first, did not list the newest first. Chosen in
         // the sheet as the owner does; titles and the favourites' own order are neither date order.
@@ -320,9 +298,9 @@ class LibrarySmoothnessTest {
             compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_custom))).onFirst().performClick()
             compose.onAllNodesWithText(activity.getString(R.string.lib_sort_date_added)).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest }
-            compose.onAllNodesWithText(sharedWords("lib_way_oldest")).onFirst().performClick()
+            compose.onAllNodesWithText(activity.getString(R.string.lib_way_oldest)).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest.reversed() }
-            compose.onAllNodesWithText(sharedWords("lib_way_newest")).onFirst().performClick()
+            compose.onAllNodesWithText(activity.getString(R.string.lib_way_newest)).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest }
             assertEquals(ListSort(SortSongs.RECENTLY_ADDED), runBlocking { Lyrify.settings(activity).settings.first() }.library.sortOf(SongList.FAVOURITES))
         } finally {

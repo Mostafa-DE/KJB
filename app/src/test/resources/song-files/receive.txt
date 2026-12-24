@@ -1,0 +1,3 @@
+huddle-files.json
+
+{"sent":[],"incoming":[{"fileId":"F1xxxxxxxxxxxxxxxxxxxx","friendId":"f-Kit","song":{"title":"Paper Lantern","artist":"Kit Calloway","album":"Harbour Glass","durationMs":201000},"file":{"hash":"test:d45085c477701c7caf5170998dc4138064b7f4bf7d6b55139b63601c75ebcd52","ext":"mp3","fileId":"F1xxxxxxxxxxxxxxxxxxxx","host":"kjb-huddle.up.railway.app","size":2167152,"parts":3,"expiresAt":1700259200000,"key":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI","token":"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM","campId":null,"onRequest":false},"stage":"WAITING","got":0,"saved":null,"at":1700000000000,"temporary":false,"lyrics":null,"had":false,"tries":0,"yes":false,"stalledAt":0,"card":null}],"asks":[],"wants":[],"owed":[]}

@@ -87,7 +87,6 @@ import app.lyrify.stats.phoneCalendar
 import app.lyrify.stats.whenPlayed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
-import kotlinx.datetime.TimeZone
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Date
@@ -632,7 +631,7 @@ fun playsNote(count: Int): String = pluralStringResource(R.plurals.stats_plays, 
 
 /** When a song was last played: "Today 14:05", "Yesterday", "3 days ago", its date, or "Never" (Song info, Recently played). */
 @Composable
-fun lastPlayedText(at: Long?): String = when (val played = whenPlayed(at, System.currentTimeMillis(), TimeZone.currentSystemDefault())) {
+fun lastPlayedText(at: Long?): String = when (val played = whenPlayed(at, System.currentTimeMillis(), ZoneId.systemDefault())) {
     WhenPlayed.Never -> stringResource(R.string.stats_never)
     is WhenPlayed.Today -> stringResource(R.string.stats_today, DateFormat.getTimeFormat(LocalContext.current).format(Date(played.at)))
     WhenPlayed.Yesterday -> stringResource(R.string.stats_yesterday)

@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -103,7 +104,7 @@ import app.lyrify.stats.sinceOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.TimeZone
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.stringResource
@@ -183,6 +184,7 @@ private fun HeartButton(collection: FavouriteCollection, ui: LibraryUi) {
     val chrome = LocalChromeColors.current
     val brand = LocalBrandColors.current
     val toasts = LocalToasts.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
     val stored = ui.playlists.favouriteCollections
@@ -194,7 +196,7 @@ private fun HeartButton(collection: FavouriteCollection, ui: LibraryUi) {
         modifier = Modifier
             .clickable(role = Role.Button) {
                 val change = if (on && library != null) artistHeartOff(collection.key, stored, library) else null
-                scope.launch { toasts.say(change?.let { actions.favourite(it) } ?: actions.favourite(collection, !on)) }
+                scope.launch { toasts.say(resources, change?.let { actions.favourite(it) } ?: actions.favourite(collection, !on)) }
             }
             .semantics { contentDescription = name }
             .minimumInteractiveComponentSize(),
@@ -320,12 +322,12 @@ private fun AlbumPage(ui: LibraryUi, library: Library, key: String) {
         item(key = "more like", contentType = "more like") { Box(rowMotion(reduced)) { MoreLikeButton { nav.open(Page.MoreLike(SeedKind.ALBUM, key)) } } }
         item(key = "header", contentType = "header") {
             Box(rowMotion(reduced)) {
-                ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, stringResource(R.string.lib_sort_track)), onSort = { sorting = true })
+                ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, R.string.lib_sort_track), onSort = { sorting = true })
             }
         }
         songRows(list)
     }
-    if (sorting) ListSortSheet(SongList.ALBUM, sort, stringResource(R.string.lib_sort_track), onSort) { sorting = false }
+    if (sorting) ListSortSheet(SongList.ALBUM, sort, R.string.lib_sort_track, onSort) { sorting = false }
 }
 
 /** An artist: their image, name and counts, a row of their albums, then their songs. */
@@ -356,12 +358,12 @@ private fun ArtistPage(ui: LibraryUi, library: Library, name: String) {
         }
         item(key = "header", contentType = "header") {
             Box(rowMotion(reduced)) {
-                ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, stringResource(R.string.lib_sort_album_order)), onSort = { sorting = true })
+                ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, R.string.lib_sort_album_order), onSort = { sorting = true })
             }
         }
         songRows(list)
     }
-    if (sorting) ListSortSheet(SongList.ARTIST, sort, stringResource(R.string.lib_sort_album_order), onSort) { sorting = false }
+    if (sorting) ListSortSheet(SongList.ARTIST, sort, R.string.lib_sort_album_order, onSort) { sorting = false }
     ArtistEditHost(library, name)
 }
 
@@ -459,10 +461,11 @@ private fun ArtistMenu(open: Boolean, artist: app.lyrify.library.Artist, list: P
 @Composable
 private fun rememberPlayNext(): ((List<Song>) -> Unit)? {
     val toasts = LocalToasts.current
+    val resources = LocalResources.current
     val lasting = LocalLifecycleOwner.current.lifecycleScope
     val actions = rememberSongActions()
     if (rememberPlayNextTo() == null) return null
-    return { songs -> lasting.launch { toasts.say(actions.playNext(songs.map { it.ref }, songs.firstOrNull()?.title.orEmpty())) } }
+    return { songs -> lasting.launch { toasts.say(resources, actions.playNext(songs.map { it.ref }, songs.firstOrNull()?.title.orEmpty())) } }
 }
 
 /** An artist's albums, the newest first, as a row of cards that scrolls sideways inside the page. */
@@ -511,12 +514,12 @@ private fun FolderPage(ui: LibraryUi, library: Library, path: String) {
             )
         }
         item(key = "header", contentType = "header") {
-            Box(rowMotion(reduced)) { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, stringResource(R.string.lib_sort_file_name)), onSort = { sorting = true }) }
+            Box(rowMotion(reduced)) { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, R.string.lib_sort_file_name), onSort = { sorting = true }) }
         }
         folderRows(folder.rows, reduced)
         songRows(list, own)
     }
-    if (sorting) ListSortSheet(SongList.FOLDER, sort, stringResource(R.string.lib_sort_file_name), onSort) { sorting = false }
+    if (sorting) ListSortSheet(SongList.FOLDER, sort, R.string.lib_sort_file_name, onSort) { sorting = false }
 }
 
 /** A genre (when the Genres tab is on): its songs. */
@@ -532,11 +535,11 @@ private fun GenrePage(ui: LibraryUi, library: Library, name: String) {
         CollectionTopBar(name, under, backdrop, ui, alwaysTitle = true)
     }) { list ->
         item(key = "header", contentType = "header") {
-            Box(rowMotion(reduced)) { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, stringResource(R.string.lib_sort_title)), onSort = { sorting = true }) }
+            Box(rowMotion(reduced)) { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, R.string.lib_sort_title), onSort = { sorting = true }) }
         }
         songRows(list)
     }
-    if (sorting) ListSortSheet(SongList.GENRE, sort, stringResource(R.string.lib_sort_title), onSort) { sorting = false }
+    if (sorting) ListSortSheet(SongList.GENRE, sort, R.string.lib_sort_title, onSort) { sorting = false }
 }
 
 /** "Unknown album": the songs without an album tag. */
@@ -552,11 +555,11 @@ private fun UnknownAlbumPage(ui: LibraryUi, library: Library) {
         CollectionTopBar(title, under, backdrop, ui, alwaysTitle = true)
     }) { list ->
         item(key = "header", contentType = "header") {
-            Box(rowMotion(reduced)) { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, stringResource(R.string.lib_sort_title)), onSort = { sorting = true }) }
+            Box(rowMotion(reduced)) { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(sort, R.string.lib_sort_title), onSort = { sorting = true }) }
         }
         songRows(list)
     }
-    if (sorting) ListSortSheet(SongList.UNKNOWN_ALBUM, sort, stringResource(R.string.lib_sort_title), onSort) { sorting = false }
+    if (sorting) ListSortSheet(SongList.UNKNOWN_ALBUM, sort, R.string.lib_sort_title, onSort) { sorting = false }
 }
 
 /**
@@ -568,6 +571,7 @@ private fun UnknownAlbumPage(ui: LibraryUi, library: Library) {
 @Composable
 internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
     val toasts = LocalToasts.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
     val (order, onOrder) = rememberListSort(ui, SongList.PLAYLIST)
@@ -624,7 +628,7 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
         }
         item(key = "header", contentType = "header") {
             Box(rowMotion(reduced)) {
-                ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(order, stringResource(R.string.lib_sort_custom)), onSort = { sorting = true })
+                ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = sortChip(order, R.string.lib_sort_custom), onSort = { sorting = true })
             }
         }
         if (sorted != null && songs.isEmpty()) {
@@ -643,12 +647,12 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
         // Remove from playlist acts on the song's place now; a song already gone has none, and no Remove.
         songRows(list, place = { at -> placeNow(entries, listed, at)?.let { SheetPlace.Playlist(id, it) } ?: SheetPlace.List }, keys = entries.map { it.key }, reorder = reorder.takeIf { order.reorders })
     }
-    if (sorting) ListSortSheet(SongList.PLAYLIST, order, stringResource(R.string.lib_sort_custom), onOrder) { sorting = false }
+    if (sorting) ListSortSheet(SongList.PLAYLIST, order, R.string.lib_sort_custom, onOrder) { sorting = false }
     if (sending) SendToFriendSheet(songs, CardKind.PLAYLIST, playlist.name) { sending = false }
     if (renaming) {
         NameDialog(stringResource(R.string.lib_rename_playlist), playlist.name, R.drawable.ic_edit, onDismiss = { renaming = false }, confirm = stringResource(R.string.lib_rename)) { name ->
             renaming = false
-            scope.launch { toasts.say(actions.rename(playlist, name)) }
+            scope.launch { toasts.say(resources, actions.rename(playlist, name)) }
         }
     }
     if (deleting) {
@@ -668,7 +672,7 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
                     } else if (nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)) {
                         nav.back()
                     }
-                    toasts.say(deleted)
+                    toasts.say(resources, deleted)
                 }
             },
             onDismiss = { deleting = false },
@@ -699,7 +703,7 @@ private fun BuiltInPage(ui: LibraryUi, library: Library, list: BuiltInList) {
     val today = rememberToday()
     val rows by produceState<List<Pair<Song, SongPlays?>>?>(null, library, list, written, period, today) {
         val plays = Lyrify.plays(context)
-        val since = sinceOf(period, System.currentTimeMillis(), TimeZone.currentSystemDefault())
+        val since = sinceOf(period, System.currentTimeMillis(), ZoneId.systemDefault())
         fun found(played: List<SongPlays>) = played.mapNotNull { p -> library.resolver.find(p.song)?.takeIf(library::shows)?.let { it to p } }
         value = when (list) {
             BuiltInList.MOST_PLAYED -> found(plays.mostPlayed(PLAYED_LIST_SIZE, since))
@@ -729,7 +733,7 @@ private fun BuiltInPage(ui: LibraryUi, library: Library, list: BuiltInList) {
             Box(rowMotion(reduced)) {
                 FavouritesHead(title, songsMeta(songs, hours = true), list) {
                     // The own order's name: of these lists only Not played has one.
-                    ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), songList::shuffle, { songList.play() }, onAddAll = songList::addAll, sort = sortChip(order, stringResource(R.string.lib_sort_never_played_first)), onSort = { sorting = true }, gutter = 0.dp) {
+                    ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), songList::shuffle, { songList.play() }, onAddAll = songList::addAll, sort = sortChip(order, R.string.lib_sort_never_played_first), onSort = { sorting = true }, gutter = 0.dp) {
                         // Most played's way to Insights: a small button beside the sort, not a card above the songs (user 2026-11-22).
                         if (list == BuiltInList.MOST_PLAYED) HeaderButton(R.drawable.ic_bar_chart, stringResource(R.string.insights_open), enabled = true, primary = false, label = false) { nav.open(Page.Listening) }
                     }
@@ -767,7 +771,7 @@ private fun BuiltInPage(ui: LibraryUi, library: Library, list: BuiltInList) {
         }
         songRows(songList, note = { song -> rowPlays?.get(song.path)?.let { p -> if (list == BuiltInList.MOST_PLAYED) playsNote(p.count) else lastPlayedText(p.lastPlayedAt) } })
     }
-    if (sorting) ListSortSheet(list.songList, order, stringResource(R.string.lib_sort_never_played_first), onOrder) { sorting = false }
+    if (sorting) ListSortSheet(list.songList, order, R.string.lib_sort_never_played_first, onOrder) { sorting = false }
 }
 
 /**
@@ -864,7 +868,7 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
     }
     val hero: @Composable (PageSongs) -> Unit = { list ->
         FavouritesHead(favouritesHeadTitle(title, root), songsMeta(songs, null).let { if (others > 0) stringResource(R.string.lib_after, it, pluralStringResource(R.plurals.lib_more_count, others, others)) else it }) {
-            ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = if (sorted.isEmpty()) null else sortChip(order, stringResource(R.string.lib_sort_custom)), onSort = { sorting = true }, gutter = 0.dp)
+            ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll, sort = if (sorted.isEmpty()) null else sortChip(order, R.string.lib_sort_custom), onSort = { sorting = true }, gutter = 0.dp)
         }
     }
     SongPageFrame(ui, songs, QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { under, backdrop -> CollectionTopBar(title, under || heroUnder, backdrop, ui, root = root) }, loaded = loaded) { list, padding ->
@@ -920,7 +924,7 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
             }
         }
     }
-    if (sorting) ListSortSheet(SongList.FAVOURITES, order, stringResource(R.string.lib_sort_custom), onOrder) { sorting = false }
+    if (sorting) ListSortSheet(SongList.FAVOURITES, order, R.string.lib_sort_custom, onOrder) { sorting = false }
 }
 
 /** What is a favourite now: the songs (with [songPlaces], each one's place among those stored) and the collections, those gone from the phone or the library left out. */

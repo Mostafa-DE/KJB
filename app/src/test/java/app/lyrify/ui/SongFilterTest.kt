@@ -10,12 +10,12 @@ import app.lyrify.library.VOLUME
 import app.lyrify.library.song as librarySong
 import app.lyrify.lyrics.LocalTrack
 import app.lyrify.settings.Settings
-import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.ZoneOffset
 
 class SongFilterTest {
     private fun song(path: String, title: String, artist: String?, status: LyricsStatus, updatedAt: Long) =
@@ -28,7 +28,7 @@ class SongFilterTest {
         .put(song("/d.mp3", "Intro", null, LyricsStatus.UNIDENTIFIED, 1))
         .put(song("/e.mp3", "Cinder Hymn", "The Low Bells", LyricsStatus.ERROR, 7))
 
-    private fun list(query: SongQuery, of: LedgerState = ledger) = songList(of, query, NOW, TimeZone.UTC)
+    private fun list(query: SongQuery, of: LedgerState = ledger) = songList(of, query, NOW, ZoneOffset.UTC)
 
     private fun paths(text: String = "", group: SongGroup? = null, status: LyricsStatus? = null, sort: SongSort = SongSort.RECENT) =
         list(SongQuery(text, group, status, sort)).songs.map { it.path }
