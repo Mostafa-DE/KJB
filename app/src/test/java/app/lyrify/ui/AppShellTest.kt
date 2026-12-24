@@ -509,6 +509,8 @@ class AppShellTest {
                     LyrifyTheme { InviteTicketSheet(null, onDismiss = {}) }
                 }
             }
+            // The sheet shows once Huddle's state is read, after its first frame.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Copy link")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Copy link").performClick()
             runCatching { compose.waitUntil(5_000) { copied.isNotEmpty() } }
             runCatching { compose.waitUntil(5_000) { toasts.current != null || compose.onAllNodes(hasText("Copy link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }

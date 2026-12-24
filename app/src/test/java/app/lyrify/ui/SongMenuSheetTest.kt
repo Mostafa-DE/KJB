@@ -208,9 +208,9 @@ class SongMenuSheetTest {
     private fun book(): Queue = PlayerGraph.core(compose.activity).book.value.queue("made-up queue")!!
 
     private fun settle() {
-        compose.waitForIdle()
+        compose.waitForIdleAnyTime()
         shadowOf(Looper.getMainLooper()).idle()
-        compose.waitForIdle()
+        compose.waitForIdleAnyTime()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -229,6 +229,8 @@ class SongMenuSheetTest {
         compose.onNodeWithText(text(R.string.huddle_send)).performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+        // Huddle's sheet shows once its state is read.
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(text(R.string.huddle_send)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text(R.string.huddle_send)).assertExists()
         compose.activity.onBackPressedDispatcher.onBackPressed()
         compose.waitForIdle()
