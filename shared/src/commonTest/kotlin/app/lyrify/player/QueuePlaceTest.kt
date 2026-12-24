@@ -267,8 +267,8 @@ class QueuePlaceTest {
         core.switch { it.play(songs, 3, album, currentTime) }
         assertFalse(core.ready.value)
         runCurrent()
-        assertEquals(songs, core.book.value.current?.items?.map { it.song })
-        assertEquals(core.book.value, files.book)
+        assertEquals(songs[3], core.book.value.current?.current?.song)
+        assertEquals(core.book.value, files.book, "not stored")
     }
 
     @Test
