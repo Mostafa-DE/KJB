@@ -356,12 +356,12 @@ class SongActions(
      * Undo; one that is already (an artist also through a whole tag's heart, [artistHearts], read in [library]) stays as
      * it is, and the toast says so.
      */
-    suspend fun addFavourite(target: FavouriteTarget, now: PlaylistsState, library: Library?): Outcome = when (target) {
+    suspend fun addFavourite(target: FavouriteTarget, now: PlaylistsState?, library: Library?): Outcome = when (target) {
         is FavouriteTarget.Song ->
-            if (now.favouriteSongs.any { it.path == target.ref.path }) Outcome(Said.AlreadyFavourite) else favourite(listOf(target.ref), now.favouriteSongs)
+            if (now?.favouriteSongs.orEmpty().any { it.path == target.ref.path }) Outcome(Said.AlreadyFavourite) else favourite(listOf(target.ref), now?.favouriteSongs.orEmpty())
         is FavouriteTarget.Collection -> {
             val collection = target.collection
-            val stored = now.favouriteCollections
+            val stored = now?.favouriteCollections.orEmpty()
             val on = if (collection.kind == CollectionKind.ARTIST && library != null) artistHearts(collection.key, stored, library).isNotEmpty() else collection in stored
             if (on) Outcome(Said.AlreadyFavourite) else favourite(collection, on = true)
         }

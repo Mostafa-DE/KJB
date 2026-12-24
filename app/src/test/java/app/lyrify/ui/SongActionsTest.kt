@@ -734,6 +734,41 @@ class SongActionsTest {
     }
 
     @Test
+    fun `hearts taken off come back with Undo, also when nothing could be read right before`() = runBlocking {
+        val album = FavouriteCollection(CollectionKind.ALBUM, """["Kit Calloway","Harbour Glass"]""")
+        listOf(false, true).forEach { unread ->
+            val store = MemoryPlaylists(PlaylistsState(favouriteSongs = listOf(lantern.ref, bell.ref), favouriteCollections = listOf(album)), unread = unread)
+            val actions = SongActions(NoPlayback, store)
+
+            val songs = actions.favourite(listOf(lantern.ref, bell.ref), listOf(lantern.ref, bell.ref))
+            assertEquals(Said.Favourites(added = false), songs.said)
+            assertEquals(emptyList<SongRef>(), store.now.favouriteSongs)
+            songs.undo?.invoke()
+            assertEquals("unread $unread", setOf(lantern.path, bell.path), store.now.favouriteSongs.map { it.path }.toSet())
+
+            val collection = actions.favourite(album, on = false)
+            assertEquals(Said.Favourites(added = false), collection.said)
+            assertEquals(emptyList<FavouriteCollection>(), store.now.favouriteCollections)
+            collection.undo?.invoke()
+            assertEquals("unread $unread", listOf(album), store.now.favouriteCollections)
+        }
+    }
+
+    @Test
+    fun `a double tap while playlists_json can't be read saves nothing and says so`() = runBlocking {
+        val album = FavouriteCollection(CollectionKind.ALBUM, """["Kit Calloway","Harbour Glass"]""")
+        val kept = PlaylistsState(favouriteSongs = listOf(lantern.ref), favouriteCollections = listOf(album))
+        val store = MemoryPlaylists(kept, unread = true)
+        val actions = SongActions(NoPlayback, store)
+        listOf(FavouriteTarget.Song(lantern.ref), FavouriteTarget.Song(bell.ref), FavouriteTarget.album(album.key)).forEach {
+            val outcome = actions.addFavourite(it, now = null, library = null)
+            assertEquals(Said.NotSaved, outcome.said)
+            assertNull(outcome.undo)
+        }
+        assertEquals(kept, store.now)
+    }
+
+    @Test
     fun `a double tap only adds, so a song not yet a favourite comes with Undo and one already there stays and says so`() = runBlocking {
         val store = MemoryPlaylists(PlaylistsState(favouriteSongs = listOf(lantern.ref)))
         val actions = SongActions(NoPlayback, store)
