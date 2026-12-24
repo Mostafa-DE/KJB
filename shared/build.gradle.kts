@@ -128,6 +128,7 @@ val iosCrashReport by tasks.registering {
 
 tasks.withType<KotlinNativeTest>().configureEach {
     finalizedBy(iosCrashReport)
+    testLogging.events("passed", "failed", "skipped")
     testLogging.showStandardStreams = true
     testLogging.exceptionFormat = TestExceptionFormat.FULL
     // The player's audio fixtures (AvNodeGraphIosTest): simctl hands the test process what SIMCTL_CHILD_ names.
