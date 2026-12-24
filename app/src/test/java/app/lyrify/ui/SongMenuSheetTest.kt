@@ -1,5 +1,7 @@
 package app.lyrify.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -10,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -43,6 +46,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
+import kotlin.io.path.createTempDirectory
 
 /**
  * Every list's "⋯" opens the player's song sheet (ux1, the owner's 4.2 notes item 6): the song at its head, Add to, Share
@@ -227,6 +232,53 @@ class SongMenuSheetTest {
         compose.onNodeWithText(text(R.string.share)).performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun shareOnASongWithLyricsAsksSongOrLyricsThenSharesTheWordsOrTheFile() {
+        val folder = createTempDirectory("kjb-lyrics").toFile()
+        try {
+            File(folder, "01 Paper Lantern.lrc").writeText("[00:01.00]First made-up line\n[00:04.00]Second made-up line\n")
+            File(folder, "02 Tide Bell.lrc").writeText("Only made-up line\n")
+            val synced = lantern.copy(ref = SongRef("$folder/01 Paper Lantern.mp3"))
+            val plain = bell.copy(ref = SongRef("$folder/02 Tide Bell.mp3"))
+            val both = LibraryUi(LibraryState.Ready(Library.of(listOf(synced, plain), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+            val sheets = SongSheets(null)
+            compose.setContent { Shell { SongSheetsHost(sheets, both) } }
+
+            // The `.lrc` is read off the main thread, and nothing shows when: a tap before that shares the song itself and
+            // closes the sheet, so it is opened and tapped again.
+            fun shareLyrics(song: Song) {
+                compose.waitUntil(TIMEOUT_MS / 4) {
+                    compose.runOnIdle { sheets.show(OpenSheet.Menu(song.ref, SheetPlace.List)) }
+                    Thread.sleep(100)
+                    compose.onNodeWithText(text(R.string.share)).performClick()
+                    compose.onAllNodesWithContentDescription("Share lyrics").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Song").assertExists()
+                compose.onNodeWithContentDescription("Share lyrics").performClick()
+                compose.waitForIdle()
+            }
+
+            fun sent(): Intent {
+                compose.waitUntil(TIMEOUT_MS / 4) { shadowOf(compose.activity).peekNextStartedActivity() != null }
+                return checkNotNull(shadowOf(compose.activity).nextStartedActivity.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+            }
+
+            shareLyrics(synced)
+            compose.onNodeWithContentDescription("Lyrics file, The synced .lrc, as it is").assertExists()
+            compose.onNodeWithContentDescription("As text, The words, without times").performClick()
+            assertEquals("Paper Lantern · Kit Calloway\n\nFirst made-up line\nSecond made-up line", sent().getStringExtra(Intent.EXTRA_TEXT))
+            shareLyrics(synced)
+            compose.onNodeWithContentDescription("Lyrics file, The synced .lrc, as it is").performClick()
+            assertEquals("01 Paper Lantern.lrc", sent().getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)?.lastPathSegment)
+            // Plain lyrics have no times to keep, so no file.
+            shareLyrics(plain)
+            compose.onNodeWithContentDescription("As text, The words, without times").assertExists()
+            compose.onAllNodesWithContentDescription("Lyrics file, The synced .lrc, as it is").assertCountEquals(0)
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     /** The songs as a list page shows them, with its song sheets. */

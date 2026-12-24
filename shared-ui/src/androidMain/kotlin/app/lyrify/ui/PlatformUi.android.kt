@@ -192,6 +192,7 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SWAP_HORIZ -> R.drawable.ic_swap_horiz
     Glyph.VISIBILITY_OFF -> R.drawable.ic_visibility_off
     Glyph.CHECKLIST -> R.drawable.ic_checklist
+    Glyph.DESCRIPTION -> R.drawable.ic_description
 }
 
 @Composable
