@@ -414,8 +414,8 @@ private fun PageContent(
         Page.LibraryTabs -> LibraryTabsScreen(settings, onSettings) { back() }
         is Page.BottomBar -> BottomBarScreen(settings, onSettings, page.found) { back() }
         is Page.WidgetSettings -> WidgetSettingsScreen(settings, onSettings, onOpen = nav::open, found = page.found) { back() }
-        Page.Licences -> LicencesPage()
-        is Page.Licence -> LicencePage(page)
+        Page.Licences -> AndroidLicencesPage()
+        is Page.Licence -> AndroidLicencePage(page)
     }
 }
 

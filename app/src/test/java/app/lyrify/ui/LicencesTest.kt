@@ -20,7 +20,7 @@ class LicencesTest {
     @Test
     fun `every licence text named ships, and every text that ships is named`() {
         assertTrue("run from the app module: ${folder.absolutePath}", folder.isDirectory)
-        val named = SHIPPED.filterNot { it.inAddon }.flatMap { it.texts }.toSet()
+        val named = SHIPPED.filter { it.addon == null }.flatMap { it.texts }.toSet()
         val shipped = folder.list().orEmpty().toSet()
         assertEquals(shipped, named)
         shipped.forEach { assertTrue(it, File(folder, it).length() > 0) }
@@ -40,7 +40,7 @@ class LicencesTest {
             assertTrue(name, AI_THIRD_PARTY.any { it.name == name })
             assertFalse("$name is not in KJB", THIRD_PARTY.any { it.name == name })
         }
-        assertTrue((AI_THIRD_PARTY + AI_NOTICES).all { it.addon == KjbAddons.AI } && THIRD_PARTY.none { it.inAddon })
+        assertTrue((AI_THIRD_PARTY + AI_NOTICES).all { it.addon == KjbAddons.AI } && THIRD_PARTY.all { it.addon == null })
         assertEquals(AI_THIRD_PARTY.flatMap { it.texts }.distinct(), AI_NOTICES.texts)
         assertEquals(listOf(KJB_LICENCE, NOTICES), licenceRows(emptySet()))
         assertEquals(listOf(KJB_LICENCE, NOTICES, AI_NOTICES), licenceRows(setOf(KjbAddons.AI)))
