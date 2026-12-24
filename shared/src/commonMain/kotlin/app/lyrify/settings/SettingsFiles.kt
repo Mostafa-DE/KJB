@@ -52,6 +52,7 @@ internal class OkioSettingsFiles(
         emitAll(
             store.data.retryWhen { e, failures ->
                 if (e !is IOException) return@retryWhen false
+                if (failures == 0L) { log("settings unreadable: ${e::class.simpleName}, using the defaults"); emit(Settings()); kotlinx.coroutines.awaitCancellation() }
                 if (failures == 0L) {
                     log("settings unreadable: ${e::class.simpleName}, using the defaults")
                     emit(Settings())
@@ -65,7 +66,7 @@ internal class OkioSettingsFiles(
     }
 
     override suspend fun update(change: (Settings) -> Settings): Boolean =
-        writeWithRetries(onFailure = { log("settings not written: ${it::class.simpleName}") }) { store.updateData(change) }
+        writeWithRetries(onFailure = { log("settings not written: ${it::class.simpleName}") }) { store.data.first().let { v -> store.updateData { change(v) } } }
             .also { if (it) stored.update { count -> count + 1 } }
 
     /** The JSON in the file, as SettingsSerializer reads and writes it on Android. */
