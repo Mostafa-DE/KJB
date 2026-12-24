@@ -74,13 +74,18 @@ import app.lyrify.library.SongsRead
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.ListPeriod
 import app.lyrify.settings.ListSort
 import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SongList
+import app.lyrify.settings.SortAlbums
+import app.lyrify.settings.SortArtists
 import app.lyrify.settings.SortSongs
 import app.lyrify.stats.PlayStats
+import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.recapMonthOf
@@ -88,6 +93,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -293,6 +299,67 @@ class LibrarySmoothnessTest {
         compose.runOnIdle { kept = false }
         compose.waitForIdle()
         assertEquals(listOf("Custom order", "Date added"), offered())
+    }
+
+    @Test
+    fun aListLeftSortedByPlaysOpensInItsDefaultOrderWherePlaysAreNotKept() {
+        val app = uiGraph
+        var kept by mutableStateOf(true)
+        val year = SongList.GENRE to ListSort(SortSongs.YEAR, reversed = true)
+        val left = LibrarySettings(
+            songSort = SortSongs.LAST_PLAYED, songReversed = true, albumSort = SortAlbums.PLAY_COUNT, albumReversed = true, artistSort = SortArtists.LAST_PLAYED, artistReversed = true,
+            listSorts = mapOf(SongList.FOLDER to ListSort(SortSongs.PLAY_COUNT, reversed = true), year),
+        )
+        var read: LibrarySettings? = null
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                val graph = remember(kept) {
+                    object : UiGraph by app {
+                        override val features = app.features.copy(playCounts = kept)
+                        override val settings = object : SettingsStore {
+                            override val settings = flowOf(Settings(library = left))
+                            override suspend fun update(change: (Settings) -> Settings) = false
+                        }
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph) {
+                    rememberLibraryUi()?.let { ui ->
+                        read = ui.settings.library
+                        ListSortSheet(SongList.FOLDER, rememberListSort(ui, SongList.FOLDER).first, "File name", onSort = {}, onDismiss = {})
+                    }
+                }
+            }
+        }
+        fun ways() = listOf("lib_way_most", "lib_way_fewest", "lib_way_a_z", "lib_way_z_a").filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { ways() == listOf("lib_way_most", "lib_way_fewest") }
+        assertEquals(left, read)
+        compose.runOnIdle { kept = false }
+        compose.waitUntil(5_000) { ways() == listOf("lib_way_a_z", "lib_way_z_a") }
+        assertEquals(LibrarySettings(listSorts = mapOf(year)), read)
+    }
+
+    @Test
+    fun aPlayCountedWhileAListSortedByPlaysIsOpenMovesItsSong() {
+        val app = uiGraph
+        val (one, two) = songs
+        var counted = mapOf(one.path to 2, two.path to 1)
+        val written = MutableStateFlow(0)
+        val graph = object : UiGraph by app {
+            override val plays = object : PlaysQuery by app.plays {
+                override suspend fun everySong() = counted.mapValues { (path, count) -> SongPlays(SongRef(path), count, lastPlayedAt = null, heardMs = 0) }
+            }
+            override val playsWritten = written
+        }
+        var shown: List<Song>? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalUiGraph provides graph) { shown = rememberInOrder(listOf(one, two), ListSort(SortSongs.PLAY_COUNT), LibrarySettings()) { it } }
+        }
+        compose.waitUntil(5_000) { shown == listOf(one, two) }
+        compose.runOnUiThread {
+            counted = counted + (two.path to 3)
+            written.value++
+        }
+        compose.waitUntil(5_000) { shown == listOf(two, one) }
     }
 
     @Test

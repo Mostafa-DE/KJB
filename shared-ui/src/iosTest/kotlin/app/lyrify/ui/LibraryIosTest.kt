@@ -196,7 +196,7 @@ class LibraryIosTest {
     fun theSortSheetNamesItsOwnOrderAndTurnsAKeyRound() = runComposeUiTest {
         var sort by mutableStateOf(ListSort.OWN)
         setContent {
-            CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
                 LyrifyTheme { ListSortSheet(SongList.PLAYLIST, sort, "Custom order", onSort = { sort = it }, onDismiss = {}) }
             }
         }

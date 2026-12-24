@@ -78,7 +78,6 @@
     <!-- TalkBack name of a row's "⋯". -->
     <string name="lib_more_for">More for %1$s</string>
     <string name="lib_select">Select</string>
-    <!-- TalkBack actions of a row in a custom order, where a drag handle moves it. -->
 
     <!-- The tabs and their pages -->
     <string name="lib_no_songs">Songs on your phone show here.</string>
