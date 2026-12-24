@@ -72,6 +72,21 @@ class SlotCampTest {
             override fun onEnded() = slot.stir()
         }) { slot.following }
 
+        val slot = SlotCamp(
+            camp,
+            engine,
+            core,
+            { states },
+            library,
+            flowOf(listOf(refs[1])),
+            hashOf = { song -> HASHES[refs.indexOf(song.ref)] },
+            preferred = { false },
+            lateMs = { 0 },
+            scope.backgroundScope,
+            sim["kit"].bootMs,
+            awakeNs = { scope.testScheduler.currentTime * 1_000_000 },
+        )
+
         /** Another app's sound plays: a session made KJB's stops it. */
         var others = false
 
@@ -110,22 +125,6 @@ class SlotCampTest {
             log = {},
             camp = slot,
         )
-        val slot: SlotCamp by lazy {
-            SlotCamp(
-                camp,
-                engine,
-                core,
-                { states },
-                library,
-                flowOf(listOf(refs[1])),
-                hashOf = { song -> HASHES[refs.indexOf(song.ref)] },
-                preferred = { false },
-                lateMs = { 0 },
-                scope.backgroundScope,
-                sim["kit"].bootMs,
-                awakeNs = { scope.testScheduler.currentTime * 1_000_000 },
-            )
-        }
 
         init {
             slot.connect()
