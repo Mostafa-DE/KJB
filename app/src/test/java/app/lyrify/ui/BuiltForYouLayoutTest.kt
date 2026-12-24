@@ -261,9 +261,13 @@ class BuiltForYouLayoutTest {
         val suggestions = SuggestionsGraph.suggestions(app)
         fun field(name: String) = Suggestions::class.java.getDeclaredField(name).apply { isAccessible = true }
         val kept = field("weeklyFile").get(suggestions) as File
+        val before = kept.takeIf { it.isFile }?.readText()
+        // It keeps this week's mix in memory too: forgotten under its lock, before for this test and after for the later ones.
+        fun forget() = runBlocking { (field("lock").get(suggestions) as Mutex).withLock { field("thisWeek").set(suggestions, null) } }
         kept.parentFile?.mkdirs()
         // Today is the mix day and this week's mix is kept, as the day the mix is made reads it.
         runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(forYouCard = false, weeklyDay = today.dayOfWeek.toKotlinDayOfWeek())) } }
+        forget()
         kept.writeText("""{"day":"$today","songs":[]}""")
         try {
             compose.setContent { Shell { BuiltForYouShelf(ui(weeklyOn)) } }
@@ -272,11 +276,9 @@ class BuiltForYouLayoutTest {
             runCatching { compose.waitUntil(10_000) { words()?.contains(line) == true } }
             assertEquals("Weekly mix, ${compose.activity.getString(R.string.suggest_new)}, $line", words())
         } finally {
-            kept.delete()
+            if (before == null) kept.delete() else kept.writeText(before)
             runBlocking { Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) } }
-            // It keeps this week's mix in memory: forget the made-up one, under its lock, so a later test on a mix day does
-            // not read it.
-            runBlocking { (field("lock").get(suggestions) as Mutex).withLock { field("thisWeek").set(suggestions, null) } }
+            forget()
         }
     }
 
