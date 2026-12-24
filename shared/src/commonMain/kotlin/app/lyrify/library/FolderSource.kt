@@ -85,7 +85,10 @@ class FolderSource(
         }
     }
 
-    /** The `.lrc` beside [ref]'s song, read as UTF-8 as on Android; null without one KJB reads ([fileOf], [readSidecar]). Blocking. */
+    /**
+     * The `.lrc` beside [ref]'s song, read as UTF-8 as on Android; null without one KJB reads ([fileOf], [readSidecar]), and
+     * while it cannot be read (the phone is locked), so never keep a null as "no lyrics". Blocking.
+     */
     fun readLrc(ref: SongRef): String? = try {
         LrcFormat.sidecarPath(ref.path)?.let { fileOf(SongRef(it)) }?.let { readSidecar(files, it) }?.decodeToString()
     } catch (_: IOException) {

@@ -15,9 +15,8 @@ import java.io.IOException
 import java.nio.file.Files
 
 /**
- * What KJB reads of the `.lrc` beside a song, frozen before the read moves to Okio (u-plan.md U3f-2), wrong answers
- * included: a file that is not UTF-8 shows replacement marks today ("Lyrics encodings" changes that). LrcEditsTest has
- * the size limit, a missing file, a folder and a link. Made-up lines only.
+ * What KJB reads of the `.lrc` beside a song on Android, wrong answers included: a file that is not UTF-8 shows
+ * replacement marks (u-plan.md 8.3). FolderLyricsTest holds the iPhone to the same answers. Made-up lines only.
  */
 class SidecarReadTest {
     @get:Rule
@@ -69,6 +68,27 @@ class SidecarReadTest {
         // Without an extension there is no name to look for (LrcFormat.sidecarPath).
         File(folder.root, "01 Paper Lantern.lrc").writeText("First made-up line")
         assertNull(readLrc(File(folder.root, "01 Paper Lantern").path))
+    }
+
+    /** Linux's own files stand for one that changes between the look and the read: /proc's say 0 bytes, /sys's 4096. */
+    @Test
+    fun `a file that grew since the look has none, one that shrank has what is there now`() {
+        val grown = File("/proc/self/status")
+        assertTrue("$grown is not on this machine: use another file that says 0 bytes and holds more", grown.canRead())
+        assertEquals(0, grown.length())
+        assertNull(readSidecar(grown.toPath()))
+        val shrunk = File("/sys/devices/system/cpu/online")
+        assertTrue("$shrunk is not on this machine: use another file that holds less than it says", shrunk.canRead())
+        assertTrue(shrunk.length() > shrunk.readBytes().size)
+        assertArrayEquals(shrunk.readBytes(), readSidecar(shrunk.toPath()))
+    }
+
+    @Test
+    fun `a file that is there but cannot be opened throws, and the views show none`() {
+        val lrc = File(folder.root, "01 Paper Lantern.lrc").apply { writeText("First made-up line") }
+        assertTrue(lrc.setReadable(false))
+        assertThrows(IOException::class.java) { readSidecar(lrc.toPath()) }
+        assertNull(readLrc(song))
     }
 
     // Encodings

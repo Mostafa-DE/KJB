@@ -10,11 +10,14 @@ import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
 import okio.SYSTEM
+import okio.Source
+import okio.Timeout
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -61,6 +64,40 @@ class FolderLyricsTest {
         assertContentEquals("four".encodeToByteArray(), sidecarBytes(4) { Buffer().writeUtf8("four") })
     }
 
+    /** Gives [reads] in turn, null for the end; past them it fails. */
+    private class Reads(vararg reads: String?) : Source {
+        private val left = ArrayDeque(reads.toList())
+        var closed = false
+
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            if (left.isEmpty()) throw IOException("cannot be read")
+            val text = left.removeFirst() ?: return -1
+            sink.writeUtf8(text)
+            return text.length.toLong()
+        }
+
+        override fun timeout() = Timeout.NONE
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    @Test
+    fun whatIsWrittenPastTheFirstEndIsNotRead() =
+        assertContentEquals("abc".encodeToByteArray(), sidecarBytes(3) { Reads("abc", null, "def", null) })
+
+    @Test
+    fun theFileIsClosedWhetherItIsReadHoldsMoreOrFails() {
+        val whole = Reads("abc", null)
+        assertContentEquals("abc".encodeToByteArray(), sidecarBytes(3) { whole })
+        val grown = Reads("four")
+        assertNull(sidecarBytes(3) { grown })
+        val failing = Reads("ab")
+        assertFailsWith<IOException> { sidecarBytes(3) { failing } }
+        assertEquals(listOf(true, true, true), listOf(whole, grown, failing).map { it.closed })
+    }
+
     @Test
     fun aLinkIsNeverFollowedButASongInALinkedFolderOfKjbsHasItsLyrics() {
         files.createDirectories(root / "Real")
@@ -83,6 +120,8 @@ class FolderLyricsTest {
         assertNull(source().readLrc(SongRef("${home / "Other"}/Tide Bell.mp3")))
         files.createSymlink(root / "Away", home / "Other")
         assertNull(source().readLrc(SongRef("kjb-docs:/Away/Tide Bell.mp3")))
+        write(root / "Music/Tide Bell.lrc", "KJB's".encodeToByteArray())
+        assertEquals("KJB's", source().readLrc(SongRef("kjb-docs:/Music/Tide Bell.mp3")))
     }
 
     @Test
@@ -96,7 +135,11 @@ class FolderLyricsTest {
         val locked = object : ForwardingFileSystem(files) {
             override fun metadataOrNull(path: Path): FileMetadata? = if (path.name == lrc.name) throw IOException("no access") else super.metadataOrNull(path)
         }
-        assertNull(source(locked).readLrc(song), "not readable")
+        assertNull(source(locked).readLrc(song), "not even seen")
+        val closedToKjb = object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = if (file.name == lrc.name) throw IOException("locked") else super.source(file)
+        }
+        assertNull(source(closedToKjb).readLrc(song), "seen, not opened")
     }
 
     // Encodings
