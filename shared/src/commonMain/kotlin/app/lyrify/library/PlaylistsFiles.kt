@@ -142,8 +142,8 @@ object PlaylistsJson {
 
 /**
  * [PlaylistStore] and [FavouritesPort] on a DataStore: app-private `datastore/playlists.json`, on Android never backed up by
- * the phone (allowBackup is off; KJB's own backup holds it from 3.0). While the file cannot be read there are none, then
- * what it holds once it can. A failed write is retried a few times, then reported. Built once per process: Android's
+ * the phone (allowBackup is off; KJB's own backup holds it from 3.0). [PlaylistsState.UNREADABLE] until the file can be
+ * read, then what it holds. A failed write is retried a few times, then reported. Built once per process: Android's
  * LibraryGraph, the iPhone's IosPlaylists.
  */
 class PlaylistsRepository(
@@ -156,7 +156,7 @@ class PlaylistsRepository(
 
     override val state: Flow<PlaylistsState> = reads.reading(store.data) { e ->
         log("playlists unreadable: ${e::class.simpleName}")
-        PlaylistsState()
+        PlaylistsState.UNREADABLE
     }
 
     override val songs: Flow<List<SongRef>> = state.map { it.favouriteSongs }.distinctUntilChanged()
