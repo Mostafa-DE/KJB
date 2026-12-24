@@ -1,13 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- More sort keys (features 2026-11-15, item 5): each list's sheet offers them, and which way round. -->
-    <string name="lib_sort_date_added">Date added</string>
-    <string name="lib_sort_play_count">Play count</string>
-    <string name="lib_sort_last_played">Last played</string>
-    <string name="lib_sort_length">Length</string>
     <string name="lib_sort_file_name">File name</string>
     <string name="lib_sort_album_order">Album order</string>
-    <string name="lib_no_year">No year</string>
     <string name="lib_not_played">Not played</string>
 
     <!-- Hide a song or a folder (features 2026-11-15, item 6). -->

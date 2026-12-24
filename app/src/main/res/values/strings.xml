@@ -110,9 +110,6 @@
     <string name="search_clear">Clear search</string>
     <!-- TalkBack name of a status segment or chip: its label and the formatted count. -->
     <string name="filter_count">%1$s, %2$s songs</string>
-    <string name="header_today">Today</string>
-    <string name="header_week">This week</string>
-    <string name="header_earlier">Earlier</string>
     <string name="check_no_artist">No artist</string>
     <string name="songs_empty_title">No songs yet</string>
     <string name="songs_no_match">No matches</string>

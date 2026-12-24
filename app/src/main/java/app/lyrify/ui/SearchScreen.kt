@@ -102,6 +102,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
+import org.jetbrains.compose.resources.stringResource
 
 // Search's pages: the field with recent searches or results, and "View all" of one group.
 

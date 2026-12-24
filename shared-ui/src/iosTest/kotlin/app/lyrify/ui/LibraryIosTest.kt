@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
@@ -35,7 +36,9 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.ListSort
+import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
@@ -235,5 +238,34 @@ class LibraryIosTest {
         onNodeWithText("Songs").assertExists()
         onNodeWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").assertExists()
         assertEquals(0, onAllNodesWithContentDescription("More for Made-up Tide").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theTabsRowsAndHeadingsSayTheirWords() = runComposeUiTest {
+        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        val library = Library.of(listOf(song), Settings())
+        setContent {
+            CompositionLocalProvider(
+                LocalToasts provides rememberToastState(null),
+                LocalUiGraph provides IosUiGraph,
+                LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
+                LocalLedger provides remember { mutableStateOf(LedgerState()) },
+            ) {
+                LyrifyTheme {
+                    LazyColumn {
+                        item { Text(songsOrder(LibrarySettings(songSort = SortSongs.YEAR, songReversed = true, songFilter = LyricsFilter.PLAIN))) }
+                        item { Text(sectionWords(ListSection.Added(AddedWhen.THIS_MONTH))) }
+                        item { Text(artistLine(library.artists.single())) }
+                        item { BuiltInRow(BuiltInList.RECENTLY_ADDED, 2) }
+                        folderRows(library.root.rows, reduced = true)
+                    }
+                }
+            }
+        }
+        onNodeWithText("Year · Oldest first · Plain").assertExists()
+        onNodeWithText("This month").assertExists()
+        onNodeWithText("0 albums · 1 song").assertExists()
+        onNodeWithContentDescription("Recently added, 2 songs").assertExists()
+        onNodeWithContentDescription("Music, 1 song").assertExists()
     }
 }

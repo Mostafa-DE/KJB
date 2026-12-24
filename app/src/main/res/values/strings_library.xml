@@ -33,10 +33,6 @@
         <item quantity="one">%d song</item>
         <item quantity="other">%d songs</item>
     </plurals>
-    <plurals name="lib_albums">
-        <item quantity="one">%d album</item>
-        <item quantity="other">%d albums</item>
-    </plurals>
     <plurals name="lib_minutes">
         <item quantity="one">%d min</item>
         <item quantity="other">%d min</item>
@@ -51,27 +47,16 @@
     <string name="lib_sort_albums">Sort albums</string>
     <string name="lib_sort_artists">Sort artists</string>
     <string name="lib_sort_title">Title</string>
-    <string name="lib_sort_artist">Artist</string>
-    <string name="lib_sort_year">Year</string>
-    <string name="lib_sort_name">Name</string>
-    <string name="lib_sort_most_songs">Most songs</string>
     <string name="lib_sort_track">Track</string>
     <!-- Favourites' songs and a playlist in the order the user put them in, the one the drag handles change. -->
     <string name="lib_sort_custom">Custom order</string>
     <!-- Not played's own order: the songs never played first, the newest added first, then those played longest ago. -->
     <string name="lib_sort_never_played_first">Never played first</string>
     <string name="lib_show">Show</string>
-    <string name="lib_filter_all">All</string>
-    <string name="lib_filter_plain">Plain lyrics</string>
-    <string name="lib_filter_plain_short">Plain</string>
-    <string name="lib_filter_none">No lyrics</string>
     <string name="lib_done">Done</string>
-    <string name="lib_this_month">This month</string>
     <!-- The heading for songs without an artist or album, when sorted by them. -->
-    <string name="lib_no_name">Unnamed</string>
 
     <!-- Song rows -->
-    <string name="lib_mark_synced_short">Synced</string>
     <!-- TalkBack name of a row's "⋯". -->
     <string name="lib_select">Select</string>
     <!-- TalkBack actions of a row in a custom order, where a drag handle moves it. -->

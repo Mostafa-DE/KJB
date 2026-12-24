@@ -318,7 +318,7 @@ class LibrarySmoothnessTest {
             val newest = listOf(ash, cedar, birch).map { it.title }
             compose.waitUntil(5_000) { rows() == listOf(cedar, birch, ash).map { it.title } }
             compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_custom))).onFirst().performClick()
-            compose.onAllNodesWithText(activity.getString(R.string.lib_sort_date_added)).onFirst().performClick()
+            compose.onAllNodesWithText(sharedWords("lib_sort_date_added")).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest }
             compose.onAllNodesWithText(sharedWords("lib_way_oldest")).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest.reversed() }
@@ -626,7 +626,7 @@ class LibrarySmoothnessTest {
             compose.setContent { Shell(written, lyricsOnce = true) { LibraryPage() } }
             compose.waitUntil(10_000) { rows().size == 5 }
             compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_title))).onFirst().performClick()
-            val plain = activity.getString(R.string.lib_filter_plain)
+            val plain = sharedWords("lib_filter_plain")
             compose.waitUntil(5_000) { compose.onAllNodesWithText(plain, substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.runOnUiThread { written.value = LedgerState(entries = Counted(written.value.entries + (songs[1].path to synced(songs[1]))) { reads += Thread.currentThread() }) }
             compose.waitForIdle()
@@ -909,7 +909,7 @@ class LibrarySmoothnessTest {
             compose.waitUntil(10_000) { rows().size == 5 }
             compose.mainClock.autoAdvance = false
             compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_title))).onFirst().performClick()
-            val plain = activity.getString(R.string.lib_filter_plain)
+            val plain = sharedWords("lib_filter_plain")
             run {
                 repeat(500) {
                     compose.mainClock.advanceTimeByFrame()

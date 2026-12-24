@@ -199,6 +199,9 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
     Glyph.QUEUE_PLAY_NEXT -> R.drawable.ic_queue_play_next
     Glyph.GRAPHIC_EQ -> R.drawable.ic_graphic_eq
+    Glyph.FOLDER_FILL -> R.drawable.ic_folder_fill
+    Glyph.SCHEDULE -> R.drawable.ic_schedule
+    Glyph.TIMER_OFF -> R.drawable.ic_timer_off
 }
 
 @Composable

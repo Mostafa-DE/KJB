@@ -58,4 +58,19 @@
     <string name="lib_mark_plain">Lyrics</string>
     <string name="lib_playing">Playing</string>
     <string name="lib_more_for">More for %1$s</string>
+
+    <!-- The tabs' sorts, headings and "Show" filter -->
+    <plurals name="lib_albums">
+        <item quantity="one">%1$s album</item>
+        <item quantity="other">%1$s albums</item>
+    </plurals>
+    <string name="lib_sort_name">Name</string>
+    <string name="lib_sort_most_songs">Most songs</string>
+    <string name="lib_filter_all">All</string>
+    <string name="lib_filter_plain">Plain lyrics</string>
+    <string name="lib_filter_plain_short">Plain</string>
+    <string name="lib_filter_none">No lyrics</string>
+    <string name="lib_this_month">This month</string>
+    <string name="lib_no_name">Unnamed</string>
+    <string name="lib_mark_synced_short">Synced</string>
 </resources>
