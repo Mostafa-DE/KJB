@@ -23,6 +23,7 @@ Plain `http` is not used. Every path below is the same on both hosts.
 |---|---|
 | `GET /health` | `200 {"ok":true}` when the server and its database answer; `503 {"ok":false}` otherwise. |
 | `GET /.well-known/assetlinks.json` | Android App Links file for package `app.lyrify` (release key fingerprint), `200`, `Content-Type: application/json`, no redirect, on whatever host was asked. |
+| `GET /.well-known/apple-app-site-association` | The same for KJB on the iPhone: `applinks` for path `/i` with the App ID in `HUDDLE_APPLE_APP_ID`, `application/json`, no redirect; `404` while that is not set. |
 | `GET /i` | The invite landing page for a friend who does not have KJB yet (see "Invite links"). |
 | `GET /` | A one-screen page saying what this server is, with the KJB download link. |
 
@@ -40,8 +41,8 @@ https://<host>/i#<code>
   release (`https://github.com/Mostafa-DE/KJB/releases/latest`), and an "Open in KJB" button. That button is a Chrome
   intent link that hands KJB the same https URL, fragment included:
   `intent://<host>/i#<code>#Intent;scheme=https;package=app.lyrify;S.browser_fallback_url=<release page>;end`.
-  Android's `Intent.parseUri` splits at the last `#`, so the data URI KJB receives is `https://<host>/i#<code>`
-  (to confirm on a phone).
+  On an iPhone the page shows neither, but how to open the link there, and the code. Android's `Intent.parseUri`
+  splits at the last `#`, so the data URI KJB receives is `https://<host>/i#<code>` (to confirm on a phone).
 
 ## Common rules for every `/api/v1` call
 
@@ -603,7 +604,7 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | All `/api/v1` calls, per IP | 6,000 per 10 minutes |
 | Held `inbox` reads, per IP, counted apart too | 3,000 per 10 minutes (past it: answered at once) |
 | Pages (`/`, `/i`, any other page), per IP, counted apart from API calls | 3,000 per 10 minutes |
-| `/health` and `/.well-known/assetlinks.json` | never limited |
+| `/health`, `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` | never limited |
 | `invites/create`, per IP | 60 per hour |
 | `invites/accept`, per IP | 60 per hour |
 | Data sent (`messages/send` plus `invites/accept`), per IP | 64 MiB per hour, and 640 MiB per day |

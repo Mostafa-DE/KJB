@@ -5,7 +5,7 @@ later. Everything it stores is encrypted on the phones; it keeps only hashes of 
 accounts. [API.md](API.md) is the contract the app is built against.
 
 TanStack Start server routes on Node, Drizzle with Postgres, Zod, and srvx as the server. The pages are the invite
-landing page (`/i`), a home page, `/health` and `/.well-known/assetlinks.json`.
+landing page (`/i`), a home page, `/health`, `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`.
 
 ## Work on it
 
@@ -24,7 +24,8 @@ pnpm db:generate   # after a change to src/db/schema.ts: writes the next migrati
 Settings (Railway variables): `DATABASE_URL` (set by the IaC file) and, optionally, `HUDDLE_MAX_STORE_MB`, the storage
 guard (1024 by default), and `FCM_SERVICE_ACCOUNT`, the Firebase service account's key file, base64'd (`base64 -w0
 key.json`), for wake-ups (API.md, "Wake-ups"); without it every wake-up answers `skipped`. Set it in the Railway
-dashboard, never in a file. `PORT` comes from Railway. `FCM_BASE_URL` is for the tests only. Song files need the
+dashboard, never in a file. `HUDDLE_APPLE_APP_ID` is KJB's App ID on the iPhone (`<Team ID>.<bundle ID>`), so invite
+links open KJB there; the file it goes into is public. Without it that file answers `404`. `PORT` comes from Railway. `FCM_BASE_URL` is for the tests only. Song files need the
 bucket's five, which the IaC file maps from the `songs` bucket's own variables: `HUDDLE_BUCKET` (its S3 name),
 `HUDDLE_BUCKET_ENDPOINT`, `HUDDLE_BUCKET_REGION`, `HUDDLE_BUCKET_KEY_ID` and `HUDDLE_BUCKET_SECRET`; without them
 `files/create`, `files/done` and `files/download` answer `503 files_unavailable` (no file can be made, so the others
@@ -83,6 +84,8 @@ curl https://kjb-huddle.up.railway.app/health
 # {"ok":true}
 curl -i https://kjb-huddle.up.railway.app/.well-known/assetlinks.json
 # 200, content-type application/json, package app.lyrify with the release key's fingerprint, no redirect
+curl -i https://kjb-huddle.up.railway.app/.well-known/apple-app-site-association
+# 200, content-type application/json, KJB's App ID, no redirect (404 while HUDDLE_APPLE_APP_ID is not set)
 curl "https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://kjb-huddle.up.railway.app&relation=delegate_permission/common.handle_all_urls"
 # lists app.lyrify
 railway logs --service huddle --deployment --lines 200 | grep "no X-Real-IP"
