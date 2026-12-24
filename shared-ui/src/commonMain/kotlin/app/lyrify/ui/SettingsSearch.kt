@@ -261,7 +261,7 @@ val SettingItem.title: StringResource
         SettingItem.HUDDLE_WIFI -> Res.string.set_huddle_wifi
         SettingItem.HUDDLE_DOWNLOAD -> Res.string.set_huddle_download
         SettingItem.HUDDLE_OPEN_CAMPS -> Res.string.set_huddle_open_camps
-        SettingItem.HUDDLE_ASK -> Res.string.set_huddle
+        SettingItem.HUDDLE_ASK -> Res.string.set_huddle_ask_sheet
         SettingItem.BACKUP_NOW -> Res.string.set_backup_now
         SettingItem.RESTORE -> Res.string.set_restore
         SettingItem.IMPORT -> Res.string.import_row
