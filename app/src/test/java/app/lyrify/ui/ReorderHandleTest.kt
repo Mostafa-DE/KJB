@@ -945,7 +945,7 @@ class ReorderHandleTest {
         val core = PlayerGraph.core(activity)
         val max = Messages.CAMP_ADD_MAX
         fun songs(name: String, count: Int) = (1..count).map { SongRef("/storage/emulated/0/Music/KJB test/$name/$name $it.mp3") }
-        val queues = listOf("Paper Lantern" to 6, "Tide Bell" to 1, "Low Water" to max + 1)
+        val queues = listOf("Paper Lantern" to 6, "Tide Bell" to 1, "Moon Jar" to 1, "Low Water" to max + 1)
         compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
         compose.runOnUiThread {
             core.change {
@@ -954,18 +954,30 @@ class ReorderHandleTest {
             }
         }
         val start = core.book.value
-        campQueue(host = true) { QueuePage(Page.Queues) }
+        // Moon Jar's song is in the library, so the message has its title; the others' have their files' names.
+        val read = Library.of(listOf(song("Music/KJB test/Moon Jar/Moon Jar 1.mp3", title = "Jar of Moonlight")), Settings())
+        campQueue(host = true) {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val player = object : PlayerUiPort by app.player {
+                        override val library = MutableStateFlow<Library?>(read)
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { QueuePage(Page.Queues) }
+        }
         HuddleGraph.camp(activity).attach(CampPlayerFake)
         val before = ids()
         try {
-            val said = listOf(sharedPlural("camp_added_songs", 6, "6"), sharedWords("camp_added", "Tide Bell 1.mp3"), sharedPlural("camp_added_songs", max, "$max"))
+            val said = listOf(sharedPlural("camp_added_songs", 6, "6"), sharedWords("camp_added", "Tide Bell 1.mp3"), sharedWords("camp_added", "Jar of Moonlight"), sharedPlural("camp_added_songs", max, "$max"))
             queues.zip(said) { (name, _), words ->
                 toasts.current?.dismiss()
                 compose.onNodeWithText("$name songs", substring = true).performCustomAccessibilityActionWithLabel(activity.getString(R.string.lib_more))
                 settle()
                 compose.onNodeWithText(activity.getString(R.string.lib_play_next)).performClick()
                 runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); toasts.current != null } }
-                assertEquals(words, toasts.current?.toast?.text)
+                assertEquals(Toast(words, R.drawable.ic_local_fire_department), toasts.current?.toast)
             }
             val added = queues.flatMap { (name, count) -> (1..minOf(count, max)).map { "$name $it" } }
             assertEquals(added, HuddleGraph.camp(activity).queue().filter { it.first.id !in before }.map { it.first.card.title })

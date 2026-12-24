@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTouchInput
@@ -230,7 +232,7 @@ class QueueUndoTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun theQueueSheetAQueuesPageAndTheQueuesPagePlayAndDeleteOnTheGraphsPlayer() {
+    fun theQueueSheetAQueuesPageAndTheQueuesPageChangeQueuesOnTheGraphsPlayer() {
         // u-plan.md U3e: the queues' screens ask UiGraph's player, so the iPhone's play on its own.
         val asked = mutableListOf<String>()
         var page by mutableStateOf<Page.QueuePages?>(null)
@@ -248,9 +250,24 @@ class QueueUndoTest {
                             asked += "start $queueId"
                         }
 
-                        override fun delete(queueId: String): Undo? {
+                        override fun move(queueId: String, from: Int, to: Int): Boolean {
+                            asked += "move $queueId $from $to"
+                            return true
+                        }
+
+                        override fun remove(queueId: String, uid: Long): Undo {
+                            asked += "remove $queueId $uid"
+                            return Undo { asked += "remove undone" }
+                        }
+
+                        override fun playNext(songs: List<SongRef>): Undo {
+                            asked += "next ${songs.size}"
+                            return Undo { asked += "next undone" }
+                        }
+
+                        override fun delete(queueId: String): Undo {
                             asked += "delete $queueId"
-                            return null
+                            return Undo { asked += "delete undone" }
                         }
                     }
                 }
@@ -258,6 +275,21 @@ class QueueUndoTest {
         ) { page?.let { QueuePage(it) } ?: QueueSheet(onClose = {}) }
         compose.onNodeWithText("Lantern Moss 4.mp3").performClick()
         compose.waitForIdle()
+        val handle = compose.onNodeWithContentDescription(sharedWords("queue_move", "Lantern Moss 2.mp3"))
+        for (move in listOf(R.string.queue_move_up, R.string.queue_move_down)) {
+            handle.onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(move))
+            compose.waitForIdle()
+        }
+        val row = handle.onParent().fetchSemanticsNode().size.height
+        handle.performTouchInput {
+            down(center)
+            repeat(25) { moveBy(Offset(0f, row / 10f)) }
+            up()
+        }
+        compose.waitForIdle()
+        handle.onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_remove))
+        compose.waitForIdle()
+        undoIt()
         page = Page.Queue(playing.id)
         compose.waitForIdle()
         // The button is measured with its word and without; the first is the one placed.
@@ -267,9 +299,22 @@ class QueueUndoTest {
         compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3")), 0, QueueSource(SourceKind.FOLDER, "older", "Old songs"), now = 2).book } }
         page = Page.Queues
         compose.waitForIdle()
+        compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.lib_play_next)).performClick()
+        compose.waitForIdle()
+        undoIt()
         compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_delete))
         compose.waitForIdle()
-        assertEquals(listOf("jump ${playing.id} 3", "start ${playing.id}", "delete ${playing.id}"), asked)
+        undoIt()
+        val id = playing.id
+        assertEquals(
+            listOf(
+                "jump $id 3", "move $id 1 0", "move $id 1 2", "move $id 1 3", "remove $id ${playing.items[1].uid}", "remove undone",
+                "start $id", "next ${songs.size}", "next undone", "delete $id", "delete undone",
+            ),
+            asked,
+        )
     }
 
     @Test

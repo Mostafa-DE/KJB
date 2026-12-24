@@ -90,8 +90,6 @@ import app.lyrify.player.Undo
 import app.lyrify.player.queueLabel
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.DockTab
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -262,12 +260,15 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerUiPo
                 }
                 if (playNext != null) ActionRow(R.drawable.ic_queue_play_next, stringResource(R.string.lib_play_next), supporting = stringResource(R.string.queue_play_next_line)) {
                     onDismiss()
+                    val songs = queue.items.map { it.song }
                     if (playNext == PlayNextTo.CAMP) {
-                        val songs = queue.items.map { it.song }
                         val title = songs.firstOrNull()?.let { song -> connection.library.value?.resolver?.find(song)?.let { displayTitle(it, names) } ?: song.path.substringAfterLast('/') }.orEmpty()
-                        lifecycle.launch { toasts.show(Toast(campAddedWords(camp.add(songs), minOf(songs.distinctBy { it.path }.size, Messages.CAMP_ADD_MAX), title), R.drawable.ic_local_fire_department)) }
+                        lifecycle.launch {
+                            val added = camp.add(songs)
+                            toasts.show(Toast(campAddedWords(added, minOf(songs.distinctBy { it.path }.size, Messages.CAMP_ADD_MAX), title), R.drawable.ic_local_fire_department))
+                        }
                     } else {
-                        connection.playNext(queue.items.map { it.song })?.let { say(resources.getString(R.string.queue_play_next_done), R.drawable.ic_queue_play_next, it) }
+                        connection.playNext(songs)?.let { say(resources.getString(R.string.queue_play_next_done), R.drawable.ic_queue_play_next, it) }
                     }
                 }
             }
