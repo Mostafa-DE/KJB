@@ -61,7 +61,9 @@ interface CampHold {
 
     /**
      * A call outlives the background task: a host's Camp ends or goes to a member before KJB is suspended. Asked with no Camp
-     * too. Cancelled by the call's end, the front, a Play or a Pause: what must be sent all the same needs its own scope and task.
+     * too. Cancelled by all that ends KJB's wait in the call: its end, another call, headphones out, a media services reset, the
+     * front, a Play, the person's Pause, iOS ending the task. Not by the Camp's own Pause or end. What must be sent all the
+     * same needs a scope and a task of its own.
      */
     suspend fun callOutlived()
 }
@@ -172,7 +174,8 @@ class PhoneStates(
      * The Camp's own Play, [release] letting its held start go or beginning the hold. False: the phone keeps the sound, or
      * KJB waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
      * app's sound the person did not ask KJB for ([yields]), and [stops] stays, or an engine iOS keeps stopping would go on
-     * for ever. An engine that starts in none of its tries ends paused for the phone.
+     * for ever; the log then tells those stops also of an engine that never ran. An engine that starts in none of its tries
+     * ends paused for the phone.
      */
     fun campPlay(release: () -> Unit = {}): Boolean {
         if (untilPerson || yields && phone.othersSound || !phone.activate()) return false

@@ -523,6 +523,7 @@ class PhoneStatesTest {
         }
     }
 
+    /** The engine as the phone stopped it; one that a seek started again before the pause is the next test's. */
     @Test
     fun `a wait that ends starts no player paused in it and gives the session back in the background`() {
         playing()
@@ -682,6 +683,29 @@ class PhoneStatesTest {
         configurationChanges()
         after(1_000)
         assertPaused(PausedBy.USER)
+    }
+
+    @Test
+    fun `a player already waiting for the Camp's next song waits on through new outputs whether the Camp holds it or not`() {
+        val formats = graph.formats.toMap()
+        for (hold in listOf(false, true)) {
+            graph.formats += formats
+            following = false
+            camp.holds = false
+            playing()
+            states.campPause()
+            following = true
+            graph.formats.clear()
+            assertTrue(states.campPlay())
+            camp.holds = hold
+            repeat(PhoneStates.MAX_RETRIES + 2) {
+                configurationChanges()
+                assertFalse(engine.stalled, "a song is open")
+                after(PhoneStates.SETTLE_MS)
+            }
+            assertTrue(engine.playWhenReady, "hold $hold")
+            assertEquals(emptyList(), logged)
+        }
     }
 
     @Test
