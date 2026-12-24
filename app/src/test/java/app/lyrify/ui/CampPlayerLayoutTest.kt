@@ -249,7 +249,7 @@ class CampPlayerLayoutTest {
     private val hosting = CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state, ownQueue = true)
     private val member = CampView(CampPhase.LISTENING, "camp-1", "f-kit", "Kit", state)
 
-    /** [member] with Wren let control: "You and others" shows once Huddle's state, with its friends, reached the screen. */
+    /** [member] with Wren let control: "You and others" shows once Huddle's state reached the screen: it needs Wren's own self from it. */
     private val memberInControl = member.copy(state = state.copy(members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren", controls = true)))
 
     /** Waits for [what], which shows only once Huddle's state reached the screen: after its first frame. */
@@ -2374,7 +2374,7 @@ class CampPlayerLayoutTest {
             compose.onNodeWithContentDescription(sharedWords("camp_react_close")).assertDoesNotExist()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
             friends(kit)
-            // The button is back, whichever of the two it says.
+            // The button is back, as either of the two: the picker open again would make it Close, and fail the next line.
             compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_react")) or hasContentDescription(sharedWords("camp_react_close"))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription(sharedWords("camp_react")).assertExists()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
@@ -3068,17 +3068,20 @@ class CampPlayerLayoutTest {
     /**
      * The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. The
      * app's start of them, once as they are made, drops a Camp's temporary copies and rows with no time (at = 0), and
-     * the end of a Camp left before drops temporary copies too, so they are set once both ran.
+     * the end of a Camp left before drops temporary copies too, so they are set once both ran. That end is stored under
+     * the Camp's lock: with the lock free, one that had begun is stored.
      */
     private fun incoming(files: Map<String, IncomingFile>) {
         val graph = HuddleGraph.files(compose.activity)
         val ending = SongFiles::class.java.getDeclaredField("ending").apply { isAccessible = true }
+        val lock = Camp::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as Mutex
         compose.waitUntil("the start of the app's song files and the end of the last Camp's", 30_000) {
             shadowOf(Looper.getMainLooper()).idle()
-            HuddleGraph.filesStart?.isCompleted == true && (ending.get(graph) as Job?)?.isCompleted != false
+            HuddleGraph.filesStart?.isCompleted == true && !lock.isLocked && (ending.get(graph) as Job?)?.isCompleted != false
         }
         val unread = SongFiles::class.java.getDeclaredField("unstarted").apply { isAccessible = true }.getBoolean(graph)
-        assertFalse("the song files' start ended without having read their book: it would run again and drop these", unread || HuddleGraph.filesStart!!.isCancelled)
+        // A start that threw counts as cancelled (kotlinx's Job).
+        assertFalse("the song files' start threw or could not read their book: it did not drop what it should, or runs again and drops these", unread || HuddleGraph.filesStart!!.isCancelled)
         runBlocking { graph.putIncoming(files.values.toList()) }
         compose.waitForIdleAnyTime()
         assertEquals("the song files set, still there", files.keys, graph.incoming.value.keys)
@@ -3674,7 +3677,7 @@ class CampPlayerLayoutTest {
         runBlocking { camp.received(who, Message.CampSignal("m-join", 0, "camp-1", CampSignalType.JOIN)) }
     }
 
-    /** Auk picked on the sheet shown, once Huddle's friends reached it: after its first frame. */
+    /** Auk picked on the sheet shown, which lists them only once Huddle's state reached it. */
     private fun picksAuk() {
         val auk = hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
         compose.waitUntil(10_000) { compose.onAllNodes(auk).fetchSemanticsNodes().isNotEmpty() }
@@ -4261,11 +4264,14 @@ class CampPlayerLayoutTest {
         val waiting = CampSong(CardSong("Brass Bell", "Kit Calloway", null, 180_000), "h-bell", "s-wren", dedication = CampDedication("s-auk"))
         inTheAppsCamp(listOf(friend)) {
             camp.attach(noted)
-            camp(hosting.copy(state = state.copy(next = listOf(waiting))))
+            camp(hosting)
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
             compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
-            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(sharedWords("camp_dedicate_to")).assertDoesNotExist()
+            // Offered first, so Huddle's state is on the sheet: before it is, no sheet offers one.
+            val dedicate = hasText(sharedWords("camp_dedicate_to"))
+            shows(dedicate)
+            camp(hosting.copy(state = state.copy(next = listOf(waiting))))
+            compose.waitUntil(10_000) { compose.onAllNodes(dedicate).fetchSemanticsNodes().isEmpty() }
             compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(10_000) { noted.next.isNotEmpty() }
             assertTrue(noted.next.single().path.endsWith(TITLE))
