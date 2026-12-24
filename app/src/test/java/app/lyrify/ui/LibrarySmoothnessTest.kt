@@ -451,7 +451,8 @@ class LibrarySmoothnessTest {
         ).forEach { (shown, chip, sort) ->
             compose.runOnIdle { tab = shown }
             compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
+            // Library's pager also places the tab beside this one, off the screen, with a chip of the same words.
+            compose.onNode(hasContentDescription(chip) and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Z to A").fetchSemanticsNodes().isNotEmpty() }
             opened(shown, sort)
         }
