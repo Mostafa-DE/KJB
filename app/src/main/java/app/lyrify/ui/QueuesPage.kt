@@ -519,7 +519,7 @@ private fun QueueLine(queue: Queue, book: QueueBook, ticked: Boolean?, actions: 
     val context = LocalContext.current
     val name = queueLabel(context, book, queue)
     val size = pluralStringResource(R.plurals.queue_songs, queue.items.size, queue.items.size)
-    val line = stringResource(R.string.queue_line, size, place(context, queue, ui = null))
+    val line = stringResource(R.string.queue_line, size, place(queue, ui = null))
     val reduced = LocalReducedMotion.current
     Row(
         verticalAlignment = Alignment.CenterVertically,

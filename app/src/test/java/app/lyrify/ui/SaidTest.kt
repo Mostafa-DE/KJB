@@ -1,9 +1,18 @@
 package app.lyrify.ui
 
 import android.content.Context
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.library.SongRef
+import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +127,35 @@ class SaidTest {
             names,
         )
         assertEquals("Songs", songs)
+    }
+
+    @Test
+    fun `a queue is named on its page and in the Queue sheet as in the car, whatever it plays and on either clock`() {
+        // Two of each source, so each made name has its number; Picked has its size, one song and three.
+        val queues = SourceKind.entries.flatMap { kind -> listOf(1, 3).map { kind to it } }.mapIndexed { at, (kind, songs) ->
+            Queue("q$at", QueueSource(kind, "key $at", "Wren"), List(songs) { QueueItem(it.toLong(), SongRef("Music/Made up/Tide Bell $it.mp3")) }, startedAt = 1_798_135_200_000)
+        }
+        val book = QueueBook(queues + queues.first().copy(id = "named", name = "Night Ferry"))
+        var clock by mutableStateOf("12")
+        var all = emptyMap<String, String>()
+        var each = emptyList<String>()
+        compose.setContent {
+            key(clock) {
+                all = queueLabels(book)
+                each = book.queues.map { queueLabel(book, it) }
+            }
+        }
+        val car = listOf("12", "24").map { hours ->
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, hours)
+            clock = hours
+            compose.waitForIdle()
+            assertEquals(app.lyrify.player.queueLabels(context, book), all)
+            assertEquals(book.queues.map { app.lyrify.player.queueLabel(context, book, it) }, each)
+            all
+        }
+        Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, null)
+        assertEquals("Night Ferry", car[0]["named"])
+        assertEquals("the clock shows in every made name", book.queues.size - 1, book.queues.count { car[0][it.id] != car[1][it.id] })
     }
 
     private suspend fun shown(outcome: Outcome): Toast = withContext(Dispatchers.Default) {

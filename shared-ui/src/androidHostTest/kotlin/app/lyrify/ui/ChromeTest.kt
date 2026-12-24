@@ -42,6 +42,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
@@ -671,6 +672,18 @@ class ChromeTest {
 
         @Composable
         override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun rememberReason(song: Song, after: Song?): String? = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun SmartShuffleCard() = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun AutoplayCard(queue: Queue) = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = error("ChromeTest opens no song sheet")
 
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 
