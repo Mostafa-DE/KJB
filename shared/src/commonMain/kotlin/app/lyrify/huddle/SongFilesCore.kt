@@ -1600,7 +1600,7 @@ class SongFiles(
             // After a Camp end called before it (c5): never a card put back over this Camp's copy.
             ending?.join()
             // Its row needs the book, and the start still to come clears the last Camp's copies: after both ([readAgain]).
-            book()
+            if (kept == null) book()
             reader?.join()
             var taken: IncomingFile? = null
             var dropped: OwedAck? = null

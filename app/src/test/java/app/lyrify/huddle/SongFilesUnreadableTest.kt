@@ -321,7 +321,7 @@ class SongFilesUnreadableTest {
         assertEquals(SendAnswer.SENT, sending.send(kit.song(bytes), listOf("f-Wren")))
         assertEquals(SendAnswer.SENT, sending.send(kit.song(bytes.reversedArray()), listOf("f-Wren"), campId = "k".repeat(22)))
         val camps = "F2".padEnd(22, 'x')
-        assertEquals(FileStep.DONE, sending.upload(camps))
+        for (file in listOf(FILE, camps)) assertEquals(FileStep.DONE, sending.upload(file))
         val cards = kit.cards.map { it.first }.associateBy { checkNotNull(it.file).fileId }
         val wren = phone("wren", "Kit")
         wren.files(backgroundScope).received(wren.friends().single(), Message.Share("m1", SongFilesGoldenPhone.NOW, cards.getValue(FILE)))
