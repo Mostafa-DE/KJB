@@ -1,9 +1,12 @@
 package app.lyrify.ui
 
 import app.lyrify.R
+import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.data.recorded
 import app.lyrify.library.Song
 import app.lyrify.library.song
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.LyricsFilter
@@ -18,6 +21,8 @@ import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.util.Locale
 
 /** The Library's lists: the lyrics mark, the Songs tab's sort and filter sheet, and its headings. Made-up names only. */
 class LibraryListsTest {
@@ -84,6 +89,43 @@ class LibraryListsTest {
         assertEquals(ListSection.Added(AddedWhen.THIS_MONTH), added(29))
         assertEquals(ListSection.Added(AddedWhen.EARLIER), added(31))
         assertEquals(ListSection.Added(AddedWhen.EARLIER), listSection(clock, SortSongs.RECENTLY_ADDED, settings, now, zone))
+    }
+
+    @Test
+    fun `both song lists keep their days over a clock change and a year's end, whatever the phone's calendar and digits`() {
+        val berlin = ZoneId.of("Europe/Berlin")
+        fun at(text: String) = ZonedDateTime.parse("$text[Europe/Berlin]").toInstant().toEpochMilli()
+        fun heading(on: String, now: String) =
+            (listSection(song("Music/a/x.mp3", addedAt = at(on)), SortSongs.RECENTLY_ADDED, LibrarySettings(), at(now), berlin) as ListSection.Added).time
+        fun section(on: String, now: String): Section {
+            val ledger = LedgerState().put(recorded(null, LocalTrack("/x.mp3", "Low Water", null, null, 200_000), LyricsStatus.SYNCED, null, at(on)))
+            return songList(ledger, SongQuery(), at(now), berlin).sections.single().section
+        }
+
+        val before = Locale.getDefault()
+        try {
+            for (phone in listOf("en-US", "ar-EG-u-nu-arab", "ar-SA-u-ca-islamic-umalqura-nu-arab", "fa-IR-u-ca-persian-nu-arabext", "th-TH-u-ca-buddhist-nu-thai")) {
+                Locale.setDefault(Locale.forLanguageTag(phone))
+                // The clocks go back on 25 October 2026 (a day of 25 hours) and forward on 29 March (one of 23).
+                val autumn = "2026-10-25T23:50+01:00"
+                assertEquals(phone, AddedWhen.TODAY to Section.Today, heading("2026-10-25T00:00+02:00", autumn) to section("2026-10-25T00:00+02:00", autumn))
+                assertEquals(phone, AddedWhen.THIS_WEEK to Section.Yesterday, heading("2026-10-24T23:59+02:00", autumn) to section("2026-10-24T23:59+02:00", autumn))
+                val spring = "2026-04-04T00:10+02:00"
+                assertEquals(phone, AddedWhen.THIS_WEEK to Section.ThisWeek, heading("2026-03-29T00:00+01:00", spring) to section("2026-03-29T00:00+01:00", spring))
+                assertEquals(phone, AddedWhen.THIS_MONTH to Section.Earlier, heading("2026-03-28T23:59+01:00", spring) to section("2026-03-28T23:59+01:00", spring))
+                // Half an hour into 2027.
+                val newYear = "2027-01-01T00:30+01:00"
+                assertEquals(phone, AddedWhen.THIS_WEEK to Section.Yesterday, heading("2026-12-31T23:59+01:00", newYear) to section("2026-12-31T23:59+01:00", newYear))
+                assertEquals(phone, AddedWhen.THIS_WEEK to Section.ThisWeek, heading("2026-12-26T00:00+01:00", newYear) to section("2026-12-26T00:00+01:00", newYear))
+                assertEquals(phone, AddedWhen.THIS_MONTH to Section.Earlier, heading("2026-12-25T23:59+01:00", newYear) to section("2026-12-25T23:59+01:00", newYear))
+                assertEquals(phone, AddedWhen.THIS_MONTH, heading("2026-12-03T00:00+01:00", newYear))
+                assertEquals(phone, AddedWhen.EARLIER, heading("2026-12-02T23:59+01:00", newYear))
+                // Added "later" than now (the clock was changed): today.
+                assertEquals(phone, AddedWhen.TODAY to Section.Today, heading("2027-01-02T09:00+01:00", newYear) to section("2027-01-02T09:00+01:00", newYear))
+            }
+        } finally {
+            Locale.setDefault(before)
+        }
     }
 
     @Test

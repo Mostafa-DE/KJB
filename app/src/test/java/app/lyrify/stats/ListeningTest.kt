@@ -24,6 +24,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.Locale
 
 /** Your listening, Most played, Recently played and Song info's plays, from the log and the library. Made-up names only. */
 class ListeningTest {
@@ -542,6 +543,44 @@ class ListeningTest {
         val played = Instant.parse("2026-11-10T22:30:00Z").toEpochMilli()
         assertEquals(WhenPlayed.Yesterday, whenPlayed(played, now, berlin))
         assertEquals(WhenPlayed.Today(played), whenPlayed(played, now, ZoneId.of("UTC")))
+    }
+
+    @Test
+    fun `a list's period and last played keep their days over a clock change and a year's end, whatever the phone's calendar and digits`() = onEveryPhone { phone ->
+        fun since(period: ListPeriod, now: String) = sinceOf(period, at(now), berlin)
+        fun played(on: String, now: String) = whenPlayed(at(on), at(now), berlin)
+
+        // Clocks go forward on 29 March 2026, and back on 25 October.
+        assertEquals(phone, at("2026-03-22T00:00+01:00[Europe/Berlin]"), since(ListPeriod.DAYS_15, "2026-04-05T12:00+02:00[Europe/Berlin]"))
+        assertEquals(phone, at("2026-03-29T00:00+01:00[Europe/Berlin]"), since(ListPeriod.DAYS_15, "2026-04-12T00:00+02:00[Europe/Berlin]"))
+        assertEquals(phone, at("2026-10-25T00:00+02:00[Europe/Berlin]"), since(ListPeriod.DAYS_15, "2026-11-08T23:59+01:00[Europe/Berlin]"))
+        assertEquals(phone, WhenPlayed.Yesterday, played("2026-03-28T23:30+01:00[Europe/Berlin]", "2026-03-29T03:30+02:00[Europe/Berlin]"))
+        // The 25 hours of 25 October are one day.
+        assertEquals(phone, WhenPlayed.Today(at("2026-10-25T00:10+02:00[Europe/Berlin]")), played("2026-10-25T00:10+02:00[Europe/Berlin]", "2026-10-25T23:50+01:00[Europe/Berlin]"))
+        assertEquals(phone, WhenPlayed.Yesterday, played("2026-10-24T23:50+02:00[Europe/Berlin]", "2026-10-25T23:50+01:00[Europe/Berlin]"))
+
+        // Half an hour into 2027; 2028 is a leap year.
+        val newYear = "2027-01-01T00:30+01:00[Europe/Berlin]"
+        assertEquals(phone, at("2026-12-18T00:00+01:00[Europe/Berlin]"), since(ListPeriod.DAYS_15, newYear))
+        assertEquals(phone, at("2026-12-03T00:00+01:00[Europe/Berlin]"), since(ListPeriod.DAYS_30, newYear))
+        assertEquals(phone, at("2026-01-02T00:00+01:00[Europe/Berlin]"), since(ListPeriod.DAYS_365, newYear))
+        assertEquals(phone, at("2028-01-02T00:00+01:00[Europe/Berlin]"), since(ListPeriod.DAYS_365, "2028-12-31T12:00+01:00[Europe/Berlin]"))
+        assertEquals(phone, WhenPlayed.Yesterday, played("2026-12-31T23:59+01:00[Europe/Berlin]", newYear))
+        assertEquals(phone, WhenPlayed.DaysAgo(6), played("2026-12-26T00:00+01:00[Europe/Berlin]", newYear))
+        assertEquals(phone, WhenPlayed.OnDate(at("2026-12-25T23:59+01:00[Europe/Berlin]")), played("2026-12-25T23:59+01:00[Europe/Berlin]", newYear))
+    }
+
+    /** [check] on a phone in English, then on ones whose language brings another calendar or other digits. */
+    private fun onEveryPhone(check: (phone: String) -> Unit) {
+        val before = Locale.getDefault()
+        try {
+            for (phone in listOf("en-US", "ar-EG-u-nu-arab", "ar-SA-u-ca-islamic-umalqura-nu-arab", "fa-IR-u-ca-persian-nu-arabext", "th-TH-u-ca-buddhist-nu-thai")) {
+                Locale.setDefault(Locale.forLanguageTag(phone))
+                check(phone)
+            }
+        } finally {
+            Locale.setDefault(before)
+        }
     }
 
     private companion object {
