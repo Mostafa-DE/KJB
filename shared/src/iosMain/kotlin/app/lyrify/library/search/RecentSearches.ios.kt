@@ -6,6 +6,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.phoneLog
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,10 +23,11 @@ object IosSearch {
     private val lock = SynchronizedObject()
     private var made: Pair<RecentSearches, CoroutineScope>? = null
 
-    /** The process's recent searches; [folder] is read only when they are made. */
+    /** The process's recent searches; [folder] is asked off the main thread, as they are read. */
     fun recent(folder: () -> Path = { IosHuddleGraph.kjbFolder() }): RecentSearches = synchronized(lock) {
-        val (recent, _) = made ?: CoroutineScope(Dispatchers.Default + SupervisorJob()).let { scope ->
-            RecentSearches(OkioRecentSearches(FileSystem.SYSTEM, folder() / "search-history.json", phoneLog), scope) to scope
+        val (recent, _) = made ?: CoroutineScope(Dispatchers.Default + SupervisorJob() + CoroutineExceptionHandler { _, e -> phoneLog("recent searches failed: ${e::class.simpleName}") }).let { scope ->
+            // Left in iCloud backups on purpose: KJB's own backup on Android carries the searches too.
+            RecentSearches(OkioRecentSearches(FileSystem.SYSTEM, { folder() / "search-history.json" }, phoneLog), scope) to scope
         }.also { made = it }
         recent
     }

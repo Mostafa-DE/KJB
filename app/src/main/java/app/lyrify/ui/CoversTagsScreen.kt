@@ -89,6 +89,9 @@ enum class ReviewTab(@StringRes val title: Int) {
 fun reviewTabs(state: CoversTagsState): List<Pair<ReviewTab, Int>> =
     listOf(ReviewTab.TO_REVIEW to state.toReview.size, ReviewTab.DONE to state.done.size, ReviewTab.SKIPPED to state.skipped.size)
 
+/** The Covers & tags row on Tools: its line, and its badge. */
+data class EntryRow(val line: ToolLine, val badge: Int?)
+
 /** Where names and covers come from before the first check; then what waits (the badge), what changed, or nothing to review. */
 fun coversTagsEntry(state: CoversTagsState): EntryRow {
     val first = !state.memory.checkedOnce && state.waiting.isEmpty() && state.memory.albums.isEmpty()

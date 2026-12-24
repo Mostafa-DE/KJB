@@ -62,7 +62,7 @@ class AndroidUiGraph(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
-        books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
+        books = true, newPlaylists = true, backupFiles = true,
     )
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
@@ -82,7 +82,7 @@ class AndroidUiGraph(
 
     override fun refreshLyrics() = SearchGraph.refreshLyrics()
 
-    override val interactions: InteractionsPort get() = StatsGraph.interactions(context)
+    override val interactions: InteractionsPort get() = app.lyrify.stats.NoInteractions
 
     override val favourites: FavouritesPort get() = LibraryGraph.favourites(context)
 

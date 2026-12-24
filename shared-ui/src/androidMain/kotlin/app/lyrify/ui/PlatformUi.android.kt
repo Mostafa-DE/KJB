@@ -222,32 +222,6 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SKIP_PREVIOUS_FILL -> R.drawable.ic_skip_previous_fill
     Glyph.SNOOZE -> R.drawable.ic_snooze
     Glyph.SPEED -> R.drawable.ic_speed
-    Glyph.AUTO_AWESOME -> R.drawable.ic_auto_awesome
-    Glyph.BACKUP -> R.drawable.ic_backup
-    Glyph.BATTERY_FULL -> R.drawable.ic_battery_full
-    Glyph.BLOCK -> R.drawable.ic_block
-    Glyph.CONTRAST -> R.drawable.ic_contrast
-    Glyph.DARK_MODE -> R.drawable.ic_dark_mode
-    Glyph.DESCRIPTION -> R.drawable.ic_description
-    Glyph.MOVIE -> R.drawable.ic_movie
-    Glyph.NOTIFICATIONS -> R.drawable.ic_notifications
-    Glyph.REFRESH -> R.drawable.ic_refresh
-    Glyph.RESUME -> R.drawable.ic_resume
-    Glyph.SETTINGS_BACKUP_RESTORE -> R.drawable.ic_settings_backup_restore
-    Glyph.SYSTEM_UPDATE -> R.drawable.ic_system_update
-    Glyph.TAB -> R.drawable.ic_tab
-    Glyph.TRAVEL_EXPLORE -> R.drawable.ic_travel_explore
-    Glyph.VOLUME_UP -> R.drawable.ic_volume_up
-    Glyph.WIDGETS -> R.drawable.ic_widgets
-    Glyph.WIFI -> R.drawable.ic_wifi
-    Glyph.ARROW_DOWNWARD -> R.drawable.ic_arrow_downward
-    Glyph.ARROW_UPWARD -> R.drawable.ic_arrow_upward
-    Glyph.BOOKMARK -> R.drawable.ic_bookmark
-    Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
-    Glyph.SELL -> R.drawable.ic_sell
-    Glyph.EMOJI_EVENTS -> R.drawable.ic_emoji_events
-    Glyph.PAUSE_CIRCLE -> R.drawable.ic_pause_circle
-    Glyph.TOUCH_APP -> R.drawable.ic_touch_app
 }
 
 @Composable

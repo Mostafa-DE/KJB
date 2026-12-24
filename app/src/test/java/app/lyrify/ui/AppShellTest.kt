@@ -31,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -52,9 +51,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
-import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
-import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
@@ -286,7 +283,8 @@ class AppShellTest {
         val tabs = listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
         var style by mutableStateOf(DockStyle.STANDARD)
         compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}, capsule = Modifier, itemTarget = { Modifier }) } }
-        val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, sharedWords("nav_attention").takeIf { _ -> it == DockTab.TOOLS }) }
+        val resources = compose.activity.resources
+        val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
         DockStyle.entries.forEach { shown ->
             compose.runOnUiThread { style = shown }
             compose.waitForIdle()
@@ -704,17 +702,6 @@ class AppShellTest {
         assertEquals(1, tour.targets.of(TourStop.SONG).size)
         // Nothing is loaded, so there is no bar to point at.
         assertEquals(0, tour.targets.of(TourStop.NOW_BAR).size)
-        // What the shell says it has: a song in the library, none in KJB's player.
-        val plan = compose.runOnUiThread { tour.start().let { tour.state?.plan }.also { tour.skip() } }
-        assertEquals(listOf(TourStop.TABS, TourStop.SONG, TourStop.NOW_BAR, TourStop.SEARCH, TourStop.TOOLS), plan)
-    }
-
-    @Test
-    fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() {
-        showShell(Tour(ended = true), track = null)
-        val eyebrow = sharedWords("whats_new_eyebrow", RELEASES.first().name).uppercase()
-        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(eyebrow)).fetchSemanticsNodes().isNotEmpty() } }
-        compose.onNodeWithText(eyebrow).assertExists()
     }
 
     @Test
@@ -738,7 +725,7 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState()) {
+    private fun showShell(tour: Tour, track: CurrentTrack?) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -748,7 +735,6 @@ class AppShellTest {
             val graph = remember(app) {
                 object : UiGraph by app {
                     override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
-                    override val huddle get() = huddle ?: app.huddle
                 }
             }
             val scope = rememberCoroutineScope()
@@ -758,7 +744,7 @@ class AppShellTest {
                         AppShell(
                             settings = Settings(nav = NavSettings(setupDone = true)),
                             onSettings = {},
-                            ledger = ledger,
+                            ledger = LedgerState(),
                             counts = emptyMap(),
                             checks = 0,
                             ledgerRead = true,
@@ -827,44 +813,6 @@ class AppShellTest {
         }
         until { redColumns() > 0 }
         assertEquals(with(compose.density) { 14.dp.roundToPx() }, redColumns())
-    }
-
-    /** u-plan.md A17: the row's badge comes from the cards friends sent, not from an empty list. */
-    @Test
-    @Config(qualifiers = "w412dp-h1600dp-mdpi")
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun toolsHuddleRowHasItsBadgeWhileACardAFriendSentIsNotOpened() {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1)
-        val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit", friends = listOf(wren))), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog().also { log ->
-            runBlocking { assertTrue(log.keep(listOf(Received("m1", "f1", 5, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000))))), emptyList(), playsFrom = 0)) }
-        }, photos = tempPhotos(), opens = { true })
-        /** The badge's own colour in Huddle's row. */
-        fun badge() = compose.onNode(hasText("Huddle") and hasText("1 friend")).captureToImage().asAndroidBitmap().let { row ->
-            (0 until row.width).sumOf { x -> (0 until row.height).count { y -> row.getPixel(x, y) == LightBrandColors.highlight.toArgb() } }
-        }
-        try {
-            showShell(Tour(), track = null, huddle)
-            compose.onNodeWithContentDescription("Tools").performClick()
-            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("1 friend")).fetchSemanticsNodes().isNotEmpty() && badge() > 0 } }
-            assertTrue(badge() > 0)
-            runBlocking { assertTrue(huddle.opened("m1")) }
-            runCatching { compose.waitUntil(5_000) { badge() == 0 } }
-            assertEquals(0, badge())
-        } finally {
-            scope.cancel()
-        }
-    }
-
-    @Test
-    fun toolsHasRetryOverItsRowsWhileLookupsFailed() {
-        val failed = LedgerState().put(LedgerEntry(path = "Music/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 200_000, status = LyricsStatus.ERROR, attempts = 1, updatedAt = 1_000))
-        showShell(Tour(), track = null, ledger = failed)
-        compose.onNodeWithContentDescription("Tools").performClick()
-        compose.waitForIdle()
-        val retry = compose.onNodeWithText(compose.activity.resources.getQuantityString(R.plurals.retry_title, 1, 1)).fetchSemanticsNode()
-        val rows = compose.onNodeWithText(sharedWords("check_title")).fetchSemanticsNode()
-        assertTrue(retry.boundsInRoot.bottom <= rows.boundsInRoot.top)
     }
 
     @Test

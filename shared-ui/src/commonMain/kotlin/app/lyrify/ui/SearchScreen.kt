@@ -75,7 +75,9 @@ import app.lyrify.library.recentlyPlayed
 import app.lyrify.library.search.Hit
 import app.lyrify.library.search.LibraryHits
 import app.lyrify.library.search.LyricHit
+import app.lyrify.library.search.LyricsSearch
 import app.lyrify.library.search.Match
+import app.lyrify.library.search.NoLyricsSearch
 import app.lyrify.library.search.SearchIndex
 import app.lyrify.library.search.ranked
 import app.lyrify.library.search.searchQueue
@@ -223,7 +225,7 @@ fun SearchPage() {
     val searches by recent.state.collectAsStateWithLifecycle()
     // The lyrics index looks again when Search opens and after lyrics were written or removed.
     val ledger by LocalLedger.current
-    LaunchedEffect(ledger) { graph.refreshLyrics() }
+    LaunchedEffect(ledger) { if (ledger.entries.isNotEmpty()) graph.refreshLyrics() }
     val results = rememberSearchResults(query.text)
     val commit = { result: Target? ->
         recent.add(query.text)
@@ -243,10 +245,10 @@ fun SearchPage() {
         val modifier = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().imePadding()
         FadeThrough(query.text.isBlank()) { blank ->
             if (blank) {
-                RecentSearches(searches, recentList, onPick = { query = TextFieldValue(it, TextRange(it.length)) }, onRemove = { recent.remove(it); interactions.forget(it) }, modifier)
+                RecentSearches(searches, recentList, onPick = { query = TextFieldValue(it, TextRange(it.length)) }, onRemove = { recent.remove(it) }, modifier)
             } else {
                 val play = rememberPlay(commit)
-                val reading by remember(graph) { graph.lyricsSearch.building }.collectAsStateWithLifecycle()
+                val reading by remember(graph) { graph.searchedLyrics.building }.collectAsStateWithLifecycle()
                 val reduced = LocalReducedMotion.current
                 LazyColumn(state = resultList, modifier = modifier, contentPadding = PaddingValues(bottom = 16.dp)) {
                     if (results == null || ui == null) return@LazyColumn
@@ -265,7 +267,7 @@ fun SearchPage() {
                                 }
                             }
                         }
-                        resultRows(results, group.group, all = false, ui, reduced, onSong = { play(results, it) }, onMore = if (graph.features.songSheets) sheets::openSong else null) {
+                        resultRows(results, group.group, all = false, ui, reduced, onSong = { play(results, it) }, onMore = sheets::openSong) {
                             commit(targetOf(it))
                             nav.open(it)
                         }
@@ -327,12 +329,12 @@ fun SearchAllPage(page: Page.SearchAll) {
                         SongsHeader(
                             count = results.count(page.group),
                             onShuffle = { every { commands.shuffle(it, source) } },
-                            onPlay = { every { commands.play(it, 0, source) } },
+                            onPlay = { every { commands.shuffle(it, source) } },
                         )
                     }
                 }
             }
-            resultRows(results, page.group, all = true, ui, reduced, onSong = { play(results, it) }, onMore = if (graph.features.songSheets) sheets::openSong else null) {
+            resultRows(results, page.group, all = true, ui, reduced, onSong = { play(results, it) }, onMore = sheets::openSong) {
                 interactions.searched(page.query, targetOf(it))
                 nav.open(it)
             }
@@ -353,7 +355,7 @@ private fun rememberSearchResults(query: String, lyricPages: LazyListState? = nu
     val state by remember(graph) { graph.library }.collectAsStateWithLifecycle()
     val playlists by remember(graph) { graph.playlists.state }.collectAsStateWithLifecycle(null)
     val settings by remember(graph) { graph.settings.settings }.collectAsStateWithLifecycle(null)
-    val lyrics = remember(graph) { graph.lyricsSearch }
+    val lyrics = remember(graph) { graph.searchedLyrics }
     val version by lyrics.version.collectAsStateWithLifecycle()
     val library = (state as? LibraryState.Ready)?.library
     val shown = settings?.library ?: LibrarySettings()
@@ -411,11 +413,14 @@ fun namedResults(query: String, found: LibraryHits, lists: List<Hit<ListRow>>, b
     return SearchResults(query, found.songs, found.artists, found.albums, found.folders, lists, kept?.lyrics, kept?.lyricsCount ?: 0)
 }
 
+/** The lyrics Search asks: none where [UiFeatures.lyricsSearch] is off, whatever the graph holds. */
+private val UiGraph.searchedLyrics: LyricsSearch get() = if (features.lyricsSearch) lyricsSearch else NoLyricsSearch
+
 /** Every song In lyrics finds for [query], for Shuffle and Play in its "View all", whose list reads only the pages shown. */
 private suspend fun lyricSongs(graph: UiGraph, query: String): List<Song> {
     val library = (graph.library.value as? LibraryState.Ready)?.library ?: return emptyList()
     val settings = graph.settings.settings.first().library
-    return withContext(Dispatchers.Default) { graph.lyricsSearch.find(query, library, settings).map { it.song } }
+    return withContext(Dispatchers.Default) { graph.searchedLyrics.find(query, library, settings).map { it.song } }
 }
 
 /**
@@ -424,13 +429,13 @@ private suspend fun lyricSongs(graph: UiGraph, query: String): List<Song> {
  */
 private suspend fun listRows(library: Library, playlists: PlaylistsState, names: Map<BuiltInList, String>, graph: UiGraph, settings: LibrarySettings): List<ListRow> =
     withContext(Dispatchers.Default) {
-        val counts = mapOf(
-            BuiltInList.FAVOURITES to library.listed(playlists.favouriteSongs).size,
-            BuiltInList.MOST_PLAYED to mostPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
-            BuiltInList.RECENTLY_PLAYED to recentlyPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
-            BuiltInList.RECENTLY_ADDED to recentlyAdded(library, sinceOf(settings.periodOf(SongList.RECENTLY_ADDED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
-            BuiltInList.NOT_PLAYED to notPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
-        )
+        suspend fun count(list: BuiltInList): Int = when (list) {
+            BuiltInList.FAVOURITES -> library.listed(playlists.favouriteSongs).size
+            BuiltInList.MOST_PLAYED -> mostPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+            BuiltInList.RECENTLY_PLAYED -> recentlyPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+            BuiltInList.RECENTLY_ADDED -> recentlyAdded(library, sinceOf(settings.periodOf(SongList.RECENTLY_ADDED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+            BuiltInList.NOT_PLAYED -> notPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+        }
         val icons = mapOf(
             BuiltInList.FAVOURITES to glyph(Glyph.QUEUE_MUSIC),
             BuiltInList.MOST_PLAYED to glyph(Glyph.BAR_CHART),
@@ -438,7 +443,7 @@ private suspend fun listRows(library: Library, playlists: PlaylistsState, names:
             BuiltInList.RECENTLY_ADDED to glyph(Glyph.SCHEDULE),
             BuiltInList.NOT_PLAYED to glyph(Glyph.TIMER_OFF),
         )
-        BuiltInList.entries.filter { graph.features.playCounts || it !in LISTS_BY_PLAYS }.map { ListRow(Page.BuiltIn(it), names.getValue(it), counts.getValue(it), icons.getValue(it)) } +
+        BuiltInList.entries.filter { graph.features.playCounts || it !in LISTS_BY_PLAYS || it == BuiltInList.MOST_PLAYED }.map { ListRow(Page.BuiltIn(it), names.getValue(it), count(it), icons.getValue(it)) } +
             playlists.playlists.map { ListRow(Page.Playlist(it.id), it.name, library.listed(it.songs).size, glyph(Glyph.QUEUE_MUSIC)) }
     }
 
@@ -456,13 +461,13 @@ private fun rememberPlay(onCommit: (Target) -> Unit): (SearchResults, Song) -> U
     return { results, song ->
         onCommit(Target(TargetKind.SONG, song.path))
         val queue = results.queue
-        commands.play(queue.map { it.ref }, queue.indexOf(song).coerceAtLeast(0), searchSource(results.query))
+        commands.play(queue.map { it.ref }, 0, searchSource(results.query))
     }
 }
 
 /**
  * [group]'s rows: songs are the library's song rows (a tap plays from the results' queue, "⋯" opens the song sheet,
- * [onMore]), anything else opens its page.
+ * [onMore], and is not there without it), anything else opens its page.
  */
 private fun LazyListScope.resultRows(
     results: SearchResults,
@@ -529,7 +534,7 @@ private fun SearchBar(query: TextFieldValue, onQuery: (TextFieldValue) -> Unit, 
             LyrifySearchField(
                 value = query,
                 onValueChange = onQuery,
-                placeholder = stringResource(if (LocalUiGraph.current.features.lyricsSearch) Res.string.search_field_hint else Res.string.search_field_hint_names),
+                placeholder = stringResource(Res.string.search_field_hint),
                 focus = focus,
                 onSearch = onSearch,
                 modifier = Modifier.weight(1f),

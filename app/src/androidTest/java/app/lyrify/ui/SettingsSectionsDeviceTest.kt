@@ -14,9 +14,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.lyrify.R
 import app.lyrify.settings.SettingsSection
-import kotlinx.coroutines.runBlocking
-import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -27,6 +27,8 @@ import org.junit.runner.RunWith
 class SettingsSectionsDeviceTest {
     @get:Rule
     val compose = createComposeRule()
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
     fun aClosedSectionOpensFromItsTitleAndClosesFromTalkBack() {
@@ -39,14 +41,14 @@ class SettingsSectionsDeviceTest {
             }
             SettingsSectionCard(SettingsSection.LYRICS, sections) { Text("A made-up row") }
         }
-        val title = compose.onNodeWithText(runBlocking { getString(SettingsSection.LYRICS.title) })
+        val title = compose.onNodeWithText(context.getString(R.string.settings_lyrics))
         title.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        title.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        title.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.set_section_collapsed)))
         compose.onNodeWithText("A made-up row").assertDoesNotExist()
 
         title.performClick()
         compose.onNodeWithText("A made-up row").assertIsDisplayed()
-        title.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        title.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.set_section_expanded)))
 
         title.performSemanticsAction(SemanticsActions.Collapse)
         compose.onNodeWithText("A made-up row").assertDoesNotExist()

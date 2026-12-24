@@ -61,9 +61,11 @@ interface UiGraph {
     val plays: PlaysQuery
     val playsWritten: StateFlow<Int>
 
-    /** Search: what it searched before, the songs it finds by their lyrics, and that it looks at their lyrics again soon. */
+    /** Search: what was searched before, and the songs it finds by their lyrics. */
     val recentSearches: RecentSearches
     val lyricsSearch: LyricsSearch
+
+    /** Has [lyricsSearch] read the lyrics that changed, soon: Search opened, or lyrics were written or removed. */
     fun refreshLyrics()
 
     /** What the user does besides playing, noted for Insights and Suggestions. */
@@ -269,7 +271,7 @@ data class UiFeatures(
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played. */
     val playCounts: Boolean,
-    /** Search finds songs by their lyrics: off on the iPhone till its lyrics index (I4f). */
+    /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: on the iPhone till its lyrics index (I4f). */
     val lyricsSearch: Boolean,
     /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till U4c brings them. */
     val songSheets: Boolean,
@@ -282,12 +284,6 @@ data class UiFeatures(
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,
-    /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
-    val mediaService: Boolean,
-    /** What Android asks the user to turn on in the phone's settings: notification access, All files access, no battery limits. */
-    val phoneAccess: Boolean,
-    /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
-    val crashReports: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

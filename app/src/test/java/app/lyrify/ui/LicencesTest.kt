@@ -20,7 +20,7 @@ class LicencesTest {
     @Test
     fun `every licence text named ships, and every text that ships is named`() {
         assertTrue("run from the app module: ${folder.absolutePath}", folder.isDirectory)
-        val named = SHIPPED.filter { it.addon == null }.flatMap { it.texts }.toSet()
+        val named = SHIPPED.filterNot { it.inAddon }.flatMap { it.texts }.toSet()
         val shipped = folder.list().orEmpty().toSet()
         assertEquals(shipped, named)
         shipped.forEach { assertTrue(it, File(folder, it).length() > 0) }
@@ -40,7 +40,7 @@ class LicencesTest {
             assertTrue(name, AI_THIRD_PARTY.any { it.name == name })
             assertFalse("$name is not in KJB", THIRD_PARTY.any { it.name == name })
         }
-        assertTrue((AI_THIRD_PARTY + AI_NOTICES).all { it.addon == KjbAddons.AI } && THIRD_PARTY.all { it.addon == null })
+        assertTrue((AI_THIRD_PARTY + AI_NOTICES).all { it.addon == KjbAddons.AI } && THIRD_PARTY.none { it.inAddon })
         assertEquals(AI_THIRD_PARTY.flatMap { it.texts }.distinct(), AI_NOTICES.texts)
         assertEquals(listOf(KJB_LICENCE, NOTICES), licenceRows(emptySet()))
         assertEquals(listOf(KJB_LICENCE, NOTICES, AI_NOTICES), licenceRows(setOf(KjbAddons.AI)))
@@ -193,35 +193,6 @@ class LicencesTest {
         listOf("TagLib", "Kyant0/taglib", "utfcpp", "LLVM libc++").forEach { name -> assertTrue(name, THIRD_PARTY.any { it.name == name }) }
     }
 
-    /** The iPhone's list is iosMain's, which no test here compiles: its names and texts are read from the source. */
-    @Test
-    fun `the iPhone's list names every library it is built with, and its texts are the ones it ships`() {
-        val lists = listOf("iosMain/kotlin/app/lyrify/ui/IosLicences.kt", "commonMain/kotlin/app/lyrify/ui/LicencesScreen.kt").joinToString("\n") { File("../shared-ui/src/$it").readText() }
-        val texts = File("../shared-ui/src/iosFont/files/$LICENCE_DIR")
-        assertEquals(texts.list().orEmpty().toSet(), Regex(""""([\w.-]+\.txt)"""").findAll(lists).map { it.groupValues[1] }.toSet())
-        texts.listFiles().orEmpty().forEach { text ->
-            assertTrue(text.name, text.length() > 0)
-            // A text Android ships too is that same file.
-            if (text.name != "NOTICE.txt" && File(folder, text.name).isFile) assertEquals(File(folder, text.name).canonicalFile, text.canonicalFile)
-        }
-        val catalog = File("../gradle/libs.versions.toml").readText()
-        val groups = LIBRARY.findAll(catalog).associate { it.groupValues[1].replace('-', '.') to it.groupValues[2] }
-        val used = listOf("../shared", "../shared-ui").flatMap { module ->
-            val build = File("$module/build.gradle.kts").readText()
-            listOf("commonMain", "iosMain").flatMap { set -> SOURCE_SET_LIBRARY.findAll(build.substringAfter("$set.dependencies {").substringBefore("\n        }")).map { it.groupValues[1] } }
-        }
-        assertTrue(used.toString(), used.size > 12 && "ktor.client.darwin" in used)
-        val notice = File(texts, "NOTICE.txt").readText()
-        used.forEach { alias ->
-            val group = groups[alias] ?: error("$alias not in the catalog")
-            // Compose's groups are org.jetbrains.compose.ui and so on, the androidx ports org.jetbrains.androidx.lifecycle and so on.
-            val listed = listOf("org.jetbrains.compose", "org.jetbrains.androidx").firstOrNull { group.startsWith(it) } ?: group
-            assertTrue("$alias ($group) is not in the iPhone's list", listed in lists)
-        }
-        listOf("Compose Multiplatform", "Ktor", "Okio", "cryptography-kotlin", "Firebase", "nanopb", "Skiko", "Skia", "Independent JPEG Group", "Adobe").forEach { assertTrue(it, it in notice) }
-        assertTrue("firebase-ios-sdk ${FIREBASE_IOS.find(File("../iosApp/project.yml").readText())?.groupValues?.get(1)}" in lists)
-    }
-
     @Test
     fun `a licence reads as paragraphs that fit the phone's width`() {
         val text = "\uFEFFMIT Licence\r\n\r\nCopyright (c) 2026 Quillmere\r\n\r\nPermission is hereby granted,\nfree of charge,\n  to any person\n\n\n\n" +
@@ -270,11 +241,5 @@ class LicencesTest {
 
         /** `implementation(libs.x.y)` and `implementation(platform(libs.x.y))`. */
         val IMPLEMENTATION = Regex("""(?m)^\s*implementation\((?:platform\()?libs\.([\w.]+)\)""")
-
-        /** A library of a source set, `api` or `implementation`. */
-        val SOURCE_SET_LIBRARY = Regex("""(?m)^\s*(?:api|implementation)\(libs\.([\w.]+)\)""")
-
-        /** Firebase's version in the iPhone app's project. */
-        val FIREBASE_IOS = Regex("""firebase-ios-sdk\s+exactVersion: ([\d.]+)""")
     }
 }
