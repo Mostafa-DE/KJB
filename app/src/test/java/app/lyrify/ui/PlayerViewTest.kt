@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.State
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -58,9 +61,11 @@ import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import coil3.annotation.ExperimentalCoilApi
+import coil3.asImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
+import coil3.imageLoader
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import java.time.Duration
@@ -77,6 +82,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -207,6 +213,79 @@ class PlayerViewTest {
         load()
         compose.setContent { Shell { PlayerView(Settings()) } }
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Player")).assertExists()
+        compose.onNodeWithText(TITLE).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)).assertExists()
+    }
+
+    @Test
+    fun aSongWhoseSmallCoverIsInMemoryTakesTheGlowOverAtOnceAndAnotherFadesIn() {
+        // The council on U3c: the snap was read in the source only. The covers are this test's own, one colour each.
+        val (amber, birch, cedar) = listOf("Amber", "Birch", "Cedar").map { "/storage/emulated/0/Music/Glow/$it.mp3" }
+        val covers = compose.activity.imageLoader.memoryCache!!
+        for ((path, colour) in listOf(amber to Color.Red, birch to Color.Blue)) {
+            covers[backdropCoverKey(SongArt(path))] = MemoryCache.Value(Bitmap.createBitmap(BACKDROP_PX, BACKDROP_PX, Bitmap.Config.ARGB_8888).apply { eraseColor(colour.toArgb()) }.asImage())
+        }
+        var path by mutableStateOf(amber)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Shell { Box(Modifier.size(320.dp).testTag(BAR)) { Backdrop(path, null) } } }
+        fun glow(ms: Long): Color {
+            Snapshot.sendApplyNotifications()
+            compose.mainClock.advanceTimeBy(ms)
+            return compose.onNodeWithTag(BAR).captureToImage().asAndroidBitmap().let { Color(it.getPixel(it.width / 2, it.height / 4)) }
+        }
+        val first = glow(1_000)
+        assertTrue("$first", first.red > first.blue + 0.2f)
+        path = birch
+        val snapped = glow(THREE_FRAMES_MS)
+        val settled = glow(1_000)
+        assertTrue("$settled", settled.blue > settled.red + 0.2f)
+        assertEquals(settled, snapped)
+        path = cedar
+        assertNotEquals(glow(THREE_FRAMES_MS), glow(1_000))
+    }
+
+    @Test
+    fun aSwipeToTheSongBeforeBringsItsCoverInForTheFirst3SecondsOfAPlayingSongAndNeverAfter() {
+        // The council on U3c: both places CoverFace works out where the song is now, as the drag starts and as it ends.
+        load()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+        val first = PlayerGraph.connection(compose.activity).ui.value!!
+        fun playedFor(ms: Long) = first.copy(queue = first.queue.copy(index = 1), item = first.queue.items[1], playing = true, positionMs = 0, at = SystemClock.elapsedRealtime() - ms, durationMs = 200_000)
+        var ui by mutableStateOf(playedFor(2_000))
+        var previouses = 0
+        val drawn = mutableListOf<Any>()
+        compose.setContent {
+            Shell {
+                CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> drawn += request.data; AsyncImagePainter.State.Empty }) {
+                    Box(Modifier.size(200.dp)) { CoverFace(ui, side = 200.dp, area = 312.dp, enabled = true, onFlip = {}, onNext = {}, onPrevious = { previouses++ }) }
+                }
+            }
+        }
+        val cover = compose.onNodeWithContentDescription(sharedWords("player_cover", NEXT))
+        // Drags the cover to the right: whether the song before showed beside it, and how far aside the cover rests once let go.
+        fun swipe(): Pair<Boolean, Float> {
+            compose.waitForIdle()
+            drawn.clear()
+            cover.performTouchInput {
+                down(Offset(width * 0.1f, centerY))
+                repeat(10) { moveBy(Offset(width * 0.08f, 0f)) }
+            }
+            compose.waitForIdle()
+            val beside = SongArt(songs[0].path) in drawn
+            cover.performTouchInput { up() }
+            compose.waitForIdle()
+            return beside to cover.fetchSemanticsNode().positionInRoot.x
+        }
+        val (beside, aside) = swipe()
+        assertTrue("2 s in, the song before is not beside it", beside)
+        assertTrue("2 s in, the cover rests at $aside", aside > 200 * compose.density.density)
+        // The player keeps its song here, so the cover comes back, and the same swipe comes later in the song.
+        compose.mainClock.advanceTimeBy(3_000)
+        ui = playedFor(4_000)
+        val (besideLater, asideLater) = swipe()
+        assertFalse("4 s in, the song before is beside it", besideLater)
+        assertEquals("4 s in", 0f, asideLater, 1f)
+        assertEquals(2, previouses)
     }
 
     @Test
@@ -743,6 +822,7 @@ class PlayerViewTest {
         const val NEXT = "Birch Harbour.mp3"
         const val FIELD = "field"
         const val BAR = "bar"
+        const val THREE_FRAMES_MS = 48L
         // The turn ([Motion.FLIP_MS]) and a frame or two after it.
         const val FLIP_SETTLED_MS = 1_000L
         // Past any clock that counts from the phone's start: a time above it is the wall clock's.

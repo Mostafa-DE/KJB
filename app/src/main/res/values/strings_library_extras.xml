@@ -6,7 +6,6 @@
     <string name="lib_not_played">Not played</string>
 
     <!-- Hide a song or a folder (features 2026-11-15, item 6). -->
-    <string name="lib_hide">Hide</string>
     <string name="set_hidden">Hidden songs</string>
     <string name="set_hidden_none">None</string>
     <plurals name="set_hidden_value">

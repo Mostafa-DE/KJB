@@ -55,7 +55,10 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.ListSort
 import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SongList
+import app.lyrify.settings.SortAlbums
+import app.lyrify.settings.SortArtists
 import app.lyrify.settings.SortSongs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -320,7 +323,10 @@ class LibraryIosTest {
             ) {
                 LyrifyTheme {
                     val ui = remember { LibraryUi(LibraryState.Loading, Settings(), PlaylistsState(), ledger) }
-                    SongListFrame(ui, listOf(song), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> Text("Songs") }) { list -> songRows(list) }
+                    SongListFrame(ui, listOf(song), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> Text("Songs") }) { list ->
+                        item { ListHeader(1, "song", list::shuffle, { list.play() }, onAddAll = list::addAll) }
+                        songRows(list)
+                    }
                 }
             }
         }
@@ -328,6 +334,8 @@ class LibraryIosTest {
         onNodeWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").assertExists()
         assertEquals(0, onAllNodesWithContentDescription("More for Made-up Tide").fetchSemanticsNodes().size)
         assertEquals(0, onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes().size)
+        onNodeWithContentDescription("1 song").assertExists()
+        assertEquals(0, onAllNodesWithContentDescription("Add all", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -356,7 +364,7 @@ class LibraryIosTest {
         playlists = true
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
         listOf("Favourites", "Recently added").forEach { list -> assertEquals(1, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list) }
-        listOf("Weekly mix", "On Repeat", "Most played", "Recently played", "Not played").forEach { list ->
+        listOf("Queues", "Weekly mix", "On Repeat", "Most played", "Recently played", "Not played").forEach { list ->
             assertEquals(0, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list)
         }
         assertEquals(0, onAllNodesWithText("New playlist").fetchSemanticsNodes().size)
@@ -366,9 +374,13 @@ class LibraryIosTest {
     @Test
     fun theAlbumsAndArtistsTabsShowTheirListsAndNoSortByPlays() = runComposeUiTest {
         val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
-        val library = Library.of(listOf(song), Settings())
+        val made = Library.of(listOf(song), Settings())
+        // Sorted by plays, as a backup of a phone that keeps them brings.
+        own.start(SettingsJson.encode(Settings(library = LibrarySettings(albumSort = SortAlbums.PLAY_COUNT, albumReversed = true, artistSort = SortArtists.LAST_PLAYED, artistReversed = true))))
         // Its line on names that may be the same draws, so the tabs must not ask for it.
         val graph = object : UiGraph by IosUiGraph {
+            override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(made))
+
             @Composable
             override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = Text("2 may be the same")
         }
@@ -383,19 +395,24 @@ class LibraryIosTest {
                 LocalLedger provides ledger,
             ) {
                 LyrifyTheme {
-                    val ui = remember { LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(), ledger) }
+                    val ui = rememberLibraryUi()
                     val head = remember { LibraryHead(LibraryTab.SONGS, recap = null, friends = false, huddle = mutableStateOf(null), inbox = mutableStateOf(null)) }
-                    if (artists) ArtistsTab(ui, library, head, PaddingValues(), reselect = 0) else AlbumsTab(ui, library, head, PaddingValues(), reselect = 0)
+                    when {
+                        ui == null -> Unit
+                        artists -> ArtistsTab(ui, made, head, PaddingValues(), reselect = 0)
+                        else -> AlbumsTab(ui, made, head, PaddingValues(), reselect = 0)
+                    }
                 }
             }
         }
         listOf(Triple(false, "Low Harbour, Wren", "Sort by Title"), Triple(true, "Wren, 1 album · 1 song", "Sort by Name")).forEach { (tab, row, chip) ->
             artists = tab
-            waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
+            // The placed one: the header measures its chip with its word and without.
+            val placed = hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }
+            waitUntil(timeoutMillis = 10_000) { onAllNodes(placed).fetchSemanticsNodes().isNotEmpty() }
             onNodeWithContentDescription(row).assertExists()
             assertEquals(0, onAllNodesWithText("2 may be the same").fetchSemanticsNodes().size)
-            // The placed one: the header measures its chip with its word and without.
-            onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
+            onNode(placed).performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Date added").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(0, onAllNodesWithText("Play count").fetchSemanticsNodes().size)
             assertEquals(0, onAllNodesWithText("Last played").fetchSemanticsNodes().size)

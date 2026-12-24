@@ -225,11 +225,16 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SNOOZE -> R.drawable.ic_snooze
     Glyph.SPEED -> R.drawable.ic_speed
     Glyph.DESCRIPTION -> R.drawable.ic_description
+    Glyph.BLOCK -> R.drawable.ic_block
     Glyph.BOOKMARK -> R.drawable.ic_bookmark
     Glyph.BOOKMARK_ADD -> R.drawable.ic_bookmark_add
+    Glyph.CONTENT_CUT -> R.drawable.ic_content_cut
+    Glyph.EQUALIZER -> R.drawable.ic_equalizer
+    Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
+    Glyph.SELL -> R.drawable.ic_sell
+    Glyph.SPEAKER -> R.drawable.ic_speaker
     Glyph.REMOVE -> R.drawable.ic_remove
     Glyph.RESUME -> R.drawable.ic_resume
-    Glyph.SPEAKER -> R.drawable.ic_speaker
 }
 
 @Composable

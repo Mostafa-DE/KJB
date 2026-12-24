@@ -110,6 +110,30 @@
     <string name="suggest_keep_mood">Keep this mood</string>
     <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
     <string name="suggest_mood_lost">Not feeling it?</string>
+    <!-- The song sheet's rows and parts, the player's too. -->
+    <string name="player_menu_add_to">Add to…</string>
+    <string name="player_menu_album">Go to album</string>
+    <string name="player_menu_artist">Go to artist</string>
+    <string name="player_menu_speed">Speed</string>
+    <string name="player_menu_ab">Repeat a part</string>
+    <string name="player_menu_bookmark">Bookmark</string>
+    <string name="player_menu_play_on">Play on</string>
+    <string name="player_menu_equalizer">Equalizer</string>
+    <string name="player_menu_tone">Make a tone</string>
+    <!-- One row since 4.1.1: it opens Song info, which has Edit tags in it. -->
+    <string name="player_menu_info">Song info and tags</string>
+    <string name="player_menu_go_to">Go to</string>
+    <string name="player_menu_playback">Playback</string>
+    <string name="player_menu_edit">Edit</string>
+    <string name="part_stop">Stop the part</string>
+    <string name="bookmarks_title">Bookmarks</string>
+    <string name="suggest_not_now">Not now</string>
+    <string name="suggest_not_now_line">Not suggested again for 30 days</string>
+    <string name="suggest_never">Never suggest this</string>
+    <string name="suggest_never_line">It still plays when you pick it yourself</string>
+    <string name="suggest_more_like">More like this</string>
+    <string name="suggest_why">Why this?</string>
+    <string name="suggest_why_line">The reasons, and your mix right now</string>
     <!-- The cover. -->
     <string name="player_lyrics_chip">Lyrics</string>
     <string name="player_show_lyrics">Show the lyrics</string>
@@ -121,7 +145,6 @@
     <string name="queue_title">Queue</string>
     <string name="queue_close">Close the queue</string>
     <!-- Bookmarks: the player's, a song's, a book's and Tools > Bookmarks. -->
-    <string name="bookmarks_title">Bookmarks</string>
     <string name="tools_bookmarks_none">No bookmarks yet</string>
     <string name="bookmark_added">Bookmark added at %1$s</string>
     <string name="bookmark_add_note">Add note</string>

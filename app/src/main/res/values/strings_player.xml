@@ -36,21 +36,6 @@
     <!-- The player -->
     <string name="player_from">From %1$s</string>
     <string name="player_more">More options</string>
-    <string name="player_menu_add_to">Add to…</string>
-    <string name="player_menu_album">Go to album</string>
-    <string name="player_menu_artist">Go to artist</string>
-    <string name="player_menu_speed">Speed</string>
-    <string name="player_menu_ab">Repeat a part</string>
-    <string name="player_menu_bookmark">Bookmark</string>
-    <string name="player_menu_play_on">Play on</string>
-    <string name="player_menu_equalizer">Equalizer</string>
-    <string name="player_menu_tone">Make a tone</string>
-    <!-- One row since 4.1.1: it opens Song info, which has Edit tags in it. -->
-    <string name="player_menu_info">Song info and tags</string>
-    <!-- The titles of the player's "⋯" sheet's parts. -->
-    <string name="player_menu_go_to">Go to</string>
-    <string name="player_menu_playback">Playback</string>
-    <string name="player_menu_edit">Edit</string>
     <string name="player_no_effects">Your phone has no sound effects panel.</string>
     <string name="player_show_cover">Show the cover of %1$s</string>
     <string name="player_flip_hint">Tap the cover for lyrics</string>
@@ -170,7 +155,6 @@
     </plurals>
 
     <!-- Repeat a part (A-B) -->
-    <string name="part_stop">Stop the part</string>
 
     <!-- Bookmarks -->
     <string name="bookmarks_title">Bookmarks</string>

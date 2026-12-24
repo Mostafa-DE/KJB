@@ -39,6 +39,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
@@ -54,13 +55,17 @@ import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
 import app.lyrify.stats.NoPlays
 import java.io.File
+import java.lang.reflect.Proxy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -529,6 +534,31 @@ class ChromeTest {
     }
 
     @Test
+    fun `a heart that shows off after a failed read offers no Undo on a song that is a favourite already`() {
+        val kit = SongRef("/music/Kit.mp3")
+        listOf(true, false).forEach { readAtTheTap ->
+            val kept = FakeGraph(readable = readAtTheTap).also { it.hearts.value = listOf(kit) }
+            var reads = 0
+            val graph = object : UiGraph by kept {
+                override val favourites = object : FavouritesPort by kept.favourites {
+                    // The player's own read failed and waits for its next try.
+                    override val songs: Flow<List<SongRef>> = flow { if (reads++ == 0 || !readAtTheTap) emit(emptyList()).also { awaitCancellation() } else emitAll(kept.hearts) }
+                }
+            }
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(kit) } } }
+            compose.runOnIdle {
+                assertEquals("$readAtTheTap", false, heart?.first)
+                heart?.second?.invoke()
+            }
+            compose.waitUntil("the heart is said", 5_000) { toasts.current != null }
+            assertEquals("$readAtTheTap", Toast("Added to Favourites", glyph(Glyph.FAVORITE)), toasts.current?.toast)
+            assertTrue("$readAtTheTap", kit in kept.hearts.value)
+        }
+    }
+
+    @Test
     fun `a selection's bar says how many are selected and what a Camp takes, and All selects all`() {
         var all = 0
         compose.runOnUiThread {
@@ -625,8 +655,8 @@ class ChromeTest {
         assertEquals(0.92f, pressScale(0.92f, reduced = false))
     }
 
-    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither. */
-    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false) : UiGraph {
+    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither; with [readable] false playlists.json can't be read. */
+    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false, readable: Boolean = true) : UiGraph {
         val now = MutableStateFlow(Settings(nav = NavSettings(setupDone = true)))
         val hearts = MutableStateFlow(emptyList<SongRef>())
         override val features = UiFeatures(
@@ -642,7 +672,9 @@ class ChromeTest {
             override suspend fun update(change: (Settings) -> Settings): Boolean = stores.also { if (it) now.value = change(now.value) }
         }
         override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
-        override val playlists: PlaylistStore get() = error("ChromeTest shows no playlists")
+        override val playlists = Proxy.newProxyInstance(PlaylistStore::class.java.classLoader, arrayOf(PlaylistStore::class.java)) { _, method, _ ->
+            if (method.name == "stored") PlaylistsState(favouriteSongs = hearts.value).takeIf { readable } else error("ChromeTest shows no playlists")
+        } as PlaylistStore
         override val plays = NoPlays
         override val playsWritten = MutableStateFlow(0)
         override val favourites = object : FavouritesPort by NoFavourites {
