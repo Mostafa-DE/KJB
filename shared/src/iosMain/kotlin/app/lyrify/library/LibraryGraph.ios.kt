@@ -132,9 +132,13 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
 
 /**
  * Song tags as AVFoundation gives them (design 6.4 has what it gives for each format), by the names Android's own readers
- * take (its MetaDataUtils, MP3Extractor and MPEG4Extractor, and MediaProvider's scan). [open] makes a file's asset.
+ * take (its MetaDataUtils, MP3Extractor and MPEG4Extractor, and MediaProvider's scan). On purpose it gives two things more: a year
+ * from an ID3v2.4 TDRC or a FLAC's DATE, which Android lists without one, and the name of a genre's number ("(17)", an M4A's
+ * gnre), which Android lists as it stands. [open] makes a file's asset.
  */
 internal class AvTagReader(
+    /** Starts loading an asset's tags and length, and tells when that has ended. */
+    private val load: (AVURLAsset, () -> Unit) -> Unit = { asset, told -> asset.loadValuesAsynchronouslyForKeys(KEYS, told) },
     private val open: (Path) -> AVURLAsset = { AVURLAsset(uRL = NSURL.fileURLWithPath(it.toString()), options = null) },
 ) : TagReader {
     override fun read(path: Path, song: Song, limitMs: Long): TagsRead = autoreleasepool {
@@ -151,21 +155,21 @@ internal class AvTagReader(
         fun number(identifiers: Set<String>, m4a: String): Int? = (text(identifiers)?.takeWhile { it in '0'..'9' }?.toIntOrNull() ?: number(m4a, at = 2))?.takeIf { it > 0 }
         val albumArtist = text(ALBUM_ARTIST)
         TagsRead.Read(song.copy(
-            title = text { it.commonKey() == AVMetadataCommonKeyTitle } ?: text(setOf("VORB/TITLE")) ?: song.title,
-            artist = text { it.commonKey() == AVMetadataCommonKeyArtist } ?: text(setOf("VORB/ARTIST")) ?: albumArtist,
-            album = text { it.commonKey() == AVMetadataCommonKeyAlbumName } ?: text(setOf("VORB/ALBUM")),
+            title = text(setOf("VORB/TITLE")) ?: text { it.commonKey() == AVMetadataCommonKeyTitle } ?: song.title,
+            artist = text(setOf("VORB/ARTIST")) ?: text { it.commonKey() == AVMetadataCommonKeyArtist } ?: albumArtist,
+            album = text(setOf("VORB/ALBUM")) ?: text { it.commonKey() == AVMetadataCommonKeyAlbumName },
             albumArtist = albumArtist,
             durationMs = (CMTimeGetSeconds(asset.duration) * 1_000).takeIf { it.isFinite() && it > 0 }?.toLong() ?: 0,
             track = number(TRACK, "ITSK/TRKN"),
             disc = number(DISC, "ITSK/DISK"),
             // Never the common creation date: for ID3v2.3 that is TDAT, a day and a month.
-            year = (text(setOf("VORB/YEAR")) ?: text(YEAR))?.let { FOUR_DIGITS.find(it) }?.value?.toInt(),
+            year = (text(YEAR) ?: text(DATE))?.let { FOUR_DIGITS.find(it) }?.value?.toInt(),
             // iTunes numbers ID3v1's genres from 1.
             genre = text(GENRE) ?: number("ITSK/GNRE", at = 0)?.let { ID3V1_GENRES.getOrNull(it - 1) },
         ))
     }
 
-    /** The first picture in the file at [path]; null for none, or a file that can't be read. Blocking. */
+    /** The first picture in the file at [path], a FLAC's front cover before its others; null for none, or a file that can't be read. Blocking. */
     fun artwork(path: Path): ByteArray? = autoreleasepool {
         open(path).takeIf { failure(it, FolderSource.SONG_MS) == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.let { it.bytes?.readBytes(it.length.toInt()) } }
             ?: EmbeddedLyrics.flacPicture(path)
@@ -174,7 +178,7 @@ internal class AvTagReader(
     /** Loads [asset]'s tags and length; null once it has them. */
     private fun failure(asset: AVURLAsset, limitMs: Long): TagsRead? {
         val told = dispatch_semaphore_create(0)
-        asset.loadValuesAsynchronouslyForKeys(KEYS) { dispatch_semaphore_signal(told) }
+        load(asset) { dispatch_semaphore_signal(told) }
         val inTime = dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, limitMs * NSEC_PER_MSEC.toLong())) == 0L
         return when {
             // Also after the time: its clock runs on while iOS has KJB suspended, and the answer may be in.
@@ -191,7 +195,10 @@ internal class AvTagReader(
         val ALBUM_ARTIST = setOf("ID3/TPE2", "ID3/TP2", "ITSK/AART", "VORB/ALBUMARTIST", "VORB/ALBUM ARTIST", "VORB/ALBUM%20ARTIST")
         val TRACK = setOf("ID3/TRCK", "ID3/TRK", "VORB/TRACKNUMBER")
         val DISC = setOf("ID3/TPOS", "ID3/TPA", "VORB/DISCNUMBER")
-        val YEAR = setOf("ID3/TDRC", "ID3/TYER", "ID3/TYE", "ITSK/%A9DAY", "VORB/DATE")
+
+        /** Android's names for a year, asked before the dates. */
+        val YEAR = setOf("ID3/TYER", "ID3/TYE", "VORB/YEAR")
+        val DATE = setOf("ID3/TDRC", "ITSK/%A9DAY", "VORB/DATE")
         val GENRE = setOf("ID3/TCON", "ID3/TCO", "ITSK/%A9GEN", "VORB/GENRE")
 
         /** A year anywhere in its tag, as MediaProvider finds it: "2004-05-06", "05/2004". */

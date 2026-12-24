@@ -144,7 +144,7 @@ class LibraryGraphIosTest {
     }
 
     @Test
-    fun `a FLAC's names in any case and in both spellings list as on Android and the last of a name given twice counts`() {
+    fun `a FLAC's names in any case and in both spellings are read and the last of a name given twice counts`() {
         val salt = bytes(tagged / "salt-clock.flac")
         /** The FLAC with [fields] for its comment, which is its second block: 4 bytes and 286. */
         fun flac(name: String, vararg fields: Pair<String, String>): Path {
@@ -153,6 +153,7 @@ class LibraryGraphIosTest {
         }
         assertTags("Paper Lantern, Kit, Tides, Wren, 3, 1, 1999, Folk", flac("small.flac", "title" to "Paper Lantern", "artist" to "Kit", "album" to "Tides", "album artist" to "Wren", "tracknumber" to "3", "discnumber" to "1", "date" to "2004-05-06", "year" to "1999", "genre" to "Folk"))
         assertTags("twice, Kit, null, null, null, null, 2004, Folk", flac("twice.flac", "ARTIST" to "Rook", "ARTIST" to "Kit", "DATE" to "05/2004", "GENRE" to "Rock", "GENRE" to "Folk"))
+        assertTags("capitals, Kit, null, Wren, null, null, null, null", flac("capitals.flac", "ALBUMARTIST" to "Wren", "ARTIST" to "Kit"))
         assertTags("group, Wren, null, Wren, null, null, null, null", flac("group.flac", "ALBUM ARTIST" to "Wren"))
     }
 
@@ -166,6 +167,9 @@ class LibraryGraphIosTest {
         val v24 = LyricsTagFixtures.frame("TDRC", byteArrayOf(3) + "2004-05-06".encodeToByteArray()) + LyricsTagFixtures.frame("TRCK", byteArrayOf(3) + "0".encodeToByteArray()) +
             LyricsTagFixtures.frame("TPE1", byteArrayOf(1) + LyricsTagFixtures.string("ريم", LyricsTagFixtures.UTF16, terminated = false))
         assertTags("v24, ريم, null, null, null, null, 2004, null", write("v24.mp3", TagFixtures.id3v2(v24, version = 4) + audio))
+
+        val both = LyricsTagFixtures.frame("TDRC", byteArrayOf(3) + "2004".encodeToByteArray()) + LyricsTagFixtures.frame("TYER", byteArrayOf(3) + "1999".encodeToByteArray())
+        assertTags("both, null, null, null, null, null, 1999, null", write("both.mp3", TagFixtures.id3v2(both, version = 4) + audio))
 
         fun old(id: String, text: String) = LyricsTagFixtures.frame22(id, byteArrayOf(0) + text.encodeToByteArray())
         val v22 = TagFixtures.id3v2(old("TT2", "Paper Lantern") + old("TP1", "Kit") + old("TAL", "Tides") + old("TP2", "Wren") + old("TRK", "3/12") + old("TPA", "1/2") + old("TYE", "1999") + old("TCO", "(17)"), version = 2)
@@ -224,18 +228,20 @@ class LibraryGraphIosTest {
         val file = songs({ _, song, _ -> TagsRead.Read(song) }).single()
         val asset = AVURLAsset(uRL = NSURL.fileURLWithPath((folder / "paper-comet.mp3").toString()), options = null)
 
-        assertEquals(listOf("Paper Comet", "Paper Comet"), listOf(10_000L, 0L).map { limitMs -> (AvTagReader { asset }.read(folder / "paper-comet.mp3", file, limitMs) as? TagsRead.Read)?.song?.title })
+        // The second is told nothing, though the first has loaded the asset.
+        val read = listOf(AvTagReader { asset }.read(folder / "paper-comet.mp3", file, 10_000), AvTagReader(load = { _, _ -> }) { asset }.read(folder / "paper-comet.mp3", file, 100))
+        assertEquals(listOf("Paper Comet", "Paper Comet"), read.map { (it as? TagsRead.Read)?.song?.title })
     }
 
     @Test
     fun `a song's file is found by its path whichever Unicode form its name is in`() {
-        val name = "Dérive.mp3"
-        for (form in listOf(NormalForm.NFC, NormalForm.NFD)) {
-            val file = write(normalize(name, form))
+        // The second is a compatibility letter, which either form writes as another.
+        for (name in listOf("Dérive.mp3", "\uFA19.mp3").flatMap { listOf(it, normalize(it, NormalForm.NFC), normalize(it, NormalForm.NFD)) }) {
+            val file = write(name)
             val source = FolderSource(FileSystem.SYSTEM, folder, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
             val ref = (source.read() as SongsRead.Songs).songs.single().ref
             assertEquals(SongRef("kjb-docs:/" + normalize(name, NormalForm.NFC)), ref)
-            assertNotNull(source.fileOf(ref), "$form")
+            assertNotNull(source.fileOf(ref), name.map { it.code.toString(16) }.toString())
             FileSystem.SYSTEM.delete(file)
         }
     }

@@ -17,7 +17,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -66,7 +65,6 @@ class WidgetAddActivity : ComponentActivity() {
 @Composable
 private fun WidgetAddSheet(song: SongRef, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
@@ -95,7 +93,7 @@ private fun WidgetAddSheet(song: SongRef, onDismiss: () -> Unit) {
                 lead = { PlaylistTile(playlist) },
                 trailing = if (at >= 0) ({ AddedTick() }) else null,
             ) {
-                scope.launch { toasts.say(resources, if (at >= 0) actions.removeFromPlaylist(playlist, at) else actions.addToPlaylist(playlist, listOf(song))) }
+                scope.launch { toasts.say(if (at >= 0) actions.removeFromPlaylist(playlist, at) else actions.addToPlaylist(playlist, listOf(song))) }
             }
         }
         NewRow(stringResource(R.string.lib_new_playlist)) { naming = true }
@@ -104,7 +102,7 @@ private fun WidgetAddSheet(song: SongRef, onDismiss: () -> Unit) {
         val start = nextName(stringResource(R.string.lib_new_playlist), playlists.playlists.map { it.name })
         NameDialog(stringResource(R.string.lib_new_playlist), start, R.drawable.ic_playlist_add, onDismiss = { naming = false }) { name ->
             naming = false
-            scope.launch { toasts.say(resources, actions.newPlaylist(name, listOf(song))) }
+            scope.launch { toasts.say(actions.newPlaylist(name, listOf(song))) }
         }
     }
 }

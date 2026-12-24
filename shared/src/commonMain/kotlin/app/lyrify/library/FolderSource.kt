@@ -3,6 +3,8 @@ package app.lyrify.library
 import app.lyrify.NormalForm
 import app.lyrify.books.inAudiobooksFolder
 import app.lyrify.downloads.safeStem
+import app.lyrify.lyrics.LrcFormat
+import app.lyrify.lyrics.readSidecar
 import app.lyrify.normalize
 import app.lyrify.tags.PayloadHash
 import kotlin.concurrent.Volatile
@@ -151,6 +153,17 @@ class FolderSource(
         } catch (e: IOException) {
             null
         }
+    }
+
+    /**
+     * The `.lrc` beside [ref]'s song, read as UTF-8 as on Android; null without one KJB reads ([fileOf], [readSidecar]), and
+     * while it cannot be read (the phone is locked), so never keep a null as "no lyrics". Blocking.
+     */
+    fun readLrc(ref: SongRef): String? = try {
+        LrcFormat.sidecarPath(ref.path)?.takeIf { fileOf(SongRef(it)) != null }
+            ?.let { readSidecar(files, root / it.removePrefix(DOCUMENTS)) }?.decodeToString()
+    } catch (_: IOException) {
+        null
     }
 
     /**
