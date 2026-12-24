@@ -3,8 +3,10 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -21,6 +23,7 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import platform.CoreFoundation.CFDataCreate
@@ -87,6 +90,8 @@ import platform.PhotosUI.PHPickerViewController
 import platform.UIKit.UIPresentationController
 import platform.UIKit.UIViewController
 import platform.UniformTypeIdentifiers.UTTypeJPEG
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -98,8 +103,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -188,10 +191,9 @@ class PhotosIosTest {
 
     @Test
     fun aPickedPhotoWhoseHeaderClaimsOver200MegapixelsIsRefused() {
-        val file = newFile("jpeg")
-        file.write(claiming(jpegOf(16, 16), 15_000, 14_000))
-        assertNull(photoAt(file, 1024))
-        // Up to the limit it is read: 14142 x 14142 is just under it.
+        // Real photos on both sides of it: 14142 x 14142 is just under.
+        val sides = listOf(14_142, 14_143).map { side -> photoAt(newFile("jpeg").also { it.write(greyJpeg(side)) }, 1024)?.let { it.width to it.height } }
+        assertEquals(listOf(1024 to 1024, null), sides)
         assertEquals(listOf(1024, null), listOf(14_142, 14_143).map { pickedSide(it, it, 1024) })
     }
 
@@ -224,7 +226,7 @@ class PhotosIosTest {
         assertFalse(shows(getting))
         assertTrue(mainUntil { photos[0].progress.isCancelled() }, "the load is stopped")
         photos[0].arrives(imageFile("public.jpeg", 300, 200))
-        mainUntil(500.milliseconds) { shows("Use this photo") }
+        assertTrue(mainUntil { photos[0].answered }, "the first is answered")
         assertFalse(shows("Use this photo"), "a photo let go opens no crop")
         assertTrue(shows("Auk Vale"), "the name is kept")
 
@@ -233,6 +235,48 @@ class PhotosIosTest {
         assertTrue(mainUntil { photos[1].asked }, "the second is read")
         photos[1].arrives(imageFile("public.jpeg", 300, 200))
         assertTrue(mainUntil { shows("Use this photo") }, "the second opens the crop")
+    }
+
+    @Test
+    fun aPhotoOrAFailureThatComesBetweenTheTapOnCancelAndTheNextFrameIsLeftAlone() = runComposeUiTest {
+        val photos = List(3) { SlowPhoto() }
+        var picks = 0
+        lateinit var toasts: ToastState
+        setContent {
+            toasts = rememberToastState(null)
+            // Outlives the picker, so an answer that got through would still be here to see after the frame that ends it.
+            val scope = rememberCoroutineScope()
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme {
+                    ProfileSheet("Auk", null, onDismiss = {}, photoPicker = { px, onReading, onPicked ->
+                        val reads = rememberPhotoReads(px, onReading) { picture -> scope.launch { onPicked(picture) } }
+                        val pick = { reads.read(photos[picks++].provider) }
+                        pick
+                    }, onSave = { _, _ -> })
+                }
+            }
+        }
+        for ((photo, file) in photos zip listOf(imageFile("public.jpeg", 300, 200), null)) {
+            onNodeWithText("Add a photo").performClick()
+            waitForIdle()
+            assertTrue(mainUntil { photo.asked }, "it is read")
+            val cancel = checkNotNull(onNodeWithText("Cancel").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            // No waitForIdle, so no frame, from the tap to the answer.
+            cancel()
+            photo.arrives(file)
+            assertTrue(mainUntil { photo.answered }, "it is answered")
+            waitForIdle()
+            assertTrue(onAllNodes(hasText("Use this photo")).fetchSemanticsNodes().isEmpty(), "no crop opens")
+            assertNull(toasts.current?.toast, "nothing is said")
+        }
+        // The same answer with no Cancel is said, so the silence above means something.
+        onNodeWithText("Add a photo").performClick()
+        waitForIdle()
+        assertTrue(mainUntil { photos[2].asked }, "the last is read")
+        photos[2].arrives(null)
+        assertTrue(mainUntil { photos[2].answered }, "the last is answered")
+        waitForIdle()
+        assertEquals("Couldn't use that photo", toasts.current?.toast?.text)
     }
 
     @Test
@@ -265,7 +309,7 @@ class PhotosIosTest {
         second.arrives(imageFile("public.jpeg", 200, 100))
         mainUntil { given.isNotEmpty() }
         first.arrives(imageFile("public.jpeg", 300, 200))
-        mainUntil(500.milliseconds) { given.size > 1 }
+        assertTrue(mainUntil { first.answered }, "the first is answered")
         assertEquals(listOf<Int?>(200), given)
     }
 
@@ -283,7 +327,7 @@ class PhotosIosTest {
         reads.cancel()
         assertTrue(mainUntil { second.progress.isCancelled() }, "the second is stopped with its screen")
         second.arrives(imageFile("public.jpeg", 200, 100))
-        mainUntil(500.milliseconds) { given.isNotEmpty() }
+        assertTrue(mainUntil { second.answered }, "the second is answered")
         assertEquals(emptyList(), given)
     }
 
@@ -324,19 +368,33 @@ private class SlowPhoto {
 
     val asked get() = answer != null
 
-    val provider = NSItemProvider().apply {
+    /** What asked has its answer, and what that put on the main queue has run. */
+    var answered = false
+        private set
+
+    val provider: NSItemProvider = Heard { answered = true }.apply {
         registerFileRepresentationForTypeIdentifier(UTTypeJPEG.identifier, 0, NSItemProviderRepresentationVisibilityAll) { done ->
             answer = done
             progress
         }
     }
 
-    fun arrives(file: NSURL) = checkNotNull(answer)(file, false, null)
+    /** The photo in [file], or none. */
+    fun arrives(file: NSURL?) = checkNotNull(answer)(file, false, null)
 }
 
-/** The main queue, where a picked photo is given, run until [done]; false when [within] passed first. */
-private fun mainUntil(within: Duration = 5.seconds, done: () -> Boolean): Boolean {
-    val end = TimeSource.Monotonic.markNow() + within
+/** An item that calls [heard] on the main queue once whoever loads its file has heard the answer, after what they put there. */
+private class Heard(private val heard: () -> Unit) : NSItemProvider() {
+    override fun loadFileRepresentationForTypeIdentifier(typeIdentifier: String, completionHandler: (NSURL?, NSError?) -> Unit): NSProgress =
+        super.loadFileRepresentationForTypeIdentifier(typeIdentifier) { url, error ->
+            completionHandler(url, error)
+            dispatch_async(dispatch_get_main_queue()) { heard() }
+        }
+}
+
+/** The main queue, where a picked photo is given, run until [done]; false when 5 seconds passed first. */
+private fun mainUntil(done: () -> Boolean): Boolean {
+    val end = TimeSource.Monotonic.markNow() + 5.seconds
     while (!done()) {
         if (end.hasPassedNow()) return false
         NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(0.02))
@@ -423,6 +481,20 @@ internal fun jpegOf(width: Int, height: Int, red: Double = 0.8, green: Double = 
     CGContextRelease(context)
     CGColorSpaceRelease(space)
     return bytes
+}
+
+/**
+ * A real JPEG of [side] x [side] in mid grey, a photo of 200 megapixels in under a megabyte: with one Huffman code of one
+ * bit for "as the block before" and one for "nothing more in this block", each of its blocks is two zero bits.
+ */
+private fun greyJpeg(side: Int): ByteArray {
+    fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+    val code = bytes(1) + ByteArray(16)
+    val blocks = (side + 7) / 8
+    return bytes(0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0) + ByteArray(64) { 1 } +
+        bytes(0xFF, 0xC0, 0, 11, 8, side shr 8, side and 0xFF, side shr 8, side and 0xFF, 1, 1, 0x11, 0) +
+        bytes(0xFF, 0xC4, 0, 20, 0x00) + code + bytes(0xFF, 0xC4, 0, 20, 0x10) + code +
+        bytes(0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0) + ByteArray((blocks * blocks + 3) / 4) + bytes(0xFF, 0xD9)
 }
 
 /** [jpeg] with its frame header claiming [width] x [height], its data as it was. */
