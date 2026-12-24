@@ -57,8 +57,13 @@ object LrcFormat {
      * Timed lines of LRCLIB synced lyrics, sorted by time (stable). A line with several
      * timestamps becomes one line per timestamp; header tags and untimed text are dropped.
      */
-    fun parseLrclib(synced: String): List<LrcLine> =
-        synced.removePrefix("\uFEFF").lineSequence().flatMap(::parseLrclibLine).sortedBy { it.timeMs }.toList()
+    fun parseLrclib(synced: String): List<LrcLine> = parseLrclib(synced, ::stamp)
+
+    /** [parseLrclib] with [stamp] reading the timestamp a piece of a line starts with. */
+    internal fun parseLrclib(synced: String, stamp: (piece: String) -> MatchResult?): List<LrcLine> =
+        synced.removePrefix("\uFEFF").lineSequence().flatMap { parseLrclibLine(it, stamp) }.sortedBy { it.timeMs }.toList()
+
+    internal fun stamp(piece: String): MatchResult? = LRCLIB_STAMP.matchAt(piece, 0)
 
     /** Whether LRC [text] has a timed line with words: synced lyrics, not plain ones. */
     fun timed(text: String): Boolean = parseLrclib(text).any { it.text.isNotBlank() }
@@ -72,13 +77,13 @@ object LrcFormat {
 
     private val OFFSET_TAG = Regex("""(?im)^\s*\[offset:\s*([+-]?\d{1,9})\s*]\s*$""")
 
-    private fun parseLrclibLine(line: String): List<LrcLine> {
+    private fun parseLrclibLine(line: String, stampOf: (piece: String) -> MatchResult?): List<LrcLine> {
         val times = mutableListOf<Long>()
         var at = 0
         while (true) {
-            val stamp = LRCLIB_STAMP.matchAt(line, at) ?: break
+            val stamp = stampOf(line.substring(at)) ?: break
             times += stamp.minutes() * MS_PER_MINUTE + stamp.seconds() * MS_PER_SECOND + fractionMs(stamp.groupValues[3])
-            at = stamp.range.last + 1
+            at += stamp.range.last + 1
         }
         val text = line.substring(at).replace(UNPRINTABLE, "").trim()
         return times.map { LrcLine(it, text) }
