@@ -36,6 +36,7 @@ import platform.MediaPlayer.MPMediaItem
 import platform.MediaPlayer.MPMediaLibrary
 import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusAuthorized
 import platform.MediaPlayer.MPMediaQuery
+import platform.UniformTypeIdentifiers.UTType
 import kotlin.coroutines.resume
 
 /** A song of the Music app. */
@@ -115,7 +116,9 @@ internal class MusicImport(private val library: IosLibraryGraph) {
                 when {
                     // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
                     child.startsWith('.') && child.endsWith(".icloud") -> child.removeSurrounding(".", ".icloud").let { real ->
-                        listOf(Picked(path, real, folders + name) { to -> download(NSURL.fileURLWithPath("$path/$real")); copy("$path/$real", to) })
+                        val file = Picked(path, real, folders + name) { to -> download(NSURL.fileURLWithPath("$path/$real")); copy("$path/$real", to) }
+                        // With a type iOS doesn't know it may be a folder, whose songs can't be seen from here.
+                        if (file.type in FolderSource.READ || UTType.typeWithFilenameExtension(file.type)?.isDynamic() == false) listOf(file) else emptyList<Picked>().also { unread += real }
                     }
                     child.startsWith('.') -> emptyList()
                     else -> list("$path/$child", folders + name, unread)
