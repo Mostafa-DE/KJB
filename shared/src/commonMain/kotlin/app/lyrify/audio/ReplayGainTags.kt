@@ -15,9 +15,9 @@ data class ReplayGainTags(
 
         /**
          * The tags in a song's [fields]: ID3 TXXX frames, Vorbis comments (FLAC, Ogg Vorbis, Opus) and MP4 freeform
-         * atoms of the com.apple.iTunes domain, keys in any case. Of several tags with one key,
-         * the first readable one counts. R128 gains count in Vorbis comments only, where RFC 7845 defines them, and
-         * win over REPLAYGAIN gains. ReplayGain gains tagged against another reference loudness come back to -18 LUFS.
+         * atoms of the com.apple.iTunes domain, keys in any case. Of several tags with one key, the first readable one
+         * counts. R128 gains count in Vorbis comments only, where RFC 7845 defines them, and win over REPLAYGAIN gains.
+         * ReplayGain gains tagged against another reference loudness come back to -18 LUFS.
          */
         fun from(fields: List<TagField>): ReplayGainTags {
             if (fields.isEmpty()) return NONE

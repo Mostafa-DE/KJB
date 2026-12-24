@@ -28,6 +28,11 @@ object LyricsTagFixtures {
     fun uslt(text: String, encoding: Int = UTF8, description: String = ""): ByteArray =
         byteArrayOf(encoding.toByte()) + "eng".encodeToByteArray() + string(description, encoding, terminated = true) + string(text, encoding, terminated = false)
 
+    /** A TXXX body: [encoding], a [description], then its [values]. */
+    fun txxx(description: String, vararg values: String, encoding: Int = UTF8): ByteArray =
+        byteArrayOf(encoding.toByte()) + string(description, encoding, terminated = true) +
+            values.foldIndexed(ByteArray(0)) { at, all, value -> all + string(value, encoding, terminated = at < values.lastIndex) }
+
     /**
      * A SYLT body: [encoding], a language, the time format (2 for milliseconds, 1 for MPEG frames), content type 1
      * (lyrics), an empty description, then each line's text and time.
@@ -72,15 +77,20 @@ object LyricsTagFixtures {
 
     /**
      * An M4A file: ftyp, mdat, then moov (as many encoders leave it at the end) whose `ilst` holds a `©nam` item and a
-     * `©lyr` item of [lyrics] (type 1, UTF-8).
+     * `©lyr` item of [lyrics] (type 1, UTF-8), then [items].
      */
-    fun m4a(lyrics: String): ByteArray {
-        fun data(text: String) = TagFixtures.box("data", Buffer().writeInt(1).writeInt(0).readByteArray(), text.encodeToByteArray())
-        val ilst = TagFixtures.box("ilst", TagFixtures.box("©nam", data("Made-up Title")), TagFixtures.box("©lyr", data(lyrics)))
+    fun m4a(lyrics: String, vararg items: ByteArray): ByteArray {
+        val ilst = TagFixtures.box("ilst", TagFixtures.box("©nam", data("Made-up Title")), TagFixtures.box("©lyr", data(lyrics)), *items)
         val udta = TagFixtures.box("udta", TagFixtures.box("meta", ByteArray(4), TagFixtures.box("hdlr", ByteArray(25)), ilst))
         val ftyp = TagFixtures.box("ftyp", "M4A ".encodeToByteArray(), ByteArray(4), "isomM4A ".encodeToByteArray())
         return ftyp + TagFixtures.box("mdat", ByteArray(2_000) { 3 }) + TagFixtures.box("moov", TagFixtures.box("mvhd", ByteArray(100)), udta)
     }
+
+    /** An M4A's freeform item: its domain, its name and a data box for each of [values]. */
+    fun freeform(domain: String, name: String, vararg values: String): ByteArray =
+        TagFixtures.box("----", TagFixtures.box("mean", ByteArray(4), domain.encodeToByteArray()), TagFixtures.box("name", ByteArray(4), name.encodeToByteArray()), *values.map(::data).toTypedArray())
+
+    private fun data(text: String): ByteArray = TagFixtures.box("data", Buffer().writeInt(1).writeInt(0).readByteArray(), text.encodeToByteArray())
 
     /** [text] in ID3v2 [encoding] (UTF-16 with a byte order mark), with its terminator when [terminated]; Latin-1 text only for [LATIN1]. */
     fun string(text: String, encoding: Int, terminated: Boolean): ByteArray {

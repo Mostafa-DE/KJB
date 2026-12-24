@@ -1,11 +1,14 @@
 package app.lyrify.lyrics
 
+import app.lyrify.audio.ReplayGainTags
 import app.lyrify.lyrics.LyricsTagFixtures.LATIN1
 import app.lyrify.lyrics.LyricsTagFixtures.UTF16
 import app.lyrify.lyrics.LyricsTagFixtures.UTF16BE
 import app.lyrify.lyrics.LyricsTagFixtures.frame
 import app.lyrify.lyrics.LyricsTagFixtures.frame22
+import app.lyrify.lyrics.LyricsTagFixtures.freeform
 import app.lyrify.lyrics.LyricsTagFixtures.sylt
+import app.lyrify.lyrics.LyricsTagFixtures.txxx
 import app.lyrify.lyrics.LyricsTagFixtures.uslt
 import app.lyrify.tags.TagFixtures
 import okio.Buffer
@@ -145,6 +148,70 @@ class EmbeddedLyricsTest {
     fun `an M4A's lyrics item is read its moov after the audio`() {
         assertEquals(TagLyrics.Plain(plain), read("a.m4a", LyricsTagFixtures.m4a(plain)))
         assertEquals(TagLyrics.Synced(lrcText), read("b.m4a", LyricsTagFixtures.m4a(lrc)))
+    }
+
+    // ReplayGain, by the rules LevellingTagsTest holds Android to
+
+    private val gains = ReplayGainTags(trackGainDb = -7.85f, trackPeak = 0.988525f, albumGainDb = 1.2f, albumPeak = 1.012207f)
+    private val fields = arrayOf("REPLAYGAIN_TRACK_GAIN" to "-7.85 dB", "replaygain_track_peak" to "0.988525", "ReplayGain_Album_Gain" to "+1.20 dB", "REPLAYGAIN_ALBUM_PEAK" to "1.012207")
+
+    private fun replayGain(name: String, bytes: ByteArray): ReplayGainTags = EmbeddedLyrics.replayGain((folder / name).also { files.write(it) { write(bytes) } })
+
+    @Test
+    fun `ReplayGain track and album gain read from ID3 and Vorbis and MP4 fixtures`() {
+        val lyrics = frame("USLT", uslt(plain))
+        for (encoding in listOf(LATIN1, UTF16, UTF16BE, LyricsTagFixtures.UTF8)) {
+            val frames = fields.map { (name, value) -> frame("TXXX", txxx(name, value, encoding = encoding)) }
+            assertEquals(gains, replayGain("a$encoding.mp3", LyricsTagFixtures.mp3(lyrics, *frames.toTypedArray())), "encoding $encoding")
+        }
+        val old = fields.map { (name, value) -> frame22("TXX", txxx(name, value, encoding = LATIN1)) }
+        assertEquals(gains, replayGain("b.mp3", LyricsTagFixtures.mp3(*old.toTypedArray(), version = 2)))
+        assertEquals(gains, replayGain("c.flac", LyricsTagFixtures.flac("LYRICS" to plain, *fields)))
+        assertEquals(gains, replayGain("d.ogg", LyricsTagFixtures.oggVorbis(*fields)))
+        assertEquals(gains, replayGain("e.opus", LyricsTagFixtures.opus(*fields)))
+        val items = fields.map { (name, value) -> freeform("com.apple.iTunes", name, value) }.toTypedArray()
+        assertEquals(gains, replayGain("f.m4a", LyricsTagFixtures.m4a(plain, *items)))
+        assertEquals(gains, replayGain("g.m4b", LyricsTagFixtures.m4a(plain, *items)))
+        assertEquals(TagLyrics.Plain(plain), read("f.m4a", LyricsTagFixtures.m4a(plain, *items)))
+    }
+
+    @Test
+    fun `a gain that cannot be read is skipped for the next one with its key and the other tags still count`() {
+        val broken = arrayOf("REPLAYGAIN_TRACK_GAIN" to "3,5 dB", "REPLAYGAIN_TRACK_PEAK" to "loud", "REPLAYGAIN_TRACK_GAIN" to "-1.50 dB", "REPLAYGAIN_ALBUM_GAIN" to "")
+        val read = ReplayGainTags(trackGainDb = -1.5f)
+        assertEquals(read, replayGain("a.mp3", LyricsTagFixtures.mp3(*broken.map { (name, value) -> frame("TXXX", txxx(name, value)) }.toTypedArray())))
+        assertEquals(read, replayGain("b.flac", LyricsTagFixtures.flac(*broken)))
+        assertEquals(read, replayGain("c.m4a", LyricsTagFixtures.m4a(plain, *broken.map { (name, value) -> freeform("com.apple.iTunes", name, value) }.toTypedArray())))
+    }
+
+    @Test
+    fun `the first value of a TXXX frame and the last data of a freeform item count as Media3 takes them`() {
+        assertEquals(ReplayGainTags(trackGainDb = -3.5f), replayGain("a.mp3", LyricsTagFixtures.mp3(frame("TXXX", txxx("REPLAYGAIN_TRACK_GAIN", "-3.50 dB", "+9.00 dB")))))
+        assertEquals(ReplayGainTags(trackGainDb = 9f), replayGain("b.m4a", LyricsTagFixtures.m4a(plain, freeform("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "-3.50 dB", "+9.00 dB"))))
+    }
+
+    @Test
+    fun `R128 gains count in comments only and another domain's or another frame's gain does not`() {
+        assertEquals(ReplayGainTags(trackGainDb = -4f), replayGain("a.opus", LyricsTagFixtures.opus("REPLAYGAIN_TRACK_GAIN" to "-3.00 dB", "R128_TRACK_GAIN" to "-2304")))
+        assertEquals(ReplayGainTags.NONE, replayGain("b.mp3", LyricsTagFixtures.mp3(frame("TXXX", txxx("R128_TRACK_GAIN", "-2304")), frame("TCOM", txxx("REPLAYGAIN_TRACK_GAIN", "-6.00 dB")))))
+        assertEquals(ReplayGainTags.NONE, replayGain("c.m4a", LyricsTagFixtures.m4a(plain, freeform("org.example.notes", "REPLAYGAIN_TRACK_GAIN", "-9.00 dB"))))
+    }
+
+    @Test
+    fun `a FLAC's comments win over the ID3 tag before them`() {
+        val id3 = TagFixtures.id3v2(frame("TXXX", txxx("REPLAYGAIN_TRACK_GAIN", "-9.00 dB")) + frame("TXXX", txxx("REPLAYGAIN_ALBUM_GAIN", "-2.00 dB")), version = 4)
+        val both = TagFixtures.flac(comment = LyricsTagFixtures.vorbisComment("REPLAYGAIN_TRACK_GAIN" to "-4.00 dB"), id3Prefix = id3)
+        assertEquals(ReplayGainTags(trackGainDb = -4f, albumGainDb = -2f), replayGain("a.flac", both))
+    }
+
+    @Test
+    fun `no gain or a broken file or no file at all is none`() {
+        assertEquals(ReplayGainTags.NONE, replayGain("a.mp3", TagFixtures.mp3()))
+        assertEquals(ReplayGainTags.NONE, replayGain("b.mp3", LyricsTagFixtures.mp3(frame("TXXX", ByteArray(0)), frame("TXXX", byteArrayOf(3)))))
+        assertEquals(ReplayGainTags.NONE, replayGain("c.m4a", LyricsTagFixtures.m4a(plain, freeform("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN"))))
+        assertEquals(ReplayGainTags.NONE, replayGain("d.m4a", LyricsTagFixtures.m4a(plain, freeform("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "-9.00 dB")).dropLast(1).toByteArray()))
+        assertEquals(ReplayGainTags.NONE, replayGain("e.wav", LyricsTagFixtures.mp3(frame("TXXX", txxx("REPLAYGAIN_TRACK_GAIN", "-9.00 dB")))))
+        assertEquals(ReplayGainTags.NONE, EmbeddedLyrics.replayGain(folder / "missing.mp3"))
     }
 
     // Nothing to read
