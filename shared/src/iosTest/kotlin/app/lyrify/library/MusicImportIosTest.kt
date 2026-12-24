@@ -7,27 +7,43 @@ import app.lyrify.settings.Settings
 import app.lyrify.tags.PayloadHash
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okio.FileSystem
+import okio.IOException
 import okio.Path
+import platform.AVFoundation.AVErrorDiskFull
+import platform.AVFoundation.AVErrorOperationInterrupted
+import platform.AVFoundation.AVErrorUnknown
+import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVURLAsset
+import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
+import platform.Foundation.NSError
 import platform.Foundation.NSFileCreationDate
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileWriteOutOfSpaceError
+import platform.Foundation.NSPOSIXErrorDomain
 import platform.Foundation.NSString
 import platform.Foundation.NSURL
 import platform.Foundation.NSUTF8StringEncoding
+import platform.Foundation.NSUnderlyingErrorKey
 import platform.Foundation.create
 import platform.Foundation.dataUsingEncoding
+import platform.posix.ENOENT
+import platform.posix.ENOSPC
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -125,5 +141,86 @@ class MusicImportIosTest {
             delay(1_100.milliseconds)
             assertEquals(listOf(SongRef("kjb-docs:/$name.m4a")), graph.source.importFiles(picked).alreadyThere, name)
         }
+    }
+
+    @Test
+    fun `an import tells how it ended until that is seen`() = runBlocking {
+        import().apply {
+            addFiles(listOf(write("files/Tide Bell.mp3"), write("files/Kite.ogg")))
+
+            assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), listOf("Kite.ogg"), emptyList()), stopped = false), ended())
+            listed(1)
+            seen()
+            assertNull(adding.value)
+        }
+    }
+
+    @Test
+    fun `a stopped import keeps the songs already in and a second one has to wait its turn`() = runBlocking {
+        val import = import()
+        import.start { onSong ->
+            val kite = Picked("Rips", "Kite.mp3") { path -> FileSystem.SYSTEM.write(path) { writeUtf8("kite") } }
+            graph.source.importFiles(listOf(kite, Picked("Rips", "Tide Bell.mp3") { awaitCancellation() }), onSong)
+        }
+        withTimeout(10.seconds) { import.adding.first { it == Adding.Running(1, 2) } }
+        // Nothing was seen of an end yet.
+        import.seen()
+        import.addFiles(listOf(write("files/Late.mp3")))
+        assertEquals(Adding.Running(1, 2), import.adding.value)
+        import.stop()
+
+        assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Kite.mp3")), emptyList(), emptyList(), emptyList()), stopped = true), import.ended())
+        assertEquals(listOf("Kite.mp3"), FileSystem.SYSTEM.list(graph.folder).map { it.name })
+        // iOS's extra time: asked for at the start and with each song, and all of it given back.
+        assertEquals(3 to 0, asked to held)
+    }
+
+    private var asked = 0
+    private var held = 0
+
+    /** An import that asks nothing of iOS, as a test has no UIApplication. */
+    private fun import(): MusicImport = MusicImport(graph) {
+        fun giveBack() {
+            held--
+        }
+        asked++
+        held++
+        ::giveBack
+    }
+
+    private suspend fun MusicImport.ended(): Adding? = withTimeout(10.seconds) { adding.first { it is Adding.Ended } }
+
+    @Test
+    fun `an export that iOS cut off runs once more and any other fails at once`() = runBlocking {
+        val to = temporary / "cut.m4a"
+        suspend fun runs(code: Long): Pair<Int, IOException> {
+            var runs = 0
+            val thrown = assertFailsWith<IOException> {
+                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), to) {
+                    assertFalse(FileSystem.SYSTEM.exists(to))
+                    FileSystem.SYSTEM.write(to) { writeUtf8("half") }
+                    runs++
+                    NSError.errorWithDomain(AVFoundationErrorDomain, code, null)
+                }
+            }
+            FileSystem.SYSTEM.delete(to)
+            return runs to thrown
+        }
+
+        assertEquals(2, runs(AVErrorOperationInterrupted).first)
+        val (unknown, plain) = runs(AVErrorUnknown)
+        assertEquals(1, unknown)
+        assertFalse(plain is NoRoomException)
+        assertTrue(runs(AVErrorDiskFull).second is NoRoomException)
+    }
+
+    @Test
+    fun `a full phone is known by the error or the one under it`() {
+        fun posix(code: Int): NSError = NSError.errorWithDomain(NSPOSIXErrorDomain, code.toLong(), null)
+        fun over(under: NSError): NSError = NSError.errorWithDomain(NSCocoaErrorDomain, 512, mapOf<Any?, Any?>(NSUnderlyingErrorKey to under))
+
+        assertTrue(NSError.errorWithDomain(NSCocoaErrorDomain, NSFileWriteOutOfSpaceError, null).noRoom())
+        assertTrue(over(posix(ENOSPC)).noRoom())
+        assertFalse(over(posix(ENOENT)).noRoom())
     }
 }

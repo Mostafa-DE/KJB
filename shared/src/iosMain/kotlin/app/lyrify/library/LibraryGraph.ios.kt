@@ -65,7 +65,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 @HiddenFromObjC
 class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, settings: Flow<Settings>) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
         FileSystem.SYSTEM,
@@ -88,6 +88,8 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
         scope,
         log = phoneLog,
     )
+
+    val music = MusicImport(this)
 
     /**
      * Gives what Finder put into the folder at [path] with a backslash in its name one both phones can have, as Okio can't
