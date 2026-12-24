@@ -56,6 +56,15 @@ actual fun sinceBootNanos(): Long = SystemClock.elapsedRealtimeNanos()
 
 actual fun isLetterCodePoint(codePoint: Int): Boolean = Character.isLetter(codePoint)
 
+actual fun isLetterOrDigitCodePoint(codePoint: Int): Boolean = Character.isLetterOrDigit(codePoint)
+
+actual fun isMarkOrFormatCodePoint(codePoint: Int): Boolean = when (Character.getType(codePoint).toByte()) {
+    Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK, Character.FORMAT -> true
+    else -> false
+}
+
+actual fun lowerCodePoint(codePoint: Int): Int = Character.toLowerCase(codePoint)
+
 actual fun upperCodePoint(codePoint: Int): Int = Character.toUpperCase(codePoint)
 
 actual fun isLatin(codePoint: Int): Boolean = Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN

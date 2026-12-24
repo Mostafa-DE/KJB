@@ -7,13 +7,11 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** Search over the library's names: folding, matching and ranking, and the queue a tapped song plays. Made-up names only. */
 class SearchIndexTest {
@@ -32,7 +30,7 @@ class SearchIndexTest {
     // Folding
 
     @Test
-    fun `case, accents and punctuation are folded away`() {
+    fun `case accents and punctuation are folded away`() {
         assertEquals("cafe del mar", fold("  Café  DEL-Már! "))
         assertEquals("strasse 9", fold("Straße, 9"))
         assertEquals("soren lodz", fold("Søren Łódź"))
@@ -48,6 +46,26 @@ class SearchIndexTest {
         // Arabic: the vowel marks and the hamza on the alef are marks, so they go.
         assertEquals(fold("ابن"), fold("إبْنٌ"))
         assertEquals(fold("ДОМ"), fold("дом"))
+    }
+
+    @Test
+    fun `letters above the BMP fold as the others`() {
+        // Deseret and Osage capitals to small, a mathematical A and 7 to plain ones, an Adlam mark away, an emoji to a space.
+        assertEquals("\uD801\uDC28", fold("\uD801\uDC00"))
+        assertEquals("\uD801\uDCD8", fold("\uD801\uDCB0"))
+        assertEquals("a7", fold("\uD835\uDC00\uD835\uDFD5"))
+        assertEquals("\uD83A\uDD22", fold("\uD83A\uDD00\uD83A\uDD44"))
+        assertEquals("a b", fold("a\uD83C\uDFB5b"))
+        // A Brahmi digit is a digit, a tag is an invisible format character.
+        assertEquals("\uD804\uDC66", fold("\uD804\uDC66"))
+        assertEquals("ab", fold("a\uDB40\uDC41b"))
+        assertEquals(Match(MatchKind.INSIDE_WORD, 3, 4), match("a\uD801\uDC00b", "b"))
+    }
+
+    @Test
+    fun `half a surrogate pair is a space never a crash`() {
+        assertEquals("a b", fold("a\uD801b"))
+        assertEquals("a b", fold("a\uDC00b"))
     }
 
     // Matching
@@ -71,7 +89,7 @@ class SearchIndexTest {
     // Ranking and groups
 
     @Test
-    fun `a match at a word start ranks above one inside a word, then by title`() {
+    fun `a match at a word start ranks above one inside a word then by title`() {
         val found = index(library(glow, keeper, lantern, lanterns)).find("lantern")
 
         assertEquals(listOf(lanterns, lantern, keeper, glow), found.songs.map { it.item })
@@ -103,7 +121,7 @@ class SearchIndexTest {
     }
 
     @Test
-    fun `a song with several artists is found by each of them, under that artist's own name`() {
+    fun `a song with several artists is found by each of them under that artist's own name`() {
         val duet = song("Music/Duets/Ember Road.mp3", title = "Ember Road", artist = "Kit Calloway feat. Mira Okafor")
         val index = index(library(glow, duet))
 
@@ -149,27 +167,27 @@ class SearchIndexTest {
     }
 
     @Test
-    fun `the name index is built without SearchGraph's lock, which Compose takes on the main thread`() {
+    fun `the last index is kept for the same library and the same titles and built anew for another`() {
         val library = library(lantern, glow, cafe)
-        val built = CountDownLatch(1)
-        // What lyrics() and recent() wait on while the main thread asks for them.
-        synchronized(SearchGraph) {
-            thread { SearchGraph.names(library, LibrarySettings()).also { built.countDown() } }
-            assertTrue(built.await(5, TimeUnit.SECONDS))
-        }
-        assertEquals(listOf(lantern), SearchGraph.names(library, LibrarySettings()).find("paper").songs.map { it.item })
+        val kept = SearchIndex.kept(library, LibrarySettings())
+        assertSame(kept, SearchIndex.kept(library, LibrarySettings()))
+
+        val names = SearchIndex.kept(library, LibrarySettings(showFileNames = true))
+        assertEquals(listOf(lantern), names.find("01 paper").songs.map { it.item })
+        val other = SearchIndex.kept(library(keeper), LibrarySettings(showFileNames = true))
+        assertEquals(listOf(keeper), other.find("lantern").songs.map { it.item })
     }
 
     // The queue
 
     @Test
-    fun `a song tapped in the results plays the song results, then the songs found only in lyrics`() {
+    fun `a song tapped in the results plays the song results then the songs found only in lyrics`() {
         assertEquals(listOf(lantern, glow, cafe), searchQueue(listOf(lantern, glow), listOf(glow, cafe)))
         assertEquals(listOf(cafe), searchQueue(emptyList(), listOf(cafe)))
     }
 
     @Test
-    fun `the queue is named after the words, and every search is one list, so Recent keeps one search queue`() {
+    fun `the queue is named after the words and every search is one list so Recent keeps one search queue`() {
         assertEquals(QueueSource(SourceKind.SEARCH, "search", "Ferry Bell"), searchSource("  Ferry   Bell "))
         assertEquals(searchSource("ferry bell").key, searchSource("harbour glass").key)
         assertEquals(searchSource("ferry bell").key, searchSource("FÉRRY Bell").key)

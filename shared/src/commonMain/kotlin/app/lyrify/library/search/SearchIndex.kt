@@ -1,15 +1,23 @@
 package app.lyrify.library.search
 
+import app.lyrify.ConcurrentMap
+import app.lyrify.NormalForm
+import app.lyrify.isLetterOrDigitCodePoint
+import app.lyrify.isMarkOrFormatCodePoint
 import app.lyrify.library.Album
 import app.lyrify.library.Artist
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.displayTitle
+import app.lyrify.lowerCodePoint
+import app.lyrify.newCollator
+import app.lyrify.normalize
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
+import app.lyrify.reading.Utf16
 import app.lyrify.settings.LibrarySettings
-import java.text.Collator
-import java.text.Normalizer
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.Volatile
 
 /** How a search matched: at the start of a word, which ranks first, or inside one. */
 enum class MatchKind { WORD_START, INSIDE_WORD }
@@ -33,7 +41,7 @@ data class LibraryHits(
  * "&" as "and", a few letters that have no decomposition as their plain letter ("ø" as "o"), invisible format
  * characters dropped, and every run of anything but letters and digits as one space, trimmed. TrackNames.normalize's
  * rules, one character at a time so a match maps back to the text ([match]). The lyrics index stores its lines folded
- * so: a change here needs a new [SqliteLyricsIndexStore.SCHEMA].
+ * so: a change here needs a new SqliteLyricsIndexStore.SCHEMA.
  */
 fun fold(text: String): String = fold(text, places = null)
 
@@ -55,7 +63,7 @@ fun match(text: String, query: String): Match? {
 fun <T> ranked(items: List<T>, query: String, text: (T) -> String): List<Hit<T>> {
     val folded = fold(query)
     if (folded.isEmpty()) return emptyList()
-    val collator = Collator.getInstance()
+    val collator = Comparator(newCollator()::compare)
     return items.mapNotNull { item -> text(item).let { shown -> match(shown, folded)?.let { Hit(item, shown, it) } } }
         .sortedWith(compareBy<Hit<T>> { it.match.kind }.thenBy(collator) { it.text })
 }
@@ -92,9 +100,23 @@ class SearchIndex private constructor(
     }
 
     companion object {
+        /** Read and replaced whole: see [kept]. */
+        @Volatile
+        private var last: Triple<Library, Boolean, SearchIndex>? = null
+
+        /**
+         * [of], or the last one built while it is for the same library and the same "Show file names", so opening Search
+         * again or a "View all" does not build it again. A library's index is built first, then put in place whole. Two
+         * built at once both serve; the last one is kept.
+         */
+        fun kept(library: Library, settings: LibrarySettings): SearchIndex {
+            last?.let { (built, fileNames, index) -> if (built === library && fileNames == settings.showFileNames) return index }
+            return of(library, settings).also { last = Triple(library, settings.showFileNames, it) }
+        }
+
         /** The index of [library]'s names, titles as [settings] shows them. Built on Dispatchers.Default. */
         fun of(library: Library, settings: LibrarySettings): SearchIndex {
-            val collator = Collator.getInstance()
+            val collator = Comparator(newCollator()::compare)
             fun <T> entries(items: List<T>, text: (T) -> String): List<Entry<T>> =
                 items.map { text(it).let { shown -> Entry(it, shown, fold(shown)) } }.sortedWith(compareBy(collator) { it.text })
             // Every folder below the root, the same name in two places twice; ties keep path order.
@@ -111,6 +133,11 @@ class SearchIndex private constructor(
 
 /** What a song tapped in the results plays: the song results, then the songs found only by their lyrics. */
 fun searchQueue(songs: List<Song>, lyrics: List<Song>): List<Song> = (songs + lyrics).distinctBy { it.path }
+
+/** The results' queue: "Search · words", with the words as typed. Every search is one place, so Recent keeps one search queue. */
+fun searchSource(query: String): QueueSource = QueueSource(SourceKind.SEARCH, "search", query.trim().replace(SPACES, " "))
+
+private val SPACES = Regex("""\s+""")
 
 /** For each folded character, where it came from in the text: its first index, and the index after it. */
 private class Places(capacity: Int) {
@@ -133,8 +160,8 @@ private fun fold(text: String, places: Places?): String {
     val out = StringBuilder(text.length)
     var at = 0
     while (at < text.length) {
-        val point = text.codePointAt(at)
-        val next = at + Character.charCount(point)
+        val point = Utf16.codePointAt(text, at)
+        val next = at + Utf16.size(point)
         for (c in folded(point)) {
             // One space for any run of them, none at the start.
             if (c == ' ' && (out.isEmpty() || out[out.length - 1] == ' ')) continue
@@ -161,14 +188,20 @@ private fun wordStart(folded: String, query: String): Int {
 private fun folded(point: Int): String = if (point < ASCII.size) ASCII[point] else FOLDED.getOrPut(point) { foldPoint(point) }
 
 private fun foldPoint(point: Int): String = buildString {
-    Normalizer.normalize(String(Character.toChars(point)), Normalizer.Form.NFKD).codePoints().forEach { part ->
-        when (Character.getType(part).toByte()) {
-            Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK, Character.FORMAT -> Unit
-            else -> when {
-                part == '&'.code -> append(" and ")
-                Character.isLetterOrDigit(part) -> Character.toLowerCase(part).let { lower -> append(PLAIN[lower] ?: String(Character.toChars(lower))) }
-                else -> append(' ')
+    val parts = normalize(buildString { Utf16.append(this, point) }, NormalForm.NFKD)
+    var at = 0
+    while (at < parts.length) {
+        val part = Utf16.codePointAt(parts, at)
+        at += Utf16.size(part)
+        when {
+            isMarkOrFormatCodePoint(part) -> Unit
+            part == '&'.code -> append(" and ")
+            isLetterOrDigitCodePoint(part) -> {
+                val lower = lowerCodePoint(part)
+                val plain = PLAIN[lower]
+                if (plain != null) append(plain) else Utf16.append(this, lower)
             }
+            else -> append(' ')
         }
     }
 }
@@ -196,4 +229,4 @@ private val PLAIN: Map<Int, String> = mapOf(
 )
 
 /** Folded code points beyond ASCII, as met: a few hundred in a library, a few thousand with CJK. */
-private val FOLDED = ConcurrentHashMap<Int, String>()
+private val FOLDED = ConcurrentMap<Int, String>()

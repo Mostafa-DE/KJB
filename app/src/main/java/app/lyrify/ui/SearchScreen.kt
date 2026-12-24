@@ -334,7 +334,7 @@ private fun rememberSearchResults(query: String, lyricPages: LazyListState? = nu
     val shown = settings?.library ?: LibrarySettings()
     val names = builtInNames()
     val index by produceState<Pair<Library, SearchIndex>?>(null, library, shown.showFileNames) {
-        value = library?.let { withContext(Dispatchers.Default) { it to SearchGraph.names(it, shown) } }
+        value = library?.let { withContext(Dispatchers.Default) { it to SearchIndex.kept(it, shown) } }
     }
     // The built-in lists' counts follow each play logged and the day turning, as Library's do.
     val written by remember(context) { StatsGraph.counter(context).written }.collectAsStateWithLifecycle()
