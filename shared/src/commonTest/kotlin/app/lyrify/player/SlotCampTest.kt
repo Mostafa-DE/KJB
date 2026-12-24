@@ -338,6 +338,20 @@ class SlotCampTest {
     }
 
     @Test
+    fun `a Resume in the background onto a song this iPhone cannot read keeps KJB in the Camp`() = runTest {
+        val kit = pausedInBackground()
+        kit.graph.formats.clear()
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        kit.sim["wren"].camp.control(CampAction.PLAY)
+        wait(60_000)
+        assertFalse(kit.engine.isHeard)
+        assertTrue(kit.graph.running)
+        assertEquals(0, kit.given)
+        assertFalse(kit.tasked)
+        assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+    }
+
+    @Test
     fun `a Camp that ends while held in the background lets KJB rest and gives the session back`() = runTest {
         val kit = pausedInBackground()
         kit.sim["wren"].camp.end()
