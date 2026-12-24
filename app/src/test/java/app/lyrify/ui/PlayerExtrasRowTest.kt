@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import app.lyrify.R
+import app.lyrify.books.BookEntry
 import app.lyrify.books.BookNow
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.Chapter
@@ -545,6 +546,11 @@ class PlayerExtrasRowTest {
             books.ready.value
         }
         val before = books.state.value
+        // Each look finds the book's entry again.
+        var looks = 0
+        fun counted(entries: Map<String, BookEntry>) = object : Map<String, BookEntry> by entries {
+            override fun get(key: String): BookEntry? = entries[key].also { looks++ }
+        }
         fun later(ms: Long) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
             compose.mainClock.advanceTimeBy(ms)
@@ -552,7 +558,7 @@ class PlayerExtrasRowTest {
         }
         try {
             compose.runOnUiThread {
-                books.change { it.withChapters(book, "stamp", listOf(Chapter(0, 10_000, "One"), Chapter(10_000, 20_000, "Two"), Chapter(20_000, 30_000, "Three"), Chapter(30_000, 900_000, "Four"))) }
+                books.change { state -> state.withChapters(book, "stamp", listOf(Chapter(0, 10_000, "One"), Chapter(10_000, 20_000, "Two"), Chapter(20_000, 30_000, "Three"), Chapter(30_000, 900_000, "Four"))).let { it.copy(books = counted(it.books)) } }
             }
             compose.mainClock.autoAdvance = false
             val ui = PlayerUi(QueueBook(listOf(queue), queue.id), queue, queue.current!!, part, playing = true, positionMs = 5_000, at = SystemClock.elapsedRealtime(), speed = 1f, durationMs = 900_000, repeat = Repeat.OFF, library = library)
@@ -560,11 +566,15 @@ class PlayerExtrasRowTest {
             compose.setContent { Shell(1f) { now = rememberBookNow(ui) } }
             later(1_000)
             assertEquals(0, now?.chapter)
+            looks = 0
             later(6_000)
             assertEquals("it follows the chapter playing while the app is started", 1, now?.chapter)
+            assertTrue("$looks looks in 6 s", looks > 2)
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-            later(10_000)
-            assertEquals("looked at while the app is stopped", 1, now?.chapter)
+            later(100)
+            looks = 0
+            later(9_900)
+            assertEquals("looks while the app is stopped", 0, looks)
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             compose.mainClock.advanceTimeByFrame()
             assertEquals("right as KJB comes back", 2, now?.chapter)
