@@ -92,7 +92,7 @@ class FileChaptersTest {
     fun `a Nero list cut short is no chapters and a long one is read only so far`() = runTest {
         assertEquals(1, read(nero(0L to "Lantern One"))?.size)
         assertEquals(emptyList(), read(nero(0L to "Lantern One", count = 2)))
-        assertEquals(emptyList(), read(nero(0L to "Lantern One", count = -1)))
+        assertEquals(emptyList(), read(nero(0L to "Lantern One", count = Int.MIN_VALUE)))
         assertEquals(emptyList(), read(nero(count = 0)))
         // Its title says it is longer than the list, 12 bytes from the end; then the longest title there is.
         assertEquals(emptyList(), read(nero(0L to "Lantern One").also { it[it.size - 12] = 12 }))
