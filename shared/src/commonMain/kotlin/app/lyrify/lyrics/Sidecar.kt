@@ -9,7 +9,8 @@ import okio.use
 /**
  * The bytes of the `.lrc` at [path] when it is a regular file (never a link) of at most 1 MiB; null for anything else
  * (missing, a link, a folder, larger). Blocking; throws an IOException when it cannot be read. Android reads by its
- * java.nio form (Sidecar.android.kt).
+ * java.nio form (Sidecar.android.kt), which also refuses a link put there after the look; this one does not, as KJB's folder on the
+ * iPhone is its own.
  */
 fun readSidecar(files: FileSystem, path: Path): ByteArray? {
     val file = files.metadataOrNull(path) ?: return null
