@@ -162,40 +162,44 @@ internal class IosHuddleGraph(
 
     private val jobs = SongFileJobs(scope, network, open, log, run = ::transfer)
 
+    private val unlocked = UnlockedFiles()
+    private val phone = IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, unlocked)
+
     /** Friends' song files, sent and received, as Android's HuddleGraph makes them; what was under way goes on. */
-    val files: SongFiles = UnlockedFiles().let { kept ->
-        SongFiles(
-            object : FileFriends {
-                override suspend fun friends(): List<Friend> = huddle.state.first().friends
+    val files: SongFiles = SongFiles(
+        object : FileFriends {
+            override suspend fun friends(): List<Friend> = huddle.state.first().friends
 
-                override suspend fun send(friendId: String, card: Card, lyrics: CardLyrics?): Boolean = counted { huddle.send(friendId, card, lyrics = lyrics) != null }
+            override suspend fun send(friendId: String, card: Card, lyrics: CardLyrics?): Boolean = counted { huddle.send(friendId, card, lyrics = lyrics) != null }
 
-                override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = huddle.post(friendId, wake, make)
-            },
-            object : FileServer by client {
-                override suspend fun doneFile(owner: String, file: String): FileDone = counted { client.doneFile(owner, file) }
-            },
-            object : Bucket by client {
-                // Each part waits here, not after the one before: three go at once, and the last of them must not wait for more.
-                override suspend fun put(url: String, body: ByteArray): Int? {
-                    open.first { it }
-                    return counted { client.put(url, body) }
-                }
-            },
-            IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, kept),
-            keys / "received",
-            keys / "huddle-files.json",
-            host,
-            listOf(host, domain),
-            ::now,
-            SecureRandom(),
-            scope,
-            log,
-            fileSystem = kept,
-        )
-    }.also { songs ->
+            override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = huddle.post(friendId, wake, make)
+        },
+        object : FileServer by client {
+            override suspend fun doneFile(owner: String, file: String): FileDone = counted { client.doneFile(owner, file) }
+        },
+        object : Bucket by client {
+            // Each part waits here, not after the one before: three go at once, and the last of them must not wait for more.
+            override suspend fun put(url: String, body: ByteArray): Int? {
+                open.first { it }
+                return counted { client.put(url, body) }
+            }
+        },
+        phone,
+        keys / "received",
+        keys / "huddle-files.json",
+        host,
+        listOf(host, domain),
+        ::now,
+        SecureRandom(),
+        scope,
+        log,
+        fileSystem = unlocked,
+    ).also { songs ->
         huddle.plug(songs)
-        scope.launch { songs.start() }
+        scope.launch {
+            phone.clearCutShort()
+            songs.start()
+        }
         scope.launch { settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
     }
 
@@ -235,11 +239,11 @@ internal class IosHuddleGraph(
      * One run of a song file. A download stops [between] its parts while none may begin ([open]), but not after the last: the
      * song all here is saved. An upload's parts wait on their own, in [files]' bucket.
      */
-    private suspend fun transfer(fileId: String, sending: Boolean, between: suspend () -> Unit): FileStep = if (sending) {
-        files.upload(fileId)
+    private suspend fun transfer(fileId: String, sending: Boolean, turn: FileTurn, between: suspend () -> Unit): FileStep = if (sending) {
+        files.upload(fileId, turn)
     } else {
         counted {
-            files.receive(fileId) { got, records ->
+            files.receive(fileId, turn) { got, records ->
                 if (got < records) {
                     underWay.update { it - 1 }
                     try {

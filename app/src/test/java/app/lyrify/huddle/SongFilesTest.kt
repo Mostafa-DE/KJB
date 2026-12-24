@@ -28,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
@@ -6144,6 +6145,20 @@ class SongFilesTest {
         assertTrue("no file left open", open() < before + 5)
     }
 
+    @Test
+    fun `a part that could not be put on storage leaves its map as it was`() {
+        val part = File(folder.newFolder("unsynced"), "x.mp3")
+        val arrival = Arrival(part, 2L * FileSeal.RECORD_BYTES, keep = true, waitMs = 1_000)
+        arrival.put(0, ByteArray(FileSeal.RECORD_BYTES))
+        arrival.keepMap()
+        arrival.put(1, ByteArray(FileSeal.RECORD_BYTES))
+        // An interrupted thread can't sync a file.
+        Thread.currentThread().interrupt()
+        arrival.keepMap()
+        assertTrue(Thread.interrupted())
+        assertArrayEquals(byteArrayOf(1, 0), File(part.path + ".got").readBytes())
+    }
+
     // The 4.2 release review (fx17)
 
     @Test
@@ -6422,7 +6437,7 @@ class SongFilesTest {
     fun `a save whose last move fails lets go of the name it took, so no empty song stays in the kjb folder`() {
         // Finding 11: the save takes its name by creating the file, then moves the copy over it; a move that failed left a
         // 0-byte "<Artist> - <Title>.<ext>" in the kjb folder. PhoneFiles needs the phone's storage, so its text is read.
-        val save = File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("override suspend fun save(").substringBefore("\n    override fun room(")
+        val save = File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("override suspend fun save(").substringBefore("\n    override fun stored(")
         assertTrue(save.substringAfter("Files.createFile(target.toPath())").substringBefore("return@withContext null").contains("if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()"))
     }
 
@@ -6759,6 +6774,93 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a download gives its job's turn back between two asks for a part not uploaded yet, and asks in its turn`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(112).nextBytes(200_000))
+        sender.phone.library += song
+        assertTrue(sender.files(backgroundScope).send(song.ref, listOf(wren.id), "k".repeat(22)))
+        val file = sender.friends.cards.single().second.file!!
+        val files = Side("receiver", server, listOf(juniper)).files(backgroundScope)
+        files.putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
+        val turn = FakeTurn()
+        val asked = CopyOnWriteArrayList<Boolean>()
+        server.beforeGet = { asked += turn.held }
+        assertEquals(FileStep.RETRY, files.receive(file.fileId, turn))
+        assertTrue("its 2 min run asked ${asked.size} times", asked.size > 10)
+        assertTrue("each in its turn", asked.all { it })
+        assertEquals("left after each, and not taken for nothing at the end", asked.indices.flatMap { listOf("left", "taken") }.dropLast(1), turn.heard)
+    }
+
+    @Test
+    fun `a Camp that needs a song whose job waits for its turn gets it without one`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (asked, played) = campFiles(server, scope, 113, 114)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope)
+                files.putIncoming(listOf(asked, played).map { IncomingFile(it.fileId, null, lantern, it, at = 1_000) })
+                val uploads = listOf(notUploaded(asked, server), notUploaded(played, server, from = 1))
+                val inLine = List(2) { CompletableDeferred<Unit>() }
+                val runs = listOf(asked, played).mapIndexed { at, file ->
+                    async(Dispatchers.Default) {
+                        files.receive(file.fileId, FakeTurn {
+                            inLine[at].complete(Unit)
+                            awaitCancellation()
+                        })
+                    }
+                }
+                inLine.forEach { it.await() }
+                uploads.forEach { it() }
+                assertNull("no turn comes", withTimeoutOrNull(300) { runs.first().await() })
+
+                files.fetch(asked, CampFetch.KEEP)
+                assertEquals("fetched for the Camp", FileStep.DONE, withTimeoutOrNull(5_000) { runs[0].await() })
+
+                assertNotNull(files.playable(played.hash))
+                val source = files.source(played.fileId)!!
+                source.hold()
+                val read = async(Dispatchers.IO) { source.read(Messages.FILE_PART_BYTES, ByteArray(100), 0, 100) }
+                assertEquals("read by the Camp's player", FileStep.DONE, withTimeoutOrNull(5_000) { runs[1].await() })
+                assertEquals(100, read.await())
+                source.release()
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a job whose song a Camp is fetching waits for that without its turn`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val file = campFiles(server, scope, 115).single()
+                val files = Side("receiver", server, listOf(juniper)).files(scope)
+                val (fetching, on) = List(2) { CompletableDeferred<Unit>() }
+                server.holdGet = {
+                    fetching.complete(Unit)
+                    on.await()
+                }
+                files.fetch(file, CampFetch.KEEP)
+                fetching.await()
+                val turn = FakeTurn()
+                val run = async(Dispatchers.Default) { files.receive(file.fileId, turn) }
+                assertNull("the Camp's goes on", withTimeoutOrNull(300) { run.await() })
+                assertEquals(listOf("left"), turn.heard)
+                on.complete(Unit)
+                assertEquals(FileStep.DONE, run.await())
+                assertEquals(listOf("left", "taken"), turn.heard)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a song part way here keeps what came on every book write, a stall's too, so it never reads 0% again (Grok review)`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren))
@@ -7071,6 +7173,30 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp copy neither written down nor put back is logged and stays under way`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (file) = campFiles(server, scope, 69)
+            val receiver = Side("receiver", server, listOf(juniper))
+            val logs = CopyOnWriteArrayList<String>()
+            val files = receiver.files(scope, windowRecords = 8, log = { logs += it })
+            // Its part is with the Camp's copies by now: the disk is full, and a folder has the part's old place.
+            server.beforeAck = {
+                receiver.full(true)
+                File(receiver.dir, "${file.fileId}.${file.ext}/x").mkdirs()
+            }
+            files.fetch(file, CampFetch.TEMPORARY)
+            withTimeout(10_000) {
+                while (logs.none { it.startsWith("song file: a part not put back (") }) delay(10)
+            }
+            assertEquals(FileStage.RECEIVING, files.incoming.value.getValue(file.fileId).stage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a Camp Save whose last book write fails once the song is kept still says saved (Grok review)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -7364,7 +7490,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a link to a song counts as the song being there, a folder, a link to nothing and nothing do not`() {
+    fun `isFile of the phone counts a link to a song, and no folder, link to nothing or nothing`() {
         val phone = PhoneFiles(object : ContextWrapper(null) {})
         val song = File(folder.root, "Paper Lantern.mp3").apply { writeBytes(byteArrayOf(1)) }
         val link = Files.createSymbolicLink(File(folder.root, "link.mp3").toPath(), song.toPath())
@@ -7451,6 +7577,38 @@ class SongFilesTest {
                 assertEquals(FileStep.DONE, later.upload(quiet.fileId))
                 assertTrue(server.files.getValue(quiet.fileId).complete)
                 assertEquals(6, sender.friends.cards.size)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `an upload on request gives its job's turn back while it waits for the answer, one on nobody's request never does`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+                val sender = Side("sender", server, listOf(kit, wren))
+                val files = sender.files(scope, askMs = 60_000)
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(110).nextBytes(200_000)), listOf(kit.id)))
+                val asked = sender.friends.cards.single().second.file!!.fileId
+                val turn = FakeTurn()
+                val put = CopyOnWriteArrayList<Boolean>()
+                server.afterPut = { put += turn.held }
+                val up = async(Dispatchers.Default) { files.upload(asked, turn) }
+                assertNull("it waits for the answer", withTimeoutOrNull(300) { up.await() })
+                assertEquals(listOf("left"), turn.heard)
+                files.received(kit, Message.CampSignal("a1", 3_000, null, CampSignalType.WANT, song = lantern, fileId = asked))
+                assertEquals(FileStep.DONE, up.await())
+                assertEquals(listOf("left", "taken"), turn.heard)
+                assertEquals("its part goes up in its turn", listOf(true), put)
+
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(111).nextBytes(200_000), at = "Harbour Bell.mp3"), listOf(wren.id)))
+                val own = FakeTurn()
+                assertEquals(FileStep.DONE, files.upload(server.files.keys.last(), own))
+                assertEquals(emptyList<String>(), own.heard)
             }
         } finally {
             scope.cancel()
@@ -8081,6 +8239,38 @@ class SongFilesTest {
         return fileId to sender.friends.cards.last().second
     }
 
+    /** [file]'s parts from [from] on not uploaded yet, till what this gives back is called. */
+    private fun notUploaded(file: SongFile, server: FakeFiles, from: Int = 0): () -> Unit {
+        val parts = synchronized(server) {
+            server.files.getValue(file.fileId).complete = false
+            server.objects.filterKeys { it.startsWith("f/${file.fileId}/") && it.takeLast(4).toInt() >= from }.also { server.objects.keys.removeAll(it.keys) }
+        }
+        return {
+            synchronized(server) {
+                server.objects += parts
+                server.files.getValue(file.fileId).complete = true
+            }
+        }
+    }
+
+    /** A job's place as a run gives it back and takes it again: [comes] is how long the next takes to come. */
+    private class FakeTurn(private val comes: suspend () -> Unit = {}) : FileTurn {
+        @Volatile var held = true
+        val heard = CopyOnWriteArrayList<String>()
+
+        override fun leave() {
+            if (held) heard += "left"
+            held = false
+        }
+
+        override suspend fun take() {
+            if (held) return
+            comes()
+            held = true
+            heard += "taken"
+        }
+    }
+
     /** One phone: its folders, friends and phone parts, the same after KJB starts again ([files] makes a new SongFiles). */
     private inner class Side(
         name: String,
@@ -8097,7 +8287,7 @@ class SongFilesTest {
             this.friends,
             server,
             server,
-            phone.also { it.savedIn = File(root, "saved") },
+            phone.also { it.savedIn = File(root, "saved") }.also { it.onDisk = onDisk },
             dir.toOkioPath(),
             File(root, "huddle-files.json").toOkioPath(),
             host,
@@ -8111,7 +8301,6 @@ class SongFilesTest {
             io = io,
             askMs = askMs,
             lookMs = lookMs,
-            isFile = { onDisk(File(it)) },
             log = log,
         )
 
@@ -8165,6 +8354,9 @@ class SongFilesTest {
 
     private class FakePhone : FilePhone {
         var savedIn: File? = null
+
+        /** Whether a file is there ([isFile]): a look held, or its file gone under it (c5). */
+        @Volatile var onDisk: (File) -> Boolean = File::isFile
         var wrongHash = false
         var hashFails = false
         var hashes = 0
@@ -8243,7 +8435,7 @@ class SongFilesTest {
 
         override fun stored(path: String): StoredSong? = StoredFile(File(path))
 
-        override fun isFile(path: String): Boolean = File(path).isFile
+        override fun isFile(path: String): Boolean = onDisk(File(path))
 
         override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival = Arrival(File(part), size, keep, waitMs, window, whole)
 

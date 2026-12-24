@@ -3,6 +3,7 @@ package app.lyrify.huddle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -23,12 +24,12 @@ class SongFileJobsTest {
     /** Each run, as it begins and as it ends, with the test's minute. */
     private val heard = mutableListOf<String>()
 
-    private fun TestScope.jobs(run: suspend (between: suspend () -> Unit) -> FileStep) = SongFileJobs(backgroundScope, network, open, said::add) { fileId, sending, between ->
+    private fun TestScope.jobs(run: suspend FileTurn.(between: suspend () -> Unit) -> FileStep) = SongFileJobs(backgroundScope, network, open, said::add) { fileId, sending, turn, between ->
         val name = if (sending) "send $fileId" else "receive $fileId"
         heard += "$name at ${currentTime / 60_000}"
         var end = "stopped"
         try {
-            run(between).also { end = it.name }
+            turn.run(between).also { end = it.name }
         } finally {
             heard += "$name $end"
         }
@@ -105,6 +106,25 @@ class SongFileJobsTest {
     }
 
     @Test
+    fun `Wi-Fi only switched off and on again during a download stops it on mobile data`() = runTest {
+        val jobs = jobs { awaitCancellation() }
+        jobs.receive("F1", wifiOnly = true, follow = false)
+        assertEquals(listOf("receive F1 at 0"), heardSoFar())
+        jobs.receive("F1", wifiOnly = false, follow = false)
+        jobs.receive("F1", wifiOnly = true, follow = false)
+        network.value = FileNetwork.METERED
+        assertEquals(listOf("receive F1 stopped"), heardSoFar())
+
+        network.value = FileNetwork.WIFI
+        assertEquals(listOf("receive F1 at 0"), heardSoFar())
+        jobs.receive("F1", wifiOnly = false, follow = false)
+        network.value = FileNetwork.METERED
+        assertEquals(emptyList(), heardSoFar(), "off: it goes on")
+        jobs.receive("F1", wifiOnly = true, follow = true)
+        assertEquals(listOf("receive F1 stopped"), heardSoFar(), "on again with mobile data in use")
+    }
+
+    @Test
     fun `an ask to follow runs once more after the one running and so does Wi-Fi only after any network`() = runTest {
         network.value = FileNetwork.METERED
         var ends = CompletableDeferred<FileStep>()
@@ -124,6 +144,27 @@ class SongFileJobsTest {
         assertEquals(listOf("receive F1 at 0", "receive F1 DONE"), heardSoFar(), "the file itself waits for Wi-Fi")
         network.value = FileNetwork.WIFI
         assertEquals(listOf("receive F1 at 0", "receive F1 DONE"), heardSoFar())
+    }
+
+    @Test
+    fun `the run asked for after one under way still comes when that one is tried again or loses its network`() = runTest {
+        network.value = FileNetwork.METERED
+        val ends = mutableListOf<CompletableDeferred<FileStep>>()
+        val jobs = jobs { CompletableDeferred<FileStep>().also(ends::add).await() }
+        jobs.receive("F1", wifiOnly = false, follow = false)
+        runCurrent()
+        jobs.receive("F1", wifiOnly = true, follow = false)
+        ends[0].complete(FileStep.RETRY)
+        advanceTimeBy(60_001)
+        assertEquals(listOf("receive F1 at 0", "receive F1 RETRY", "receive F1 at 1"), heardSoFar())
+        network.value = FileNetwork.NONE
+        runCurrent()
+        network.value = FileNetwork.METERED
+        assertEquals(listOf("receive F1 stopped", "receive F1 at 1"), heardSoFar(), "still on any network")
+        ends[2].complete(FileStep.DONE)
+        assertEquals(listOf("receive F1 DONE"), heardSoFar(), "the one asked for waits for Wi-Fi")
+        network.value = FileNetwork.WIFI
+        assertEquals(listOf("receive F1 at 1"), heardSoFar())
     }
 
     @Test
@@ -173,6 +214,115 @@ class SongFileJobsTest {
     }
 
     @Test
+    fun `songs whose upload never began hold up neither a song that is ready nor a send`() = runTest {
+        // As SongFiles.receive asks for a part not uploaded yet: every 2 s, for 2 min.
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
+            if (fileId.startsWith("Wren")) {
+                repeat(60) {
+                    turn.leave()
+                    delay(2_000)
+                    turn.take()
+                }
+                FileStep.RETRY
+            } else {
+                heard += "$fileId at ${currentTime / 1_000}"
+                FileStep.DONE
+            }
+        }
+        // Wren's phone was put away right after their six cards went; Auk's song is whole on the server.
+        repeat(6) { jobs.receive("Wren$it", wifiOnly = true, follow = false) }
+        jobs.receive("Auk0", wifiOnly = true, follow = false)
+        jobs.send("Own0")
+        assertEquals(listOf("Auk0 at 0", "Own0 at 0"), heardSoFar())
+        // KJB comes back to the front while Wren's wait to be tried again, and all are asked for once more.
+        advanceTimeBy(150_000)
+        repeat(6) { jobs.receive("Wren$it", wifiOnly = true, follow = false) }
+        jobs.receive("Auk1", wifiOnly = true, follow = false)
+        assertEquals(listOf("Auk1 at 150"), heardSoFar())
+    }
+
+    @Test
+    fun `runs that waited move bytes three at a time again and each gets its turn`() = runTest {
+        var moving = 0
+        var most = 0
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
+            repeat(3) {
+                turn.leave()
+                delay(2_000)
+                turn.take()
+                most = maxOf(most, ++moving)
+                delay(10_000)
+                moving--
+            }
+            heard += fileId
+            FileStep.DONE
+        }
+        repeat(8) { jobs.receive("F$it", wifiOnly = false, follow = false) }
+        advanceTimeBy(5 * 60_000L)
+        assertEquals(3, most, "at one instant")
+        assertEquals(List(8) { "F$it" }, heardSoFar().sorted())
+    }
+
+    @Test
+    fun `a run stopped in its wait gave its place back once`() = runTest {
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
+            heard += fileId
+            if (fileId == "waits") turn.leave()
+            awaitCancellation()
+        }
+        jobs.send("F0")
+        jobs.receive("waits", wifiOnly = true, follow = false)
+        assertEquals(listOf("F0", "waits"), heardSoFar())
+        network.value = FileNetwork.METERED
+        runCurrent()
+        for (next in 1..4) jobs.send("F$next")
+        assertEquals(listOf("F1", "F2"), heardSoFar(), "three at a time with F0")
+    }
+
+    @Test
+    fun `a run stopped in line for its place again gives none back`() = runTest {
+        val end = CompletableDeferred<FileStep>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
+            heard += fileId
+            if (fileId == "waits") {
+                turn.leave()
+                delay(1_000)
+                turn.take()
+                heard += "goes on"
+            }
+            if (fileId == "F0") end.await() else awaitCancellation()
+        }
+        jobs.receive("waits", wifiOnly = true, follow = false)
+        repeat(3) { jobs.send("F$it") }
+        advanceTimeBy(2_000)
+        assertEquals(listOf("waits", "F0", "F1", "F2"), heardSoFar())
+        network.value = FileNetwork.METERED
+        runCurrent()
+        jobs.send("F3")
+        jobs.send("F4")
+        assertEquals(emptyList(), heardSoFar())
+        end.complete(FileStep.DONE)
+        assertEquals(listOf("F3"), heardSoFar())
+    }
+
+    @Test
+    fun `a run whose wait ends with KJB neither in front nor playing goes on once it is`() = runTest {
+        val jobs = jobs {
+            leave()
+            delay(1_000)
+            take()
+            FileStep.DONE
+        }
+        jobs.receive("F1", wifiOnly = false, follow = false)
+        assertEquals(listOf("receive F1 at 0"), heardSoFar())
+        open.value = false
+        advanceTimeBy(60_000)
+        assertEquals(emptyList(), heardSoFar())
+        open.value = true
+        assertEquals(listOf("receive F1 DONE"), heardSoFar())
+    }
+
+    @Test
     fun `one in line whose Wi-Fi went does not begin and gives its turn to the next`() = runTest {
         val ends = mutableListOf<CompletableDeferred<FileStep>>()
         val jobs = jobs { CompletableDeferred<FileStep>().also(ends::add).await() }
@@ -191,11 +341,20 @@ class SongFileJobsTest {
 
     @Test
     fun `a run that throws is over and its file is asked for again as any other`() = runTest {
-        val jobs = jobs { throw IOException("out of reach") }
+        val jobs = jobs { error("a fault") }
         repeat(2) {
             jobs.receive("F1", wifiOnly = false, follow = false)
             assertEquals(listOf("receive F1 at 0", "receive F1 stopped"), heardSoFar())
         }
-        assertEquals(List(2) { "song file: its run failed (IOException)" }, said)
+        assertEquals(List(2) { "song file: its run failed (IllegalStateException)" }, said)
+    }
+
+    @Test
+    fun `a run the disk stopped is tried again after a minute`() = runTest {
+        val jobs = jobs { throw IOException("no space left") }
+        jobs.receive("F1", wifiOnly = false, follow = false)
+        advanceTimeBy(60_001)
+        assertEquals(List(2) { listOf("receive F1 at $it", "receive F1 stopped") }.flatten(), heardSoFar())
+        assertEquals(List(2) { "song file: its run stopped (IOException)" }, said)
     }
 }
