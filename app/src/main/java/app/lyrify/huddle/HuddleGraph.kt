@@ -15,6 +15,7 @@ import app.lyrify.USER_AGENT
 import app.lyrify.auto.CarCovers
 import app.lyrify.auto.coverUri
 import app.lyrify.downloads.Downloads
+import app.lyrify.downloads.savedCards
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
@@ -215,7 +216,7 @@ object HuddleGraph {
     @Synchronized
     fun matcher(context: Context): StateFlow<CardMatcher?> = matcher ?: run {
         Downloads.load(context)
-        cardMatchers(LibraryGraph.repository(context).state, Downloads.state, files(context).incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
+        cardMatchers(LibraryGraph.repository(context).state, Downloads.state.map { it.items.savedCards() to it.answers }, files(context).incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
     }.also { matcher = it }
 
     /** [flow] put in place of the app's matcher ([matcher]; null: made again at its next use), answering the one it replaced: for tests. */

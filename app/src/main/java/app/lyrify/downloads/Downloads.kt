@@ -256,6 +256,9 @@ data class DownloadsMemory(val settings: DownloadSettings = DownloadSettings(), 
     }
 }
 
+/** Each friend's song saved from KJB Downloads with its file, in the list's order: what their cards play ([cardMatcher][app.lyrify.huddle.cardMatcher]). */
+fun List<DownloadItem>.savedCards(): List<Pair<CardSong, String>> = mapNotNull { item -> item.card?.let { card -> (item.state as? DownloadState.Done)?.let { card to it.path } } }
+
 /** Where downloads go, and what a saved file is called. */
 object DownloadFolders {
     const val AUDIO: String = "Music/KJB Downloads"

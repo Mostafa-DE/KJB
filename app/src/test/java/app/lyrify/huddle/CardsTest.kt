@@ -9,12 +9,14 @@ import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.downloads.DownloadsUi
+import app.lyrify.downloads.savedCards
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -100,19 +102,19 @@ class CardsTest {
         val video = song("Music/KJB Downloads/Session 4.mp3", title = "Harbour Records Session 4", artist = "Harbour Records", durationMs = 262_000)
         val done = DownloadState.Done(video.path, 1_800_000_100_000)
 
-        assertEquals(Match.Found(video), cardMatcher(listOf(video), listOf(download(rooms, done))).match(rooms))
+        assertEquals(Match.Found(video), cardMatcher(listOf(video), listOf(download(rooms, done)).savedCards()).match(rooms))
         // Only for that song: another friend's song, or a download made for none, is found by its tags as before.
-        assertEquals(Match.Missing, cardMatcher(listOf(video), listOf(download(rooms, done))).match(bell))
-        assertEquals(Match.Missing, cardMatcher(listOf(video), listOf(download(null, done))).match(rooms))
+        assertEquals(Match.Missing, cardMatcher(listOf(video), listOf(download(rooms, done)).savedCards()).match(bell))
+        assertEquals(Match.Missing, cardMatcher(listOf(video), listOf(download(null, done)).savedCards()).match(rooms))
         // Still to come, or not saved: nothing to play yet.
         val waiting = listOf(download(rooms, DownloadState.Queued), download(rooms, DownloadState.Running, "d2"), download(rooms, DownloadState.Failed(DownloadFailure.OFFLINE), "d3"))
-        assertEquals(Match.Missing, cardMatcher(listOf(video), waiting).match(rooms))
+        assertEquals(Match.Missing, cardMatcher(listOf(video), waiting.savedCards()).match(rooms))
         // The file deleted since: not in the library, so not played.
-        assertEquals(Match.Missing, cardMatcher(emptyList(), listOf(download(rooms, done))).match(rooms))
+        assertEquals(Match.Missing, cardMatcher(emptyList(), listOf(download(rooms, done)).savedCards()).match(rooms))
         // Saved twice: the newer one, first on the list.
         val again = song("Music/KJB Downloads/Session 4 (2).mp3", title = "Harbour Records Session 4", artist = "Harbour Records", durationMs = 262_000)
         val both = listOf(download(rooms, DownloadState.Done(again.path, 1_800_000_200_000), "d2"), download(rooms, done))
-        assertEquals(Match.Found(again), cardMatcher(listOf(video, again), both).match(rooms))
+        assertEquals(Match.Found(again), cardMatcher(listOf(video, again), both.savedCards()).match(rooms))
     }
 
     // A friend's song file, received and saved (spec 3.3, fx8)
@@ -303,7 +305,7 @@ class CardsTest {
     fun `a newer download for the song whose file is gone leaves the older saved file playing (Grok review)`() {
         val older = song("Music/KJB Downloads/Session 4.mp3", title = "Harbour Records Session 4", artist = "Harbour Records", durationMs = 262_000)
         val newer = listOf(download(rooms, DownloadState.Done("Music/KJB Downloads/Session 4 (2).mp3", 1_800_000_200_000), "d2"), download(rooms, DownloadState.Done(older.path, 1_800_000_100_000)))
-        assertEquals(Match.Found(older), cardMatcher(listOf(older), newer).match(rooms))
+        assertEquals(Match.Found(older), cardMatcher(listOf(older), newer.savedCards()).match(rooms))
     }
 
     @Test
@@ -323,7 +325,7 @@ class CardsTest {
         val gone = VOLUME + "Music/Gone/"
         val matcher = cardMatcher(
             songs,
-            listOf(download(rooms, DownloadState.Done(video.path, 1)), download(tide, DownloadState.Done(gone + "deleted.mp3", 1), "d2")),
+            listOf(download(rooms, DownloadState.Done(video.path, 1)), download(tide, DownloadState.Done(gone + "deleted.mp3", 1), "d2")).savedCards(),
             // A Yes on a copy since deleted never hides the download still here.
             listOf(CardAnswer(ida, cafe.path, yes = false), CardAnswer(tide, rip.path, yes = true), CardAnswer(rooms, gone + "old.mp3", yes = true)),
             listOf(received(auk, sent.path)),
@@ -389,7 +391,7 @@ class CardsTest {
         assertEquals(Match.Maybe(other), cardMatcher(listOf(other), answers = listOf(CardAnswer(lantern, single.path, yes = true))).match(lantern))
         // A Yes plays even where a song saved from YouTube for it would.
         val video = song("Music/KJB Downloads/x.mp3", title = "Paper Lantern (Official Video)", artist = "Kit Calloway", durationMs = 230_000)
-        assertEquals(Match.Found(single), cardMatcher(listOf(single, video), listOf(download(lantern, DownloadState.Done(video.path, 1))), listOf(CardAnswer(lantern, single.path, yes = true))).match(lantern))
+        assertEquals(Match.Found(single), cardMatcher(listOf(single, video), listOf(download(lantern, DownloadState.Done(video.path, 1))).savedCards(), listOf(CardAnswer(lantern, single.path, yes = true))).match(lantern))
     }
 
     @Test
@@ -399,11 +401,11 @@ class CardsTest {
         assertEquals(Match.Maybe(near), CardMatcher(listOf(near, far)).match(lantern))
 
         val no = DownloadsMemory().answered(lantern, near.path, yes = false)
-        assertEquals(Match.Maybe(far), cardMatcher(listOf(near, far), no.items, no.answers).match(lantern))
+        assertEquals(Match.Maybe(far), cardMatcher(listOf(near, far), no.items.savedCards(), no.answers).match(lantern))
         val both = no.answered(lantern, far.path, yes = false)
-        assertEquals(Match.Missing, cardMatcher(listOf(near, far), both.items, both.answers).match(lantern))
+        assertEquals(Match.Missing, cardMatcher(listOf(near, far), both.items.savedCards(), both.answers).match(lantern))
         val yes = no.answered(lantern, far.path, yes = true)
-        assertEquals(Match.Found(far), cardMatcher(listOf(near, far), yes.items, yes.answers).match(lantern))
+        assertEquals(Match.Found(far), cardMatcher(listOf(near, far), yes.items.savedCards(), yes.answers).match(lantern))
         // Videos too: the next one.
         val video = song("Music/KJB Downloads/a.mp3", title = "Paper Lantern (Official Video)", artist = "Kit Calloway", durationMs = 203_000)
         val other = song("Music/KJB Downloads/b.mp3", title = "Paper Lantern [HD]", artist = "Kit Calloway", durationMs = 260_000)
@@ -419,7 +421,7 @@ class CardsTest {
         val made = mutableListOf<CardMatcher>()
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val job = launch(dispatcher) {
-            cardMatchers(libraries, downloads, files, dispatcher) { songs, items, answers, received -> builds++; cardMatcher(songs, items, answers, received) }.collect { made += it }
+            cardMatchers(libraries, downloads.map { it.items.savedCards() to it.answers }, files, dispatcher) { songs, items, answers, received -> builds++; cardMatcher(songs, items, answers, received) }.collect { made += it }
         }
         assertEquals("nothing before the library is read", 0, builds)
         val library = Library.of(listOf(song("Music/Made up/Tide.mp3", title = "Made-up Tide")), Settings())
