@@ -105,7 +105,7 @@ data class ReleaseHits(val releases: List<MbRelease>, val total: Int)
 data class MbArtist(val id: String, val name: String, val sortName: String?, val aliases: List<String>, val score: Int?, val tags: List<String> = emptyList())
 
 /** The year a MusicBrainz date ("1998", "1998-04", "1998-04-17") starts with. */
-internal fun yearOf(date: String?): Int? = date?.let { YEAR.find(it) }?.value?.toInt()?.takeIf { it > 0 }
+internal fun yearOf(date: String?): Int? = date?.let { YEAR.find(it) }?.value?.toIntOrNull()?.takeIf { it > 0 }
 
 private val YEAR = Regex("""^\p{Nd}{4}(?=-|$)""")
 

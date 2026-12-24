@@ -91,7 +91,7 @@ private fun scriptOfLetter(point: Int): Script = when (Character.UnicodeScript.o
  * "Drum n Bass" "drum and bass"). ID3v1's "Other" names nothing.
  */
 fun genreNames(tag: String?): Set<String> = tag.orEmpty().split('/', ';', ',', '|', '+').mapNotNullTo(LinkedHashSet()) { part ->
-    val numbered = ID3V1_NUMBER.matchEntire(part.trim())?.takeIf { match -> match.groupValues.drop(1).any { it.isNotEmpty() && it.all(Char::isDigit) && it.toInt() < ID3V1.size } }
+    val numbered = ID3V1_NUMBER.matchEntire(part.trim())?.takeIf { match -> match.groupValues.drop(1).any { it.isNotEmpty() && it.all(Char::isDigit) && it.toIntOrNull() in ID3V1.indices } }
     val named = numbered?.let { match -> match.groupValues[2].ifBlank { ID3V1[(match.groupValues[1].ifEmpty { match.groupValues[3] }).toInt()] } } ?: part
     val words = named.lowercase(Locale.ROOT).replace('-', ' ').replace('_', ' ').replace(" & ", " and ").replace(" n ", " and ").replace(SPACES, " ").trim()
     (GENRE_SPELLINGS[words] ?: words).takeIf { it.isNotEmpty() && it != "other" }

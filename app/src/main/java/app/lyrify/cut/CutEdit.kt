@@ -180,7 +180,7 @@ object CutNames {
     fun isPart(name: String): Boolean {
         val match = PART.matchEntire(name) ?: return false
         val (base, number) = match.destructured
-        return (number.isEmpty() || number.toInt() in 2..MAX_NUMBER) && (base == FALLBACK || isMarkedBase(base))
+        return (number.isEmpty() || number.toIntOrNull() in 2..MAX_NUMBER) && (base == FALLBACK || isMarkedBase(base))
     }
 
     /** A base ending in the mark that [base] could give: within its bytes, and before the mark a name made safe. */
