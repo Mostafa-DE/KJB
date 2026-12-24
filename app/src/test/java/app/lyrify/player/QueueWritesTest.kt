@@ -309,7 +309,7 @@ class QueueWritesTest {
             "BookPlaybackKt.toBookmark(QueueBook, String, long, Library, long)" to { allow(hosted) { core.switch { it.toBookmark(orchard.path, 30_000, shelf, currentTime) } } },
             "QueueBook.jump(String, int, long)" to { refuse(hosted) { core.switch { it.jump(copy, 1, currentTime) } } },
             "QueueBook.playFromStart(String, long)" to { refuse(hosted) { core.switch { it.playFromStart(copy, currentTime) } } },
-            "PlaybackExtrasKt.toSpot(QueueBook, SongRef, long, QueueSource, long)" to { refuse(hosted) { core.switch { it.toSpot(next.song, 30_000, picked, currentTime) } } },
+            "PlaybackExtrasShared.toSpot(QueueBook, SongRef, long, QueueSource, long)" to { refuse(hosted) { core.switch { it.toSpot(next.song, 30_000, picked, currentTime) } } },
             "QueueBook.resume(String, long)" to { refuse(away) { core.switch { it.resume(copy, currentTime) } } },
             "BookPlaybackKt.resumeAsBook(QueueBook, String, Library, BookState, Function1, long)" to { refuse(away) { core.switch { it.resumeAsBook(copy, null, BookState(), { null }, currentTime) } } },
             "QueueBook.playNext(List, QueueSource, long)" to { refuse(hosted) { core.edit { b -> b.playNext(songs, picked, currentTime)?.let { it.book to it } } } },

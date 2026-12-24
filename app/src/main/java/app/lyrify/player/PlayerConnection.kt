@@ -255,7 +255,7 @@ class PlayerConnection(
      * first as a Play ([orCamp]); just here, the song alone from the mark.
      */
     fun markAlone(song: SongRef, positionMs: Long) = orCamp(picked(), { listOf(song) }) {
-        PlayerExtras.of(context).jumpingTo = song.path
+        PlayerGraph.extras(context).jumpingTo = song.path
         playFrom(listOf(song), 0, positionMs, picked())
     }
 
