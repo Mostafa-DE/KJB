@@ -198,7 +198,7 @@ class LibraryIosTest {
         var menus = 0
         coverPort = IosCovers
         setContent {
-            val ledger = remember { mutableStateOf(LedgerState(mapOf(entry.path to entry))) }
+            val ledger = remember { mutableStateOf(LedgerState(entries = mapOf(entry.path to entry))) }
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph, LocalLedger provides ledger) {
                 LyrifyTheme {
                     val ui = remember { LibraryUi(LibraryState.Loading, Settings(), PlaylistsState(), ledger) }
