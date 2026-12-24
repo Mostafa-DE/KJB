@@ -213,7 +213,6 @@
         <item quantity="other">songs</item>
     </plurals>
     <string name="sleep_start">Start timer</string>
-    <!-- A folder book's End of chapter (sleepToChapter). -->
 
     <!-- Speed and pitch -->
     <string name="speed_title">Speed</string>
