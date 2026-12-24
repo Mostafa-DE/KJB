@@ -5,6 +5,8 @@ import android.content.res.Resources
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.Dp
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
@@ -91,6 +93,9 @@ class AndroidUiGraph(
 
     @Composable
     override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = SongPickerScreen(ledger, onDismiss) { onPick(it.path) }
+
+    @Composable
+    override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = rememberAppIcon(packageName, size)
 
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Downloads.answer(context, song, path, yes)
 

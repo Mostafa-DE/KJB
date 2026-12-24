@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.ContextThemeWrapper
@@ -35,8 +36,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
@@ -109,6 +112,8 @@ import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 import app.lyrify.player.PlayerGraph
 import app.lyrify.audio.LiveEq
+import app.lyrify.media.CurrentTrack
+import app.lyrify.media.Player
 
 /**
  * The shell's kept roots and the tab it opens on next time (area council u1, 2026-12-02): a dock destination's root
@@ -628,6 +633,15 @@ class AppShellTest {
         // The marks are the shell's to pass (Dock has no defaults for them): without them the tour skips Search and Tools,
         // and a song it points at may sit under the bar (Tour.kt dockStop, TourTargets.chrome).
         val tour = Tour()
+        showShell(tour, track = null)
+        compose.waitForIdle()
+        assertEquals(1, tour.targets.of(TourStop.SEARCH).size)
+        assertEquals(1, tour.targets.of(TourStop.TOOLS).size)
+        assertEquals(1, tour.targets.chrome().size)
+    }
+
+    /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
+    private fun showShell(tour: Tour, track: CurrentTrack?) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         compose.setContent {
@@ -643,7 +657,7 @@ class AppShellTest {
                             counts = emptyMap(),
                             checks = 0,
                             ledgerRead = true,
-                            track = null,
+                            track = track,
                             connected = false,
                             ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
                             aiActions = AiActions({}, {}, {}, {}, { "" }),
@@ -660,10 +674,23 @@ class AppShellTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun theTourPointsAtTheNowBarOnTheRealShellAndATapThereOpensWhatTheBarDoes() {
+        // The mark is the shell's to pass (NowBar has none of its own): without it the tour passes the bar's stop.
+        val tour = Tour()
+        val cover = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        val track = CurrentTrack("Harbour Glass", "Rook", player = Player("app.example.player", "Example Player"), art = cover)
+        assertSame(cover, track.forBar().cover)
+        showShell(tour, track)
+        compose.onNodeWithContentDescription("Open what plays in Example Player, Harbour Glass").assertExists()
+        val mark = tour.targets.of(TourStop.NOW_BAR).single()
+        assertEquals(compose.activity.getString(R.string.tour_open_player), mark.label)
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.companion_close)).assertDoesNotExist()
+        compose.runOnUiThread { mark.onTap!!() }
         compose.waitForIdle()
-        assertEquals(1, tour.targets.of(TourStop.SEARCH).size)
-        assertEquals(1, tour.targets.of(TourStop.TOOLS).size)
-        assertEquals(1, tour.targets.chrome().size)
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.companion_close)).assertExists()
     }
 
     @Test
@@ -676,7 +703,8 @@ class AppShellTest {
         val drawn = mutableListOf<Pair<String, Boolean>>()
         compose.setContent {
             val name = player
-            val icon = rememberAppIcon(name)
+            // Through the graph, as the Now bar asks for it.
+            val icon = rememberAndroidUiGraph(remember { ToastState() }).rememberOtherAppIcon(name, 14.dp)
             SideEffect { drawn += name to (icon != null) }
         }
         // The icon is drawn on another thread: the main looper runs until it is back.

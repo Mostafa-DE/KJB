@@ -226,7 +226,7 @@ class PlayerViewTest {
                 }
             }
         }
-        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        val bar = compose.onNodeWithContentDescription(sharedWords("nowbar_open_player", "Paper Lantern"), substring = true)
         fun swipe(dp: Int, ms: Long) {
             bar.performTouchInput { swipeUp(centerY, centerY - dp.dp.toPx(), durationMillis = ms) }
             compose.waitForIdle()
@@ -465,7 +465,7 @@ class PlayerViewTest {
                 }
             }
         }
-        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        val bar = compose.onNodeWithContentDescription(sharedWords("nowbar_open_player", "Paper Lantern"), substring = true)
         bar.performTouchInput {
             down(center)
             moveBy(Offset(0f, -20.dp.toPx()))
