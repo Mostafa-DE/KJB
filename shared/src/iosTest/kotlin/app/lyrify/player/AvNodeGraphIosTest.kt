@@ -621,9 +621,9 @@ class AvNodeGraphIosTest {
 
     /**
      * What came out of first-48-mono.wav from its first sample on, played at [rate] and at [last] from 2,048 frames before its
-     * end, then [after] its last frame was rendered.
+     * end, then [after] its last frame was rendered; [followed] when that plays another song.
      */
-    private fun heardPastItsEnd(rate: Float, last: Float, keepPitch: Boolean, after: () -> Unit = {}): List<Float> {
+    private fun heardPastItsEnd(rate: Float, last: Float, keepPitch: Boolean, followed: Boolean = false, after: () -> Unit = {}): List<Float> {
         renderedBy(512)
         graph.setRate(rate, 1f, keepPitch)
         val frames = assertNotNull(graph.open(path("first-48-mono.wav"))).frames
@@ -642,7 +642,7 @@ class AvNodeGraphIosTest {
         output.render(64)
         val heard = output.left.drop(output.span.first)
         // After a change of speed what the unit pulled before it may still come out.
-        assertTrue(output.span.last - end > held - 600 && (rate != last || output.span.last - end < held + 600), "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, told $held")
+        assertTrue(output.span.last - end > held - 600 && (followed || rate != last || output.span.last - end < held + 600), "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, told $held")
         return heard
     }
 
@@ -667,8 +667,7 @@ class AvNodeGraphIosTest {
             output.outputAt(rate)
             engine.seek(0, 0)
             playToEnd()
-            val heard = output.span
-            assertEquals((14_400 * rate / 48_000).toInt(), heard.count(), 80)
+            val heard = output.assertWholeAfterOldSound((14_400 * rate / 48_000).toInt(), "$name at $rate")
             assertEquals(0.5, output.tone(heard.first + 1_000, OfflineOutput.TONE * OfflineOutput.RATE / rate).first, 0.02, "$name at $rate")
             engine.setPlayWhenReady(false)
         }
@@ -677,7 +676,7 @@ class AvNodeGraphIosTest {
     @Test
     fun `a song of another rate started right after a stop leaves the end of the one before whole`() {
         val whole = heardPastItsEnd(1f, 1f, keepPitch = true).dropLastWhile { abs(it) <= OfflineOutput.HEARD }
-        val both = heardPastItsEnd(1f, 1f, keepPitch = true) {
+        val both = heardPastItsEnd(1f, 1f, keepPitch = true, followed = true) {
             graph.stop(0)
             assertNotNull(graph.open(path("first-44-stereo.wav")))
             graph.schedule(0, path("first-44-stereo.wav"), 0) {}
