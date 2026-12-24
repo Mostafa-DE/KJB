@@ -21,14 +21,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileMetadata
 import okio.FileSystem
 import okio.HashingSource
 import okio.IOException
 import okio.Path
-import okio.blackholeSink
-import okio.buffer
 import okio.use
 
 /** What a [TagReader] made of a song file. */
@@ -188,7 +187,7 @@ class FolderSource(
      * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
      * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
      * itself keeps its name, so it finds its song. The first song there is no room for ends it. Songs are put in one import at
-     * a time, but none waits for another's copy. [onSong] hears before each song, and at the end, how many are done, of how
+     * a time, but none waits for another's copy or for what it reads. [onSong] hears before each song, and at the end, how many are done, of how
      * many, and what came of them: all there is to tell once it's cancelled.
      */
     suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = withContext(reads) {
@@ -217,6 +216,7 @@ class FolderSource(
             // Whole before it's in [root], so a copy cut short is never listed.
             val parts = group.associateWith { FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-import-${Random.nextLong().toULong()}.${it.type}" }
             val left = group.sortedBy { it.type == LYRICS }.toMutableList()
+            val contents = mutableMapOf<Path, String>()
             try {
                 for (file in left.toList()) {
                     currentCoroutineContext().ensureActive()
@@ -231,16 +231,21 @@ class FolderSource(
                     }
                 }
                 val (words, music) = left.partition { it.type == LYRICS }
+                fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/"))
+                fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
+                /** What has [name] and [file]'s type here. */
+                fun here(name: String, file: Picked): List<Path> = spellings(file.type).map { folder / "$name.$it" }.filter(files::exists)
+                val context = currentCoroutineContext()
+                fun read(path: Path): String = contents.getOrPut(path) { content(path) { context.ensureActive() } }
+                fun same(at: Path, file: Picked): Boolean = read(at) == read(parts.getValue(file))
+                /** Where [file] is already under [name]. */
+                fun held(name: String, file: Picked): Path? = here(name, file).firstOrNull { same(it, file) }
+                val names = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
+                fun free(): String = names.first { name -> music.all { held(name, it) != null } || left.all { file -> here(name, file).all { same(it, file) } } }
+                // Reads what is here before its turn comes, so no other import waits for that; in its turn only what came since.
+                free()
                 importing.withLock {
-                    fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/"))
-                    fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
-                    /** What has [name] and [file]'s type here. */
-                    fun here(name: String, file: Picked): List<Path> = spellings(file.type).map { folder / "$name.$it" }.filter(files::exists)
-                    fun same(at: Path, file: Picked): Boolean = content(at) == content(parts.getValue(file))
-                    /** Where [file] is already under [name]. */
-                    fun held(name: String, file: Picked): Path? = here(name, file).firstOrNull { same(it, file) }
-                    val names = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
-                    val free = names.first { name -> music.all { held(name, it) != null } || left.all { file -> here(name, file).all { same(it, file) } } }
+                    val free = free()
                     var own = free
                     val before = songs.size
                     for (file in music) {
@@ -286,13 +291,19 @@ class FolderSource(
 
     /**
      * What tells the file at [path] from others: a song's audio, so new tags or another export of it make no difference, else
-     * every byte. An m4b is an m4a by another name.
+     * every byte. An m4b is an m4a by another name. [active] runs before each read, so a cancelled import can stop it there.
      */
-    private fun content(path: Path): String = PayloadHash.of(if (path.type == "m4b") "song.m4a" else path.name, { PayloadHash.handle(path) })?.let { "${it.format} ${it.sha256}" }
-        ?: HashingSource.sha256(files.source(path)).use { source ->
-            source.buffer().readAll(blackholeSink())
-            source.hash.hex()
-        }
+    private fun content(path: Path, active: () -> Unit): String =
+        PayloadHash.of(if (path.type == "m4b") "song.m4a" else path.name, { PayloadHash.handle(path) }, active = active)?.let { "${it.format} ${it.sha256}" }
+            ?: PayloadHash.sound(path, active)
+            ?: HashingSource.sha256(files.source(path)).use { source ->
+                val bytes = Buffer()
+                do {
+                    active()
+                    bytes.clear()
+                } while (source.read(bytes, READ_BYTES) != -1L)
+                source.hash.hex()
+            }
 
     /** [type] in every mix of small and capital letters, as Finder may have put a file in; all small first. */
     private fun spellings(type: String): List<String> = type.fold(listOf("")) { made, char -> made.flatMap { listOf(it + char, it + char.uppercaseChar()) } }.distinct()
@@ -360,6 +371,8 @@ class FolderSource(
         private const val LYRICS: String = "lrc"
 
         private const val TAGS_AT_ONCE: Int = 4
+
+        private const val READ_BYTES: Long = 64 * 1024
 
         private const val TRIES: Int = 2
         private const val SHORT_MS: Long = 250
