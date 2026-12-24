@@ -130,7 +130,7 @@ import org.jetbrains.compose.resources.stringResource
  * links ([onAlbum], [onArtist]; a tag of several artists asks which one first, [ArtistLink]). Share asks Song or Lyrics
  * first for a song with lyrics to share ([onShareLyrics], [ShareChoice]). [ui] gives a list's song its heart, its
  * lyrics' status and its book; [player], the song playing its own tiles' words (Sleep's time left, Stop the part);
- * [hasChapters] reads whether a song's file has any, for Mark as book.
+ * [hasChapters] reads whether a song's file has any, for Mark as book, and leaves the main thread itself.
  */
 @Composable
 fun SongMenuSheet(
@@ -386,8 +386,8 @@ private fun FavouriteRow(on: Boolean, onToggle: () -> Unit) {
 
 /**
  * Song info: its tags, length, file, format, plays and last play ([plays], KJB's own player's, as Your listening says
- * them; null leaves them out), when it was added, and its lyrics; Edit tags pinned at its foot ([onEditTags]), so the player's "Song info and tags" is one
- * row (user feedback 2026-11-25, item 86).
+ * them; null leaves them out), when it was added, and its lyrics; Edit tags pinned at its foot ([onEditTags]), so the
+ * player's "Song info and tags" is one row (user feedback 2026-11-25, item 86).
  */
 @Composable
 fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: () -> Unit, onDismiss: () -> Unit) {

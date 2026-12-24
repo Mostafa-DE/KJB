@@ -201,14 +201,16 @@ class SongMenuSheetTest {
     fun aChapteredM4aIsSuggestedAsABookAndOneWithNoneIsNot() {
         val folder = createTempDirectory("kjb-books").toFile()
         try {
-            // The device tests' chaptered file (tools/make_book_fixtures.py), under a song's extension.
-            File("src/androidTest/assets/books/lantern-qt-only.m4b").copyTo(File(folder, "03 Lantern Tale.m4a"))
-            val tale = bell.copy(ref = SongRef("$folder/03 Lantern Tale.m4a"), title = "Lantern Tale")
-            val books = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell, tale), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+            // The device tests' files (tools/make_book_fixtures.py), under a song's extension.
+            val (tale, plain) = listOf("lantern-qt-only" to "Lantern Tale", "lantern-no-chapters" to "Plain Lantern").map { (file, title) ->
+                bell.copy(ref = SongRef(File("src/androidTest/assets/books/$file.m4b").copyTo(File(folder, "$title.m4a")).path), title = title)
+            }
+            val books = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, tale, plain), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
             val sheets = SongSheets(OpenSheet.Menu(tale.ref, SheetPlace.List))
             compose.setContent { Shell { SongSheetsHost(sheets, books) } }
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
-            compose.runOnIdle { sheets.show(OpenSheet.Menu(bell.ref, SheetPlace.List)) }
+            compose.runOnIdle { sheets.show(OpenSheet.Menu(plain.ref, SheetPlace.List)) }
+            compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Plain Lantern").fetchSemanticsNodes().isNotEmpty() }
             filesRead()
             compose.onNodeWithText(sharedWords("book_mark")).assertExists()
             compose.onAllNodesWithText(sharedWords("book_looks_like")).assertCountEquals(0)
