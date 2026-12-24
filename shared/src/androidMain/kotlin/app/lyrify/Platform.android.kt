@@ -56,6 +56,8 @@ actual fun sinceBootNanos(): Long = SystemClock.elapsedRealtimeNanos()
 
 actual fun isLetterCodePoint(codePoint: Int): Boolean = Character.isLetter(codePoint)
 
+internal actual fun regexText(text: String): String = text
+
 actual fun upperCodePoint(codePoint: Int): Int = Character.toUpperCase(codePoint)
 
 actual fun isLatin(codePoint: Int): Boolean = Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN

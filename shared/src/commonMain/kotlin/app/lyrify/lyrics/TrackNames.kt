@@ -1,6 +1,8 @@
 package app.lyrify.lyrics
 
 import app.lyrify.NormalForm
+import app.lyrify.cut
+import app.lyrify.regexText
 
 /** One way to ask LRCLIB for a track. A null [artist] means unknown: search by title alone. */
 data class TrackQuery(val artist: String?, val title: String, val album: String? = null)
@@ -24,7 +26,11 @@ object TrackNames {
     /** Requests of one lookup at most, each asked again while LRCLIB is busy: two per query, one per loose search. */
     const val MAX_REQUESTS: Int = 2 * (MAX_QUERIES + MAX_ARTIST_QUERIES) + MAX_LOOSE_QUERIES
 
-    /** Android's `\s` and `\w`, spelled out: on the iPhone they are ASCII's alone, as `\d` is, so digits are `\p{Nd}`. */
+    /**
+     * Android's `\s` and `\w`, spelled out: on the iPhone they are ASCII's alone, as `\d` is, so digits are `\p{Nd}`. `\w`
+     * stays for the circled letters Android has in it. A pattern that names a kind of character is asked through [cut] or
+     * [regexText].
+     */
     private const val SPACE: String = """[\s\p{Z}]"""
     private const val WORD: String = """\w\p{L}\p{M}\p{Nd}\p{Nl}\p{Pc}"""
 
@@ -36,7 +42,9 @@ object TrackNames {
     private val LEADING_TAGS = Regex("""^(?:\s*(?:\[[^\[\]]*]|【[^【】]*】))+\s*""")
     private val GROUP = Regex("""\s*[(\[【]([^()\[\]【】]*)[)\]】]""")
     private val TRAILING_PART = Regex("""^(.+?)\s+[-–—|]\s+([^-–—|]+)$""")
-    private val HANDLE = Regex("""(?<![$WORD])@[$WORD.]+""")
+
+    /** "@" first, then what is before it: the iPhone looks back through the whole name, so not at every character. */
+    private val HANDLE = Regex("""@(?<![$WORD]@)[$WORD.]+""")
     /**
      * In a title tag: "04. ", "7) ", "12_", "04 - ", "05- " and "05-Title" (a leading zero). Never "05 Lanterns",
      * "2-Step"-like names, "1979" or "1-555-010-0199": a tag's number may be part of the song's name.
@@ -135,8 +143,8 @@ object TrackNames {
      */
     fun fileTitle(fileName: String): String? {
         val numbered = tidy(baseName(fileName))
-        val base = FILE_TRACK_NUMBER.replaceFirst(numbered, "").ifBlank { numbered }.replace(LOST_AMPERSAND, "&").replace(LOST_CHARACTER, ' ')
-        return cleaned(base).takeIf { LETTER.containsMatchIn(it) }
+        val base = numbered.cut(FILE_TRACK_NUMBER).ifBlank { numbered }.replace(LOST_AMPERSAND, "&").replace(LOST_CHARACTER, ' ')
+        return cleaned(base).takeIf { LETTER.containsMatchIn(regexText(it)) }
     }
 
     /**
@@ -166,7 +174,7 @@ object TrackNames {
     private fun searchWords(name: String): String {
         val bare = withoutVersionTags(name)
         val parts = splitArtistTitle(bare)?.toList() ?: listOf(bare)
-        return parts.joinToString(" ") { withoutFeat(it) }.split(NOT_ALPHANUMERIC).filter { it.isNotEmpty() }.joinToString(" ")
+        return parts.joinToString(" ") { withoutFeat(it) }.cut(NOT_ALPHANUMERIC, " ").trim()
     }
 
     private fun baseName(fileName: String): String = fileName.substringBeforeLast('.')
@@ -191,7 +199,7 @@ object TrackNames {
             .let(::withoutTrackNumber) // before balancing, which would drop the ")" of "7) Title"
             .let(::balanced)
             .let(::withoutJunk)
-            .let { HANDLE.replace(it, " ") }
+            .cut(HANDLE, " ")
             .let(::tidy)
             .let(::trimSeparators)
 
@@ -202,7 +210,7 @@ object TrackNames {
             .let(::withoutQuotes)
             .let(::balanced)
             .let(::withoutJunk)
-            .let { HANDLE.replace(it, " ") }
+            .cut(HANDLE, " ")
             .let(::tidy)
             .replace(TOPIC, "")
             .replace(VEVO, "")
@@ -241,15 +249,15 @@ object TrackNames {
     /** Comparison key: lowercase, no accents or punctuation, "&" as "and", single spaces. */
     fun normalize(text: String): String =
         app.lyrify.normalize(text, NormalForm.NFKD)
-            .replace(COMBINING, "")
+            .cut(COMBINING)
             .lowercase()
             .replace("ß", "ss")
             .replace("&", " and ")
-            .replace(NOT_ALPHANUMERIC, " ")
+            .cut(NOT_ALPHANUMERIC, " ")
             .trim()
 
     private fun tidy(text: String): String =
-        text.replace(FORMAT, "").replace(CONTROL, " ").replace(SPACES, " ").trim()
+        text.cut(FORMAT).replace(CONTROL, " ").replace(SPACES, " ").trim()
 
     private fun withoutQuotes(text: String): String {
         val unquoted = text.replace(DOUBLE_QUOTES, "").trim()
@@ -280,8 +288,8 @@ object TrackNames {
     private fun opener(closer: Char): Char = if (closer == ')') '(' else '['
 
     private fun withoutJunk(text: String): String {
-        val noGroups = GROUP.replace(text) { if (JUNK.matches(it.groupValues[1].trim())) "" else it.value }
-        return withoutSuffixes(tidy(noGroups)) { JUNK.matches(it.trim()) }
+        val noGroups = GROUP.replace(text) { if (JUNK.matches(regexText(it.groupValues[1].trim()))) "" else it.value }
+        return withoutSuffixes(tidy(noGroups)) { JUNK.matches(regexText(it.trim())) }
     }
 
     /** Drops trailing " - part" / " | part" pieces while [drop] says so. */
@@ -290,7 +298,7 @@ object TrackNames {
         return if (drop(match.groupValues[2])) withoutSuffixes(match.groupValues[1], drop) else text
     }
 
-    private fun withoutTrackNumber(text: String): String = TRACK_NUMBER.replaceFirst(text, "").ifBlank { text }
+    private fun withoutTrackNumber(text: String): String = text.cut(TRACK_NUMBER).ifBlank { text }
 
     private fun trimSeparators(text: String): String = text.trim { it in SEPARATORS }
 

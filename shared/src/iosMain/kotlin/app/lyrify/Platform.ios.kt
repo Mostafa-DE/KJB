@@ -145,6 +145,29 @@ actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MA
         !NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt())
 }
 
+// Foundation's alphanumerics are L, M and N, its control characters Cc and Cf. A number stands as a letter: titles have
+// none above U+FFFF that a track number or a year is read from.
+internal actual fun regexText(text: String): String = if (text.none(Char::isSurrogate)) text else buildString(text.length) {
+    var at = 0
+    while (at < text.length) {
+        val codePoint = Utf16.codePointAt(text, at)
+        if (Utf16.charCount(text, at) == 1) {
+            append(text[at])
+            at++
+            continue
+        }
+        val kind = when {
+            NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt()) -> "\u0301\u0301"
+            NSCharacterSet.controlCharacterSet.longCharacterIsMember(codePoint.toUInt()) -> "\u2060\u2060"
+            // Its two halves among the Chinese letters, or in the private use area, so each keeps a pair of its own.
+            else -> (if (NSCharacterSet.alphanumericCharacterSet.longCharacterIsMember(codePoint.toUInt())) '\u4E00' else '\uE000')
+                .let { "${it + codePoint / 0x400}${it + codePoint % 0x400}" }
+        }
+        append(kind)
+        at += 2
+    }
+}
+
 // SpecialCasing.txt maps only BMP code points: above the BMP, Foundation's full mapping is the simple one.
 @Suppress("CAST_NEVER_SUCCEEDS")
 actual fun upperCodePoint(codePoint: Int): Int {

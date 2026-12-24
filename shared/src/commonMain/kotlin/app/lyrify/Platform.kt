@@ -78,6 +78,30 @@ expect fun sinceBootNanos(): Long
 /** Whether [codePoint] is a letter (general category L), as Character.isLetter(int). */
 expect fun isLetterCodePoint(codePoint: Int): Boolean
 
+/**
+ * [text] for a pattern that names letters, digits, marks or format characters (`\p{L}`): as it is on Android. The iPhone's
+ * Regex takes the category of a character above U+FFFF from its low 16 bits, so U+1F90D (a white heart) is a letter there
+ * and U+2000B (a letter) is none: there each such character stands as two plain ones of its own kind, letters and symbols
+ * each by a pair of their own. The length is the same, so what matches here is cut from [text] itself ([cut]). A name made
+ * into a pattern goes through this too.
+ */
+internal expect fun regexText(text: String): String
+
+/** This with [with] in place of each match of [pattern], found in its [regexText]. */
+internal fun String.cut(pattern: Regex, with: String = ""): String {
+    val read = regexText(this)
+    if (read === this) return replace(pattern, with)
+    val whole = this
+    return buildString {
+        var at = 0
+        for (match in pattern.findAll(read)) {
+            append(whole, at, match.range.first).append(with)
+            at = match.range.last + 1
+        }
+        append(whole, at, whole.length)
+    }
+}
+
 /** [codePoint]'s simple upper case, one code point in and one out, as Character.toUpperCase(int): "ß" stays "ß". */
 expect fun upperCodePoint(codePoint: Int): Int
 
