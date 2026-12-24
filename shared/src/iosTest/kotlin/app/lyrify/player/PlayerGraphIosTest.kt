@@ -113,8 +113,10 @@ class PlayerGraphIosTest {
 
     @Test
     fun `a queue of one song stores its start once it ended and a new player plays it from there`() {
-        songs = songs.take(1)
+        // Long enough for a tick to tell it playing: its stop then stores a place.
+        songs = listOf(song("Music/long-48000-0.wav"))
         val first = player()
+        until("the queues read") { first.core.ready.value }
         first.playAll()
         until("parked") { !first.engine.playWhenReady }
         assertEquals(0 to 0L, first.engine.index to first.engine.positionMs)
@@ -136,7 +138,7 @@ class PlayerGraphIosTest {
         until("heard") { output.span.first >= 0 }
         until("parked again") { !second.engine.playWhenReady }
         output.render(12)
-        assertTrue(output.span.count() in 14_340..14_460, output.heard())
+        assertTrue(output.span.count() in 388_740..388_860, output.heard())
         closed()
         folder = all
     }

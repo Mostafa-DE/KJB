@@ -427,14 +427,14 @@ class AvNodeGraphIosTest {
             graph.schedule(0, path("first-48-mono.wav"), 0) {}
             graph.play(0, null)
             output.render(5)
-            // It reads in pieces of its own: the mean over some renders.
+            // It reads in pieces of its own: the mean over some renders. At another speed it blurs a song's first sample by its
+            // window, so where the song is first heard is some 5 ms early there (measured: 1, 111 and 263 samples off).
             val ahead = List(16) {
                 output.render()
                 assertNotNull(graph.lastRender(0)).frame / rate - output.left.size
             }.map { it + output.span.first }
-            println("DELAY at $rate ${ahead.min()} ${ahead.average()} ${ahead.max()}")
             val delay = graph.pathDelayUs - graph.ioBufferUs - AVAudioSession.sharedInstance().outputLatency * 1_000_000
-            assertEquals(ahead.average(), delay * OfflineOutput.RATE / 1_000_000, 700.0, "at $rate")
+            assertEquals(ahead.average(), delay * OfflineOutput.RATE / 1_000_000, if (rate == 1f) 10.0 else 300.0, "at $rate")
             graph.stop(0)
             output.render(20)
         }
@@ -505,6 +505,8 @@ class AvNodeGraphIosTest {
             engine.setPlayWhenReady(true)
             output.render(10)
             engine.setPlayWhenReady(false)
+            // What the speed unit still holds would be heard at the next start.
+            output.render(12)
             output.engine.stop()
             if (again) output.engine.reset()
             output.left.clear()

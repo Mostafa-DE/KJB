@@ -101,7 +101,7 @@ internal class AvNodeGraph(
     /** The rate both nodes are connected at. */
     private var rate = MIX_RATE
 
-    /** The clocks as the engine started or the nodes were connected: they tell the time before it till each one changed. */
+    /** The clocks as the engine started or the nodes were connected: they tell the time before it, or none, till each one changed. */
     private var stale: List<Long?>? = null
 
     /** The song [open] read last, for the [schedule] after it: a file gone in between still plays. */
@@ -243,7 +243,7 @@ internal class AvNodeGraph(
         }
         val before = stale ?: return true
         repeat(FIRST_RENDER_MS) {
-            if (slots.zip(before).none { (slot, was) -> slot.clock == was }) {
+            if (slots.zip(before).all { (slot, was) -> slot.clock.let { it != null && it != was } }) {
                 stale = null
                 return true
             }
