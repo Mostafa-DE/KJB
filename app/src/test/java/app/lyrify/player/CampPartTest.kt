@@ -76,6 +76,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowSystemClock
 import java.io.File
 import java.time.Duration
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
 
@@ -647,7 +648,7 @@ class CampPartTest {
      * time. The queues follow the player and the player the queues as the service has them ([QueueBridge], a song start
      * moving the queue's place); the Camp hears what [asked] notes.
      */
-    private class Loop(private val test: TestScope, val songs: List<Song> = tones(4), private val decoded: Map<Int, Long> = emptyMap(), copy: (Queue) -> Boolean = { false }) {
+    private class Loop(private val test: TestScope, val songs: List<Song> = tones(4), private val decoded: Map<Int, Long> = emptyMap(), copy: (Queue) -> Boolean = { false }, filler: (except: String?) -> SongRef? = { null }, bridged: CoroutineContext = Dispatchers.Unconfined) {
         val clock: () -> Long = { test.testScheduler.currentTime }
         val core = PlayerCore(Unstored, test.backgroundScope, wall = clock, copy = copy)
         val slots = mutableListOf<FakeSlot>()
@@ -691,7 +692,7 @@ class CampPartTest {
             )
             engine.setCrossfade(0)
             val bridge = QueueBridge(engine)
-            test.backgroundScope.launch(Dispatchers.Unconfined) { core.book.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
+            test.backgroundScope.launch(bridged) { core.book.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
             engine.addListener(object : EngineListener {
                 override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
                     starts += clock() to songs.indexOf(songOf(uid))
@@ -764,7 +765,7 @@ class CampPartTest {
             }
             // On the main thread as CampFront runs it (council round 3, fx2 7c): a ramp's first step as the turn asks for it.
             hands = CampHands(engine, core, side, follower, test.backgroundScope + MainFront(StandardTestDispatcher(test.testScheduler)), { 0 }, make, { awake += it }, {}, {})
-            turns = CampTurns(follower, side.files, { _, _, _, _ -> null }, engine.playWhenReady)
+            turns = CampTurns(follower, side.files, { _, _, _, except -> filler(except) }, engine.playWhenReady)
             test.runCurrent()
         }
 
@@ -885,6 +886,20 @@ class CampPartTest {
         assertTrue(loop.engine.isPlaying)
         assertTrue("in step: ${loop.positionMs} vs ${loop.timelineIn(1, state)}", abs(loop.positionMs - loop.timelineIn(1, state)) <= 400)
         assertEquals(emptyList<String>(), loop.asked.filter { it != "played" })
+    }
+
+    @Test
+    fun `a member's silent player loads the song it fills in with before it is asked to play, and plays that one on (the iPhone's pattern, SlotFollowTest)`() = runTest {
+        val songs = tones(4)
+        // The queue's change reaches the player after the turn.
+        val loop = Loop(this, songs, filler = { except -> listOf(songs[2].ref, songs[3].ref).first { it.path != except } }, bridged = StandardTestDispatcher(testScheduler))
+        val view = loop.view().let { it.copy(copies = it.copies - songs[0].path) }
+        loop.turn(view)
+        assertFalse(loop.engine.playWhenReady)
+        assertEquals(Player.STATE_BUFFERING, loop.engine.playbackState)
+        loop.follow(view, 5_000)
+        assertTrue(loop.engine.isPlaying)
+        assertEquals(listOf(2), loop.heard.map { it.second }.distinct())
     }
 
     @Test

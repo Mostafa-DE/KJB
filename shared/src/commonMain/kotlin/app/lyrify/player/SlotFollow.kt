@@ -48,8 +48,8 @@ class SlotFollow(
     /** A move's time till it is heard, being measured. */
     private var sounding: Job? = null
 
-    /** The last song put on in place of a Camp song not here. */
-    private var filler: String? = null
+    /** The song put on for a player not asked to play yet ([now]). */
+    private var loading: String? = null
 
     private val uid: Long? get() = engine.loaded.getOrNull(engine.index)
     private val path: String? get() = uid.let { at -> core.book.value.current?.items?.firstOrNull { it.uid == at }?.song?.path }
@@ -68,9 +68,10 @@ class SlotFollow(
             waitPause = engine.takeWaitPause(),
             suppressed = phone.suppressed,
             playing = playing,
-            // From its start till its first render; one that cannot be read has no length, and no start under way. And a filler
-            // not asked to play yet, as Android's player loads one then: the follower plays it, and puts no other on.
-            buffering = !playing && !ended && !engine.campHolding && !phone.suppressed && if (playWhenReady) durationMs > 0 else filler != null && filler == path,
+            // From its start till its first render; one that cannot be read has no length, and no start under way. And a song
+            // put on, till it is asked to play, as Android's player loads one meanwhile: else a filler is no song to wait for,
+            // and the gain comes back up before the first note.
+            buffering = !playing && !ended && !engine.campHolding && !phone.suppressed && if (playWhenReady) durationMs > 0 else loading != null && loading == path,
             positionMs = positionMs,
             speed = engine.speed,
             durationMs = durationMs,
@@ -120,9 +121,9 @@ class SlotFollow(
         if (step != null && source != null) {
             val song = step.play
             val seekTo = step.seekTo
+            if (!step.playing) loading = null else if (song != null) loading = song.path.takeIf { !engine.playWhenReady }
             when {
                 song != null -> {
-                    filler = song.path.takeIf { step.filling }
                     // A host's own song playing already is carried on into the Camp's queue, never put on.
                     val adopts = hosting && !step.held && engine.isPlaying && core.book.value.current?.current?.let { it.song.path == song.path && it.uid == uid } == true
                     var adopted = false
@@ -149,7 +150,11 @@ class SlotFollow(
                     engine.campGain = 1f
                     hold(false)
                 }
-                else -> campPlay(step, engine.playWhenReady, onQueueSong)?.let { if (it) play {} else pause() }
+                else -> campPlay(step, engine.playWhenReady, onQueueSong)?.let {
+                    // One the phone refuses to play is put on anew at the Camp's place, but for a filler, which has none.
+                    if (!step.filling) loading = null
+                    if (it) play {} else pause()
+                }
             }
         }
         engine.campWaits = moves.waits
