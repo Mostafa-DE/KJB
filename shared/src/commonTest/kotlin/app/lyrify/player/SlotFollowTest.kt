@@ -351,6 +351,21 @@ class SlotFollowTest {
     }
 
     @Test
+    fun `a dip begun while the gain is still low goes down from there and is no jump in loudness`() = runTest {
+        val kit = IPhone(this, camped(own = setOf("kit")))
+        kit.playsOwn()
+        kit.engine.campGain = 0.3f
+        kit.follow.apply(CampMoves(source = source, step = CampStep(seekTo = 50_000, dip = true)), hosting = false)
+        repeat(10) {
+            wait(10)
+            assertTrue(kit.engine.campGain <= 0.3f, "${kit.engine.campGain}")
+        }
+        wait(1_000)
+        assertEquals(1f, kit.engine.campGain)
+        assertTrue(kit.engine.positionMs in 50_500..51_100, "${kit.engine.positionMs}")
+    }
+
+    @Test
     fun `the host's Next is ready in silence on a member's iPhone and heard from its first note at its start`() = runTest {
         val kit = listening()
         kit.heard.clear()
