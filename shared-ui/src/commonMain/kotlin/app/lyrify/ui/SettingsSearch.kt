@@ -144,7 +144,7 @@ import org.jetbrains.compose.resources.stringResource
 
 // Settings' search box (user feedback 2026-11-25, item 90): a setting found by the words of its title or its line, and a
 // tap goes to it, its section opened and the row lit up for a moment. Search reads the rows' own definitions
-// ([SettingItem]), the ones Settings draws its rows from, so a row added to Settings is found with nothing else to keep.
+// ([SettingItem]), the ones Settings draws its rows from, so a row added there is found where settingShown (SettingsScreen.kt) shows it.
 
 /** The row's icon, title and the line search reads besides the title. */
 @HiddenFromObjC

@@ -7,9 +7,11 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.MissingResourceException
 import platform.Foundation.NSLog
 
-// What the iPhone's KJB ships, for Settings > About > Licences ([LicencesPage]): the libraries of :shared's and
-// :shared-ui's commonMain and iosMain, what Skiko's klib links in (its included/ folder), and iosApp/project.yml's
-// package. LicencesTest (:app) checks it against the texts and the direct dependencies.
+// What the iPhone's KJB ships, for Settings > About > Licences ([LicencesPage]): the libraries :shared-ui is linked with
+// (`:shared-ui:iosLibraries`), the code inside Skiko's static libraries (the names of the objects in its klib's
+// included/ folder) and inside Kotlin's own (its licenses/README.md), and iosApp/project.yml's package. LicencesTest
+// (:app) checks it against the linked libraries, the texts and NOTICE.txt; what Skiko, Kotlin and Firebase bring inside
+// them no test sees.
 
 private const val APACHE: String = "Apache 2.0"
 private const val APACHE_TEXT: String = "apache-2.0.txt"
@@ -19,22 +21,25 @@ private const val JETBRAINS: String = "JetBrains s.r.o. and contributors"
 internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     Shipped(
         "Compose Multiplatform",
-        "org.jetbrains.compose 1.13.0: foundation, material3, ui, components-resources; org.jetbrains.androidx: lifecycle 2.11.0, savedstate, navigationevent 1.1.0",
+        "org.jetbrains.compose 1.13.0: foundation, material3, ui, components-resources; org.jetbrains.androidx: lifecycle 2.11.0, navigationevent 1.1.0",
         APACHE, JETBRAINS, listOf(APACHE_TEXT),
     ),
     Shipped(
         "AndroidX",
-        "androidx.datastore 1.3.0, androidx.sqlite 2.5.0 with SQLite (in the public domain), and what they and Compose Multiplatform bring",
+        "androidx.datastore 1.3.0, androidx.sqlite 2.5.0 with SQLite (in the public domain), and what they and Compose Multiplatform bring, androidx.savedstate 1.5.0 among it",
         APACHE, "The Android Open Source Project", listOf(APACHE_TEXT),
     ),
 ) + KOTLIN_SHIPPED + listOf(
     Shipped(
         "Kotlin/Native",
-        "Kotlin 2.4.21's native library and runtime, with parts of Apache Harmony and Dmitry Vyukov's bounded queue",
-        "Apache 2.0 and BSD 2-Clause", "JetBrains s.r.o., The Apache Software Foundation and Dmitry Vyukov", listOf(APACHE_TEXT, "bsd-2-clause-mpmc-queue.txt"),
+        "Kotlin 2.4.21's native library and runtime, with parts of Apache Harmony, GWT, Guava, Boost's hash and Dmitry Vyukov's bounded queue",
+        "Apache 2.0, BSD 2-Clause and BSL 1.0",
+        "JetBrains s.r.o., The Apache Software Foundation, Google Inc., The Guava Authors, Daniel James and Dmitry Vyukov",
+        listOf(APACHE_TEXT, "bsd-2-clause-mpmc-queue.txt", "bsl-1.0.txt"),
     ),
     Shipped("Okio", "com.squareup.okio: okio 3.18.2", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
     Shipped("Ktor", "io.ktor 3.6.2: ktor-client-darwin and what it brings, Huddle's requests and its live link", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
+    Shipped("kotlinx-io", "org.jetbrains.kotlinx: kotlinx-io-core and kotlinx-io-bytestring 0.9.3, brought in by Ktor and cryptography-kotlin", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("cryptography-kotlin", "dev.whyoleg.cryptography 0.6.0, Huddle's keys", APACHE, "Oleg Yukhnevich and contributors", listOf(APACHE_TEXT)),
     Shipped(
         "Firebase",
@@ -46,17 +51,19 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     Shipped("Skia", "Skia m156, in Skiko", "BSD 3-Clause", "Google Inc.", listOf("bsd-3-clause-skia.txt")),
     Shipped("HarfBuzz", "HarfBuzz, in Skiko", "Old MIT", "The HarfBuzz authors", listOf("old-mit-harfbuzz.txt")),
     Shipped("ICU", "International Components for Unicode, in Skiko", "Unicode License V3", "Unicode, Inc. and others", listOf("unicode-icu.txt")),
-    Shipped("libjpeg-turbo", "libjpeg-turbo, in Skiko", "IJG and BSD 3-Clause", "D. R. Commander, the Independent JPEG Group and others", listOf("libjpeg-turbo.txt")),
+    Shipped("libjpeg-turbo", "libjpeg-turbo, in Skiko", "IJG and BSD 3-Clause", "D. R. Commander, the Independent JPEG Group and others", listOf("libjpeg-turbo.txt", "ijg-libjpeg.txt")),
     Shipped("libpng", "libpng, in Skiko", "PNG Reference Library License 2", "The PNG Reference Library Authors", listOf("libpng.txt")),
     Shipped("libwebp", "libwebp, in Skiko", "BSD 3-Clause", "Google Inc.", listOf("bsd-3-clause-libwebp.txt")),
     Shipped("zlib", "zlib, in Skiko", "zlib", "Jean-loup Gailly and Mark Adler", listOf("zlib.txt")),
+    Shipped("Chromium's zlib", "Chromium's additions to zlib, in Skiko", "BSD 3-Clause", "The Chromium Authors", listOf("bsd-3-clause-chromium.txt")),
+    Shipped("Wuffs", "Wuffs 0.3, Skia's GIF decoder, in Skiko", APACHE, "The Wuffs Authors", listOf(APACHE_TEXT)),
     Shipped("Expat", "Expat, in Skiko", "MIT", "Thai Open Source Software Center Ltd, Clark Cooper and the Expat maintainers", listOf("mit-expat.txt")),
     Shipped("piex", "Google's preview image extractor, in Skiko", APACHE, "Google Inc.", listOf(APACHE_TEXT)),
     Shipped("DNG SDK", "Adobe's DNG SDK, in Skiko", "DNG SDK License Agreement", "Adobe Systems Incorporated", listOf("dng-sdk.txt")),
 ) + ART_SHIPPED
 
 /** The rows of the iPhone's Licences page. */
-internal val IOS_LICENCE_ROWS: List<Shipped> = listOf(KJB_LICENCE, noticesOf(IOS_THIRD_PARTY))
+internal val IOS_LICENCE_ROWS: List<Shipped> = listOf(KJB_LICENCE, noticesOf(IOS_THIRD_PARTY, trademarks = false))
 
 /** One row's page, its texts read from the app's bundle (iosFont/files). */
 @Composable

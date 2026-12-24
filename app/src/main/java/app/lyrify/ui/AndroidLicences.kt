@@ -235,7 +235,7 @@ val DL_NOTICES: Shipped = Shipped(
  * The repository's NOTICE (credits, every library at more length, the Apache NOTICE files and the trademarks), then the
  * full text of every licence of [THIRD_PARTY], each once: what ships beside KJB, on one page.
  */
-val NOTICES: Shipped = noticesOf(THIRD_PARTY)
+val NOTICES: Shipped = noticesOf(THIRD_PARTY, trademarks = true)
 
 /** Every licence KJB knows, each with its own page (a page kept from an older version opens too). */
 val SHIPPED: List<Shipped> = listOf(KJB_LICENCE, NOTICES, AI_NOTICES, DL_NOTICES) + THIRD_PARTY + AI_THIRD_PARTY + DL_THIRD_PARTY

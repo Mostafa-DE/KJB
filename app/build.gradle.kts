@@ -511,7 +511,9 @@ tasks.withType<Test>().configureEach {
     // The tests that walk the source folders (LogPrivacyTest and more) read :shared's and :shared-ui's too: a change there runs them again.
     inputs.dir(rootProject.file("shared/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources")
     inputs.dir(rootProject.file("shared-ui/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedUiSources")
-    // LicencesTest reads the iPhone app's packages.
+    // LicencesTest reads the libraries the iPhone app is linked with, and its packages.
+    dependsOn(":shared-ui:iosLibraries")
+    inputs.file(rootProject.file("shared-ui/build/ios-libraries.txt")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosLibraries")
     inputs.file(rootProject.file("iosApp/project.yml")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosProject")
     // ComposeStabilityTest reads it.
     inputs.file(rootProject.file("compose-stability.conf")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("composeStability")

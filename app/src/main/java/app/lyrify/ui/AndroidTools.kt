@@ -30,8 +30,8 @@ import app.lyrify.overnight.NightStatus
 import kotlinx.coroutines.launch
 
 /**
- * The status of a row only Android has, in :app's words: a string, a plural with its count, a plural with its count and a
- * size ("3 songs · 24 MB"), or the AI tile's value and label.
+ * A row's status in :app's own words, as Insights' and the Favourites row on Songs have: a string, a plural with its
+ * count, a plural with its count and a size ("3 songs · 24 MB"), or the AI tile's value and label.
  */
 sealed interface ToolLine : EntryLine {
     data class Text(@StringRes val res: Int) : ToolLine
