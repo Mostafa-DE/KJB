@@ -1,9 +1,11 @@
 package app.lyrify.ui
 
+import app.lyrify.player.QueueTarget
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
-/** The list header's fit, the part of the lists that runs on the iPhone (u-plan.md U2d0, moved from LibraryListsTest). */
+/** The list header's fit and the Queues row's count, the parts of the lists that run on the iPhone (u-plan.md U2d0, moved from LibraryListsTest and QueueScreensTest). */
 class ListsTest {
     @Test
     fun theListHeaderDropsTheChipsWordThenShufflesThenPlaysThenTheChipBeforeAnythingOverlaps() {
@@ -23,5 +25,14 @@ class ListsTest {
         assertEquals(HeaderFit(true, true, ChipFit.NONE), fit(290, sort = null))
         assertEquals(HeaderFit(false, true, ChipFit.NONE), fit(238, sort = null))
         assertEquals(HeaderFit(false, false, ChipFit.NONE), fit(237, sort = null))
+    }
+
+    @Test
+    fun `the Queues row counts every queue and says nothing when there are none`() {
+        assertNull(queuesCount(emptyList()))
+        val playing = QueueTarget("q1", "Album · Harbour Glass · 21:30", 12, playing = true)
+        val recent = QueueTarget("q2", "Songs · 20:05", 300, playing = false)
+        assertEquals(1, queuesCount(listOf(playing)))
+        assertEquals(2, queuesCount(listOf(playing, recent)))
     }
 }
