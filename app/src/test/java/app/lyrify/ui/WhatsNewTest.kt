@@ -22,6 +22,8 @@ import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsSection
+import app.lyrify.uiSources
+import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -44,13 +46,12 @@ class WhatsNewTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val tide = WhatsNewCard(R.string.whats_new_camp_title, R.string.whats_new_camp_text, R.drawable.ic_local_fire_department, listOf(OwnFaceColor), TryIt.HUDDLE)
-    private val wren = WhatsNewCard(R.string.whats_new_mood_title, R.string.whats_new_mood_text, R.drawable.ic_graphic_eq, listOf(OwnFaceColor), TryIt.PLAYER)
-    private val moss = WhatsNewCard(R.string.whats_new_send_title, R.string.whats_new_send_text, R.drawable.ic_send, listOf(OwnFaceColor))
+    private val strings = sharedResources<StringResource>("getAllStringResources")
+    private val tide = WhatsNewCard(strings.getValue("whats_new_camp_title"), strings.getValue("whats_new_camp_text"), R.drawable.ic_local_fire_department, listOf(OwnFaceColor), TryIt.HUDDLE)
+    private val wren = WhatsNewCard(strings.getValue("whats_new_mood_title"), strings.getValue("whats_new_mood_text"), R.drawable.ic_graphic_eq, listOf(OwnFaceColor), TryIt.PLAYER)
+    private val moss = WhatsNewCard(strings.getValue("whats_new_send_title"), strings.getValue("whats_new_send_text"), R.drawable.ic_send, listOf(OwnFaceColor))
     private val older = Release(19, "4.2", listOf(tide, wren))
     private val newer = Release(20, "4.3", listOf(moss))
-
-    private fun text(id: Int, vararg args: Any): String = compose.activity.getString(id, *args)
 
     // When it shows
 
@@ -99,65 +100,65 @@ class WhatsNewTest {
         val new = RELEASES.first()
         assertEquals(
             listOf(
-                R.string.whats_new_added_by_title,
-                R.string.whats_new_stage_title,
-                R.string.whats_new_crew_title,
-                R.string.whats_new_pit_title,
-                R.string.whats_new_one_row_title,
+                strings.getValue("whats_new_added_by_title"),
+                strings.getValue("whats_new_stage_title"),
+                strings.getValue("whats_new_crew_title"),
+                strings.getValue("whats_new_pit_title"),
+                strings.getValue("whats_new_one_row_title"),
             ),
             new.cards.map { it.title },
         )
         assertEquals(listOf(TryIt.HUDDLE, null, TryIt.HUDDLE, null, TryIt.PLAYER), new.cards.map { it.tryIt })
-        assertEquals("A song you dedicate in a Camp now keeps your name and message, even when the host changes.", text(R.string.whats_new_stage_text))
+        assertEquals("A song you dedicate in a Camp now keeps your name and message, even when the host changes.", sharedWords("whats_new_stage_text"))
         val last = RELEASES.single { it.versionCode == 25 }
         assertEquals(
             listOf(
-                R.string.whats_new_shout_title,
-                R.string.whats_new_dedicate_title,
-                R.string.whats_new_suggest_title,
-                R.string.whats_new_exit_title,
-                R.string.whats_new_recap_title,
-                R.string.whats_new_social_title,
+                strings.getValue("whats_new_shout_title"),
+                strings.getValue("whats_new_dedicate_title"),
+                strings.getValue("whats_new_suggest_title"),
+                strings.getValue("whats_new_exit_title"),
+                strings.getValue("whats_new_recap_title"),
+                strings.getValue("whats_new_social_title"),
             ),
             last.cards.map { it.title },
         )
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, null), last.cards.map { it.tryIt })
         assertEquals(
             "Friends on KJB 4.4 still join your Camp and stay in step, without the new Camp fun. If the host is on KJB 4.4, the fun waits until they update.",
-            text(R.string.whats_new_social_text),
+            sharedWords("whats_new_social_text"),
         )
         val before = RELEASES.single { it.versionCode == 24 }
         assertEquals(
-            listOf(R.string.whats_new_speed_title, R.string.whats_new_listeners_title, R.string.whats_new_camp_queue_title, R.string.whats_new_fixes_title),
+            listOf(strings.getValue("whats_new_speed_title"), strings.getValue("whats_new_listeners_title"), strings.getValue("whats_new_camp_queue_title"), strings.getValue("whats_new_fixes_title")),
             before.cards.map { it.title },
         )
         assertEquals(listOf(TryIt.PLAYER, TryIt.HUDDLE, TryIt.HUDDLE, null), before.cards.map { it.tryIt })
         val patch = RELEASES.single { it.versionCode == 23 }
-        assertEquals(listOf(R.string.whats_new_smooth_title, R.string.whats_new_sorted_title), patch.cards.map { it.title })
+        assertEquals(listOf(strings.getValue("whats_new_smooth_title"), strings.getValue("whats_new_sorted_title")), patch.cards.map { it.title })
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE), patch.cards.map { it.tryIt })
         val four = RELEASES.single { it.versionCode == 22 }
         assertEquals(
-            listOf(R.string.whats_new_together_title, R.string.whats_new_start_title, R.string.whats_new_pause_title, R.string.whats_new_queue_title, R.string.whats_new_react18_title, R.string.whats_new_steady_title, R.string.whats_new_share_title, R.string.whats_new_camps_title),
+            listOf(strings.getValue("whats_new_together_title"), strings.getValue("whats_new_start_title"), strings.getValue("whats_new_pause_title"), strings.getValue("whats_new_queue_title"), strings.getValue("whats_new_react18_title"), strings.getValue("whats_new_steady_title"), strings.getValue("whats_new_share_title"), strings.getValue("whats_new_camps_title")),
             four.cards.map { it.title },
         )
         assertEquals(listOf(null, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, TryIt.HUDDLE, null), four.cards.map { it.tryIt })
-        assertEquals("Every phone in a Camp must be on KJB 4.4 so you can all start together. A friend on an older KJB sees \"Needs KJB 4.4\" until they update.", text(R.string.whats_new_together_text))
+        assertEquals("Every phone in a Camp must be on KJB 4.4 so you can all start together. A friend on an older KJB sees \"Needs KJB 4.4\" until they update.", sharedWords("whats_new_together_text"))
         val three = RELEASES.single { it.versionCode == 21 }
         assertEquals(
-            listOf(R.string.whats_new_join_title, R.string.whats_new_control_title, R.string.whats_new_react_title, R.string.whats_new_getting_title, R.string.whats_new_widget_title, R.string.whats_new_update_title, R.string.whats_new_photo_title, R.string.whats_new_face_title),
+            listOf(strings.getValue("whats_new_join_title"), strings.getValue("whats_new_control_title"), strings.getValue("whats_new_react_title"), strings.getValue("whats_new_getting_title"), strings.getValue("whats_new_widget_title"), strings.getValue("whats_new_update_title"), strings.getValue("whats_new_photo_title"), strings.getValue("whats_new_face_title")),
             three.cards.map { it.title },
         )
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, null, TryIt.PHOTO, TryIt.HUDDLE), three.cards.map { it.tryIt })
         // The owner's words for card 7 (av1).
-        assertEquals("Your photo in Huddle", text(R.string.whats_new_photo_title))
-        assertEquals("Tap your name at the top of the Huddle page to add a photo. Your friends see it wherever your face shows.", text(R.string.whats_new_photo_text))
+        assertEquals("Your photo in Huddle", sharedWords("whats_new_photo_title"))
+        assertEquals("Tap your name at the top of the Huddle page to add a photo. Your friends see it wherever your face shows.", sharedWords("whats_new_photo_text"))
     }
 
     @Test
     fun `4_3's last card says, in the owner's words, that a friend's face joins their Camp and hosts invite more (cj1)`() {
         val card = RELEASES.single { it.versionCode == 21 }.cards.last()
-        assertEquals("Join from a friend's face", text(card.title))
-        assertEquals("Tap a friend's face to join the Camp they're in, or ask to join. Hosts can invite more friends any time in Who's in the Camp.", text(card.text))
+        assertEquals("Join from a friend's face", sharedWords(card.title))
+        assertEquals("Tap a friend's face to join the Camp they're in, or ask to join. Hosts can invite more friends any time in Who's in the Camp.", sharedWords(card.text))
         assertEquals(TryIt.HUDDLE, card.tryIt)
     }
 
@@ -166,7 +167,7 @@ class WhatsNewTest {
         val release = RELEASES.single { it.versionCode == 19 }
         assertEquals("4.2", release.name)
         assertEquals(
-            listOf(R.string.whats_new_camp_title, R.string.whats_new_send_title, R.string.whats_new_mood_title, R.string.whats_new_built_title, R.string.whats_new_lyrics_title),
+            listOf(strings.getValue("whats_new_camp_title"), strings.getValue("whats_new_send_title"), strings.getValue("whats_new_mood_title"), strings.getValue("whats_new_built_title"), strings.getValue("whats_new_lyrics_title")),
             release.cards.map { it.title },
         )
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, TryIt.FOR_YOU, TryIt.LYRICS), release.cards.map { it.tryIt })
@@ -196,11 +197,11 @@ class WhatsNewTest {
 
     @Test
     fun `the cards speak plainly, never of a platform or KJB's insides, and Settings names the newest release`() {
-        val words = RELEASES.flatMap { it.cards }.flatMap { listOf(text(it.title), text(it.text)) }
+        val words = RELEASES.flatMap { it.cards }.flatMap { listOf(sharedWords(it.title), sharedWords(it.text)) }
         for (word in listOf("Android", "iPhone", "lane", "level", "signal", "\u2014")) {
             assertTrue(word, words.none { it.contains(word, ignoreCase = true) })
         }
-        assertEquals("See what came in KJB 4.6", text(R.string.whats_new_show_line, RELEASES.first().name))
+        assertEquals("See what came in KJB 4.6", compose.activity.getString(R.string.whats_new_show_line, RELEASES.first().name))
     }
 
     @Test
@@ -208,7 +209,7 @@ class WhatsNewTest {
         assertTrue(HuddleSettings().sendFile)
         assertEquals(
             "Send a song to a friend. It lands on their phone, ready to play. Or get their copy of a song you don't have.",
-            text(R.string.whats_new_send_text),
+            sharedWords("whats_new_send_text"),
         )
     }
 
@@ -257,15 +258,15 @@ class WhatsNewTest {
         compose.setContent { Shell { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, phase, { change -> settings = change(settings) }, current = 19) } }
         calm()
         // In a Camp: not now.
-        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("whats_new_camp_title")).assertCountEquals(0)
         assertEquals(0, settings.nav.whatsNewSeen)
         phase = CampPhase.ENDED
         calm()
-        compose.onNodeWithText(text(R.string.whats_new_camp_title)).assertExists()
+        compose.onNodeWithText(sharedWords("whats_new_camp_title")).assertExists()
         assertEquals(19, settings.nav.whatsNewSeen)
-        compose.onNodeWithContentDescription(text(R.string.whats_new_skip)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("whats_new_skip")).performClick()
         calm()
-        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("whats_new_camp_title")).assertCountEquals(0)
         assertEquals(19, settings.nav.whatsNewSeen)
     }
 
@@ -280,13 +281,13 @@ class WhatsNewTest {
         }
         // Not seen yet, waiting for the library: the tour comes first.
         calm()
-        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("whats_new_camp_title")).assertCountEquals(0)
         compose.runOnUiThread { tour.start(listOf(TourStop.TABS)) }
         calm()
-        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("whats_new_camp_title")).assertCountEquals(0)
         compose.runOnUiThread { tour.skip() }
         calm()
-        compose.onNodeWithText(text(R.string.whats_new_camp_title)).assertExists()
+        compose.onNodeWithText(sharedWords("whats_new_camp_title")).assertExists()
         assertEquals(19, settings.nav.whatsNewSeen)
     }
 
@@ -295,12 +296,12 @@ class WhatsNewTest {
     @Test
     fun `TalkBack reaches only the card shown, the others measured but silent`() {
         compose.setContent { Shell { WhatsNewSheet(listOf(older)) {} } }
-        compose.onNodeWithText(text(R.string.whats_new_camp_title)).assertExists()
-        compose.onAllNodesWithText(text(R.string.whats_new_mood_title)).assertCountEquals(0)
-        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.onNodeWithText(sharedWords("whats_new_camp_title")).assertExists()
+        compose.onAllNodesWithText(sharedWords("whats_new_mood_title")).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.whats_new_mood_title)).assertExists()
-        compose.onAllNodesWithText(text(R.string.whats_new_camp_title)).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("whats_new_mood_title")).assertExists()
+        compose.onAllNodesWithText(sharedWords("whats_new_camp_title")).assertCountEquals(0)
     }
 
     @Test
@@ -309,10 +310,10 @@ class WhatsNewTest {
         compose.setContent {
             Shell(playing = "Music/Made up/Made-up Wren.mp3") {
                 nav = LocalNavigator.current
-                WhatsNewSheet(listOf(Release(19, "4.2", listOf(WhatsNewCard(R.string.whats_new_lyrics_title, R.string.whats_new_lyrics_text, R.drawable.ic_lyrics, listOf(OwnFaceColor), TryIt.LYRICS))))) {}
+                WhatsNewSheet(listOf(Release(19, "4.2", listOf(WhatsNewCard(strings.getValue("whats_new_lyrics_title"), strings.getValue("whats_new_lyrics_text"), R.drawable.ic_lyrics, listOf(OwnFaceColor), TryIt.LYRICS))))) {}
             }
         }
-        compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
+        compose.onNodeWithText(sharedWords("whats_new_try")).performClick()
         compose.waitForIdle()
         assertEquals(listOf<FullScreen>(FullScreen.FullLyrics), nav.state.views)
     }
@@ -321,16 +322,16 @@ class WhatsNewTest {
     fun `Next walks the cards and turns into Done on the last, which closes the sheet`() {
         var open by mutableStateOf(true)
         compose.setContent { Shell { if (open) WhatsNewSheet(listOf(newer, older)) { open = false } } }
-        compose.onNodeWithText(text(R.string.whats_new_eyebrow, "4.3").uppercase()).assertExists()
-        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.onNodeWithText(sharedWords("whats_new_eyebrow", "4.3").uppercase()).assertExists()
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription(text(R.string.whats_new_card_count, 2, 3)).assertExists()
-        compose.onNodeWithText(text(R.string.whats_new_eyebrow, "4.2").uppercase()).assertExists()
-        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 2, 3)).assertExists()
+        compose.onNodeWithText(sharedWords("whats_new_eyebrow", "4.2").uppercase()).assertExists()
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription(text(R.string.whats_new_card_count, 3, 3)).assertExists()
-        compose.onAllNodesWithText(text(R.string.tour_next)).assertCountEquals(0)
-        compose.onNodeWithText(text(R.string.tour_done)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 3, 3)).assertExists()
+        compose.onAllNodesWithText(sharedWords("tour_next")).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("tour_done")).performClick()
         compose.waitForIdle()
         assertFalse(open)
     }
@@ -339,14 +340,14 @@ class WhatsNewTest {
     fun `Try it shows only with a place to try it, none on a card without one, and the player's only with a song loaded`() {
         compose.setContent { Shell { WhatsNewSheet(listOf(newer, older)) {} } }
         // Send a song here has no place: no Try it.
-        compose.onAllNodesWithText(text(R.string.whats_new_try)).assertCountEquals(0)
-        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.onAllNodesWithText(sharedWords("whats_new_try")).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.whats_new_try)).assertExists()
+        compose.onNodeWithText(sharedWords("whats_new_try")).assertExists()
         // The player's card with nothing in KJB's player: no Try it.
-        compose.onNodeWithText(text(R.string.tour_next)).performClick()
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText(text(R.string.whats_new_try)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("whats_new_try")).assertCountEquals(0)
     }
 
     @Test
@@ -359,7 +360,7 @@ class WhatsNewTest {
                 if (open) WhatsNewSheet(listOf(Release(19, "4.2", listOf(wren)))) { open = false }
             }
         }
-        compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
+        compose.onNodeWithText(sharedWords("whats_new_try")).performClick()
         compose.waitForIdle()
         assertFalse(open)
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
@@ -374,7 +375,7 @@ class WhatsNewTest {
                 WhatsNewSheet(listOf(older)) {}
             }
         }
-        compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
+        compose.onNodeWithText(sharedWords("whats_new_try")).performClick()
         compose.waitForIdle()
         val entry = nav.state.stacks.values.flatten().single { it.page == Page.Huddle() }
         assertTrue(entry.origin != null)
@@ -389,7 +390,7 @@ class WhatsNewTest {
                 WhatsNewSheet(listOf(Release(21, "4.3", listOf(RELEASES.single { it.versionCode == 21 }.cards.single { it.tryIt == TryIt.PHOTO })))) {}
             }
         }
-        compose.onNodeWithText(text(R.string.whats_new_try)).performClick()
+        compose.onNodeWithText(sharedWords("whats_new_try")).performClick()
         compose.waitForIdle()
         val entry = nav.state.stacks.values.flatten().single { it.page == Page.Huddle(profile = true) }
         assertTrue(entry.origin != null)
@@ -400,13 +401,14 @@ class WhatsNewTest {
 
     @Test
     fun `Settings' About row What's new opens the sheet with every release, and search finds it`() {
-        val found = findSettings("new", listOf(SettingText(SettingItem.WHATS_NEW, text(R.string.whats_new_show), null, text(R.string.settings_about))))
+        val found = findSettings("new", listOf(SettingText(SettingItem.WHATS_NEW, sharedWords(SettingItem.WHATS_NEW.title), null, sharedWords(SettingsSection.ABOUT.title))))
         assertEquals(listOf(SettingItem.WHATS_NEW), found)
         assertEquals(SettingsSection.ABOUT, SettingItem.WHATS_NEW.section)
-        val screen = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
+        val screen = uiSources().single { it.name == "SettingsScreen.kt" }.readText()
         val about = screen.substring(screen.indexOf("section(SettingsSection.ABOUT"), screen.indexOf("item(key = \"advanced\""))
-        assertTrue(about.contains("ValueRow(SettingItem.WHATS_NEW, stringResource(R.string.whats_new_show_line, RELEASES.first().name)"))
-        assertTrue(about.contains("{ sheet = SettingsSheet.WHATS_NEW }"))
-        assertTrue(screen.contains("SettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)"))
+        assertTrue(about.contains("phoneRow(SettingItem.WHATS_NEW"))
+        val phone = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
+        assertTrue(phone.contains("SettingItem.WHATS_NEW -> ValueRow(item, stringResource(R.string.whats_new_show_line, RELEASES.first().name), first = first) { sheet = AndroidSettingsSheet.WHATS_NEW }"))
+        assertTrue(phone.contains("AndroidSettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)"))
     }
 }

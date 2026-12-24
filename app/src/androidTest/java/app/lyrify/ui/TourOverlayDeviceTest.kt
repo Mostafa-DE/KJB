@@ -57,9 +57,10 @@ import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import app.lyrify.R
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -81,8 +82,15 @@ class TourOverlayDeviceTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private fun words(id: Int, vararg args: Any): String = context.getString(id, *args)
+    /** :shared-ui's words for [name], filled with [args], as OnboardingScreenDeviceTest reads them: its Res is internal. */
+    private fun sharedWords(name: String, vararg args: Any): String {
+        val res = Class.forName("app.lyrify.sharedui.Res")
+        val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
+        check(all is Map<*, *>)
+        val words = all[name]
+        check(words is StringResource) { name }
+        return runBlocking { getString(words, *args) }
+    }
 
     /**
      * The tour started over [shell] (the whole screen as [phone] sets it, if given), then frames until its first stop has
@@ -117,14 +125,14 @@ class TourOverlayDeviceTest {
     @Test
     fun theCardTitleTakesTheFocusOnEveryStep() {
         startOver { Shell() }
-        compose.onNodeWithText(words(R.string.tour_tabs_title)).assertIsFocused().assert(isHeading())
-        compose.onNodeWithText(words(R.string.tour_next)).performClick()
+        compose.onNodeWithText(sharedWords("tour_tabs_title")).assertIsFocused().assert(isHeading())
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         // Play a song: the row; its Now bar and the lyrics are not there, so the tour passes on to Search after them.
         settle()
-        compose.onNodeWithText(words(R.string.tour_play_title)).assertIsFocused()
-        compose.onNodeWithText(words(R.string.tour_next)).performClick()
+        compose.onNodeWithText(sharedWords("tour_play_title")).assertIsFocused()
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         settle(PASS_MS)
-        compose.onNodeWithText(words(R.string.tour_search_title)).assertIsFocused()
+        compose.onNodeWithText(sharedWords("tour_search_title")).assertIsFocused()
     }
 
     @Test
@@ -137,17 +145,17 @@ class TourOverlayDeviceTest {
             node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
                 ?: node.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text
         }
-        assertEquals(listOf(words(R.string.ob_skip_tour), words(R.string.tour_next)).sorted(), clickable.filterNotNull().sorted())
+        assertEquals(listOf(sharedWords("ob_skip_tour"), sharedWords("tour_next")).sorted(), clickable.filterNotNull().sorted())
     }
 
     @Test
     fun theTitleAndSentenceComeFirstAndTheCardIsOneGroup() {
         startOver { Shell() }
-        compose.onNodeWithText(words(R.string.tour_tabs_title)).assert(SemanticsMatcher.expectValue(SemanticsProperties.TraversalIndex, -1f))
-        compose.onNodeWithText(words(R.string.tour_tabs_body)).assert(SemanticsMatcher.expectValue(SemanticsProperties.TraversalIndex, -1f))
+        compose.onNodeWithText(sharedWords("tour_tabs_title")).assert(SemanticsMatcher.expectValue(SemanticsProperties.TraversalIndex, -1f))
+        compose.onNodeWithText(sharedWords("tour_tabs_body")).assert(SemanticsMatcher.expectValue(SemanticsProperties.TraversalIndex, -1f))
         // The card is one group, the one holding its title, Skip and Next (its scrolling words are a group inside it).
         val card = SemanticsMatcher.expectValue(SemanticsProperties.IsTraversalGroup, true) and
-            hasAnyDescendant(hasText(words(R.string.tour_tabs_title))) and hasAnyDescendant(hasText(words(R.string.tour_next)))
+            hasAnyDescendant(hasText(sharedWords("tour_tabs_title"))) and hasAnyDescendant(hasText(sharedWords("tour_next")))
         compose.onNode(card).assertExists()
     }
 
@@ -157,16 +165,16 @@ class TourOverlayDeviceTest {
         // Your music, Play a song (the row), Find anything, then More tools: the Now bar and the lyrics are passed.
         var cards = 0
         while (compose.runOnIdle { tour.state?.last == false }) {
-            compose.onNodeWithContentDescription(words(R.string.ob_skip_tour)).assertIsDisplayed().assertHasClickAction()
-            compose.onNodeWithText(words(R.string.tour_next)).performClick()
+            compose.onNodeWithContentDescription(sharedWords("ob_skip_tour")).assertIsDisplayed().assertHasClickAction()
+            compose.onNodeWithText(sharedWords("tour_next")).performClick()
             settle(PASS_MS)
             cards++
         }
         assertEquals(3, cards)
         // Nothing plays: Synced lyrics does not apply, so the last of four.
-        compose.onNodeWithText(words(R.string.step_count, 4, 4)).assertIsDisplayed()
-        compose.onNodeWithText(words(R.string.tour_done)).assertIsDisplayed()
-        compose.onNodeWithContentDescription(words(R.string.ob_skip_tour)).performClick()
+        compose.onNodeWithText(sharedWords("step_count", 4, 4)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("tour_done")).assertIsDisplayed()
+        compose.onNodeWithContentDescription(sharedWords("ob_skip_tour")).performClick()
         settle()
         compose.runOnIdle {
             assertNull(tour.state)
@@ -181,8 +189,8 @@ class TourOverlayDeviceTest {
         startOver(DeviceConfigurationOverride.FontScale(2f) then DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp))) { Shell() }
         val root = compose.onRoot().getUnclippedBoundsInRoot()
         val tabs = compose.onNodeWithTag(TABS, useUnmergedTree = true).getUnclippedBoundsInRoot()
-        val title = compose.onNodeWithText(words(R.string.tour_tabs_title)).getUnclippedBoundsInRoot()
-        val next = compose.onNodeWithText(words(R.string.tour_next)).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val title = compose.onNodeWithText(sharedWords("tour_tabs_title")).getUnclippedBoundsInRoot()
+        val next = compose.onNodeWithText(sharedWords("tour_next")).assertIsDisplayed().getUnclippedBoundsInRoot()
         // Below the tabs, never over them, and inside the screen with its button in reach.
         assertTrue("title ${title.top} under tabs ${tabs.bottom}", title.top >= tabs.bottom)
         assertTrue("Next ${next.bottom} on screen ${root.bottom}", next.bottom <= root.bottom)
@@ -192,9 +200,9 @@ class TourOverlayDeviceTest {
     @Test
     fun aSongUnderTheDockIsScrolledIntoViewBeforeTheCardPointsAtIt() {
         val tour = startOver { Shell(songsBelowFold = true) }
-        compose.onNodeWithText(words(R.string.tour_next)).performClick()
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         settle(PASS_MS)
-        compose.onNodeWithText(words(R.string.tour_play_title)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("tour_play_title")).assertIsDisplayed()
         val song = compose.onNodeWithTag(SONG, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val dock = compose.onNodeWithTag(SEARCH, useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("song ${song.bottom} above the dock ${dock.top}", song.bottom <= dock.top)
@@ -204,29 +212,29 @@ class TourOverlayDeviceTest {
     @Test
     fun aPhoneWithNoSongsCountsOnlyTheStepsThatApply() {
         val tour = startOver(songs = false) { Shell(songs = false) }
-        compose.onNodeWithText(words(R.string.step_count, 1, 3)).assertIsDisplayed()
-        compose.onNodeWithText(words(R.string.tour_next)).performClick()
+        compose.onNodeWithText(sharedWords("step_count", 1, 3)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         settle()
         // No song, no Now bar, no song in the player: from step 1 straight to Search, the second of three.
         compose.runOnIdle { assertEquals(TourStop.SEARCH, tour.state?.stop) }
-        compose.onAllNodesWithText(words(R.string.tour_play_title)).fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
-        compose.onNodeWithText(words(R.string.step_count, 2, 3)).assertIsDisplayed()
+        compose.onAllNodesWithText(sharedWords("tour_play_title")).fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+        compose.onNodeWithText(sharedWords("step_count", 2, 3)).assertIsDisplayed()
     }
 
     @Test
     fun whileAControlIsMissingTheCardStaysWithSkipAndTheFocus() {
         // The library has songs, but no row is on screen yet.
         val tour = startOver(songs = true) { Shell(songs = false) }
-        compose.onNodeWithText(words(R.string.tour_next)).performClick()
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         compose.mainClock.advanceTimeBy(WAITING_MS)
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(TourStop.SONG, tour.state?.stop) }
-        compose.onNodeWithText(words(R.string.tour_play_title)).assertIsDisplayed().assertIsFocused()
-        compose.onNodeWithContentDescription(words(R.string.ob_skip_tour)).assertIsDisplayed().assertHasClickAction()
-        compose.onNodeWithText(words(R.string.tour_next)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("tour_play_title")).assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithContentDescription(sharedWords("ob_skip_tour")).assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithText(sharedWords("tour_next")).assertIsDisplayed()
         // The card waits in the middle of the screen.
         val root = compose.onRoot().getUnclippedBoundsInRoot()
-        val title = compose.onNodeWithText(words(R.string.tour_play_title)).getUnclippedBoundsInRoot()
+        val title = compose.onNodeWithText(sharedWords("tour_play_title")).getUnclippedBoundsInRoot()
         assertTrue("title ${title.top} in the middle of ${root.bottom}", title.top > root.bottom / 4 && title.top < root.bottom * 3 / 4)
         // The row never comes: the stop is passed, and the Now bar, with no song played, at once.
         settle(PASS_MS)
@@ -260,11 +268,11 @@ class TourOverlayDeviceTest {
         compose.runOnIdle { assertEquals(TourStop.TABS, tour.state?.stop) }
         // Library's own tabs show in the cut-out: Library is drawn, not a blank page.
         assertEquals(TABS_FILL.toArgb(), pixelAt(tabsAt))
-        compose.onNodeWithText(words(R.string.tour_next)).performClick()
+        compose.onNodeWithText(sharedWords("tour_next")).performClick()
         settle(PASS_MS)
         compose.runOnIdle { assertEquals(TourStop.SONG, tour.state?.stop) }
         assertEquals(SONG_FILL.toArgb(), pixelAt(songAt))
-        compose.onNodeWithContentDescription(words(R.string.ob_skip_tour)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("ob_skip_tour")).performClick()
         settle(PASS_MS)
         compose.runOnIdle { assertNull(tour.state) }
         // Skipped: Library whole, its tabs and its song as they were, without a tab switch.

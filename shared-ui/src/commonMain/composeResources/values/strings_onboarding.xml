@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- "2 of 4" on the first run. -->
+    <!-- "2 of 4" on the first run, "2 of 5" on the tour card. -->
     <string name="step_count">%1$s of %2$s</string>
 
     <!-- First run: Welcome. The three lines are KJB's own, written for it, from no song: the hero sings the middle one. -->
@@ -29,4 +29,113 @@
     <string name="ob_ready_more">You can turn on more in Settings. Lock screen lyrics, headphones and the AI each ask when you use them.</string>
     <string name="ob_take_tour">Take the tour</string>
     <string name="ob_skip_tour">Skip tour</string>
+    <string name="tour_show">Show tour</string>
+    <string name="tour_show_line">Quick look around</string>
+    <string name="whats_new_show">What's new</string>
+
+    <!-- The tour: five steps, each pointing at one control. -->
+    <string name="tour_tabs_title">Your music</string>
+    <string name="tour_tabs_body">Everything on your phone is here. Swipe sideways to move between tabs.</string>
+    <string name="tour_play_title">Play a song</string>
+    <string name="tour_play_body">Tap a song to play it. Tap the bar at the bottom to open the player.</string>
+    <string name="tour_lyrics_title">Synced lyrics</string>
+    <string name="tour_lyrics_body">Lyrics follow the song as it plays. Tap a line to jump to it.</string>
+    <string name="tour_search_title">Find anything</string>
+    <string name="tour_search_body">Search songs, albums, artists, and words in lyrics.</string>
+    <string name="tour_tools_title">More tools</string>
+    <string name="tour_tools_body">Covers and tags, duplicates, tones and the AI live here. Settings has everything else, including this tour.</string>
+    <string name="tour_skip">Skip</string>
+    <string name="tour_back">Back</string>
+    <string name="tour_next">Next</string>
+    <string name="tour_done">Done</string>
+
+    <!-- What's new (WhatsNew.kt): once after an update, and from Settings > About. "New in KJB 4.2". -->
+    <string name="whats_new_eyebrow">New in KJB %1$s</string>
+    <string name="whats_new_skip">Skip What's new</string>
+    <string name="whats_new_try">Try it</string>
+    <!-- A screen reader, as the cards turn: "Card 2 of 5". -->
+    <string name="whats_new_card_count">Card %1$s of %2$s</string>
+    <!-- KJB 4.2's cards. -->
+    <string name="whats_new_camp_title">Camp: listen together</string>
+    <string name="whats_new_camp_text">Start a Camp and your friends hear the same song at the same moment, wherever they are.</string>
+    <string name="whats_new_send_title">Send a song</string>
+    <string name="whats_new_send_text">Send a song to a friend. It lands on their phone, ready to play. Or get their copy of a song you don't have.</string>
+    <string name="whats_new_mood_title">Keep this mood</string>
+    <string name="whats_new_mood_text">Like what's playing? Tap Keep this mood in the player's menu, and the next songs stay like this one.</string>
+    <string name="whats_new_built_title">Built for you</string>
+    <string name="whats_new_built_text">For you is a fresh mix every day. On Repeat keeps the songs you've played most in the last 30 days.</string>
+    <string name="whats_new_lyrics_title">Lyrics you can share</string>
+    <string name="whats_new_lyrics_text">Hold a word in the lyrics and choose your words. Share them as a quote card, copy them, or translate them with your translator app.</string>
+    <!-- KJB 4.3's cards. -->
+    <string name="whats_new_join_title">Who can join your Camp</string>
+    <string name="whats_new_join_text">When you start a Camp, pick who can join: only the friends you invite, friends who ask first, or any friend, up to 10 people.</string>
+    <string name="whats_new_control_title">Share the controls</string>
+    <string name="whats_new_control_text">Tap the faces at the top of a Camp to see who's listening. Let a friend control, and they can skip songs or tap one in the queue to play it for everyone.</string>
+    <string name="whats_new_react_title">React together</string>
+    <string name="whats_new_react_text">In a Camp, tap the smiley on the cover and send a heart, fire or a laugh. Your friends in the Camp see it float up.</string>
+    <string name="whats_new_getting_title">No silence when you join</string>
+    <string name="whats_new_getting_text">Joining a Camp with a song you don't have? Your own music plays on while it comes in, then the Camp's song fades in, in sync.</string>
+    <string name="whats_new_widget_title">Your widget remembers</string>
+    <string name="whats_new_widget_text">When KJB isn't running, the widget still shows the last song you played. Tap Play to carry on.</string>
+    <string name="whats_new_update_title">Updates come to you</string>
+    <string name="whats_new_update_text">When a new KJB is out, KJB asks you to update, so you and your friends stay on the same KJB.</string>
+    <string name="whats_new_photo_title">Your photo in Huddle</string>
+    <string name="whats_new_photo_text">Tap your name at the top of the Huddle page to add a photo. Your friends see it wherever your face shows.</string>
+    <string name="whats_new_face_title">Join from a friend's face</string>
+    <string name="whats_new_face_text">Tap a friend's face to join the Camp they're in, or ask to join. Hosts can invite more friends any time in Who's in the Camp.</string>
+    <!-- KJB 4.4's cards. -->
+    <string name="whats_new_together_title">A Camp needs KJB 4.4</string>
+    <string name="whats_new_together_text">Every phone in a Camp must be on KJB 4.4 so you can all start together. A friend on an older KJB sees "Needs KJB 4.4" until they update.</string>
+    <string name="whats_new_start_title">Everyone starts together</string>
+    <string name="whats_new_start_text">Skip a song, and every phone fades out and starts the next one at the same moment. You see "Starting together" for about a second. That's the show 🎸</string>
+    <string name="whats_new_pause_title">Pause is yours</string>
+    <string name="whats_new_pause_text">In a Camp, Pause stops your own phone only. Tap Play and you are back in step with everyone.</string>
+    <string name="whats_new_queue_title">The host's Camp queue</string>
+    <string name="whats_new_queue_text">The host sees every song still to come. Tap one to play it now, tap the X to take it out, or drag it to move it.</string>
+    <string name="whats_new_react18_title">18 reactions that move</string>
+    <string name="whats_new_react18_text">Tap the smiley on the cover for the six you send most, and the arrow for all 18. Seventeen are animated. Rock on 🤘</string>
+    <string name="whats_new_steady_title">No cut-outs</string>
+    <string name="whats_new_steady_text">A call, a voice note or switching apps no longer takes you out of the Camp. Your music holds, and Play brings you back at the Camp's place.</string>
+    <string name="whats_new_share_title">Songs from friends</string>
+    <string name="whats_new_share_text">A song a friend sends now shows as a card at once. If you already have it, the card says "Already in your library" and nothing downloads.</string>
+    <string name="whats_new_camps_title">Your Camps in Insights</string>
+    <string name="whats_new_camps_text">See the time you listened together, who you listened with most, and the songs played most in Camps. It stays on your phone.</string>
+    <!-- KJB 4.4.1's cards. -->
+    <string name="whats_new_smooth_title">Smoother Camps</string>
+    <string name="whats_new_smooth_text">Phones in a Camp now stay in step quietly, with far fewer of the clicks you could hear before. When the host skips or seeks, every phone follows sooner. Turn it up 🤘</string>
+    <string name="whats_new_sorted_title">Sent to you, your way</string>
+    <string name="whats_new_sorted_text">Tap Everyone at the top of Sent to you to see one friend's cards. Play or Shuffle them all, or touch and hold a card to pick a few.</string>
+    <!-- KJB 4.4.2's cards. -->
+    <string name="whats_new_speed_title">Smoother speed changes</string>
+    <string name="whats_new_speed_text">Change speed with Keep pitch on and you hear far fewer clicks. The same goes for the small speed changes that keep a Camp in step, and songs in a Camp start more cleanly too. Rock on 🤘</string>
+    <string name="whats_new_listeners_title">Listeners take over</string>
+    <string name="whats_new_listeners_text">If a Camp's host drops out without a word, a friend who is still listening takes over, not one who stepped away. Who's in the Camp lists the listeners first.</string>
+    <string name="whats_new_camp_queue_title">The Camp queue, for everyone</string>
+    <string name="whats_new_camp_queue_text">In a friend's Camp you see every song still to come, and Play next adds to the Camp when you can add. Tap Listen on my own and that queue is yours to shuffle and change. Turn it up 🤘</string>
+    <string name="whats_new_fixes_title">Little things, sorted</string>
+    <string name="whats_new_fixes_text">Audio offload says why it is off. A folder book's sleep timer offers End of chapter once. While you listen privately, KJB says that nothing is shared.</string>
+    <!-- KJB 4.5's cards. -->
+    <string name="whats_new_shout_title">Shout it out</string>
+    <string name="whats_new_shout_text">In a Camp, tap the smiley by the song title for lines like This riff! 🎸 and Turn it up 🔊, six new hearts, and Celebrate to make it rain. Want it clean? Turn on Clean words in Camp settings. Rock on 🤘</string>
+    <string name="whats_new_dedicate_title">Dedicate a song</string>
+    <string name="whats_new_dedicate_text">Adding one song to a Camp? Dedicate it to a friend there, with a note if you like. Everyone sees it when the song starts, and your friend can send back ❤️ Thanks.</string>
+    <string name="whats_new_suggest_title">Suggest it, skip it</string>
+    <string name="whats_new_suggest_text">Can't add songs to the Camp? Suggest one, and the host adds it or says not now. Song not doing it for you? Tap Skip? and the host sees how many want to skip.</string>
+    <string name="whats_new_exit_title">Come and go like a rock star</string>
+    <string name="whats_new_exit_text">Off for a drink? Tap Grabbing a drink 🍺 in Who's in the Camp. Heading out? Say goodbye on your way. Hosts close the show with one line, like Thank you, goodnight! 🤘, or pass the mic to a friend.</string>
+    <string name="whats_new_recap_title">Your Camp recap</string>
+    <string name="whats_new_recap_text">When a Camp ends, you get a recap: the song of the night, the dedications, the loudest cheers and who showed up. Save the setlist as a playlist, and find past shows in Insights. Only the recap is kept, on your phone.</string>
+    <string name="whats_new_social_title">Best with everyone on 4.5</string>
+    <string name="whats_new_social_text">Friends on KJB 4.4 still join your Camp and stay in step, without the new Camp fun. If the host is on KJB 4.4, the fun waits until they update.</string>
+    <!-- KJB 4.6's cards. -->
+    <string name="whats_new_added_by_title">Who brought that song?</string>
+    <string name="whats_new_added_by_text">In a Camp, a friend's face shows by the title when their song starts. Tap it to see who added it.</string>
+    <string name="whats_new_stage_title">Your songs make the stage</string>
+    <string name="whats_new_stage_text">A song you dedicate in a Camp now keeps your name and message, even when the host changes.</string>
+    <string name="whats_new_crew_title">Bring your crew</string>
+    <string name="whats_new_crew_text">Listening in a friend's Camp? Invite another friend in, and the host lets them join with one tap.</string>
+    <string name="whats_new_pit_title">Make new friends in the pit</string>
+    <string name="whats_new_pit_text">Met someone great in a Camp? Tap Add friend on their row in Who's in the Camp.</string>
+    <string name="whats_new_one_row_title">One row, more music</string>
+    <string name="whats_new_one_row_text">The player shows one row under the title. Help slides in when you need it, and Mood sits up top.</string>
 </resources>
