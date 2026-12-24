@@ -9,6 +9,7 @@ import app.lyrify.phoneLog
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
 import app.lyrify.stats.PlaysSchema
+import app.lyrify.syncFile
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
@@ -109,7 +110,7 @@ class IosHuddleGraph(
     internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, it, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble) }
 
     val huddle = Huddle(
-        OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, log),
+        OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, ::syncFile, log),
         HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log),
         host,
         listOf(host, domain),
