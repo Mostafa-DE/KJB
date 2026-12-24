@@ -562,7 +562,7 @@ fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: Stri
                     } else {
                         FriendSongButton(friend.friend, play.song, offer, copy, Modifier.weight(1f), compact = true, onPlay = onPlay)
                     }
-                    ChromeIconButton(glyph(Glyph.SEND), stringResource(Res.string.huddle_send_song_to, name), onSend, tint = BrandLilac)
+                    if (LocalUiGraph.current.features.sendSongs) ChromeIconButton(glyph(Glyph.SEND), stringResource(Res.string.huddle_send_song_to, name), onSend, tint = BrandLilac)
                 }
             }
         }
