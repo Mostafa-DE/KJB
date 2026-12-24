@@ -355,17 +355,14 @@ class SongActions(
     /**
      * A double tap's heart ([FavouriteTarget]), which only ever adds: one not a favourite in [now] becomes one, with
      * Undo; one that is already (an artist also through a whole tag's heart, [artistHearts], read in [library]) stays as
-     * it is, and the toast says so. With no [now], as nothing could be read, nobody knows which: nothing is saved, and the
-     * toast says that.
+     * it is, and the toast says so. While nothing can be read nobody knows which: it is saved as a new one, with no Undo.
      */
-    suspend fun addFavourite(target: FavouriteTarget, now: PlaylistsState?, library: Library?): Outcome = when (target) {
-        is FavouriteTarget.Song -> {
-            val stored = now?.favouriteSongs ?: return Outcome(Said.NotSaved)
-            if (stored.any { it.path == target.ref.path }) Outcome(Said.AlreadyFavourite) else favourite(listOf(target.ref), stored)
-        }
+    suspend fun addFavourite(target: FavouriteTarget, now: PlaylistsState, library: Library?): Outcome = when (target) {
+        is FavouriteTarget.Song ->
+            if (now.favouriteSongs.any { it.path == target.ref.path }) Outcome(Said.AlreadyFavourite) else favourite(listOf(target.ref), now.favouriteSongs)
         is FavouriteTarget.Collection -> {
             val collection = target.collection
-            val stored = now?.favouriteCollections ?: return Outcome(Said.NotSaved)
+            val stored = now.favouriteCollections
             val on = if (collection.kind == CollectionKind.ARTIST && library != null) artistHearts(collection.key, stored, library).isNotEmpty() else collection in stored
             if (on) Outcome(Said.AlreadyFavourite) else favourite(collection, on = true)
         }
