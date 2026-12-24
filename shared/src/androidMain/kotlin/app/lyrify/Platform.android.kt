@@ -1,10 +1,11 @@
 package app.lyrify
 
 import android.os.SystemClock
-import okio.Buffer
 import okio.Path
-import okio.Source
+import java.io.ByteArrayOutputStream
 import java.text.Normalizer
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
 
 actual fun normalize(text: String, form: NormalForm): String = Normalizer.normalize(
     text,
@@ -62,4 +63,26 @@ actual fun upperCodePoint(codePoint: Int): Int = Character.toUpperCase(codePoint
 
 actual fun isLatin(codePoint: Int): Boolean = Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN
 
-internal actual fun inflaterInput(data: ByteArray): Source = Buffer().write(data)
+internal actual fun latin1(bytes: ByteArray): String = String(bytes, Charsets.ISO_8859_1)
+
+internal actual fun utf16(bytes: ByteArray, littleEndian: Boolean): String = String(bytes, if (littleEndian) Charsets.UTF_16LE else Charsets.UTF_16BE)
+
+internal actual fun inflate(data: ByteArray, maxBytes: Long): ByteArray? {
+    val inflater = Inflater()
+    return try {
+        inflater.setInput(data)
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (!inflater.finished()) {
+            val read = inflater.inflate(buffer)
+            if (read == 0 && (inflater.needsInput() || inflater.needsDictionary())) return null
+            out.write(buffer, 0, read)
+            if (out.size() > maxBytes) return null
+        }
+        out.toByteArray()
+    } catch (_: DataFormatException) {
+        null
+    } finally {
+        inflater.end()
+    }
+}

@@ -1,5 +1,6 @@
 package app.lyrify.lyrics
 
+import app.lyrify.inflate
 import app.lyrify.lyrics.LyricsTagFixtures.LATIN1
 import app.lyrify.lyrics.LyricsTagFixtures.UTF16
 import app.lyrify.lyrics.LyricsTagFixtures.UTF16BE
@@ -16,6 +17,7 @@ import okio.use
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
@@ -171,5 +173,22 @@ class EmbeddedLyricsTest {
         }
         val badSum = whole.copyOf().also { it[it.lastIndex] = (it.last() + 1).toByte() }
         assertNull(read("sum.mp3", LyricsTagFixtures.mp3(frame("USLT", badSum, version = 3, flags = 0x80), version = 3)))
+    }
+
+    /** On the JVM through java.util.zip, on the simulator through the iPhone's; EmbeddedLyricsParityTest can't run that one. */
+    @Test
+    fun `this platform's own inflate gives a stream whole or not at all`() {
+        // Random bytes don't shrink: the stream and what comes out both run over several of Okio's 8 KiB segments.
+        val body = Random(6).nextBytes(20_000)
+        val stream = Buffer().also { out -> DeflaterSink(out, Deflater()).use { it.write(Buffer().write(body), body.size.toLong()) } }.readByteArray()
+        assertContentEquals(body, inflate(stream, body.size.toLong()))
+        assertNull(inflate(stream, body.size - 1L), "over the limit")
+        assertContentEquals(body, inflate(stream + "made-up junk".encodeToByteArray(), body.size.toLong()), "bytes after the end")
+        assertNull(inflate(byteArrayOf(0x78, 0x20) + stream.copyOfRange(2, stream.size), body.size.toLong()), "a preset dictionary")
+        (0 until stream.size step 97).plus(stream.size - 8 until stream.size).forEach { at ->
+            assertNull(inflate(stream.copyOf(at), body.size.toLong())?.takeIf { it.isNotEmpty() }, "cut to $at")
+            val flipped = stream.copyOf().also { it[at] = (it[at].toInt() xor 0x01).toByte() }
+            inflate(flipped, 2L * body.size)?.let { assertContentEquals(body, it, "byte $at changed") }
+        }
     }
 }
