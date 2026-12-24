@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_lyrics">Share lyrics</string>
+    <!-- What one Share offers for a song with lyrics: its file, or its lyrics; a screen reader says share_song and share_lyrics. -->
+    <string name="share_pick_song">Song</string>
+    <string name="share_pick_lyrics">Lyrics</string>
+    <string name="share_song">Share song</string>
+    <string name="share_as_text">As text</string>
+    <string name="share_as_text_line">The words, without times</string>
+    <string name="share_lyrics_file">Lyrics file</string>
+    <string name="share_lyrics_file_line">The synced .lrc, as it is</string>
+</resources>

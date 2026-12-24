@@ -28,9 +28,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
 /** The hold the pipeline keeps on one song while it handles it ([LyricsPipeline.holding]): the editor's writes wait for it. */
@@ -73,33 +71,6 @@ enum class LrcUndone {
     /** Nothing changed; the Undo waits to be tried again. */
     FAILED,
 }
-
-/**
- * The bytes of the `.lrc` at [path] when it is a regular file (never through a link) of at most 1 MiB; null for anything
- * else (missing, a link, a folder, larger). Blocking; throws an IOException when it cannot be read.
- */
-fun readSidecar(path: Path): ByteArray? {
-    val attributes = try {
-        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-    } catch (_: NoSuchFileException) {
-        return null
-    }
-    if (!attributes.isRegularFile || attributes.size() > MAX_LRC_BYTES) return null
-    // Read no further than the size just seen (a file that grew meanwhile is being written: not read now), never through a link.
-    val size = attributes.size().toInt()
-    return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
-        val buffer = ByteArray(size + 1)
-        var read = 0
-        while (read < buffer.size) {
-            val n = input.read(buffer, read, buffer.size - read)
-            if (n < 0) break
-            read += n
-        }
-        if (read > size) null else buffer.copyOf(read)
-    }
-}
-
-private const val MAX_LRC_BYTES: Long = 1024 * 1024
 
 /**
  * The sync editor's writes, one song at a time with the pipeline ([hold]). Save writes the lines as the song's `.lrc` in
