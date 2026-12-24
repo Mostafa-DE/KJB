@@ -857,7 +857,7 @@ private val NotificationButtons.detail: Int
         NotificationButtons.SHUFFLE_REPEAT -> R.string.set_nbtn_shuffle_detail
     }
 
-/** A Library tab's name, for Settings and for the Library itself. */
+/** A Library tab's name in Settings; Library itself reads [words]. */
 @get:StringRes
 val LibraryTab.label: Int
     get() = when (this) {
