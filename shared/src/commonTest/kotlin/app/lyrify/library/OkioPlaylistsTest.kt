@@ -18,11 +18,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
-import okio.Sink
 import okio.Source
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -212,7 +212,8 @@ class OkioPlaylistsTest {
         var full = false
         var locked = false
         val disk = object : ForwardingFileSystem(files) {
-            override fun sink(file: Path, mustCreate: Boolean): Sink = if (full) throw IOException("no space left") else super.sink(file, mustCreate)
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
+                if (full) throw IOException("no space left") else super.openReadWrite(file, mustCreate, mustExist)
 
             override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
         }
