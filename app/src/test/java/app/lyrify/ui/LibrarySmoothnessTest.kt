@@ -1351,31 +1351,6 @@ class LibrarySmoothnessTest {
         }
     }
 
-    /**
-     * How many times each composable named in [names] (its full name) ran its body while [block] ran, from the trace
-     * markers Compose's compiler puts in each one.
-     */
-    @OptIn(InternalComposeTracingApi::class)
-    private fun composed(vararg names: String, block: () -> Unit): Map<String, Int> {
-        val counts = names.associateWith { AtomicInteger() }
-        var on = true
-        Composer.setTracer(object : CompositionTracer {
-            override fun isTraceInProgress(): Boolean = on
-
-            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
-                names.firstOrNull { info.startsWith("$it ") }?.let { counts.getValue(it).incrementAndGet() }
-            }
-
-            override fun traceEventEnd() = Unit
-        })
-        try {
-            block()
-        } finally {
-            on = false
-        }
-        return counts.mapValues { it.value.get() }
-    }
-
     /** A ledger's entries that tell [compared] each time they are compared with another map, or read for the sort sheet's counts. */
     private class Counted(entries: Map<String, LedgerEntry>, private val compared: () -> Unit) : HashMap<String, LedgerEntry>(entries) {
         override fun equals(other: Any?): Boolean = super.equals(other).also { compared() }
@@ -1485,4 +1460,29 @@ class LibrarySmoothnessTest {
         sizeBytes = 4_000_000,
         mimeType = "audio/mpeg",
     )
+}
+
+/**
+ * How many times each composable named in [names] (its full name) ran its body while [block] ran, from the trace
+ * markers Compose's compiler puts in each one.
+ */
+@OptIn(InternalComposeTracingApi::class)
+internal fun composed(vararg names: String, block: () -> Unit): Map<String, Int> {
+    val counts = names.associateWith { AtomicInteger() }
+    var on = true
+    Composer.setTracer(object : CompositionTracer {
+        override fun isTraceInProgress(): Boolean = on
+
+        override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+            names.firstOrNull { info.startsWith("$it ") }?.let { counts.getValue(it).incrementAndGet() }
+        }
+
+        override fun traceEventEnd() = Unit
+    })
+    try {
+        block()
+    } finally {
+        on = false
+    }
+    return counts.mapValues { it.value.get() }
 }

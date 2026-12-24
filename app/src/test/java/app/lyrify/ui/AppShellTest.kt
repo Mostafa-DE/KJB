@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -696,6 +697,30 @@ class AppShellTest {
         // Library's Songs marks its rows, for the tour's Play a song: a late song times out here, a missing mark fails below.
         compose.waitUntil("Library's song shows", 5_000) { compose.onAllNodesWithContentDescription("Paper Lantern", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(1, tour.targets.of(TourStop.SONG).size)
+    }
+
+    @Test
+    fun aSongThatStartsDrawsNoLibraryTabAgain() {
+        // The shell reads the song KJB plays, and passes Library the tour's marks each time it draws.
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil("the queues are read", 30_000) { Shadows.shadowOf(Looper.getMainLooper()).idle().let { core.ready.value } }
+        val before = core.book.value
+        val lantern = song("Music/Paper Lantern.mp3").path
+        showShell(Tour(), track = null)
+        val row = SemanticsMatcher("Paper Lantern's row") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Paper Lantern, Wren") } == true }
+        compose.waitUntil("Library's song shows", 10_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        try {
+            val drawn = composed("app.lyrify.ui.AppShell", "app.lyrify.ui.LibraryPage", "app.lyrify.ui.SongsTab") {
+                compose.onNode(row).performClick()
+                compose.waitUntil("KJB plays it", 10_000) { Shadows.shadowOf(Looper.getMainLooper()).idle().let { PlayerGraph.connection(compose.activity).ui.value?.item?.song?.path == lantern } }
+                compose.waitForIdle()
+            }
+            assertTrue("$drawn", drawn.getValue("app.lyrify.ui.AppShell") > 0)
+            assertEquals("$drawn", listOf(0, 0), listOf(drawn["app.lyrify.ui.LibraryPage"], drawn["app.lyrify.ui.SongsTab"]))
+        } finally {
+            compose.runOnUiThread { core.change { before } }
+        }
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
