@@ -184,7 +184,17 @@ class FolderSource(
         val songs = mutableListOf<SongRef>()
         val there = mutableListOf<SongRef>()
         val failed = mutableListOf<String>()
-        wanted.groupBy { file -> Triple(file.from, file.folders.map { normalize(it, NormalForm.NFC) }, normalize(file.name.substringBeforeLast('.'), NormalForm.NFC)) }.forEach { (song, group) ->
+        // Picked by itself, any file is told of; a folder may hold covers and notes, which nobody asked for.
+        val notPlayable = others.filter { it.folders.isEmpty() || it.type in NOT_PLAYABLE }.map { it.name }
+        var noRoom = 0
+        fun soFar() = Imported(songs.toList(), there.toList(), notPlayable, failed.toList(), noRoom)
+        val groups = wanted.groupBy { file -> Triple(file.from, file.folders.map { normalize(it, NormalForm.NFC) }, normalize(file.name.substringBeforeLast('.'), NormalForm.NFC)) }
+        groups.entries.forEachIndexed { done, (song, group) ->
+            if (noRoom > 0) {
+                noRoom++
+                return@forEachIndexed
+            }
+            onSong(done, groups.size, soFar())
             val folder = song.second.fold(root) { at, name -> safeStem(name, "Music").let { at / if (at == root && it.equals(APP_DATA, ignoreCase = true)) "$it (2)" else it } }
             val base = safeStem(song.third, "Song")
             // Whole before it's in [root], so a copy cut short is never listed.
@@ -215,14 +225,15 @@ class FolderSource(
                     }
                     left.removeAt(0)
                 }
+            } catch (_: NoRoomException) {
+                noRoom++
             } catch (e: IOException) {
                 failed += left.map { it.name }
             } finally {
                 parts.values.forEach { files.delete(it) }
             }
         }
-        // Picked by itself, any file is told of; a folder may hold covers and notes, which nobody asked for.
-        Imported(songs, there, others.filter { it.folders.isEmpty() || it.type in NOT_PLAYABLE }.map { it.name }, failed)
+        soFar().also { onSong(groups.size, groups.size, it) }
     }
 
     /** What tells the file at [path] from others: a song's audio, so new tags or another export of it make no difference, else every byte. */
