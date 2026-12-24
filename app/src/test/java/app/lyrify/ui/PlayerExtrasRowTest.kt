@@ -40,8 +40,10 @@ import app.lyrify.library.song
 import app.lyrify.player.AbPart
 import app.lyrify.player.CampPart
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
+import app.lyrify.player.Repeat
 import app.lyrify.player.ShuffleStep
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
@@ -64,7 +66,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -348,7 +349,24 @@ class PlayerExtrasRowTest {
     }
 
     @Test
-    fun theSecondRowAsksTheRealPlayerForTheCampLiveNow() = assertSame(CampPart.liveCamp, PlayerGraph.connection(compose.activity).liveCamp)
+    fun onTheLiveCampsQueueTheSecondRowOverTheRealPlayerHasNoShuffleAndNoRepeat() {
+        val connection = PlayerGraph.connection(compose.activity)
+        val queue = QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.CAMP, "camp-1", "Kit's Camp"), now = 1).book
+        val ui = PlayerUi(queue, queue.current!!, queue.current!!.items[0], seed, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
+        compose.setContent { Shell(1f) { SecondaryRow(ui, connection, onQueue = {}, onLibrary = {}) } }
+        val toggles = listOf(R.string.player_shuffle_off, R.string.player_repeat_off).map { words(it) }
+        for (toggle in toggles) compose.onNodeWithContentDescription(toggle).assertExists()
+        @Suppress("UNCHECKED_CAST")
+        val live = CampPart::class.java.getDeclaredField("_liveCamp").apply { isAccessible = true }.get(null) as MutableStateFlow<String?>
+        try {
+            live.value = "camp-1"
+            compose.waitForIdle()
+            for (toggle in toggles) compose.onNodeWithContentDescription(toggle).assertDoesNotExist()
+            compose.onNodeWithContentDescription(sharedWords("player_queue")).assertExists()
+        } finally {
+            live.value = null
+        }
+    }
 
     @Composable
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
