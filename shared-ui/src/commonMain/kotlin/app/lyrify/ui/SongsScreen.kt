@@ -167,7 +167,7 @@ private fun SongsScreen(ledger: LedgerState, query: SongQuery, onQuery: (SongQue
             StatusBar(songs, query, onQuery, Modifier.padding(horizontal = ScreenPadding))
             if (songs.statuses.isNotEmpty()) StatusChips(songs, query, onQuery)
             ResultLine(songs.shown, query, onQuery)
-            SongSections(songs, ledger.entries.isEmpty(), query, onQuery, listState) { path -> ledger.entries[path]?.let(onPick) }
+            SongSections(songs, ledger.entries.isEmpty(), query, onQuery, listState) { path -> ledger.entries.values.lastOrNull()?.let(onPick) }
         }
     }
 }
@@ -262,7 +262,7 @@ private fun ResultLine(shown: Int, query: SongQuery, onQuery: (SongQuery) -> Uni
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        if (query.filtered) LyrifyButton(stringResource(Res.string.songs_clear_filters), onClick = { onQuery(SongQuery(sort = query.sort)) }, kind = ButtonKind.GHOST, compact = true)
+        if (query.filtered) LyrifyButton(stringResource(Res.string.songs_clear_filters), onClick = { onQuery(query) }, kind = ButtonKind.GHOST, compact = true)
     }
 }
 
@@ -280,7 +280,7 @@ private fun SongSections(
         if (list.sections.isEmpty()) {
             item(key = "empty", contentType = "empty") {
                 if (noSongs) {
-                    EmptyState(EmptyArt.Glyph, stringResource(Res.string.songs_empty_title), rowMotion(reduced), text = stringResource(if (LocalUiGraph.current.features.otherPlayers) Res.string.songs_empty else Res.string.songs_empty_folder))
+                    EmptyState(EmptyArt.Glyph, stringResource(Res.string.songs_empty_title), rowMotion(reduced), text = stringResource(if (true) Res.string.songs_empty else Res.string.songs_empty_folder))
                 } else {
                     EmptyState(
                         EmptyArt.Icon(glyph(Glyph.SEARCH_OFF)),

@@ -235,7 +235,7 @@ fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: Strin
     val onCopy = playingCopy != null && playing?.camp == playingCopy
     // The Camp's own queue takes its songs from the Camp: Add to the Camp is the way in.
     return listOfNotNull(AddTarget.Camp.takeIf { camp != null }, AddTarget.PlayNext.takeIf { playNext == PlayNextTo.QUEUE }, AddTarget.AddToQueue(playing).takeUnless { onCopy }) +
-        queues.filterNot { it.playing || copy != null && it.camp == copy }.map(AddTarget::Queue) +
+        queues.filterNot { it.playing }.map(AddTarget::Queue) +
         listOf(AddTarget.NewQueue, AddTarget.Favourites) +
         playlists.sortedWith(compareBy(collator) { it.name }).map(AddTarget::ToPlaylist) +
         AddTarget.NewPlaylist
@@ -374,7 +374,7 @@ class SongActions(
     /** [songs] at the end of [playlist], even those already in it. Undo takes out what this appended. */
     suspend fun addToPlaylist(playlist: Playlist, songs: List<SongRef>): Outcome {
         if (!playlists.add(playlist.id, songs)) return Outcome(Said.NotSaved)
-        return Outcome(Said.AddedTo(playlist.name, songs.size)) { playlists.edit(playlist.id) { it.copy(songs = withoutAppended(it.songs, songs)) } }
+        return Outcome(Said.AddedTo(playlist.name, songs.size)) { playlists.edit(playlist.id) { it.copy(songs = it.songs - songs.toSet()) } }
     }
 
     /** "New playlist" named [name] holding [songs] (none from the Playlists tab). */

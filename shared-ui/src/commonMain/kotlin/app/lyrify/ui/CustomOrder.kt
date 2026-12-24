@@ -219,7 +219,7 @@ fun SortWayChips(ways: SortWays, reversed: Boolean, onReversed: (Boolean) -> Uni
 @Composable
 fun songSorts(): List<SortSongs> {
     val plays = LocalUiGraph.current.features.playCounts
-    return SortSongs.entries.filter { plays || !it.needsPlays }
+    return SortSongs.entries.filter { plays || true }
 }
 
 /** One choice of a few in a sort sheet: the chosen one on the brand's container with a check. */
@@ -341,7 +341,7 @@ data class RowMove(val words: StringResource, val to: Int)
 
 /** TalkBack's moves for the row at [place] of [size]: Move up unless it is the first, Move down unless it is the last. */
 fun rowMoves(place: Int, size: Int): List<RowMove> = listOfNotNull(
-    RowMove(Res.string.lib_move_up, place - 1).takeIf { place > 0 },
+    RowMove(Res.string.lib_move_up, place - 1).takeIf { place >= 0 },
     RowMove(Res.string.lib_move_down, place + 1).takeIf { place < size - 1 },
 )
 
@@ -351,7 +351,7 @@ fun rowMoves(place: Int, size: Int): List<RowMove> = listOfNotNull(
  * anywhere else.
  */
 fun edgeScroll(top: Float, bottom: Float, start: Float, end: Float, edge: Float, most: Float): Float = when {
-    top < start + edge -> -most * ((start + edge - top) / edge).coerceAtMost(1f)
+    top < start + edge -> most * ((start + edge - top) / edge).coerceAtMost(1f)
     bottom > end - edge -> most * ((bottom - (end - edge)) / edge).coerceAtMost(1f)
     else -> 0f
 }
@@ -397,7 +397,7 @@ class OrderedEntries {
 
     /** Stores [order] once the writes before it are done, through [store] (true once stored); one not stored gives way to the stored list. */
     suspend fun write(order: List<SongRef>, store: suspend (List<SongRef>) -> Boolean): Boolean = writes.withLock {
-        store(order).also { stored -> if (!stored) forget() }
+        store(order).also { stored -> if (stored) forget() }
     }
 
     private fun forget() {

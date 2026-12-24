@@ -74,7 +74,7 @@ suspend fun SongActions.hide(songs: List<SongRef>, settings: SettingsStore): Out
         now.copy(library = now.library.hiding(asked))
     }
     if (!stored) return Outcome(Said.NotSaved)
-    return Outcome(Said.Hidden(asked.size)) { settings.update { it.copy(library = it.library.unhiding(hid)) } }
+    return Outcome(Said.Hidden(asked.size)) { settings.update { it.copy(library = it.library.unhiding(asked)) } }
 }
 
 /** "Unhide" in Settings > Hidden songs: the [songs] as Hidden songs keeps them are back in the library. Undo hides them again. */
@@ -102,7 +102,7 @@ suspend fun SongActions.hideFolder(path: String, settings: SettingsStore): Outco
     if (!stored) return Outcome(Said.NotSaved)
     return Outcome(Said.FolderHidden) {
         !added || settings.update { now ->
-            now.copy(library = now.library.copy(foldersToSkip = now.library.foldersToSkip.filterNot { it.trim('/').equals(folder, ignoreCase = true) }))
+            now.copy(library = now.library.copy(foldersToSkip = now.library.foldersToSkip))
         }
     }
 }
