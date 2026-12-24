@@ -1,5 +1,6 @@
 package app.lyrify.books
 
+import app.lyrify.data.ReadAgain
 import app.lyrify.library.Song
 import app.lyrify.player.Speed
 import kotlinx.coroutines.CancellationException
@@ -13,9 +14,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -168,6 +170,25 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         return copy(books = keepNewest(books - keysOf(book).toSet() + (book.id to entry)))
     }
 
+    /**
+     * What was played, set and marked while `books.json` could not be read, over what it [kept] ([BookStore]): a book heard
+     * or finished meanwhile stays where it is now, and what was not set for it meanwhile is as kept.
+     */
+    fun over(kept: BookState): BookState = BookState(
+        keepNewest(
+            kept.books + books.mapValues { (id, now) ->
+                val was = kept.books[id] ?: return@mapValues now
+                (if (now.lastPlayedAt != null || now.finished) now else was).copy(
+                    speed = now.speed ?: was.speed,
+                    lastPlayedAt = now.lastPlayedAt ?: was.lastPlayedAt,
+                    chapters = now.chapters ?: was.chapters,
+                    chaptersStamp = now.chaptersStamp ?: was.chaptersStamp,
+                )
+            },
+        ),
+        marks.over(kept.marks),
+    )
+
     companion object {
         const val MAX_BOOKS: Int = 200
         const val MAX_CHAPTERS: Int = 2_000
@@ -196,7 +217,8 @@ interface BookStorage {
 
 /**
  * The books of the whole app, one per process (`BooksGraph.store`): the [state] kept in `books.json`, read once
- * ([ready]); every change is stored. The screens and the player's service change it. Main thread.
+ * ([ready]), or later by itself when it cannot be read yet; every change is stored. The screens and the player's service
+ * change it. Main thread.
  */
 class BookStore(private val storage: BookStorage, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val _state = MutableStateFlow(BookState())
@@ -206,7 +228,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
     /**
-     * Whether `books.json` was read: false when it could not be, and then nothing is written over it, so a backup leaves
+     * Whether `books.json` was read: false while it could not be, and then nothing is written over it, so a backup leaves
      * the books out and a restore of them fails.
      */
     var readable: Boolean = false
@@ -220,21 +242,28 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
 
     init {
         scope.launch {
-            val read = try {
-                storage.load()
+            val kept = try {
+                ReadAgain().reading<BookState?>(flow { emit(storage.load()) }) { e ->
+                    notRead(e)
+                    null
+                }.filterNotNull().first()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Read as no books, so the library still loads; the file is left as it is, nothing written over it.
-                log("books not read: ${e::class.simpleName}")
-                null
+                return@launch notRead(e)
             }
-            read?.let { _state.value = it }
-            readable = read != null
+            _state.value = _state.value.over(kept)
+            readable = true
             // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { writing.withLock { storage.save(_state.value) } } }
+            launch(start = CoroutineStart.UNDISPATCHED) { _state.dropWhile { it == kept }.collect { writing.withLock { storage.save(_state.value) } } }
             _ready.value = true
         }
+    }
+
+    /** Read as no books, so the library still loads; the file is left as it is, nothing written over it. */
+    private fun notRead(e: Exception) {
+        log("books not read: ${e::class.simpleName}")
+        _ready.value = true
     }
 
     /**
