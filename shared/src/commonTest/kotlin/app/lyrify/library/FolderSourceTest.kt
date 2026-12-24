@@ -300,7 +300,7 @@ class FolderSourceTest {
             // Until three more are being read beside it, then a moment in which a fifth would show.
             runBlocking {
                 withTimeoutOrNull(20.seconds) { while (synchronized(lock) { most } < 4) delay(5.milliseconds) }
-                withTimeoutOrNull(30.milliseconds) { while (synchronized(lock) { most } < 5) delay(5.milliseconds) }
+                withTimeoutOrNull(200.milliseconds) { while (synchronized(lock) { most } < 5) delay(5.milliseconds) }
             }
             synchronized(lock) { reading-- }
             TagsRead.Read(song.copy(artist = "Wren"))
@@ -598,10 +598,13 @@ class FolderSourceTest {
 
     @Test
     fun `two songs whose names differ only in the type's capitals are both imported`() = runTest {
-        val imported = source.importFiles(listOf(picked("01.mp3", "bell"), picked("01.MP3", "lantern"), picked("01.lrc", "bell words")))
+        val two = listOf(picked("01.mp3", "bell"), picked("01.MP3", "lantern"), picked("01.lrc", "bell words"))
+        val imported = source.importFiles(two)
 
         assertEquals(Imported(listOf(SongRef("kjb-docs:/01.mp3"), SongRef("kjb-docs:/01 (2).mp3")), emptyList(), emptyList(), emptyList()), imported)
         assertEquals(mapOf("01.mp3" to "bell", "01.lrc" to "bell words", "01 (2).mp3" to "lantern"), held())
+        assertEquals(imported.songs, source.importFiles(two).alreadyThere)
+        assertEquals(3, held().size)
     }
 
     @Test

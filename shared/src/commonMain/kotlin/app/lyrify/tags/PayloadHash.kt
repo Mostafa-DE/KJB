@@ -412,7 +412,8 @@ object PayloadHash {
             var done = 0
             while (done < length) {
                 val read = handle.read(at + done, bytes, done, length - done)
-                if (read < 0) throw Malformed()
+                // A read of nothing would be asked for again forever.
+                if (read <= 0) throw Malformed()
                 done += read
             }
             return bytes
@@ -424,7 +425,7 @@ object PayloadHash {
             while (at < to) {
                 active()
                 val read = handle.read(at, bytes, 0, minOf(BUFFER_BYTES.toLong(), to - at).toInt())
-                if (read < 0) throw Malformed()
+                if (read <= 0) throw Malformed()
                 digest.update(bytes, 0, read)
                 at += read
             }
