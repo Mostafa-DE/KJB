@@ -1050,7 +1050,7 @@ object SettingsJson {
     )
 }
 
-/** Where the settings are kept: a DataStore file in the app (`SettingsRepository` in :app), in memory in tests. */
+/** Where the settings are kept: a DataStore file, `SettingsRepository` in :app and [OkioSettingsFiles] on the iPhone, in memory in tests. */
 interface SettingsStore {
     /** The settings now and after every change; the defaults while the file cannot be read. */
     val settings: Flow<Settings>

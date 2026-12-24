@@ -18,6 +18,9 @@ class PlayerGraphIosTest {
     private var songs = listOf("first-48-mono.wav", "second-44-stereo.wav").map { song("Music/$it") }
     private var output = OfflineOutput()
     private var following = false
+
+    /** Whether the graph's dones reach the engine. */
+    private var dones = true
     private var player: IosPlayerGraph? = null
 
     /** Each start asked of the graph. */
@@ -34,6 +37,8 @@ class PlayerGraphIosTest {
             AvNodeGraph(::file, output.engine, output::render1).let { graph ->
                 object : NodeGraph by graph {
                     override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame }
+
+                    override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) = graph.schedule(slot, path, fromFrame) { if (dones) done() }
                 }
             },
             { following },
@@ -141,6 +146,25 @@ class PlayerGraphIosTest {
         assertTrue(output.span.count() in 388_740..388_860, output.heard())
         closed()
         folder = all
+    }
+
+    @Test
+    fun `a queue whose last done never comes was heard whole and parks at its start`() {
+        dones = false
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("in the second song") { player.engine.index == 1 }
+        until("parked") { !player.engine.playWhenReady }
+        assertEquals(0 to 0L, player.engine.index to player.engine.positionMs)
+        assertEquals(0, player.core.book.value.current?.index)
+        assertEquals(false to false, player.engine.isPlaying to player.playing.value)
+        // What was asked of the storage by then is written.
+        mainUntil(within = 1.seconds, turns = 0) { false }
+        assertEquals(0L, storedMs(), "the place stored")
+        output.render(12)
+        assertTrue(output.span.count() in 2 * 388_800 - 60..2 * 388_800 + 60, output.heard())
     }
 
     @Test

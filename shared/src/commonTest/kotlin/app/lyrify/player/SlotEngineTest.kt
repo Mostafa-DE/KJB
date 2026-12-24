@@ -385,6 +385,114 @@ class SlotEngineTest {
         assertEquals(1, heard.count { it == "ended" })
     }
 
+    /** The last song of two playing at twice the speed over a path of 75 ms, rendered [past] frames past its end; a tick. */
+    private fun lastSongPast(past: Long) {
+        graph.pathDelayUs = 75_000
+        engine.setSpeed(2f, 1f, keepPitch = true)
+        playing(items.take(2), index = 1)
+        graph.render(0, frames(179), atNs = graph.nowNs + 1)
+        engine.tick()
+        graph.render(0, frames(180) + past, atNs = graph.nowNs + 1)
+        engine.tick()
+    }
+
+    @Test
+    fun `a last song whose done never comes ends at the tick after its end was heard`() {
+        // 75 ms of path and 100 ms of margin are 350 ms of the song at twice the speed.
+        lastSongPast(16_800)
+        assertTrue(engine.isPlaying)
+        assertEquals(1, engine.index)
+        graph.render(0, frames(180) + 16_801, atNs = graph.nowNs + 1)
+        engine.tick()
+        assertEquals(listOf("started 2 lap false natural false", "playing true", "playing false", "ended", "started 1 lap false natural false"), heard)
+        assertEquals("stop 0", graph.calls.last())
+        assertEquals(0 to 0L, engine.index to engine.positionMs)
+        assertFalse(engine.playWhenReady)
+        assertFalse(engine.isPlaying)
+    }
+
+    @Test
+    fun `a last song ends once whichever of its done and the tick comes first`() {
+        following = true
+        lastSongPast(16_800)
+        graph.finish(0)
+        graph.render(0, frames(180) + 16_801, atNs = graph.nowNs + 1)
+        engine.tick()
+        graph.deliver()
+        engine.tick()
+        assertEquals(listOf("playing false", "ended"), heard.takeLast(2))
+        assertEquals(1, heard.count { it == "ended" })
+        assertEquals(180_000L, engine.positionMs)
+
+        engine.setPlayWhenReady(false)
+        heard.clear()
+        lastSongPast(16_800)
+        graph.finish(0)
+        graph.deliver()
+        graph.render(0, frames(180) + 16_801, atNs = graph.nowNs + 1)
+        engine.tick()
+        assertEquals(1, heard.count { it == "ended" })
+    }
+
+    @Test
+    fun `a done after the tick ended its song leaves a Play or a seek or another song since alone`() {
+        val since = listOf(
+            { engine.setPlayWhenReady(true) },
+            { engine.seek(0, 60_000); engine.setPlayWhenReady(true) },
+            { engine.load(items.drop(2), 0, 0); engine.setPlayWhenReady(true) },
+        )
+        for ((at, again) in since.withIndex()) {
+            lastSongPast(16_800)
+            graph.finish(0)
+            graph.render(0, frames(180) + 16_801, atNs = graph.nowNs + 1)
+            engine.tick()
+            assertFalse(engine.playWhenReady, "$at")
+            again()
+            heard.clear()
+            graph.calls.clear()
+            graph.deliver()
+            engine.tick()
+            assertEquals(emptyList(), heard, "$at")
+            assertEquals(emptyList(), graph.calls, "$at")
+            assertTrue(engine.playWhenReady)
+            engine.setPlayWhenReady(false)
+        }
+    }
+
+    @Test
+    fun `a next song left to the end plays at the tick after the end was heard when no done comes`() {
+        fun past(end: Long, atNs: Long) {
+            graph.render(0, end + 4_801, atNs)
+            engine.tick()
+        }
+        // One that cannot be read is told, and the one after it plays.
+        val gone = graph.formats.remove(songs[1].path)!!
+        playing()
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        past(frames(180), atNs = 2_000)
+        assertEquals(listOf("started 2 lap false natural true", "error UNREADABLE next 2", "started 3 lap false natural false"), heard.takeLast(3))
+        graph.formats[songs[1].path] = gone
+
+        // One with no time left for a start on the sample, the song itself for Repeat one.
+        graph.ioBufferUs = 20_000
+        engine.setRepeat(Repeat.ONE)
+        engine.seek(0, 179_990)
+        past(480, atNs = 3_000)
+        assertEquals("started 1 lap true natural true", heard.last())
+        assertEquals(listOf("stop 0", "schedule 0 01 from 0", "play 0 now"), graph.calls.takeLast(3))
+
+        // One put after the last song once that song's end was rendered.
+        engine.setRepeat(Repeat.OFF)
+        engine.load(items.take(1), 0, 0)
+        graph.render(0, frames(180) + 100, atNs = 4_000)
+        engine.tick()
+        engine.apply(Edit.Insert(1, items.subList(1, 2)))
+        past(frames(180), atNs = 5_000)
+        assertEquals("started 2 lap false natural true", heard.last())
+        assertEquals(1, engine.index)
+    }
+
     @Test
     fun `a live Camp's follower is never paused at the queue's end`() {
         following = true

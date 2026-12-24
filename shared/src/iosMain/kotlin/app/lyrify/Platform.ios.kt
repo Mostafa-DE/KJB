@@ -9,6 +9,7 @@ import kotlinx.cinterop.toKString
 import okio.IOException
 import okio.Path
 import platform.Foundation.NSCharacterSet
+import platform.Foundation.NSLog
 import platform.Foundation.NSString
 import platform.Foundation.decomposedStringWithCanonicalMapping
 import platform.Foundation.decomposedStringWithCompatibilityMapping
@@ -153,3 +154,6 @@ actual fun upperCodePoint(codePoint: Int): Int {
 }
 
 actual fun isLatin(codePoint: Int): Boolean = inLatinScript(codePoint)
+
+/** KJB's lines in the phone's log. The line as the format, no varargs: a Kotlin String through NSLog's "%@" crashed the simulator (signal 11). */
+internal val phoneLog: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
