@@ -135,9 +135,10 @@ class SongRowsTest {
         // The Songs tab and every page sort off the main thread, and only once the plays they need are read.
         val custom = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CustomOrder.kt").readText()
         assertTrue(custom.contains("withContext(Dispatchers.Default) { inOrderOnce("))
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        assertTrue("rememberInOrder(" in collections)
-        assertFalse(Regex("""(?<![A-Za-z])inOrder\(""").containsMatchIn(collections))
+        listOf(File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText(), File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText()).forEach { collections ->
+            assertTrue("rememberInOrder(" in collections)
+            assertFalse(Regex("""(?<![A-Za-z])inOrder\(""").containsMatchIn(collections))
+        }
         val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.substringAfter("private fun SongsTab(").substringBefore("\n}\n").contains("val known = plays ?: return@produceState"))
     }

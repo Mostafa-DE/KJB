@@ -44,6 +44,7 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -247,9 +248,61 @@ class SongMenuSheetTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.lib_add)).performClick()
+        compose.onNodeWithText(sharedWords("lib_add")).performClick()
         compose.waitForIdle()
         assertEquals(OpenSheet.AddTo(listOf(lantern.ref, bell.ref), QueueSource(SourceKind.PICKED, "picked", "2 songs"), "Picked · 2 songs"), sheets.open)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theSelectionPlaysThroughTheGraphsPlayerAndEndsWhenItsSongsWereSharedAndOnlyThen() {
+        val both = SongSelection(setOf(lantern.path, bell.path))
+        val refs = listOf(lantern.ref, bell.ref)
+        var selection by mutableStateOf(both)
+        var goes: Shared = Shared.TooMany
+        val played = mutableListOf<Triple<List<SongRef>, Int, QueueSource>>()
+        val shared = mutableListOf<List<String>>()
+        lateinit var toasts: ToastState
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val player = object : PlayerUiPort by app.player {
+                        override fun play(songs: List<SongRef>, start: Int, source: QueueSource) {
+                            played += Triple(songs, start, source)
+                        }
+                    }
+                    override val shareSheet = object : ShareSheet {
+                        override fun shareText(text: String): Boolean = error("a selection shares no text")
+
+                        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = goes.also { shared += songs.map(title) }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell {
+                    toasts = LocalToasts.current
+                    SelectionHost(selection, listOf(lantern, bell), loaded = true, ui, SongSheets()) { selection = it }
+                    LocalNavigator.current.selectionBar?.invoke()
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("share")).performClick()
+        compose.waitUntil(5_000) { toasts.current != null }
+        assertEquals("Share up to 500 songs at once", toasts.current?.toast?.text)
+        assertEquals(both, selection)
+        goes = Shared.Opened
+        compose.onNodeWithText(sharedWords("share")).performClick()
+        compose.waitForIdle()
+        assertEquals(List(2) { listOf("Paper Lantern", "Tide Bell") }, shared)
+        assertEquals(SongSelection(), selection)
+        compose.onAllNodesWithText(sharedWords("share")).assertCountEquals(0)
+        compose.runOnIdle { selection = both }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("lib_play")).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(Triple(refs, 0, QueueSource(SourceKind.PICKED, "picked", "2 songs"))), played)
+        assertEquals(SongSelection(), selection)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -295,6 +348,7 @@ class SongMenuSheetTest {
             val sheets = SongSheets(OpenSheet.Menu(tale.ref, SheetPlace.List))
             compose.setContent { Shell { SongSheetsHost(sheets, books) } }
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
+            // The second song's chapters are read on Dispatchers.IO too: filesRead returns only once that read is over.
             compose.runOnIdle { sheets.show(OpenSheet.Menu(plain.ref, SheetPlace.List)) }
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Plain Lantern").fetchSemanticsNodes().isNotEmpty() }
             filesRead()
@@ -303,6 +357,24 @@ class SongMenuSheetTest {
         } finally {
             folder.deleteRecursively()
         }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aReaderOfChaptersThatComesAfterTheSheetIsAsked() {
+        val tale = bell.copy(ref = SongRef("/storage/emulated/0/Music/KJB test/Road Trip/Lantern Tale.m4a"), title = "Lantern Tale")
+        val books = LibraryUi(LibraryState.Ready(Library.of(listOf(tale), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        var reader by mutableStateOf<(suspend (Song) -> Boolean)?>(null)
+        compose.setContent {
+            Shell {
+                SongMenuSheet(tale, tale.title, emptyList(), sheetRows(SheetPlace.List, album = false, artist = false, coversTags = false), onArtist = {}, onAlbum = null, onShareLyrics = null, onDismiss = {}, ui = books, hasChapters = reader) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("book_mark")).assertExists()
+        compose.onAllNodesWithText(sharedWords("book_looks_like")).assertCountEquals(0)
+        reader = { true }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("book_looks_like")).assertExists()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -464,6 +536,8 @@ class SongMenuSheetTest {
         val send = shadowOf(compose.activity).nextStartedActivity?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
         assertEquals(Intent.ACTION_SEND_MULTIPLE, send?.action)
         assertEquals(listOf(12, 11).map { "content://media/external/audio/media/$it" }, send?.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.map(Uri::toString))
+        assertEquals(Shared.Opened, sheet.shareSongs(listOf(lantern)) { "Rook's lantern" })
+        assertEquals("Rook's lantern", shadowOf(compose.activity).nextStartedActivity?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.getStringExtra(Intent.EXTRA_SUBJECT))
         media.ids = mapOf(lantern.path to 11)
         assertEquals(Shared.NotFound(1), sheet.shareSongs(listOf(bell, lantern), Song::title))
         assertEquals(null, shadowOf(compose.activity).nextStartedActivity)
@@ -492,7 +566,8 @@ class SongMenuSheetTest {
 
     /**
      * Returns once every file read begun on [Dispatchers.IO] is over, and what it read is drawn: the song sheet shows
-     * nothing when it knows the song's `.lrc`. IO runs this many at once, so with all of them here no other is running.
+     * nothing when it knows the song's `.lrc`, or that it has no chapters. IO runs this many at once, so with all of them
+     * here no other is running.
      */
     private fun filesRead() {
         compose.waitForIdle()

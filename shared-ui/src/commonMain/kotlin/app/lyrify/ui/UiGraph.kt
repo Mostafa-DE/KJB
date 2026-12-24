@@ -18,6 +18,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
@@ -106,10 +107,6 @@ interface UiGraph {
     @Composable
     fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
 
-    /** What a page's selection does (Back, its bar of verbs): a slot till U4c, Android's `SelectionHost`. */
-    @Composable
-    fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit)
-
     /** The card of [month]'s recap, first on the tab Library opens on ([recapCard]): a slot till U4i, Android's `RecapStartCard`. */
     @Composable
     fun RecapCard(month: YearMonth, modifier: Modifier)
@@ -120,6 +117,16 @@ interface UiGraph {
      */
     @Composable
     fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier)
+
+    /**
+     * Rename artist and Merge with… for artist [name]'s page, placed once on it: asked only while [UiFeatures.tagEditing] is
+     * on, Android's NameEdits.kt as [SameNamesLine].
+     */
+    @Composable
+    fun rememberArtistEdits(library: Library, name: String): ArtistEdits
+
+    /** Covers & tags at the review of the album [song] is in: asked only while [UiFeatures.coversTags] is on. */
+    fun openAlbumCoversTags(song: Song, nav: Navigator)
 
     /**
      * The icon of the app [packageName] at [size], for its song on the Now bar; null until it is drawn, and when the phone
@@ -161,6 +168,13 @@ interface UiGraph {
     /** The line under On Repeat in Playlists; "" while it is worked out. */
     @Composable
     fun rememberOnRepeatLine(library: Library): String
+
+    /**
+     * Mark as book or Not a book for [folder]'s own files, a row of its page's "⋯"; [close] shuts the menu. Asked only while
+     * [UiFeatures.books] is on; a slot till U3d.
+     */
+    @Composable
+    fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit)
 
     /**
      * Export all and Import, the rows of Playlists' "⋯", each closing the menu: placed on the page, not in the menu, so the
@@ -230,6 +244,14 @@ interface TrashSheets {
     val open: Boolean
 
     fun show(songs: List<SongRef>)
+}
+
+/** What [UiGraph.rememberArtistEdits] placed: [rename] opens the dialog, [merge] the sheet. */
+@HiddenFromObjC
+interface ArtistEdits {
+    fun rename()
+
+    fun merge()
 }
 
 /** The sheet [UiGraph.rememberWhyThis] placed: [open] opens it, only while the song is known; [lost]: "Not feeling it?", after early skips. */

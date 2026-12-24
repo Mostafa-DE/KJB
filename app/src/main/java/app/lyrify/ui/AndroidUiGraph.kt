@@ -27,6 +27,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFilesPort
+import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
@@ -123,15 +124,25 @@ class AndroidUiGraph(
     override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = SongSheetsHost(sheets, ui, onActed)
 
     @Composable
-    override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) =
-        SelectionHost(selection, list, loaded, ui, sheets, onChange)
-
-    @Composable
     override fun RecapCard(month: YearMonth, modifier: Modifier) = RecapStartCard(month.toJavaYearMonth(), modifier)
 
     @Composable
     override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) =
         app.lyrify.ui.SameNamesLine(if (tab == LibraryTab.ALBUMS) NameKind.ALBUM else NameKind.ARTIST, library, modifier)
+
+    @Composable
+    override fun rememberArtistEdits(library: Library, name: String): ArtistEdits {
+        ArtistEditHost(library, name)
+        return remember(name) {
+            object : ArtistEdits {
+                override fun rename() = openRename(name)
+
+                override fun merge() = openMerge(name)
+            }
+        }
+    }
+
+    override fun openAlbumCoversTags(song: Song, nav: Navigator) = openCoversTagsForAlbum(song, nav)
 
     @Composable
     override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = rememberAppIcon(packageName, size)
@@ -168,6 +179,9 @@ class AndroidUiGraph(
 
     @Composable
     override fun rememberOnRepeatLine(library: Library): String = onRepeatLine(rememberOnRepeat(library))
+
+    @Composable
+    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = app.lyrify.ui.BookFolderRow(folder, library, close)
 
     @Composable
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit {

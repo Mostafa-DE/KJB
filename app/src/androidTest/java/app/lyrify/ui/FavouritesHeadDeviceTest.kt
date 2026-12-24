@@ -44,7 +44,7 @@ class FavouritesHeadDeviceTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val title = context.getString(R.string.lib_favourites)
-    private val play = context.getString(R.string.lib_play)
+    private val play = "Play"
     private val shuffle = context.getString(R.string.lib_shuffle)
 
     @Test

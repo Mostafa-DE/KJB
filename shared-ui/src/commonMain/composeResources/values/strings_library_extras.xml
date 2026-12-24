@@ -57,6 +57,16 @@
     <string name="lib_source_playlist">Playlist · %1$s</string>
     <string name="lib_select">Select</string>
     <string name="insights_close">Close</string>
+    <string name="lib_gone_title">Not on your phone</string>
+    <string name="lib_gone">It was moved, renamed or deleted.</string>
+    <string name="lib_more_album">More for this album</string>
+    <string name="lib_more_artist">More for this artist</string>
+    <string name="lib_sort_track">Track</string>
+    <string name="lib_sort_album_order">Album order</string>
+    <plurals name="lib_minutes">
+        <item quantity="one">%1$s min</item>
+        <item quantity="other">%1$s min</item>
+    </plurals>
     <plurals name="lib_songs">
         <item quantity="one">%1$s song</item>
         <item quantity="other">%1$s songs</item>
@@ -118,6 +128,7 @@
     <string name="recap_see_insights">Relive it in Insights</string>
     <string name="recap_lock">Everything else from this Camp is deleted. Only this recap is kept. It stays on your phone.</string>
     <string name="lib_add">Add</string>
+    <string name="lib_more">More</string>
     <string name="player_more">More options</string>
     <string name="player_queue">Queue</string>
     <string name="queue_playlist_failed">The playlist could not be saved.</string>

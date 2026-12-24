@@ -35,6 +35,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
@@ -396,6 +397,20 @@ class ChromeTest {
     }
 
     @Test
+    fun `a collection's head glows with the backdrop's small cover, at its version in this process`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        try {
+            compose.setContent { Hero("Night Ferry", "2 songs", art = {}, glow = SongArt("/music/Wren.mp3", 7)) }
+            compose.waitForIdle()
+            assertEquals("a collection's head glows with the backdrop's small cover, at its version in this process", SongArt("/music/Wren.mp3", 7, 2) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
     fun `a friend's song glows behind their card from the app's covers, asked as the backdrop at its version`() {
         val old = appCovers
         val covers = FakeCovers()
@@ -707,14 +722,18 @@ class ChromeTest {
         override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = error("ChromeTest opens no song sheet")
 
         @Composable
-        override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) =
-            error("ChromeTest selects nothing")
-
-        @Composable
         override fun RecapCard(month: YearMonth, modifier: Modifier) = error("ChromeTest shows no recap")
 
         @Composable
         override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = error("ChromeTest shows no names")
+
+        @Composable
+        override fun rememberArtistEdits(library: Library, name: String): ArtistEdits = error("ChromeTest shows no artist")
+
+        override fun openAlbumCoversTags(song: Song, nav: Navigator) = error("ChromeTest shows no album")
+
+        @Composable
+        override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = error("ChromeTest shows no folder")
 
         @Composable
         override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = error("ChromeTest shows no other app")

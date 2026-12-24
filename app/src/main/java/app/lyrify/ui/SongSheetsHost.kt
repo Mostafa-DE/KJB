@@ -1,40 +1,18 @@
 package app.lyrify.ui
 
-import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.currentCompositeKeyHash
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -53,14 +31,13 @@ import app.lyrify.library.albumKey
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
-import app.lyrify.player.pickedSource
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Target
 import app.lyrify.stats.TargetKind
 import kotlinx.coroutines.launch
 
-// The song sheet, Add to, Song info, Move to trash and the selection's bar, over any page that opens them; what each
-// action does is SongActions.kt's.
+// The song sheet, Add to, Song info and Move to trash, over any page that opens them; what each action does is
+// SongActions.kt's.
 
 /**
  * The song sheet's rows that other milestones fill (plan section 4), each with a one-line change here; until then a slot
@@ -382,87 +359,6 @@ internal fun albumPageOf(song: Song, library: Library): Page? = when (val key = 
 @Composable
 private fun addToTitle(songs: List<SongRef>, ui: LibraryUi, library: Library): String =
     songs.singleOrNull()?.let { library.resolver.find(it) }?.let(ui::title) ?: pluralStringResource(R.plurals.lib_songs, songs.size, songs.size)
-
-// Selection
-
-/**
- * A page's selection: back leaves it, songs that leave [list] leave it once the list is [loaded] (a selection kept across
- * a turn of the phone is not cleared by the empty list before), and while it is on, its bar of five verbs (Play, Add,
- * Favourite, Share, More) stands in for the Now bar and the dock.
- */
-@Composable
-fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) {
-    val nav = LocalNavigator.current
-    val context = LocalContext.current
-    val toasts = LocalToasts.current
-    val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    val actions = rememberSongActions()
-    BackHandler(enabled = selection.active) { onChange(SongSelection()) }
-    LaunchedEffect(list, loaded) { selection.within(list.takeIf { loaded }).let { if (it != selection) onChange(it) } }
-    val bar: @Composable () -> Unit = {
-        val picked = selection.picked(list)
-        val refs = picked.map { it.ref }
-        val source = pickedSource(pluralStringResource(R.plurals.lib_songs, refs.size, refs.size))
-        val name = sourceLabel(source)
-        SelectionBar(
-            onPlay = {
-                Lyrify.playback(context).play(refs, 0, source)
-                onChange(SongSelection())
-            },
-            onAdd = { sheets.show(OpenSheet.AddTo(refs, source, name)) },
-            onFavourite = {
-                onChange(SongSelection())
-                scope.launch { toasts.say(actions.favourite(refs, ui.playlists.favouriteSongs)) }
-            },
-            // The selection stays when nothing was shared (too many songs), so it can be made smaller.
-            onShare = {
-                scope.launch {
-                    val shared = shareSongs(context, picked, ui::title)
-                    if (shared == Shared.Opened) onChange(SongSelection())
-                    toasts.say(shared)
-                }
-            },
-            onMore = { sheets.show(OpenSheet.More(refs)) },
-        )
-    }
-    val current by rememberUpdatedState(bar)
-    // A kept root hidden behind another dock destination keeps its selection, but not the bottom chrome.
-    val active = selection.active && LocalLayerHeaded.current
-    DisposableEffect(active) {
-        if (active) nav.selectionBar = { current() }
-        onDispose { if (active) nav.selectionBar = null }
-    }
-}
-
-/** The selection's bar in place of the Now bar and the dock: Play, Add, Favourite, Share and More, each an icon over its word. */
-@Composable
-private fun SelectionBar(onPlay: () -> Unit, onAdd: () -> Unit, onFavourite: () -> Unit, onShare: () -> Unit, onMore: () -> Unit) {
-    GlassSurface(null, CircleShape, Modifier.fillMaxWidth().padding(horizontal = 12.dp), solid = true) {
-        Row(Modifier.heightIn(min = 64.dp).padding(horizontal = 4.dp)) {
-            SelectionVerb(R.drawable.ic_play_arrow_fill, R.string.lib_play, Modifier.weight(1f), onPlay)
-            SelectionVerb(R.drawable.ic_playlist_add, R.string.lib_add, Modifier.weight(1f), onAdd)
-            SelectionVerb(R.drawable.ic_favorite, R.string.lib_favourite, Modifier.weight(1f), onFavourite)
-            SelectionVerb(R.drawable.ic_share, R.string.share, Modifier.weight(1f), onShare)
-            SelectionVerb(R.drawable.ic_more_horiz, R.string.lib_more, Modifier.weight(1f), onMore)
-        }
-    }
-}
-
-@Composable
-private fun SelectionVerb(@DrawableRes icon: Int, @StringRes label: Int, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier
-            .clickable(interactionSource = null, indication = PressIndication(RoundedCornerShape(20.dp), 0.92f), role = Role.Button, onClick = onClick)
-            .heightIn(min = 56.dp)
-            .padding(vertical = 8.dp),
-    ) {
-        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
-        Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-    }
-}
 
 /** A song's heart for TalkBack as an R id, for the widget and the notification; the screens read [heartLabel]'s words. */
 @StringRes
