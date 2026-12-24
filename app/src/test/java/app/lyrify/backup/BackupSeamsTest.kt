@@ -200,7 +200,7 @@ class BackupSeamsTest {
         val huddle = HuddleFiles(huddleStore(file, noFolder, scope, clock = { 1 }) {}) {}
         val fresh = HuddleFiles(huddleStore(File(folder.root, "fresh.json"), noFolder, scope, clock = { 1 }) {}) {}
 
-        assertEquals(HuddleState(), huddle.state.first())
+        assertEquals(HuddleState(standIn = true), huddle.state.first())
         assertFalse(huddle.readable)
         assertEquals(HuddleState(), fresh.state.first())
         assertTrue(fresh.readable)

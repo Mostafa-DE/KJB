@@ -25,7 +25,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.datastore.core.DataStore
+import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -39,13 +39,16 @@ import app.lyrify.huddle.CardAnswer
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FakeServer
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleJson
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.JdbcHuddleLog
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
@@ -54,6 +57,8 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.huddle.huddleStore
+import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
@@ -61,19 +66,25 @@ import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
-import java.io.IOException
+import java.io.File
+import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Date
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -93,6 +104,15 @@ import org.robolectric.annotation.GraphicsMode
 class PeekSheetTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val file by lazy { File(folder.root, "huddle.json") }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @After
+    fun close() = scope.cancel()
 
     private val tide = song("Music/Made up/Made-up Tide.mp3", title = "Made-up Tide", artist = "Made-up Band", album = "Made-up Album", durationMs = 300_000)
     private val tideCard = CardSong("Made-up Tide", "Made-up Band", "Made-up Album", 300_000)
@@ -368,56 +388,59 @@ class PeekSheetTest {
         compose.runOnIdle { assertEquals(listOf(Triple(tideCard, other.path, true), Triple(tideCard, other.path, false)), answers) }
     }
 
+    /** huddle.json holding [text], read on the thread that asks: no test waits for it. */
+    private fun huddleFiles(text: String): HuddleFiles {
+        file.writeText(text)
+        return HuddleFiles(huddleStore(file, folder.root, scope, { 1L }) {}) {}
+    }
+
+    /** The page with [sheet] asked for over it, Huddle on [files]. */
+    @Composable
+    private fun SheetOver(files: HuddleFiles, sheet: HuddleSheet?, onTap: () -> Unit = {}, onBack: () -> Unit = {}, onSheet: (HuddleSheet?) -> Unit) {
+        val kept = remember {
+            Huddle(files, FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
+        }
+        Shell(graph = { app -> object : UiGraph by app { override val huddle: Huddle get() = kept } }) {
+            BackHandler(onBack = onBack)
+            LyrifyButton("The page", onClick = onTap)
+            HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}, onSheet = onSheet)
+        }
+    }
+
     @Test
     fun aFriendsSheetWaitsUnseenWhileTheHuddleCannotBeReadAndClosesOnceTheyAreGone() {
-        val files = HuddleFiles.of(compose.activity)
-        fun huddle(state: HuddleState) = runBlocking { assertTrue(files.change { state }) }
-        fun windows() = compose.onAllNodes(isRoot()).fetchSemanticsNodes().size
-        val unread = runBlocking {
-            HuddleFiles(object : DataStore<HuddleState> {
-                override val data = flow<HuddleState> { throw IOException("locked") }
-                override suspend fun updateData(transform: suspend (t: HuddleState) -> HuddleState) = throw IOException("locked")
-            }) {}.state.first()
-        }
+        // A newer KJB's: it can't be read, and is left as it is.
+        val files = huddleFiles("""{"schemaVersion":99}""")
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
         var taps = 0
         var backs = 0
-        huddle(unread)
-        compose.setContent {
-            Shell {
-                BackHandler { backs++ }
-                LyrifyButton("The page", onClick = { taps++ })
-                HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it }
-            }
-        }
-        // A start with the phone locked: no window over the page, whose taps and Back are its own.
-        fun waiting() {
-            runCatching { compose.waitUntil(5_000) { windows() == 1 } }
-            compose.waitForIdle()
-            assertEquals(1, windows())
-            compose.onNodeWithText("The page").performClick()
-            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-            compose.runOnIdle { assertEquals(HuddleSheet.Menu(wren.id), sheet) }
-        }
-        fun shown() {
-            runCatching { compose.waitUntil(5_000) { count("Rename") > 0 } }
-            assertEquals(1, count("Rename"))
-        }
-        waiting()
+        compose.setContent { SheetOver(files, sheet, onTap = { taps++ }, onBack = { backs++ }) { sheet = it } }
+        // No window over the page, whose taps and Back are its own.
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodes(isRoot()).fetchSemanticsNodes().size)
+        compose.onNodeWithText("The page").performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.runOnIdle { assertEquals(HuddleSheet.Menu(wren.id), sheet) }
         assertEquals(1 to 1, taps to backs)
-        // Read now: the sheet is there. One already open waits the same way.
-        val read = HuddleState(name = "Me", self = "s-me", friends = listOf(wren))
-        huddle(read)
-        shown()
-        huddle(unread)
-        waiting()
-        assertEquals(2 to 2, taps to backs)
-        huddle(read)
-        shown()
+        // It can be read when KJB comes to the front again: the sheet is there.
+        file.writeText(HuddleJson.encode(HuddleState(name = "Me", self = "s-me", friends = listOf(wren))))
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals(1, count("Rename"))
         // Wren, the only friend, really gone.
-        huddle(read.copy(friends = emptyList()))
-        runCatching { compose.waitUntil(5_000) { sheet == null } }
+        runBlocking { assertTrue(files.change { it.copy(friends = emptyList()) }) }
         compose.runOnIdle { assertNull(sheet) }
+    }
+
+    @Test
+    fun aFriendsSheetClosesWhenHuddleStartedOver() {
+        // Copied aside and started over: read, empty, and not yet anybody (no [HuddleState.self]).
+        val files = huddleFiles("{ not a huddle")
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+        compose.setContent { SheetOver(files, sheet) { sheet = it } }
+        compose.runOnIdle { assertNull(sheet) }
+        assertTrue(files.readable)
     }
 
     @Test
