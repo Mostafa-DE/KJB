@@ -141,7 +141,7 @@ internal object IosUiGraph : UiGraph {
 
     @Composable
     override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? =
-        error("No player on the iPhone's screens yet: IosUiGraph reads a song's lyrics from its files at U3h (u-plan.md D4).")
+        error("No player on the iPhone's screens yet: IosUiGraph reads a song's fileLyrics at U3h (u-plan.md D4).")
 
     /** Never asked: the iPhone looks no lyrics up (UiFeatures.lyricsLookup off). */
     @Composable

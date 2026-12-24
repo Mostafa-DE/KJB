@@ -7,6 +7,7 @@ import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.LrcLine
+import app.lyrify.lyrics.TagLyrics
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -73,6 +74,17 @@ suspend fun songLyrics(
     if (read != PanelLyrics.None) return read
     val text = plainRecord(entry)?.let { plain(it) } ?: path.takeIf { plainInTags(entry) }?.let { tags(it) }
     return text?.let(::plainLines)?.takeIf { it.isNotEmpty() }?.let(PanelLyrics::Plain) ?: read
+}
+
+/**
+ * [songLyrics] where no lookup is made and no ledger kept, as on the iPhone (u-plan.md A9): the song's `.lrc` ([lrc]
+ * reads it), else what its own tags hold ([tags] reads them), timed or plain; without either none, never [PanelLyrics.Finding].
+ */
+@HiddenFromObjC
+suspend fun fileLyrics(path: String, book: Boolean?, lrc: suspend (String) -> String?, tags: suspend (String) -> TagLyrics?): PanelLyrics? {
+    val read = songLyrics(path, entry = null, book, lrc, plain = { null }, tags = { null }, looked = false)
+    if (read != PanelLyrics.None) return read
+    return tags(path)?.let { panelLyrics(if (it is TagLyrics.Synced) it.lrc else it.words, status = null) } ?: read
 }
 
 /** Which editor the lyrics' "⋯" opens: Edit timing for synced lyrics, Make synced for plain ones. */
