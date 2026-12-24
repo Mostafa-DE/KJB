@@ -1,9 +1,10 @@
-@file:OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+@file:OptIn(ExperimentalForeignApi::class, BetaInteropApi::class, ExperimentalObjCRefinement::class)
 
 package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
+import app.lyrify.library.SongRef
 import app.lyrify.phoneLog
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
@@ -39,6 +40,7 @@ import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUserDomainMask
@@ -64,25 +66,29 @@ import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
 import platform.posix.QOS_CLASS_UTILITY
 import kotlin.experimental.ExperimentalNativeApi
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlin.random.Random
 import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches: no Camp and no song files yet (design I2c-D1); Android's SharedPlays, unmetered and
- * matcher come with the items that bring plays, Camp and song files. Its files are in [folder] (I2c-D3): plays.db with the
+ * ([graph]), made as KJB launches: an idle Camp ([camp]) and no song files yet (design I2c-D1); Android's SharedPlays,
+ * unmetered and matcher come with the items that bring plays, Camp and song files. Its files are in [folder] (I2c-D3): plays.db with the
  * started-over notes, and huddle-photos; huddle.json, which holds the keys, in a folder of its own that iCloud backups
  * leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with DataStore's
- * next write, which puts a new file in its place.
+ * next write, which puts a new file in its place. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's header.
  */
-internal class IosHuddleGraph(
+@HiddenFromObjC
+class IosHuddleGraph(
     val folder: Path,
     host: String,
     domain: String,
     /** The app's version, as KJB's User-Agent names it (app/Lyrify.kt's USER_AGENT). */
     version: String,
     http: HttpPort = KtorHttp(),
-    sockets: SocketPort = KtorSockets(),
+    /** None: no live link, as a UI test's launch has ([graph]). */
+    sockets: SocketPort? = KtorSockets(),
     /** Android's HuddlePush.RETRY_MS: the first wait before a push token huddle.json could not keep is tried again. */
     retryMs: Long = RETRY_MS,
 ) {
@@ -100,7 +106,7 @@ internal class IosHuddleGraph(
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
     val history = SqlHuddleLog(DriverSql(BundledSQLiteDriver(), (folder / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, noteDir = folder, log = log), log = log)
 
-    internal val socket = HuddleSocket("wss://$host/ws", userAgent, scope, sockets, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble)
+    internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, it, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble) }
 
     val huddle = Huddle(
         OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, log),
@@ -116,6 +122,12 @@ internal class IosHuddleGraph(
         photos = photos,
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
     )
+
+    /**
+     * The Camp the screens read until I2d's song files (U2h-b): never plugged into [huddle], so no Camp message reaches it
+     * and it stays idle, offering no invite to join. Its log is [history], as Android's.
+     */
+    val camp = Camp(campLink(huddle), NoCampFiles, scope, ticks = ::sinceBootNanos, bootMs = { sinceBootNanos() / 1_000_000 }, log = log)
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
@@ -156,7 +168,7 @@ internal class IosHuddleGraph(
         networks = nw_path_monitor_create().also { monitor ->
             // Not the first path, the one KJB started on, nor a lost or unchanged one.
             nw_path_monitor_set_update_handler(monitor) { path ->
-                if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) socket.networkChanged()
+                if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) socket?.networkChanged()
                 last = path
             }
             nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
@@ -172,18 +184,38 @@ internal class IosHuddleGraph(
 
         /**
          * The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its
-         * front rule; [folder] and [http] are read only when it is made.
+         * front rule; [folder] and [http] are read only when it is made. A debug build launched with [OFFLINE] in its
+         * [arguments] (the UI tests) sends nothing and has no live link, over a new empty folder each launch; a release
+         * build ignores it, and nothing changes the host.
          */
+        @OptIn(ExperimentalNativeApi::class)
         fun graph(
             folder: () -> Path = ::kjbFolder,
             plist: (String) -> String? = { NSBundle.mainBundle.objectForInfoDictionaryKey(it) as? String },
             http: () -> HttpPort = ::KtorHttp,
+            arguments: () -> List<String> = { NSProcessInfo.processInfo.arguments.filterIsInstance<String>() },
+            debug: Boolean = kotlin.native.Platform.isDebugBinary,
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
-            made ?: IosHuddleGraph(folder(), info(plist, "KJBHuddleHost", HUDDLE_HOST), info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN), info(plist, "CFBundleShortVersionString", ""), http()).also { graph ->
+            made ?: run {
+                val offline = debug && OFFLINE in arguments()
+                IosHuddleGraph(
+                    if (offline) FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-offline-${Random.nextLong().toULong()}" else folder(),
+                    info(plist, "KJBHuddleHost", HUDDLE_HOST),
+                    info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN),
+                    info(plist, "CFBundleShortVersionString", ""),
+                    if (offline) NoNetwork else http(),
+                    if (offline) null else KtorSockets(),
+                )
+            }.also { graph ->
                 made = graph
                 graph.watch(started)
             }
+        }
+
+        /** The process's graph let go ([close]), so the next [graph] makes it again: for tests, as IosSettings.close. */
+        suspend fun close() {
+            synchronized(lock) { made.also { made = null } }?.close()
         }
 
         /**
@@ -227,6 +259,9 @@ internal class IosHuddleGraph(
 
         /** Android's (app/build.gradle.kts huddleHost, huddleDomain and kjbRepo in the root build). */
         private const val HUDDLE_HOST = "kjb-huddle.up.railway.app"
+
+        /** The UI tests' launch argument (iosApp/UITests): Huddle offline, in a debug build only. */
+        const val OFFLINE = "-KJBHuddleOffline"
         private const val HUDDLE_DOMAIN = "huddle.kjb.mostafade.com"
         private const val REPOSITORY = "https://github.com/Mostafa-DE/KJB"
         private const val RETRY_MS: Long = 60_000
@@ -245,4 +280,28 @@ fun startHuddle() {
  */
 fun pushToken(token: String?) {
     IosHuddleGraph.graph().tokens.trySend(token)
+}
+
+/** A UI test's network: every request goes nowhere. */
+private object NoNetwork : HttpPort {
+    override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Unsent
+}
+
+/** No Camp song files until I2d: nothing goes, nothing comes, and no room for any. */
+private object NoCampFiles : CampFiles {
+    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+    override fun uploading(hash: String): Boolean = false
+
+    override fun room(size: Long): Boolean = false
+
+    override fun fetch(file: SongFile, how: CampFetch) = Unit
+
+    override fun playable(hash: String): SongRef? = null
+
+    override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = false
+
+    override fun played(hash: String) = Unit
+
+    override fun ended() = Unit
 }

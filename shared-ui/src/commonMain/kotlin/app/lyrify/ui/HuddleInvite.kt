@@ -554,7 +554,7 @@ fun JoinedDialog(friend: Friend, onSend: () -> Unit, onDone: () -> Unit) {
                             }
                             LyrifySwitch(sharing)
                         }
-                        LyrifyButton(stringResource(Res.string.huddle_send_song_to, name), onClick = onSend, modifier = Modifier.fillMaxWidth().padding(top = 14.dp), icon = glyph(Glyph.SEND))
+                        if (LocalUiGraph.current.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_song_to, name), onClick = onSend, modifier = Modifier.fillMaxWidth().padding(top = 14.dp), icon = glyph(Glyph.SEND))
                         LyrifyButton(stringResource(Res.string.huddle_done), onClick = onDone, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), kind = ButtonKind.GHOST)
                     }
                 }

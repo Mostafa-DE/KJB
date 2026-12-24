@@ -718,7 +718,8 @@ class HuddleScreenTest {
         assertTrue(sheet.contains("val mine = kept is Sent"))
         // Changed on purpose (HY2): neither shows for a past friend's card either ([answerable]).
         assertTrue(sheet.contains("val answerable = !mine && friend != null"))
-        assertTrue(sheet.contains("if (answerable) LyrifyButton(stringResource(Res.string.huddle_send_back)"))
+        // Changed on purpose (U2h-a): Send back also needs the phone's song picker (UiFeatures.sendSongs).
+        assertTrue(sheet.contains("if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back)"))
         // Changed on purpose (fx13): the text ask is gone; a friend's copy is asked for from their phone, by a friend's card.
         assertTrue(sheet.contains("answerable -> FriendSongButton("))
         assertTrue(sheet.contains("val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }"))
@@ -753,7 +754,7 @@ class HuddleScreenTest {
         assertTrue(thread.contains("MenuRow(stringResource(Res.string.huddle_delete_history), glyph(Glyph.DELETE), destructive = true"))
         assertTrue(thread.contains("ConfirmDialog("))
         assertTrue(thread.contains("huddle.deleteHistory(friendId)"))
-        assertTrue("nothing to send to a past friend", thread.contains("action = stringResource(Res.string.huddle_send_song_to, name).takeIf { past == null }"))
+        assertTrue("nothing to send to a past friend", thread.contains("action = stringResource(Res.string.huddle_send_song_to, name).takeIf { past == null && LocalUiGraph.current.features.sendSongs }"))
         // View all keeps a past friend's cards, under the name you saw them by, and shows whenever cards are kept, a past
         // friend's alone too; the row itself shows friends still here.
         assertTrue(history.also { assertTrue("private fun CardsPage(", "private fun CardsPage(" in it) }.substringAfter("private fun CardsPage(").contains("state?.past.orEmpty().associate { it.id to it.name }"))

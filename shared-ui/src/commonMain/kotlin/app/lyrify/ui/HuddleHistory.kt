@@ -190,7 +190,7 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
                                 stringResource(Res.string.huddle_thread_empty),
                                 text = stringResource(Res.string.huddle_thread_empty_text, name),
                                 // Nothing goes to a past friend.
-                                action = stringResource(Res.string.huddle_send_song_to, name).takeIf { past == null },
+                                action = stringResource(Res.string.huddle_send_song_to, name).takeIf { past == null && LocalUiGraph.current.features.sendSongs },
                             ) { sheet = HuddleSheet.SendTo(friendId) }
                         }
                     }

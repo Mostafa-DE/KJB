@@ -52,7 +52,7 @@ import kotlin.time.TimeSource
 /**
  * The iPhone's Huddle graph (I2c-b) over a folder of its own: KJB's launch ([IosHuddleGraph.graph] with Info.plist and
  * the app's state as seams), where its files go, the push entry and its one writer, the front rule, the host it asks, and
- * an unreadable plays.db at launch (I2c-a's rule, end to end). On CI only, on the simulator.
+ * an unreadable plays.db at launch (I2c-a's rule, end to end), and its idle Camp (U2h-a). On CI only, on the simulator.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HuddleGraphIosTest {
@@ -73,6 +73,15 @@ class HuddleGraphIosTest {
     private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline) = IosHuddleGraph.graph({ folder }, info::get, { http }) {
         startedAsked++
         started
+    }
+
+    /** The stand-in on 127.0.0.1 [port] for the configured host, over plain HTTP; any other host's request is noted and goes nowhere. */
+    private fun local(port: Int) = object : HttpPort {
+        override suspend fun exchange(request: HttpRequest): HttpAnswer = if (request.url.startsWith("https://kjb-huddle.test/")) {
+            KtorHttp().exchange(HttpRequest(request.method, request.url.replace("https://kjb-huddle.test/", "http://127.0.0.1:$port/"), request.headers, request.body, request.connectMs, request.readMs, request.maxBytes, request.readsBodyOf))
+        } else {
+            HttpAnswer.Unsent.also { asked += request.url }
+        }
     }
 
     /** The main queue, where the front rule lives, run until [done]; false when [within] passed first. */
@@ -123,7 +132,7 @@ class HuddleGraphIosTest {
         assertNotNull(made.huddle.parse(link("kjb-huddle.test")), "the host")
         assertNotNull(made.huddle.parse(link("kjb.test")), "the domain")
         assertNull(made.huddle.parse(link("huddle.kjb.mostafade.com")), "Info.plist's, not Android's default")
-        assertTrue(mainUntil { made.socket.wanted }, "KJB started: Huddle syncs")
+        assertTrue(mainUntil { checkNotNull(made.socket).wanted }, "KJB started: Huddle syncs")
         assertSame(made, IosHuddleGraph.graph({ folder }, plist::get, { offline }) {
             startedAsked++
             true
@@ -142,14 +151,14 @@ class HuddleGraphIosTest {
     fun `Huddle syncs from the foreground to the background as Android's start and stop`() = runBlocking {
         val made = launch(started = false)
         assertTrue(mainUntil { startedAsked == 1 }, "the front rule is installed")
-        assertFalse(made.socket.wanted)
+        assertFalse(checkNotNull(made.socket).wanted)
 
         post(UIApplicationWillEnterForegroundNotification)
-        assertTrue(mainUntil { made.socket.wanted }, "in the foreground")
+        assertTrue(mainUntil { checkNotNull(made.socket).wanted }, "in the foreground")
         post(UIApplicationWillResignActiveNotification)
-        assertFalse(mainUntil(500.milliseconds) { !made.socket.wanted }, "Control Center or a call banner keeps the sync")
+        assertFalse(mainUntil(500.milliseconds) { !checkNotNull(made.socket).wanted }, "Control Center or a call banner keeps the sync")
         post(UIApplicationDidEnterBackgroundNotification)
-        assertTrue(mainUntil { !made.socket.wanted }, "in the background")
+        assertTrue(mainUntil { !checkNotNull(made.socket).wanted }, "in the background")
     }
 
     @Test
@@ -288,17 +297,52 @@ class HuddleGraphIosTest {
             }
         }
     }) { port ->
-        // The stand-in speaks plain HTTP on 127.0.0.1: only the configured host's requests are sent there.
-        val local = object : HttpPort {
-            override suspend fun exchange(request: HttpRequest): HttpAnswer = if (request.url.startsWith("https://kjb-huddle.test/")) {
-                KtorHttp().exchange(HttpRequest(request.method, request.url.replace("https://kjb-huddle.test/", "http://127.0.0.1:$port/"), request.headers, request.body, request.connectMs, request.readMs, request.maxBytes, request.readsBodyOf))
-            } else {
-                HttpAnswer.Unsent.also { asked += request.url }
-            }
-        }
-
-        assertEquals(1.8e12, launch(http = local).huddle.serverClock()?.serverMs)
+        assertEquals(1.8e12, launch(http = local(port)).huddle.serverClock()?.serverMs)
         assertEquals(listOf("/api/v1/clock KJB/4.6.0 ( https://github.com/Mostafa-DE/KJB )"), asked)
+    }
+
+    @Test
+    fun `a debug build launched for the UI tests asks nothing over a new empty folder and a release build ignores it`() = runBlocking {
+        // U2h-a council r1 A: LaunchTest runs the real app on every CI push, so no request may reach Huddle's server.
+        val before = graph()
+        assertTrue(before.huddle.setName("Rook"))
+        before.close()
+        val arguments = { listOf("KJB", IosHuddleGraph.OFFLINE) }
+        val tested = IosHuddleGraph.graph({ folder }, plist::get, { offline }, arguments, debug = true) { false }
+        assertTrue(tested.folder != folder && tested.folder.toString().startsWith(FileSystem.SYSTEM_TEMPORARY_DIRECTORY.toString()), tested.folder.toString())
+        assertNull(tested.huddle.state.first().name, "a new empty folder: no name from a launch before")
+        assertNull(tested.socket)
+        assertNull(tested.huddle.serverClock())
+        assertEquals(emptyList(), asked, "nothing reached the graph's network")
+        IosHuddleGraph.close()
+        FileSystem.SYSTEM.deleteRecursively(tested.folder)
+
+        val release = IosHuddleGraph.graph({ folder }, plist::get, { offline }, arguments, debug = false) { false }
+        assertEquals(folder, release.folder)
+        assertEquals("Rook", release.huddle.state.first().name)
+        assertNotNull(release.socket)
+        assertNull(release.huddle.serverClock())
+        assertEquals(listOf("https://kjb-huddle.test/api/v1/clock"), asked)
+    }
+
+    @Test
+    fun `the Camp is never plugged in so a friend's Camp invite reaches Huddle and leaves the Camp idle`() = serve(standInHuddle()) { port ->
+        val auk = graph(http = local(port))
+        val wren = IosHuddleGraph(folder / "wren", "kjb-huddle.test", "kjb.test", "4.6.0", local(port)).also { graphs += it }
+        assertTrue(auk.huddle.setName("Auk"))
+        assertTrue(wren.huddle.setName("Wren"))
+        val link = (auk.huddle.invite(null) as Invited.Link).text
+        val joined = wren.huddle.accept(checkNotNull(wren.huddle.parse(link))) as Accepted.Joined
+        assertTrue(auk.huddle.sync())
+        val friend = auk.huddle.state.first().friends.single()
+        val heard = mutableListOf<Message>()
+        auk.huddle.plug { from, message -> if (from.id == friend.id) heard += message }
+        val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
+
+        assertEquals(PostAnswer.POSTED, wren.huddle.post(joined.friend.id) { id, at -> Message.CampSignal(id, at, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = tide, startedAt = at) })
+        assertTrue(auk.huddle.sync())
+        assertEquals(listOf(CampSignalType.INVITE to "Y2FtcC1vbmUtMTIzNDU2Nw"), heard.map { (it as Message.CampSignal).type to it.campId }, "the stand-in's invite reached Auk's Huddle")
+        assertEquals(CampView(), auk.camp.view.value)
     }
 
     @Test

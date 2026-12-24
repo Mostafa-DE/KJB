@@ -40,7 +40,7 @@ class AndroidUiGraph(
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, playCounts = true, otherPlayers = true,
+        huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, otherPlayers = true,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) {
@@ -76,6 +76,8 @@ class AndroidUiGraph(
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
 
     override fun huddleInFront(): Job = HuddleGraph.push(context).inFront()
+
+    override suspend fun noticesUndecided(): Boolean = false
 
     override val player: PlayerUiPort get() = PlayerGraph.connection(context)
 

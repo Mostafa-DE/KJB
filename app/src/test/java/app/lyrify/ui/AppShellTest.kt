@@ -9,6 +9,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.WindowManager
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
@@ -153,6 +154,56 @@ class AppShellTest {
         compose.runOnUiThread { nav.select(DockTab.PLAYLISTS) }
         compose.waitForIdle()
         assertEquals(2, built[DockTab.PLAYLISTS])
+    }
+
+    /** U2b council r1 N10: what is left of a swipe begun on a leaf that left mid-swipe is a back for no one under it. */
+    @Test
+    fun aSwipeBegunOnALeafThatLeavesMidSwipeCommitsNoBackOnTheViewsOrThePagesUnderIt() {
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var leaf by mutableStateOf(false)
+        compose.setContent {
+            val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+            val swipe = remember { BackSwipe() }
+            CompositionLocalProvider(LocalNavigator provides nav) {
+                PagesBack(nav, pages, swipe, reduced = true)
+                PageLayers(pages, swipe, rtl = false, reduced = true) { Box(Modifier.fillMaxSize()) }
+                ViewsBack(nav, swipe, reduced = true)
+                if (leaf) PredictiveBack { events -> events.collect {} }
+            }
+        }
+        compose.runOnUiThread {
+            nav.open(Page.Huddle())
+            nav.show(FullScreen.FullLyrics)
+        }
+        compose.waitForIdle()
+        val back = compose.activity.onBackPressedDispatcher
+        // The leaf comes over the view's Back, as a view's own sheet does, and leaves as the swipe on it is under way.
+        fun leftMidSwipe() {
+            compose.runOnUiThread { leaf = true }
+            compose.waitForIdle()
+            compose.runOnUiThread {
+                back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+                back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+            }
+            compose.waitForIdle()
+            compose.runOnUiThread { leaf = false }
+            compose.waitForIdle()
+            compose.runOnUiThread { back.onBackPressed() }
+            compose.waitForIdle()
+        }
+        fun pressBack() {
+            compose.runOnUiThread { back.onBackPressed() }
+            compose.waitForIdle()
+        }
+
+        leftMidSwipe()
+        assertEquals(listOf<FullScreen>(FullScreen.FullLyrics), nav.state.views)
+        pressBack()
+        assertEquals(emptyList<FullScreen>(), nav.state.views)
+        leftMidSwipe()
+        assertEquals(listOf<Page>(Page.Huddle()), nav.state.pages)
+        pressBack()
+        assertEquals(emptyList<Page>(), nav.state.pages)
     }
 
     @Test

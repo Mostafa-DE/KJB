@@ -557,12 +557,12 @@ fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: Stri
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, end = 6.dp)) {
-                    if (offer is PeekOffer.Ask) {
+                    if (offer is PeekOffer.Ask && LocalUiGraph.current.features.player) {
                         LyrifyButton(stringResource(Res.string.huddle_maybe_title), onClick = onOpen, modifier = Modifier.weight(1f), icon = glyph(Glyph.HELP), compact = true)
                     } else {
                         FriendSongButton(friend.friend, play.song, offer, copy, Modifier.weight(1f), compact = true, onPlay = onPlay)
                     }
-                    ChromeIconButton(glyph(Glyph.SEND), stringResource(Res.string.huddle_send_song_to, name), onSend, tint = BrandLilac)
+                    if (LocalUiGraph.current.features.sendSongs) ChromeIconButton(glyph(Glyph.SEND), stringResource(Res.string.huddle_send_song_to, name), onSend, tint = BrandLilac)
                 }
             }
         }
@@ -669,7 +669,7 @@ fun Postcard(
                 }
             }
             val playLabel = stringResource(Res.string.huddle_play_card, title)
-            if (onPick != null) PickMark(pick) else Box(
+            if (onPick != null) PickMark(pick) else if (LocalUiGraph.current.features.player) Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(48.dp)

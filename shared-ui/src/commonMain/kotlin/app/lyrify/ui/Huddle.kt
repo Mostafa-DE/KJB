@@ -392,11 +392,12 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
     val name = friend.shownName
     when (offer) {
         PeekOffer.Waiting -> {
-            Box(modifier.fillMaxWidth().height(if (compact) 40.dp else 52.dp))
+            if (graph.features.player) Box(modifier.fillMaxWidth().height(if (compact) 40.dp else 52.dp))
             return
         }
         is PeekOffer.Ask -> return
-        is PeekOffer.Play, PeekOffer.Missing -> Unit
+        is PeekOffer.Play -> if (!graph.features.player) return
+        PeekOffer.Missing -> Unit
     }
     // Their phone sends its copy (item 140): at first, and again after one that failed or found no room.
     // Asked for, it is done even if the sheet closes meanwhile, as Remove is; a second tap while it asks is not a second ask (u6).
