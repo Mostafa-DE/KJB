@@ -561,8 +561,12 @@ class SongFiles(
     /** The book was read for the first time ([kept]). */
     private val wasRead = CompletableDeferred<Unit>()
 
-    /** The book is being read again till it can be ([readAgain]). Under [lock]. */
-    private var reading = false
+    /** Reads the book again till it can be ([readAgain]); one that ended, however it did, makes way for the next. Set under [lock]. */
+    @Volatile
+    private var reader: Job? = null
+
+    /** [start] could not read the book: [reader] ends with it. Under [lock]. */
+    private var unstarted = false
 
     /**
      * Friends' messages that came while the book could not be read, the oldest first: the inbox is acknowledged and hands each
@@ -674,9 +678,9 @@ class SongFiles(
         // All here, its save not gone yet or asked about first (c5): never expired nor deleted, as it needs nothing of the
         // server but its ack; unless its entry goes now, a month on (council).
         val auto = phone.autoDownload()
-        // A book not read or not written stops here, its parts and rows as they are till the next start (fx17); what is under way
-        // goes on once it can be read ([readAgain]), or at the next [resume].
-        val read = book() ?: return
+        // A book not read stops here, its parts and rows as they are, and [readAgain] starts once it can be (fx17); one not
+        // written, till the next start.
+        val read = lock.withLock { loaded().also { unstarted = it == null } } ?: return
         val here = withContext(Dispatchers.IO) { afterCamp(read.incoming, auto).filter { now - it.at < KEEP_MS && (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
         val book = change { book ->
             book.copy(
@@ -716,10 +720,10 @@ class SongFiles(
      */
     suspend fun resume() {
         val wifiOnly = phone.wifiOnly()
-        // Off the main thread, which calls this as KJB comes to the front: WorkManager's look-up waits for its database (fx17).
-        // One all here already is only saved, on any network (council).
         // A book that cannot be read now: again once it can be ([readAgain]).
         val book = book() ?: return
+        // Off the main thread, which calls this as KJB comes to the front: WorkManager's look-up waits for its database (fx17).
+        // One all here already is only saved, on any network (council).
         withContext(Dispatchers.IO) {
             book.incoming.filter { it.stage in UNDER_WAY && it.file.campId == null }.forEach { phone.receiveLater(it.fileId, wifiOnly && !arrival(it).complete) }
             // A token left on a kept row (its ack had no answer, or KJB stopped before it went): its job acks it, on any network.
@@ -739,7 +743,8 @@ class SongFiles(
         // A friend's Get <name>'s copy of it waiting on the Huddle page: this answers it, as its Send would, naming the song
         // as their ask does and to a KJB that asked for a file (Grok review, Opus).
         // A friend's newest of those: their card names one song, and their other asks wait (Grok review).
-        val asks = if (campId == null) book()?.asks.orEmpty().filter { it.fileId == null && it.friendId in friendIds && copyOf(it.song, listOf(song)) != null }.associateBy { it.friendId }.values else emptyList()
+        // A book that cannot be read may hold one: nothing goes.
+        val asks = if (campId == null) (book() ?: return SendAnswer.NO_ANSWER).asks.filter { it.fileId == null && it.friendId in friendIds && copyOf(it.song, listOf(song)) != null }.associateBy { it.friendId }.values else emptyList()
         val askers = asks.associate { it.friendId to it.song }
         val answer = send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }.map { if (it.id in askers) asker(it) else it }, note, campId, onRequest = campId == null, askers = askers)
         if (answer == SendAnswer.SENT && asks.isNotEmpty()) change { book -> book.copy(asks = book.asks - asks.toSet()) }
@@ -1007,14 +1012,15 @@ class SongFiles(
 
     override suspend fun received(friend: Friend, message: Message) {
         val campId = when (message) {
-            is Message.Share -> message.card.file?.campId
+            is Message.Share -> (message.card.file ?: return).campId
             is Message.CampSignal -> message.campId
             else -> return
         }
-        // A Camp's need no book here.
+        // A Camp's need no book here: a song's fetch waits for it ([fetch]).
         val waits = campId == null && lock.withLock {
             if (loaded() != null && unheard.isEmpty()) return@withLock false
             if (unheard.count { it.first.id == friend.id } < UNHEARD_MAX) unheard += friend to message else log("song files: too many messages of a friend's waiting, one left out")
+            readAgain()
             true
         }
         if (!waits) take(friend, message)
@@ -1785,6 +1791,9 @@ class SongFiles(
         scope.launch {
             // After a Camp end called before it (c5): never a card put back over this Camp's copy.
             ending?.join()
+            // Its row needs the book, and the start still to come clears the last Camp's copies: after both ([readAgain]).
+            if (kept == null) book()
+            reader?.join()
             var taken: IncomingFile? = null
             var dropped: OwedAck? = null
             var over = false
@@ -2111,28 +2120,29 @@ class SongFiles(
     private suspend fun book(): FileBook? = lock.withLock { loaded() }
 
     /**
-     * Reads the book till it can be read, then takes in the messages [unheard] till then, in order, and queues what is under way
-     * ([resume]). Holding [lock].
+     * Reads the book till it can be read, then takes in the messages [unheard] till then, in order, and goes on with the start
+     * that could not read it ([start]), or with what is under way ([resume]). One at a time ([reader]). Holding [lock].
      */
     private fun readAgain() {
-        if (reading) return
-        reading = true
-        scope.launch {
+        if (reader?.isActive == true) return
+        reader = scope.launch {
             var tries = 0
             // At once when another's read worked.
             while (book() == null) withTimeoutOrNull(retryMs[minOf(tries++, retryMs.lastIndex)]) { wasRead.await() }
             while (true) {
                 // Off the list only once taken in, so one that comes meanwhile stays behind it.
-                val (friend, message) = lock.withLock { unheard.firstOrNull().also { if (it == null) reading = false } } ?: break
+                val (friend, message) = lock.withLock { unheard.firstOrNull() } ?: break
                 try {
                     take(friend, message)
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
+                    // An Error too: the ones behind it are nowhere but here.
                     currentCoroutineContext().ensureActive()
                     log("song files: a message kept waiting failed (${e.javaClass.simpleName})")
+                } finally {
+                    lock.withLock { unheard.removeFirst() }
                 }
-                lock.withLock { unheard.removeFirst() }
             }
-            resume()
+            if (lock.withLock { unstarted }) start() else resume()
         }
     }
 
@@ -2173,9 +2183,9 @@ class SongFiles(
 
     /**
      * The book, read once: empty only when there is none. Null while it cannot be read (an I/O error, its folder out of
-     * reach): read again till it can be ([readAgain]), never written over, its parts kept (fx17). One that is no book at all is first copied
-     * beside it as `huddle-files-corrupt-<epochMillis>.json` (the newest copy only), as HuddleStore keeps its own, then
-     * started over on the disk; null when either could not be written. Holding [lock].
+     * reach): read again till it can be ([readAgain]), never written over, its parts kept (fx17). One that is no book at all is
+     * first copied beside it as `huddle-files-corrupt-<epochMillis>.json` (the newest copy only), as HuddleStore keeps its
+     * own, then started over on the disk; null when either could not be written. Holding [lock].
      */
     private suspend fun loaded(): FileBook? = kept ?: withContext(Dispatchers.IO) {
         try {
@@ -2194,7 +2204,7 @@ class SongFiles(
                 FileBook().takeIf(::written)
             }
         } catch (e: IOException) {
-            if (!reading) log("song files: unreadable (${e.javaClass.simpleName}), left as it is")
+            if (reader?.isActive != true) log("song files: unreadable (${e.javaClass.simpleName}), left as it is")
             null
         }
     }.also { if (it == null) readAgain() else show(it) }
