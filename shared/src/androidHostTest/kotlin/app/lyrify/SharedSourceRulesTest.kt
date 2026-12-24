@@ -1,6 +1,7 @@
 package app.lyrify
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -18,7 +19,8 @@ import java.io.File
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
  * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
  * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite) and navigationevent (the
- * iPhone's back swipe), multiplatform too. The sets are listed from the folders on disk, so a new one is read too.
+ * iPhone's back swipe), multiplatform too. Only the library graph names Documents, which the Files app shows: KJB's own
+ * data stays out of it. The sets are listed from the folders on disk, so a new one is read too.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -147,6 +149,17 @@ class SharedSourceRulesTest {
     }
 
     @Test
+    fun `only the library graph names the iPhone's Documents folder`() {
+        val swift = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.toList()
+        assertTrue("run from the shared module: no Swift source", swift.isNotEmpty())
+        val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main") + swift).filter { DOCUMENTS.containsMatchIn(codeOf(it.readText())) }.map { it.name }
+        assertEquals(emptyList<String>(), found - "LibraryGraph.ios.kt")
+
+        listOf("NSDocumentDirectory", "FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)", "URL.documentsDirectory", "home / \"Documents\"", "\"${'$'}home/Documents/songs\"").forEach { assertTrue(it, DOCUMENTS.containsMatchIn(codeOf(it))) }
+        listOf("// KJB's Documents folder", "NSApplicationSupportDirectory", "const val DOCUMENTS = \"kjb-docs:/\"").forEach { assertFalse(it, DOCUMENTS.containsMatchIn(codeOf(it))) }
+    }
+
+    @Test
     fun `every source set the iPhone compiles is read, Android's are not`() {
         listOf("commonMain", "commonTest", "appleMain", "iosArm64Main", "iosTest", "androidMain", "androidHostTest").forEach { folder.newFolder(it).resolve("$it.kt").createNewFile() }
         assertEquals(listOf("appleMain.kt", "commonMain.kt", "commonTest.kt", "iosArm64Main.kt", "iosTest.kt"), iosSources(folder.root).map { it.name })
@@ -219,6 +232,7 @@ class SharedSourceRulesTest {
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")
+        val DOCUMENTS = Regex("""NSDocumentDirectory|\.documentDirectory\b|\bdocumentsDirectory\b|"[^"\n]*\bDocuments\b""")
         val COMMON_VOLATILE = Regex("""(?m)^\s*import\s+kotlin\.concurrent\.Volatile\b""")
 
         /** A declaration with the annotations and modifiers before it, and its name. */
