@@ -120,6 +120,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -2670,6 +2671,23 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aPickerOpenBeforeCleanWordsIsReadOffersNoSwearLine() {
+        val read = MutableSharedFlow<Settings>(replay = 1)
+        val loud = listOf("camp_cue_shit", "camp_cue_fuck", "camp_cue_fyeah", "camp_cue_holy", "camp_cue_damn").map { sharedWords(it) }
+        compose.setContent {
+            Shell(1f, reading(read)) {
+                Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(hosting, social = true, open = true, more = false, {}, {}, Modifier) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("camp_cue_riff")).assertExists()
+        loud.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        assertTrue(read.tryEmit(Settings(camp = CampSettings(cleanWords = false))))
+        compose.waitForIdle()
+        loud.forEach { compose.onNodeWithText(it).assertExists() }
+    }
+
+    @Test
     fun aMembersSkipAsksOnceASongGreyedUntilAnotherPlaysAndTheHostHasNone() {
         // 4.5 (design 2.5): one ask per member per song; the chip greys until the song changes. The app's Camp sends it.
         val activity = compose.activity
@@ -4111,15 +4129,18 @@ class CampPlayerLayoutTest {
         compose.runOnIdle { assertEquals(emptyList<FullScreen>(), nav.state.views) }
     }
 
+    /** The app with its settings read only as [read] tells them. */
+    private fun reading(read: Flow<Settings>): (UiGraph) -> UiGraph = { app -> object : UiGraph by app { override val settings = object : SettingsStore by app.settings { override val settings = read } } }
+
     /** The app's Camp header, hosting, Huddle's state on it only as [read] tells it. */
-    private fun headerReading(read: Flow<HuddleState>, test: () -> Unit) = inTheAppsCamp {
+    private fun headerReading(read: Flow<HuddleState>, graph: (UiGraph) -> UiGraph = { it }, test: () -> Unit) = inTheAppsCamp {
         val huddle = HuddleGraph.huddle(compose.activity)
         val state = Huddle::class.java.getDeclaredField("state").apply { isAccessible = true }
         val real = state.get(huddle)
         state.set(huddle, read)
         try {
             camp(hosting)
-            compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+            compose.setContent { Shell(1f, graph) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
             compose.waitForIdle()
             test()
         } finally {
@@ -4144,6 +4165,19 @@ class CampPlayerLayoutTest {
             compose.mainClock.advanceTimeBy(10_000)
             compose.waitForIdle()
             assertEquals("said once", 0, bubbles())
+        }
+    }
+
+    @Test
+    fun aRudePhraseThatComesBeforeCleanWordsIsReadWaitsForIt() {
+        val read = MutableSharedFlow<Settings>(replay = 1)
+        fun bubbles() = compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
+        headerReading(flowOf(HuddleState(name = "Wren", self = "s-wren")), reading(read)) {
+            said(CampMoment.Said("camp-1", "s-auk", "shit"))
+            compose.waitForIdle()
+            assertEquals(0, bubbles())
+            assertTrue(read.tryEmit(Settings(camp = CampSettings(cleanWords = true))))
+            compose.waitUntil(5_000) { bubbles() == 1 }
         }
     }
 
