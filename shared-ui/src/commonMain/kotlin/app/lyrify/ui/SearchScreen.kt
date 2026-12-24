@@ -75,7 +75,9 @@ import app.lyrify.library.recentlyPlayed
 import app.lyrify.library.search.Hit
 import app.lyrify.library.search.LibraryHits
 import app.lyrify.library.search.LyricHit
+import app.lyrify.library.search.LyricsSearch
 import app.lyrify.library.search.Match
+import app.lyrify.library.search.NoLyricsSearch
 import app.lyrify.library.search.SearchIndex
 import app.lyrify.library.search.ranked
 import app.lyrify.library.search.searchQueue
@@ -223,7 +225,7 @@ fun SearchPage() {
     val searches by recent.state.collectAsStateWithLifecycle()
     // The lyrics index looks again when Search opens and after lyrics were written or removed.
     val ledger by LocalLedger.current
-    LaunchedEffect(ledger) { graph.refreshLyrics() }
+    LaunchedEffect(ledger) { if (graph.features.lyricsSearch) graph.refreshLyrics() }
     val results = rememberSearchResults(query.text)
     val commit = { result: Target? ->
         recent.add(query.text)
@@ -246,7 +248,7 @@ fun SearchPage() {
                 RecentSearches(searches, recentList, onPick = { query = TextFieldValue(it, TextRange(it.length)) }, onRemove = { recent.remove(it); interactions.forget(it) }, modifier)
             } else {
                 val play = rememberPlay(commit)
-                val reading by remember(graph) { graph.lyricsSearch.building }.collectAsStateWithLifecycle()
+                val reading by remember(graph) { graph.searchedLyrics.building }.collectAsStateWithLifecycle()
                 val reduced = LocalReducedMotion.current
                 LazyColumn(state = resultList, modifier = modifier, contentPadding = PaddingValues(bottom = 16.dp)) {
                     if (results == null || ui == null) return@LazyColumn
@@ -353,7 +355,7 @@ private fun rememberSearchResults(query: String, lyricPages: LazyListState? = nu
     val state by remember(graph) { graph.library }.collectAsStateWithLifecycle()
     val playlists by remember(graph) { graph.playlists.state }.collectAsStateWithLifecycle(null)
     val settings by remember(graph) { graph.settings.settings }.collectAsStateWithLifecycle(null)
-    val lyrics = remember(graph) { graph.lyricsSearch }
+    val lyrics = remember(graph) { graph.searchedLyrics }
     val version by lyrics.version.collectAsStateWithLifecycle()
     val library = (state as? LibraryState.Ready)?.library
     val shown = settings?.library ?: LibrarySettings()
@@ -411,11 +413,14 @@ fun namedResults(query: String, found: LibraryHits, lists: List<Hit<ListRow>>, b
     return SearchResults(query, found.songs, found.artists, found.albums, found.folders, lists, kept?.lyrics, kept?.lyricsCount ?: 0)
 }
 
+/** The lyrics Search asks: none where [UiFeatures.lyricsSearch] is off, whatever the graph holds. */
+private val UiGraph.searchedLyrics: LyricsSearch get() = if (features.lyricsSearch) lyricsSearch else NoLyricsSearch
+
 /** Every song In lyrics finds for [query], for Shuffle and Play in its "View all", whose list reads only the pages shown. */
 private suspend fun lyricSongs(graph: UiGraph, query: String): List<Song> {
     val library = (graph.library.value as? LibraryState.Ready)?.library ?: return emptyList()
     val settings = graph.settings.settings.first().library
-    return withContext(Dispatchers.Default) { graph.lyricsSearch.find(query, library, settings).map { it.song } }
+    return withContext(Dispatchers.Default) { graph.searchedLyrics.find(query, library, settings).map { it.song } }
 }
 
 /**

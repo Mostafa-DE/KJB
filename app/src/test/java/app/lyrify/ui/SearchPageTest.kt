@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -79,6 +80,9 @@ class SearchPageTest {
     private var playsRead = false
 
     @Volatile
+    private var lyricsAsked = false
+
+    @Volatile
     private var stored = listOf("ferry")
 
     private val searches = RecentSearches(
@@ -138,6 +142,9 @@ class SearchPageTest {
     @Test
     fun `where plays are not kept, the lists by plays are not found and Recently added still is`() {
         show(changed = { it.copy(playCounts = false) })
+        type("most")
+        described("$BELL, $LINE")
+        described("2 results")
         type("recently")
         described("Recently added, 0 songs")
         described("1 result")
@@ -147,9 +154,14 @@ class SearchPageTest {
     }
 
     @Test
-    fun `where no lyrics are searched, the field does not name them`() {
-        show(NoLyricsSearch, { it.copy(lyricsSearch = false) })
+    fun `where no lyrics are searched, the field does not name them, and Search asks for none and finds none`() {
+        show(changed = { it.copy(lyricsSearch = false) })
         shown("Songs, artists, albums")
+        // A line of Tide Bell's and no name: "0 results" is said only once the search is done.
+        type("made up")
+        described("0 results")
+        assertFalse("lyrics were asked for", lyricsAsked)
+        assertEquals(0, refreshed)
     }
 
     @Test
@@ -199,6 +211,9 @@ class SearchPageTest {
         shown("In lyrics · most")
         described("$BELL, $LINE")
         shown("1 song")
+        // The count beside Play, not the same words of another row.
+        val play = compose.onNodeWithText("Play").getBoundsInRoot()
+        assertTrue(compose.onNodeWithText("1 song").getBoundsInRoot().let { it.top < play.bottom && it.bottom > play.top })
         compose.onNodeWithText("Play").performClick()
         compose.waitUntil("it plays", 5_000) { played.isNotEmpty() }
         assertEquals(listOf(Triple(listOf(bell.ref), 0, searchSource("most"))), played)
@@ -214,12 +229,12 @@ class SearchPageTest {
         assertTrue(File("src/main/java/app/lyrify/ui/AndroidUiGraph.kt").readText().contains("override fun refreshLyrics() = SearchGraph.refreshLyrics()"))
     }
 
-    private fun show(lyrics: LyricsSearch = Lines(), changed: (UiFeatures) -> UiFeatures = { it }, page: @Composable () -> Unit = { SearchPage() }) {
+    private fun show(changed: (UiFeatures) -> UiFeatures = { it }, page: @Composable () -> Unit = { SearchPage() }) {
         val graph = object : UiGraph by uiGraph {
             override val features = changed(uiGraph.features)
             override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(lantern, most, bell), Settings())))
             override val recentSearches = searches
-            override val lyricsSearch = lyrics
+            override val lyricsSearch = Lines()
             override fun refreshLyrics() {
                 refreshed++
             }
@@ -266,12 +281,16 @@ class SearchPageTest {
     /** Tide Bell has the one line of lyrics. */
     private inner class Lines : LyricsSearch by NoLyricsSearch {
         override suspend fun find(query: String, library: Library, settings: LibrarySettings, from: Int, limit: Int): List<LyricHit> =
-            if (query == "most") listOf(LyricHit(bell, bell.title, LINE, 1_000, Match(MatchKind.WORD_START, 0, 4))) else emptyList()
+            if (query in FOUND) listOf(LyricHit(bell, bell.title, LINE, 1_000, Match(MatchKind.WORD_START, 0, 4))) else emptyList()
 
-        override suspend fun count(query: String): Int = if (query == "most") 1 else 0
+        override suspend fun count(query: String): Int {
+            lyricsAsked = true
+            return if (query in FOUND) 1 else 0
+        }
     }
 
     private companion object {
+        val FOUND = setOf("most", "made up")
         const val LINE = "Most of all, a made-up line"
         const val MOST = "Most of the Tide, Auk, 3 minutes 20 seconds"
         const val BELL = "Tide Bell, Kit, 3 minutes 20 seconds"

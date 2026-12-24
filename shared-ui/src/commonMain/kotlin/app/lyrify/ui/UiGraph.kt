@@ -274,7 +274,7 @@ data class UiFeatures(
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played. */
     val playCounts: Boolean,
-    /** [UiGraph.lyricsSearch] finds songs, so the two go together: off on the iPhone till its lyrics index (I4f). */
+    /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: on the iPhone till its lyrics index (I4f). */
     val lyricsSearch: Boolean,
     /** The song sheet, Add to and a selection's verbs: off on the iPhone till U4c brings them. */
     val songSheets: Boolean,
