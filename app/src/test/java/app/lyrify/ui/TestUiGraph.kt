@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -20,9 +21,9 @@ internal fun rememberAndroidUiGraph(toasts: ToastState): UiGraph {
 
 /**
  * waitForIdle, for a helper that also runs with no content set: there it blocks Robolectric's main thread 2 s for a root only
- * that thread could make (ui-test's ComposeRootRegistry, b/356129837), so only the looper's work is run. Use this wherever a
- * test may wait before its setContent, never waitForIdle or runOnIdle.
+ * that thread could make (ui-test's ComposeRootRegistry, b/356129837), and runOnIdle with it, so only the looper's work is
+ * run. Once content is set (told as setContent itself tells it) it is waitForIdle.
  */
-internal fun AndroidComposeTestRule<*, out ComponentActivity>.idle() {
-    if (activity.findViewById<ViewGroup>(android.R.id.content).childCount > 0) waitForIdle() else shadowOf(Looper.getMainLooper()).idle()
+internal fun AndroidComposeTestRule<*, out ComponentActivity>.waitForIdleAnyTime() {
+    if (activity.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) is ComposeView) waitForIdle() else shadowOf(Looper.getMainLooper()).idle()
 }

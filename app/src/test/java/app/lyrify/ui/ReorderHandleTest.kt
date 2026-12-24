@@ -857,7 +857,7 @@ class ReorderHandleTest {
             playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = true)
         }
         val refs = songsOf(cards).map { it.ref }
-        compose.idle()
+        compose.waitForIdleAnyTime()
         assertEquals(listOf(refs to false, refs to true), played)
     }
 
@@ -1235,7 +1235,7 @@ class ReorderHandleTest {
     @Suppress("UNCHECKED_CAST")
     private fun camp(view: CampView) {
         (Camp::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableStateFlow<CampView>).value = view
-        compose.idle()
+        compose.waitForIdleAnyTime()
     }
 
     /** The Camp lives on past the test: each one ends out of it, its Timeline gone. */
