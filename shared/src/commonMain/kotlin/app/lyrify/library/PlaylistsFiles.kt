@@ -6,10 +6,12 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.core.okio.OkioSerializer
 import androidx.datastore.core.okio.OkioStorage
+import app.lyrify.data.ReadAgain
+import app.lyrify.data.SyncedMoves
+import app.lyrify.data.keepAside
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -139,9 +141,10 @@ object PlaylistsJson {
 }
 
 /**
- * [PlaylistStore] and [FavouritesPort] on a DataStore: app-private `files/datastore/playlists.json`, never backed up by
- * the phone (allowBackup is off; KJB's own backup holds it from 3.0). A failed write is retried a few times, then
- * reported. Built once per process by `LibraryGraph` (in :app).
+ * [PlaylistStore] and [FavouritesPort] on a DataStore: app-private `datastore/playlists.json`, on Android never backed up by
+ * the phone (allowBackup is off; KJB's own backup holds it from 3.0). While the file cannot be read there are none, then
+ * what it holds once it can. A failed write is retried a few times, then reported. Built once per process: Android's
+ * LibraryGraph, the iPhone's IosPlaylists.
  */
 class PlaylistsRepository(
     private val store: DataStore<PlaylistsState>,
@@ -149,10 +152,11 @@ class PlaylistsRepository(
     private val newId: () -> String,
     private val log: (String) -> Unit,
 ) : PlaylistStore {
-    override val state: Flow<PlaylistsState> = store.data.catch { e ->
-        if (e !is IOException) throw e
+    private val reads = ReadAgain()
+
+    override val state: Flow<PlaylistsState> = reads.reading(store.data) { e ->
         log("playlists unreadable: ${e::class.simpleName}")
-        emit(PlaylistsState())
+        PlaylistsState()
     }
 
     override val songs: Flow<List<SongRef>> = state.map { it.favouriteSongs }.distinctUntilChanged()
@@ -198,10 +202,14 @@ class PlaylistsRepository(
 
     private suspend fun write(change: (PlaylistsState) -> PlaylistsState): Boolean =
         writeWithRetries(onFailure = { log("playlists not written: ${it::class.simpleName}") }) { store.updateData(change) }
+            .also { if (it) reads.worked() }
 }
 
-/** The iPhone's playlists over Okio, for now without what keeps them safe: the tests come first. */
-@Suppress("UNUSED_PARAMETER")
+/**
+ * The iPhone's playlists' DataStore over Okio, `playlists.json` at [file] as PlaylistsSerializer (:app) keeps it: the same
+ * JSON; one that is not playlists first copied to [backupDir] ([keepAside], [COPIES] of them), then started over. One per
+ * file and process. `syncFile` syncs by path, so [fileSystem]'s paths are FileSystem.SYSTEM's.
+ */
 internal fun okioPlaylistsStore(
     fileSystem: FileSystem,
     file: Path,
@@ -211,19 +219,34 @@ internal fun okioPlaylistsStore(
     sync: (Path) -> Unit,
     log: (String) -> Unit,
 ): DataStore<PlaylistsState> = DataStoreFactory.create(
-    storage = OkioStorage(
-        fileSystem,
-        object : OkioSerializer<PlaylistsState> {
-            override val defaultValue: PlaylistsState = PlaylistsState()
-
-            override suspend fun readFrom(source: BufferedSource): PlaylistsState =
-                PlaylistsJson.decode(source.readUtf8()) ?: throw CorruptionException("Unreadable playlists")
-
-            override suspend fun writeTo(t: PlaylistsState, sink: BufferedSink) {
-                sink.writeUtf8(PlaylistsJson.encode(t))
-            }
-        },
-    ) { file },
+    storage = OkioStorage(SyncedMoves(fileSystem, sync), JsonFile(fileSystem, backupDir, clock, log)) { file },
     corruptionHandler = ReplaceFileCorruptionHandler { PlaylistsState() },
     scope = scope,
 )
+
+/** The JSON in the file, as PlaylistsSerializer reads and writes it on Android. */
+private class JsonFile(
+    private val fileSystem: FileSystem,
+    private val backupDir: Path,
+    private val clock: () -> Long,
+    private val log: (String) -> Unit,
+) : OkioSerializer<PlaylistsState> {
+    override val defaultValue: PlaylistsState = PlaylistsState()
+
+    override suspend fun readFrom(source: BufferedSource): PlaylistsState {
+        val bytes = source.readByteArray()
+        val state = PlaylistsJson.decode(bytes.decodeToString()) { log("playlists: $it song entries without a path left out") }
+            ?: throw CorruptionException("Unreadable playlists, kept as ${keepAside(fileSystem, backupDir, "playlists", bytes, clock, log, COPIES)}")
+        if (state.unknownPlaylists.isNotEmpty() || state.unknownCollections.isNotEmpty()) {
+            log("playlists: ${state.unknownPlaylists.size + state.unknownCollections.size} entries from a newer version kept as they are")
+        }
+        return state
+    }
+
+    override suspend fun writeTo(t: PlaylistsState, sink: BufferedSink) {
+        sink.write(PlaylistsJson.encode(t).encodeToByteArray())
+    }
+}
+
+/** PlaylistsSerializer.MAX_BACKUPS on Android: playlists are made by hand, so more than the newest copy stays. */
+private const val COPIES: Int = 3

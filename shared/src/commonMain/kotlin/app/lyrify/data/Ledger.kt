@@ -347,11 +347,11 @@ internal const val STARTED_OVER_SUFFIX: String = "-started-over"
 
 /**
  * The unreadable [bytes] of [store] (`huddle`, `queues`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
- * the newest copy only, and first the note Android's StartedOver reads (`<store>-started-over`), as its serializers do; the
- * copy's name. [backupDir] is made when missing. Throws an IOException when the note or the copy cannot be made: the store
- * then stays as it is.
+ * the [kept] newest copies only, and first the note Android's StartedOver reads (`<store>-started-over`), as its
+ * serializers do; the copy's name. [backupDir] is made when missing. Throws an IOException when the note or the copy
+ * cannot be made: the store then stays as it is.
  */
-internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit): String {
+internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit, kept: Int = 1): String {
     fileSystem.createDirectories(backupDir)
     writeSynced(fileSystem, backupDir / "$store$STARTED_OVER_SUFFIX", ByteArray(0))
     val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }
@@ -378,7 +378,8 @@ internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, b
         throw e
     }
     log("$store unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
-    copies.forEach { old ->
+    // The new copy always stays, even when the clock stepped back and it is not the newest by its name.
+    copies.sortedByDescending { it.name.removePrefix("$store-corrupt-").removeSuffix(".json").toLongOrNull() ?: 0 }.drop(kept - 1).forEach { old ->
         try {
             fileSystem.delete(old, mustExist = false)
         } catch (e: IOException) {
