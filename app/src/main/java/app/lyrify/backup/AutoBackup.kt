@@ -212,13 +212,13 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /** Null while `song-state.json` could not be read ([PlayerExtras.readable]) or the state started over, as [books]. */
     override suspend fun songState(): SongState? = withContext(Dispatchers.Main) {
-        val extras = PlayerExtras.of(app)
+        val extras = PlayerGraph.extras(app)
         extras.ready.first { it }
         extras.state.value.takeIf { extras.readable && !startedOver(SongStateSerializer.NOTE) }
     }
 
     /** The merge off the main thread ([PlayerExtras.changeNow]); false while `song-state.json` could not be read, or was not written, as [updateQueues]. */
-    override suspend fun updateSongState(change: (SongState) -> SongState): Boolean = withContext(Dispatchers.Main) { PlayerExtras.of(app).changeNow(MERGE_TRIES, change = change) }
+    override suspend fun updateSongState(change: (SongState) -> SongState): Boolean = withContext(Dispatchers.Main) { PlayerGraph.extras(app).changeNow(MERGE_TRIES, change = change) }
 
     /** None while `eq-profiles.json` cannot be read or started over, as [ledger]: never every output Flat in its place. */
     override suspend fun equalizer(): EqProfiles? = withContext(Dispatchers.IO) {

@@ -28,7 +28,7 @@ import kotlin.time.Clock
 /**
  * The iPhone's player, built as Android's PlaybackService builds its own (app/player/PlaybackService.kt), one per process:
  * the queues in [folder] ([OkioQueueFiles]), the [bridge][QueueBridge] that hands the queue playing to the [engine] over
- * [nodes], and the engine's songs and places back into the queues. The play counter, books' speed, the library's moved songs
+ * [newNodes], and the engine's songs and places back into the queues. The play counter, books' speed, the library's moved songs
  * and the screens' side come with the items that bring them (I3-D6, I3-D7). Main thread only.
  */
 internal class IosPlayerGraph(
@@ -36,7 +36,7 @@ internal class IosPlayerGraph(
     /** Today's file of a song (FolderSource.fileOf). */
     fileOf: (SongRef) -> Path?,
     folder: Path = IosHuddleGraph.kjbFolder(),
-    nodes: NodeGraph = AvNodeGraph({ fileOf(SongRef(it)) }),
+    private val newNodes: () -> NodeGraph = { AvNodeGraph({ fileOf(SongRef(it)) }) },
     /** A live Camp's follower drives the player (CampPart.following on Android). */
     private val following: () -> Boolean = { false },
     /** The queue of the Camp live now, by the Camp's id (CampPart.liveCamp on Android). */
@@ -50,7 +50,7 @@ internal class IosPlayerGraph(
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing.asStateFlow()
 
-    val engine = SlotEngine(nodes, Follower(), log, following)
+    val engine = SlotEngine(newNodes(), Follower(), log, following)
 
     private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) { engine.setPlayWhenReady(false) }
 
@@ -69,23 +69,32 @@ internal class IosPlayerGraph(
         scope.launch { savePlaces(playing, save = ::savePlace) }
     }
 
-    /** Play or pause; while it plays, the engine is ticked. */
+    /** Play or pause; while it plays, the engine is ticked, and once its last sound is out it rests. */
     fun setPlayWhenReady(play: Boolean) {
         engine.setPlayWhenReady(play)
         // A pause before the first tick is no change of [playing].
-        if (!play) return if ((mutant == 44)) Unit else savePlace()
-        if (ticks?.isActive == true) return
+        if (!play) return savePlace()
+        ticks?.cancel()
         ticks = scope.launch {
             while (engine.playWhenReady) {
                 if (!(mutant == 40)) engine.tick()
                 delay(TICK_MS)
             }
+            delay(engine.restInMs)
+            engine.rest()
         }
+    }
+
+    /** After a media services reset: a new graph, paused at its place till a Play, as Apple asks. */
+    fun rebuild() {
+        engine.replace(newNodes())
+        savePlace()
     }
 
     /** Its work stopped, the job over once all of it is: for tests, as the process's graph lives as long as KJB. */
     fun close(): Job {
         setPlayWhenReady(false)
+        engine.release()
         return scope.coroutineContext.job.also { it.cancel() }
     }
 

@@ -213,6 +213,15 @@ internal class AvNodeGraph(
 
     override val nowNs: Long get() = clock_gettime_nsec_np(CLOCK_UPTIME_RAW.toUInt()).toLong()
 
+    override val running: Boolean get() = engine.running
+
+    override fun rest() = engine.pause()
+
+    override fun release() {
+        slots.indices.forEach(::stop)
+        engine.stop()
+    }
+
     /** Nothing to drop: no decoded buffer is kept here. */
     override fun keepBuffers(paths: Set<String>) = Unit
 

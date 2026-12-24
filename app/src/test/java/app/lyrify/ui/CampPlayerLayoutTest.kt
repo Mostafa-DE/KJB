@@ -164,7 +164,6 @@ import app.lyrify.library.SongRef
 import app.lyrify.huddle.StepOut
 import app.lyrify.player.AbPart
 import app.lyrify.player.PlaybackService
-import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
@@ -3079,7 +3078,7 @@ class CampPlayerLayoutTest {
     /** Sense audit M-7: a live Camp plays at its own speed and never moves to or loops a part (PlaybackExtras.kt). */
     @Test
     fun inACampWrensOwnSpeedAndAbChipsAreLeftOut() {
-        val extras = PlayerExtras.of(compose.activity)
+        val extras = PlayerGraph.extras(compose.activity)
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()
             extras.ready.value
