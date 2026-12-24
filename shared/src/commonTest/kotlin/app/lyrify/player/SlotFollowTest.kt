@@ -124,22 +124,16 @@ class SlotFollowTest {
             },
             follower,
             scope.backgroundScope,
-            // As PhoneStates.campPlay: the release goes before the Play, and a graph that did not start is the phone's pause.
+            // As PhoneStates.campPlay: the release goes before the Play, and a graph that does not start is tried again, then
+            // the phone's pause.
             play = { release ->
                 asked++
                 if (free) {
                     release()
                     states.play()
-                    if (engine.playWhenReady && !engine.campHolding && !engine.running) {
-                        states.servicesReset()
-                        engine.setPlayWhenReady(false)
-                        CampStart.FAILED
-                    } else {
-                        CampStart.STARTED
-                    }
-                } else {
-                    CampStart.HELD
+                    if (stalled) tries()
                 }
+                free
             },
             pause = states::pause,
             speed = { engine.setSpeed(it?.speed ?: 1f, 1f, keepPitch = true) },
@@ -147,6 +141,21 @@ class SlotFollowTest {
             nowMs = { scope.testScheduler.currentTime },
         )
         private val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
+
+        /** Asked to play a song it opened, and the graph did not start. */
+        private val stalled: Boolean get() = engine.playWhenReady && engine.durationMs > 0 && !engine.campHolding && !engine.running
+
+        private fun tries() = scope.backgroundScope.launch {
+            repeat(PhoneStates.MAX_STARTS) {
+                delay(PhoneStates.SETTLE_MS)
+                if (!stalled) return@launch
+                engine.playAgain()
+            }
+            delay(PhoneStates.SETTLE_MS)
+            if (!stalled) return@launch
+            states.servicesReset()
+            engine.setPlayWhenReady(false)
+        }
 
         /** Every 10 ms of sound out of the speaker. */
         val heard = mutableListOf<Heard>()
@@ -374,7 +383,7 @@ class SlotFollowTest {
     private fun TestScope.assertFailedOnce(kit: IPhone, asks: Int) {
         val before = kit.asked
         kit.graph.refuses = true
-        wait(6_000)
+        wait(10_000)
         assertEquals(asks, kit.asked - before)
         assertFalse(kit.engine.playWhenReady)
         assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)

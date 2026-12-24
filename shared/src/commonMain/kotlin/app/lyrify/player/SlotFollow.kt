@@ -15,14 +15,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
-/** What became of the Camp's own Play: HELD, the phone keeps the sound and nothing changed; FAILED, KJB is paused for the phone. */
-@HiddenFromObjC
-enum class CampStart { STARTED, HELD, FAILED }
-
 /**
  * A live Camp's hands on the iPhone's player, as Android's CampHands: a turn's moves done on the [engine] and the queues of
  * [core] in CampHands' order, what they ask of the Camp going to [camp]. The Camp's [play], its release run before the Play,
- * and [pause] go through the session. It tells [follower] each time the player is heard after a move, so its owner does not.
+ * and [pause] go through the session; a [play] that answers false changed nothing, as the phone keeps the sound, and one that
+ * starts in none of its tries pauses later, for the phone. It tells [follower] each time the player is heard after a move, so
+ * its owner does not.
  * A move of the host's own ([CampMoves.make], [end]'s) is not made: every host follows its Timeline, so none comes.
  */
 @HiddenFromObjC
@@ -33,7 +31,7 @@ class SlotFollow(
     private val camp: CampSide,
     private val follower: CampFollower,
     private val scope: CoroutineScope,
-    private val play: (release: () -> Unit) -> CampStart,
+    private val play: (release: () -> Unit) -> Boolean,
     private val pause: () -> Unit,
     private val speed: (Speed?) -> Unit,
     private val following: (Boolean) -> Unit,
@@ -48,9 +46,6 @@ class SlotFollow(
     /** A held song's time to be ready, and a move's time till it is heard, being measured. */
     private var preparing: Job? = null
     private var sounding: Job? = null
-
-    /** The Camp's Play failed this turn. */
-    private var failed = false
 
     private val uid: Long? get() = engine.loaded.getOrNull(engine.index)
     private val path: String? get() = uid.let { at -> core.book.value.current?.items?.firstOrNull { it.uid == at }?.song?.path }
@@ -89,7 +84,6 @@ class SlotFollow(
     override fun apply(moves: CampMoves, hosting: Boolean): Boolean {
         val holding = engine.campHolding
         val from = nowMs()
-        failed = false
         // A start's first sound is no more to be timed once the player moves again.
         if (moves.hold == true || moves.step?.let { it.play != null || it.seekTo != null } == true) sounding?.cancel()
         moves.calls.forEach { call ->
@@ -151,7 +145,7 @@ class SlotFollow(
                     engine.campGain = 1f
                     hold(false)
                 }
-                else -> campPlay(step, engine.playWhenReady, onQueueSong)?.let { if (it) start() else pause() }
+                else -> campPlay(step, engine.playWhenReady, onQueueSong)?.let { if (it) play {} else pause() }
             }
         }
         engine.campWaits = moves.waits
@@ -161,8 +155,7 @@ class SlotFollow(
         camp.filling(step?.filling == true)
         step?.done?.let(camp.files::played)
         following(moves.following)
-        // Asked to play still, so the next turn hears the phone's pause ([PausedBy.PHONE]) and waits for a Play.
-        return failed || engine.playWhenReady
+        return engine.playWhenReady
     }
 
     override fun end(waiting: HostMove?) {
@@ -183,11 +176,7 @@ class SlotFollow(
      */
     private fun hold(on: Boolean) {
         if (on == engine.campHolding) return
-        if (!on && phone.suppressed) engine.campHold(false) else start { engine.campHold(on) }
-    }
-
-    private fun start(release: () -> Unit = {}) {
-        if (play(release) == CampStart.FAILED) failed = true
+        if (!on && phone.suppressed) engine.campHold(false) else play { engine.campHold(on) }
     }
 
     /** None once the player went on to another song meanwhile. */
