@@ -10,7 +10,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -27,6 +30,9 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.NoPlaylists
+import app.lyrify.library.Playlist
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -39,8 +45,14 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
+import app.lyrify.stats.FakePlayLog
+import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlayStats
+import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -50,6 +62,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
@@ -77,25 +90,25 @@ class SongMenuSheetTest {
         list { list -> songRows(list) }
         more("Tide Bell")
         // The head and the big buttons, then the parts under the player's titles.
-        listOf(R.string.player_menu_add_to, R.string.share, R.string.huddle_send, R.string.player_menu_go_to, R.string.player_menu_playback, R.string.player_menu_edit)
-            .forEach { compose.onNodeWithText(text(it)).assertExists() }
+        listOf("player_menu_add_to", "share", "huddle_send", "player_menu_go_to", "player_menu_playback", "player_menu_edit")
+            .forEach { compose.onNodeWithText(sharedWords(it)).assertExists() }
         // The list's own rows and the player's Go to tiles.
         listOf(
-            R.string.player_menu_album, R.string.player_menu_artist, R.string.suggest_more_like, R.string.lib_play_next, R.string.suggest_keep_mood, R.string.lib_favourite,
-            R.string.lib_lyrics, R.string.player_menu_tone, R.string.lib_song_info, R.string.lib_edit_tags, R.string.lib_hide, R.string.lib_move_to_trash,
-        ).forEach { compose.onNodeWithText(text(it)).assertExists() }
+            "player_menu_album", "player_menu_artist", "suggest_more_like", "lib_play_next", "suggest_keep_mood", "lib_favourite",
+            "lib_lyrics", "player_menu_tone", "lib_song_info", "lib_edit_tags", "lib_hide", "lib_move_to_trash",
+        ).forEach { compose.onNodeWithText(sharedWords(it)).assertExists() }
         // None of the player's own, and no row of a playlist's or a queue's.
-        listOf(R.string.player_menu_speed, R.string.player_menu_equalizer, R.string.player_menu_play_on, R.string.lib_remove_from_playlist, R.string.lib_remove_from_queue)
-            .forEach { compose.onAllNodesWithText(text(it)).assertCountEquals(0) }
+        listOf("player_menu_speed", "player_menu_equalizer", "player_menu_play_on", "lib_remove_from_playlist", "lib_remove_from_queue")
+            .forEach { compose.onAllNodesWithText(sharedWords(it)).assertCountEquals(0) }
     }
 
     @Test(timeout = TIMEOUT_MS)
     fun aPlaylistsMoreAddsRemoveFromPlaylist() {
         list { list -> songRows(list, place = { SheetPlace.Playlist("p1", it) }) }
         more("Paper Lantern")
-        compose.onNodeWithText(text(R.string.player_menu_go_to)).assertExists()
-        compose.onNodeWithText(text(R.string.lib_remove_from_playlist)).assertExists()
-        compose.onAllNodesWithText(text(R.string.lib_remove_from_queue)).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("player_menu_go_to")).assertExists()
+        compose.onNodeWithText(sharedWords("lib_remove_from_playlist")).assertExists()
+        compose.onAllNodesWithText(sharedWords("lib_remove_from_queue")).assertCountEquals(0)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -103,9 +116,9 @@ class SongMenuSheetTest {
         val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 7)))
         compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.player_menu_go_to)).assertExists()
-        compose.onNodeWithText(text(R.string.lib_remove_from_queue)).assertExists()
-        compose.onAllNodesWithText(text(R.string.lib_remove_from_playlist)).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("player_menu_go_to")).assertExists()
+        compose.onNodeWithText(sharedWords("lib_remove_from_queue")).assertExists()
+        compose.onAllNodesWithText(sharedWords("lib_remove_from_playlist")).assertCountEquals(0)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -115,14 +128,14 @@ class SongMenuSheetTest {
         val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2)))
         compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
         compose.waitForIdle()
-        compose.onAllNodesWithText(text(R.string.suggest_not_now)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("suggest_not_now")).assertCountEquals(0)
         queue()
-        compose.onNodeWithText(text(R.string.suggest_not_now)).assertExists()
-        compose.onNodeWithText(text(R.string.suggest_why)).performClick()
+        compose.onNodeWithText(sharedWords("suggest_not_now")).assertExists()
+        compose.onNodeWithText(sharedWords("suggest_why")).performClick()
         compose.waitForIdle()
         // Why this? in the sheet's window, the song sheet gone from it.
-        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
-        compose.onNodeWithText(text(R.string.suggest_why)).assertExists()
+        compose.onAllNodesWithText(sharedWords("player_menu_go_to")).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("suggest_why")).assertExists()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -151,18 +164,77 @@ class SongMenuSheetTest {
         val gone = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 9)))
         compose.setContent { Shell { Box { ToastSlot(); SongSheetsHost(gone, ui) } } }
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
-        settle()
-        compose.onAllNodesWithText(text(R.string.lib_removed_from_queue)).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("lib_remove_from_queue")).performScrollTo().performClick()
+        // Bounded: its words are read off the main thread, and a toast, if one comes, comes well within this.
+        runCatching { compose.waitUntil(2_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).assertCountEquals(0)
         compose.runOnIdle { gone.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2))) }
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
+        compose.onNodeWithText(sharedWords("lib_remove_from_queue")).performScrollTo().performClick()
         settle()
         assertEquals(listOf(1L), book().items.map { it.uid })
-        compose.onNodeWithText(text(R.string.lib_removed_from_queue)).assertExists()
+        // Its words are read off the main thread.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithText(text(R.string.lib_undo)).performClick()
         settle()
         assertEquals(listOf(1L, 2L), book().items.map { it.uid })
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun hideAndRemoveFromPlaylistChangeTheGraphsOwnSettingsAndPlaylists() {
+        val stored = MutableStateFlow(Settings())
+        val removed = mutableListOf<Pair<String, Set<Int>>>()
+        val ferry = LibraryUi(ui.state, ui.settings, PlaylistsState(playlists = listOf(Playlist("p1", "Night Ferry", listOf(lantern.ref, bell.ref), createdAt = 1))), ledgerState = mutableStateOf(LedgerState()))
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Playlist("p1", 1)))
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val settings = object : SettingsStore {
+                        override val settings = stored
+                        override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value) }
+                    }
+                    override val playlists = object : PlaylistStore by NoPlaylists {
+                        override suspend fun removeAt(id: String, positions: Set<Int>) = removed.add(id to positions)
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { Box { ToastSlot(); SongSheetsHost(sheets, ferry) } } }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("lib_remove_from_playlist")).performScrollTo().performClick()
+        settle()
+        assertEquals(listOf("p1" to setOf(1)), removed)
+        assertEquals(emptyList<SongRef>(), stored.value.library.hiddenSongs)
+        // Its message floats over the next sheet's last rows, whenever its words are read: it goes before a row is tapped.
+        val said = sharedWords("lib_removed_from", "Night Ferry")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(said).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(said).performSemanticsAction(SemanticsActions.Dismiss)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(said).assertCountEquals(0)
+        compose.runOnIdle { sheets.show(OpenSheet.Menu(bell.ref, SheetPlace.Playlist("p1", 1))) }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("lib_hide")).performScrollTo().performClick()
+        settle()
+        assertEquals(listOf(bell.ref), stored.value.library.hiddenSongs)
+        assertEquals(1, removed.size)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theSelectionsBarAddsItsSongsAsPickedWithHowMany() {
+        val sheets = SongSheets()
+        lateinit var nav: Navigator
+        compose.setContent {
+            Shell {
+                nav = LocalNavigator.current
+                SelectionHost(SongSelection(setOf(lantern.path, bell.path)), listOf(lantern, bell), loaded = true, ui, sheets) {}
+                nav.selectionBar?.invoke()
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_add)).performClick()
+        compose.waitForIdle()
+        assertEquals(OpenSheet.AddTo(listOf(lantern.ref, bell.ref), QueueSource(SourceKind.PICKED, "picked", "2 songs"), "Picked · 2 songs"), sheets.open)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -196,6 +268,74 @@ class SongMenuSheetTest {
         compose.onNodeWithText("Tide Bell").assertExists()
     }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun aChapteredM4aIsSuggestedAsABookAndOneWithNoneIsNot() {
+        val folder = createTempDirectory("kjb-books").toFile()
+        try {
+            // The device tests' files (tools/make_book_fixtures.py), under a song's extension.
+            val (tale, plain) = listOf("lantern-qt-only" to "Lantern Tale", "lantern-no-chapters" to "Plain Lantern").map { (file, title) ->
+                bell.copy(ref = SongRef(File("src/androidTest/assets/books/$file.m4b").copyTo(File(folder, "$title.m4a")).path), title = title)
+            }
+            val books = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, tale, plain), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+            val sheets = SongSheets(OpenSheet.Menu(tale.ref, SheetPlace.List))
+            compose.setContent { Shell { SongSheetsHost(sheets, books) } }
+            compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnIdle { sheets.show(OpenSheet.Menu(plain.ref, SheetPlace.List)) }
+            compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Plain Lantern").fetchSemanticsNodes().isNotEmpty() }
+            filesRead()
+            compose.onNodeWithText(sharedWords("book_mark")).assertExists()
+            compose.onAllNodesWithText(sharedWords("book_looks_like")).assertCountEquals(0)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun songInfoSaysTheSongsPlays() {
+        val sheets = SongSheets(OpenSheet.Info(lantern.ref))
+        compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
+        compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(text(R.string.stats_not_played)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(sharedWords("lib_info_plays")) and hasText(text(R.string.stats_not_played))).assertExists()
+        compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(text(R.string.stats_never))).assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun songInfoCountsTheSongsPlaysAndSaysWhenTheLastWas() {
+        val yesterday = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
+        val log = FakePlayLog(List(3) { LoggedPlay(lantern.ref, yesterday - TimeUnit.DAYS.toMillis(it.toLong()), 200_000, counted = true) })
+        // The plays' figures are made once per process, over the log and library of their time: made here over this log.
+        val made = StatsGraph::class.java.getDeclaredField("stats").apply { isAccessible = true }
+        val before = made.get(StatsGraph)
+        made.set(StatsGraph, PlayStats(log, library = { (ui.state as LibraryState.Ready).library }))
+        try {
+            val sheets = SongSheets(OpenSheet.Info(lantern.ref))
+            compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
+            val times = compose.activity.resources.getQuantityString(R.plurals.stats_played_times, 3, "3")
+            compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(times).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(sharedWords("lib_info_plays")) and hasText(times)).assertExists()
+            compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(text(R.string.stats_yesterday))).assertExists()
+        } finally {
+            made.set(StatsGraph, before)
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun songInfoWritesTheFileTypeTheSameInAnyPhoneLanguage() {
+        val glass = bell.copy(ref = SongRef("/storage/emulated/0/Music/KJB test/Road Trip/Harbour Glass.aiff"), title = "Harbour Glass")
+        val songs = LibraryUi(LibraryState.Ready(Library.of(listOf(glass), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        val before = Locale.getDefault()
+        try {
+            // Turkish upper-cases "i" to a dotted "İ".
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val sheets = SongSheets(OpenSheet.Info(glass.ref))
+            compose.setContent { Shell { SongSheetsHost(sheets, songs) } }
+            compose.waitForIdle()
+            compose.onNode(hasText(sharedWords("lib_info_format")) and hasText("AIFF", substring = true)).assertExists()
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
     /** A made-up queue playing Paper Lantern, then Tide Bell, which Autoplay put there; none while the queues are not [read]. */
     private fun queue(read: Boolean = true) {
         val core = PlayerGraph.core(compose.activity)
@@ -218,25 +358,25 @@ class SongMenuSheetTest {
         list { list -> songRows(list) }
         // Add to: the Add to sheet, in the same window.
         more("Tide Bell")
-        compose.onNodeWithText(text(R.string.player_menu_add_to)).performClick()
+        compose.onNodeWithText(sharedWords("player_menu_add_to")).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_add_to_title)).assertExists()
-        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("player_menu_go_to")).assertCountEquals(0)
         compose.activity.onBackPressedDispatcher.onBackPressed()
         compose.waitForIdle()
         // Send to a friend: Huddle's sheet, its title the button's words.
         more("Tide Bell")
-        compose.onNodeWithText(text(R.string.huddle_send)).performClick()
+        compose.onNodeWithText(sharedWords("huddle_send")).performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
-        compose.onNodeWithText(text(R.string.huddle_send)).assertExists()
+        compose.onAllNodesWithText(sharedWords("player_menu_go_to")).assertCountEquals(0)
+        compose.onNodeWithText(sharedWords("huddle_send")).assertExists()
         compose.activity.onBackPressedDispatcher.onBackPressed()
         compose.waitForIdle()
         // Share: the phone's share sheet takes over, and the song sheet closes.
         more("Tide Bell")
-        compose.onNodeWithText(text(R.string.share)).performClick()
+        compose.onNodeWithText(sharedWords("share")).performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("player_menu_go_to")).assertCountEquals(0)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -254,7 +394,7 @@ class SongMenuSheetTest {
             fun shareLyrics(song: Song) {
                 compose.runOnIdle { sheets.show(OpenSheet.Menu(song.ref, SheetPlace.List)) }
                 filesRead()
-                compose.onNodeWithText(text(R.string.share)).performClick()
+                compose.onNodeWithText(sharedWords("share")).performClick()
                 compose.waitForIdle()
                 compose.onNodeWithText("Song").assertExists()
                 compose.onNodeWithContentDescription("Share lyrics").performClick()

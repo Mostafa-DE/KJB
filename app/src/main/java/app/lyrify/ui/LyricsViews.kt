@@ -104,6 +104,7 @@ import app.lyrify.lyrics.LocalTrack
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.LrcLine
 import app.lyrify.lyrics.PlainLyrics
+import app.lyrify.lyrics.read
 import app.lyrify.lyrics.readSidecar
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -483,7 +484,7 @@ fun SyncedLyrics(
             }
             return@BoxWithConstraints
         }
-        LaunchedEffect(at, follow, viewport) {
+        LaunchedEffect(at, follow, viewport, lifecycle) {
             if (last.value.at != at) {
                 val moved = followed(follow, last.value, at, lines)
                 last.value = LinePlace(lines, at)
@@ -492,17 +493,20 @@ fun SyncedLyrics(
                     return@LaunchedEffect
                 }
             }
-            delay(follow.waitMs(SystemClock.elapsedRealtime()))
-            // A finger still on the list: its lift starts the wait again.
-            if (!follow.follows(SystemClock.elapsedRealtime())) return@LaunchedEffect
-            following.value = true
-            try {
-                // Left alone a while ([LyricsFollow.touched]), it glides back; anything else is a seek, a tap or the song going on.
-                followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value, seek = follow == LyricsFollow())
-            } finally {
-                following.value = false
+            // Not while the app is stopped, as the clock: the lines go back to their place as it comes back.
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                delay(follow.waitMs(SystemClock.elapsedRealtime()))
+                // A finger still on the list: its lift starts the wait again.
+                if (!follow.follows(SystemClock.elapsedRealtime())) return@repeatOnLifecycle
+                following.value = true
+                try {
+                    // Left alone a while ([LyricsFollow.touched]), it glides back; anything else is a seek, a tap or the song going on.
+                    followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value, seek = follow == LyricsFollow())
+                } finally {
+                    following.value = false
+                }
+                opening.value = false
             }
-            opening.value = false
         }
         // A scroll with no finger on the list that is not its follow (TalkBack's) is a touch, as it starts and as it ends.
         LaunchedEffect(list) {

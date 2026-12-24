@@ -1927,7 +1927,7 @@ class CampPlayerLayoutTest {
         // Saved: the love the tap asked for lands on the saved song, never the temporary address.
         incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.SAVED, saved = saved)))
         compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == saved } }
-        compose.waitUntil(5_000) { toasts.current?.toast?.text == activity.getString(R.string.lib_favourites_added) }
+        compose.waitUntil(5_000) { toasts.current?.toast?.text == sharedWords("lib_favourites_added") }
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
         compose.runOnIdle { assertNull("the heart's Save opens no More", more) }
     }
@@ -4932,10 +4932,10 @@ class CampPlayerLayoutTest {
 
     @Test
     fun deleteMineOnAndroidAsksTheAppsMoveToTrash() {
-        // AndroidUiGraph's slot: SongActions.kt's own sheets, till U4c moves them.
+        // AndroidUiGraph's slot: SongSheetsHost.kt, which shows shared-ui's sheets (U4c).
         anotherVersion({ it }) {
             compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
-            val title = compose.activity.resources.getQuantityString(R.plurals.dupes_trash_title, 1, 1)
+            val title = sharedPlural("dupes_trash_title", 1, "1")
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(sharedWords("camp_copies_title")).assertDoesNotExist()
         }

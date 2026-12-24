@@ -58,7 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -184,7 +183,6 @@ private fun HeartButton(collection: FavouriteCollection, ui: LibraryUi) {
     val chrome = LocalChromeColors.current
     val brand = LocalBrandColors.current
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
     val stored = ui.playlists.favouriteCollections
@@ -196,7 +194,7 @@ private fun HeartButton(collection: FavouriteCollection, ui: LibraryUi) {
         modifier = Modifier
             .clickable(role = Role.Button) {
                 val change = if (on && library != null) artistHeartOff(collection.key, stored, library) else null
-                scope.launch { toasts.say(resources, change?.let { actions.favourite(it) } ?: actions.favourite(collection, !on)) }
+                scope.launch { toasts.say(change?.let { actions.favourite(it) } ?: actions.favourite(collection, !on)) }
             }
             .semantics { contentDescription = name }
             .minimumInteractiveComponentSize(),
@@ -461,11 +459,10 @@ private fun ArtistMenu(open: Boolean, artist: app.lyrify.library.Artist, list: P
 @Composable
 private fun rememberPlayNext(): ((List<Song>) -> Unit)? {
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val lasting = LocalLifecycleOwner.current.lifecycleScope
     val actions = rememberSongActions()
     if (rememberPlayNextTo() == null) return null
-    return { songs -> lasting.launch { toasts.say(resources, actions.playNext(songs.map { it.ref }, songs.firstOrNull()?.title.orEmpty())) } }
+    return { songs -> lasting.launch { toasts.say(actions.playNext(songs.map { it.ref }, songs.firstOrNull()?.title.orEmpty())) } }
 }
 
 /** An artist's albums, the newest first, as a row of cards that scrolls sideways inside the page. */
@@ -571,7 +568,6 @@ private fun UnknownAlbumPage(ui: LibraryUi, library: Library) {
 @Composable
 internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
     val (order, onOrder) = rememberListSort(ui, SongList.PLAYLIST)
@@ -652,7 +648,7 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
     if (renaming) {
         NameDialog(stringResource(R.string.lib_rename_playlist), playlist.name, R.drawable.ic_edit, onDismiss = { renaming = false }, confirm = stringResource(R.string.lib_rename)) { name ->
             renaming = false
-            scope.launch { toasts.say(resources, actions.rename(playlist, name)) }
+            scope.launch { toasts.say(actions.rename(playlist, name)) }
         }
     }
     if (deleting) {
@@ -672,7 +668,7 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
                     } else if (nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)) {
                         nav.back()
                     }
-                    toasts.say(resources, deleted)
+                    toasts.say(deleted)
                 }
             },
             onDismiss = { deleting = false },

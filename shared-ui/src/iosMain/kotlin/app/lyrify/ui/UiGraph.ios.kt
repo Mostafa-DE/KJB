@@ -17,7 +17,8 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
-import app.lyrify.library.PlaylistsState
+import app.lyrify.library.NoPlaylists
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
@@ -25,10 +26,8 @@ import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flowOf
 import platform.UIKit.UIPasteboard
 
 /** Its settings are kept ([IosSettings]); the rest is idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
@@ -47,7 +46,7 @@ internal object IosUiGraph : UiGraph {
 
     override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
 
-    override val playlists: Flow<PlaylistsState> = flowOf(PlaylistsState())
+    override val playlists: PlaylistStore = NoPlaylists
 
     override val favourites: FavouritesPort = NoFavourites
 

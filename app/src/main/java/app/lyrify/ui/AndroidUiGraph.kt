@@ -24,7 +24,7 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
-import app.lyrify.library.PlaylistsState
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
@@ -33,14 +33,14 @@ import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.SettingsStore
 import app.lyrify.suggestions.SuggestionsGraph
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 
 /** [UiGraph] on Android: each member forwards to the graphs its screen read before it moved, so what they own stays. */
 class AndroidUiGraph(
     private val context: Context,
-    private val resources: Resources,
+    // Unread: other branches still pass it. It goes once the U3 and U4 lanes have landed.
+    resources: Resources,
     private val toasts: ToastState,
 ) : UiGraph {
     override val features: UiFeatures = UiFeatures(
@@ -53,7 +53,7 @@ class AndroidUiGraph(
         val playlists = LibraryGraph.playlists(context)
         val now = playlists.state.first()
         val library = (LibraryGraph.repository(context).state.value as? LibraryState.Ready)?.library
-        toasts.say(resources, SongActions(Lyrify.playback(context), playlists).addFavourite(target, now, library))
+        toasts.say(SongActions(Lyrify.playback(context), playlists).addFavourite(target, now, library))
     }
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
@@ -61,7 +61,7 @@ class AndroidUiGraph(
 
     override val library: StateFlow<LibraryState> get() = LibraryGraph.repository(context).state
 
-    override val playlists: Flow<PlaylistsState> get() = LibraryGraph.playlists(context).state
+    override val playlists: PlaylistStore get() = LibraryGraph.playlists(context)
 
     override val favourites: FavouritesPort get() = LibraryGraph.favourites(context)
 

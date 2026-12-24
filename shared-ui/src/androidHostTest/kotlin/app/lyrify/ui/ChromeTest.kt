@@ -36,7 +36,7 @@ import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
-import app.lyrify.library.PlaylistsState
+import app.lyrify.library.NoPlaylists
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
@@ -56,7 +56,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -638,7 +637,7 @@ class ChromeTest {
             override suspend fun update(change: (Settings) -> Settings): Boolean = stores.also { if (it) now.value = change(now.value) }
         }
         override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
-        override val playlists = flowOf(PlaylistsState())
+        override val playlists = NoPlaylists
         override val favourites = object : FavouritesPort by NoFavourites {
             override val songs: Flow<List<SongRef>> = hearts
 

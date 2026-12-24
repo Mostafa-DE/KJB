@@ -24,19 +24,16 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
 import kotlin.native.HiddenFromObjC
 
-// The player's rules, as pure functions: its screens are PlayerScreen.kt's.
+// The player's rules, as pure functions: PlayerCover.kt and PlayerFrame.kt draw by them.
 
 // The cover's swipe (the prototype's coverSwipe) and the player's drag down, in dp
 
 /** How far sideways a drag skips. */
-@HiddenFromObjC
-const val SWIPE_SKIP_DP: Float = 70f
+internal const val SWIPE_SKIP_DP: Float = 70f
 
 /** The cover moves this share of the finger's way, and tilts a degree for each [TILT_DP] of it. */
-@HiddenFromObjC
-const val COVER_FOLLOW: Float = 0.6f
-@HiddenFromObjC
-const val TILT_DP: Float = 40f
+internal const val COVER_FOLLOW: Float = 0.6f
+internal const val TILT_DP: Float = 40f
 
 /** A swipe to the left plays the next song, to the right the previous one. */
 @HiddenFromObjC
