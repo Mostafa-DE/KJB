@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import okio.Buffer
+import okio.FileSystem
 import okio.HashingSink
+import okio.Path
 import okio.blackholeSink
 
 /** The scheme a song arriving plays by: `kjbfile://<fileId>` (SongFiles.source). */
@@ -78,6 +80,15 @@ fun sealPart(song: SongBytes, key: ByteArray, size: Long, part: Int): Pair<Strin
         sealed.write(FileSeal.seal(key, record, record == records - 1, plain))
     }
     return HuddleCrypto.encode(digest.hash.toByteArray()) to sealed.readByteArray()
+}
+
+/**
+ * Writes down in [map] which records of a part are [here], a byte each, once [syncPart] put the part itself on storage: the
+ * map never promises a record that a power cut took. Neither when the part cannot be synced.
+ */
+fun keepRecords(fileSystem: FileSystem, map: Path, here: BooleanArray, syncPart: () -> Unit) {
+    syncPart()
+    fileSystem.write(map) { write(ByteArray(here.size) { if (here[it]) 1 else 0 }) }
 }
 
 /** The name of the kjb folder, the user's own music folder (item 139), in any case. */

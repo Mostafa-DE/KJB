@@ -6,6 +6,8 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
+import okio.FileNotFoundException
+import okio.FileSystem
 import okio.IOException
 import okio.Path
 import platform.Foundation.NSCharacterSet
@@ -130,6 +132,13 @@ internal actual fun syncFile(path: Path) {
     } finally {
         close(fd)
     }
+}
+
+// Okio's open here throws FileNotFoundException for ENOENT alone.
+actual fun readIfThere(path: Path): ByteArray? = try {
+    FileSystem.SYSTEM.read(path) { readByteArray() }
+} catch (_: FileNotFoundException) {
+    null
 }
 
 // mach_continuous_time: the awake clock's base plus sleep (design.md F-T1), never Darwin's CLOCK_MONOTONIC on another base.

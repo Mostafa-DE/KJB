@@ -3,6 +3,7 @@ package app.lyrify.huddle
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
+import okio.FileSystem
 import org.junit.Assert.assertTrue
 import java.io.File
 import java.security.MessageDigest
@@ -20,10 +21,10 @@ internal class SongFilesGoldenPhone(val root: File, private val server: GoldenSe
         override fun nextBytes(bytes: ByteArray) = bytes.fill((++made).toByte())
     }
 
-    /** KJB started on this phone: a new SongFiles over the same files. */
-    fun files(scope: CoroutineScope) = SongFiles(
-        this, server, server, this, File(root, "received"), File(root, BOOK), GoldenServer.HOST, listOf(GoldenServer.HOST),
-        { NOW }, counting, scope, retryMs = listOf(1, 1, 1),
+    /** KJB started on this phone: a new SongFiles over the same files, reached through [fileSystem]. */
+    fun files(scope: CoroutineScope, phone: FilePhone = this, fileSystem: FileSystem = FileSystem.SYSTEM) = SongFiles(
+        this, server, server, phone, File(root, "received"), File(root, BOOK), GoldenServer.HOST, listOf(GoldenServer.HOST),
+        { NOW }, counting, scope, retryMs = listOf(1, 1, 1), fileSystem = fileSystem,
     )
 
     fun song(bytes: ByteArray): Song {

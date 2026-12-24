@@ -2,6 +2,8 @@ package app.lyrify
 
 import android.os.SystemClock
 import okio.Path
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.text.Normalizer
 
 actual fun normalize(text: String, form: NormalForm): String = Normalizer.normalize(
@@ -51,6 +53,12 @@ actual fun newCollator(): Collator = java.text.Collator.getInstance()
 
 // Nothing more: on the JVM, Okio's FileHandle.flush is already FileDescriptor.sync.
 internal actual fun syncFile(path: Path) = Unit
+
+actual fun readIfThere(path: Path): ByteArray? = try {
+    Files.readAllBytes(path.toNioPath())
+} catch (_: NoSuchFileException) {
+    null
+}
 
 actual fun sinceBootNanos(): Long = SystemClock.elapsedRealtimeNanos()
 

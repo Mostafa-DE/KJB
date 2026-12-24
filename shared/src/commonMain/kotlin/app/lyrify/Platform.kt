@@ -70,6 +70,12 @@ expect fun newCollator(): Collator
 internal expect fun syncFile(path: Path)
 
 /**
+ * [path]'s bytes; null only when nothing is there, and an IOException for anything else, such as a folder out of reach.
+ * Okio alone cannot tell the two apart on Android: its source throws FileNotFoundException and its metadata is null for both.
+ */
+expect fun readIfThere(path: Path): ByteArray?
+
+/**
  * Nanoseconds on the clock that counts the phone's sleep too, as SystemClock.elapsedRealtimeNanos: Huddle's clock samples
  * (design.md state table F-23). Compared only by deltas, never with the awake clock.
  */

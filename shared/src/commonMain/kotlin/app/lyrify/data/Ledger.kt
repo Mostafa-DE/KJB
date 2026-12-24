@@ -392,7 +392,7 @@ internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, b
  * [bytes] written to [path] and synced to storage ([syncFile]) before this returns, as Android's SYNC writes (a file there
  * already is replaced, unless [mustCreate]).
  */
-internal fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
+fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
     fileSystem.openReadWrite(path, mustCreate = mustCreate).use { handle ->
         handle.resize(0)
         handle.write(0, bytes, 0, bytes.size)
