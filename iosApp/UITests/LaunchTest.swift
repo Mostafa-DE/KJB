@@ -81,7 +81,10 @@ final class LaunchTest: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Library"].waitForExistence(timeout: 60), "the shell, not Welcome")
         XCTAssertFalse(app.descendants(matching: .any)["setup welcome"].exists)
-        XCTAssertTrue(app.buttons["Huddle"].waitForExistence(timeout: 60), "Huddle kept its name")
+        // The header says "Huddle" until it has read the name too, so the Huddle it opens is the proof: no name step.
+        XCTAssertTrue(app.buttons["Huddle"].waitForExistence(timeout: 60))
+        app.buttons["Huddle"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Your Huddle has room for friends"].waitForExistence(timeout: 30), "Huddle kept Rook's name")
         let atSecond = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         atSecond.name = "U1g second launch"
         atSecond.lifetime = .keepAlways
