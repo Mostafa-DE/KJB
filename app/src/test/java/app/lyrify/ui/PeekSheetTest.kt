@@ -5,6 +5,7 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -19,10 +20,12 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.datastore.core.DataStore
 import app.lyrify.Lyrify
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -58,12 +61,15 @@ import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import java.io.IOException
 import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -360,6 +366,58 @@ class PeekSheetTest {
         compose.runOnIdle { round += 1 }
         compose.onNodeWithText("No").performClick()
         compose.runOnIdle { assertEquals(listOf(Triple(tideCard, other.path, true), Triple(tideCard, other.path, false)), answers) }
+    }
+
+    @Test
+    fun aFriendsSheetWaitsUnseenWhileTheHuddleCannotBeReadAndClosesOnceTheyAreGone() {
+        val files = HuddleFiles.of(compose.activity)
+        fun huddle(state: HuddleState) = runBlocking { assertTrue(files.change { state }) }
+        fun windows() = compose.onAllNodes(isRoot()).fetchSemanticsNodes().size
+        val unread = runBlocking {
+            HuddleFiles(object : DataStore<HuddleState> {
+                override val data = flow<HuddleState> { throw IOException("locked") }
+                override suspend fun updateData(transform: suspend (t: HuddleState) -> HuddleState) = throw IOException("locked")
+            }) {}.state.first()
+        }
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+        var taps = 0
+        var backs = 0
+        huddle(unread)
+        compose.setContent {
+            Shell {
+                BackHandler { backs++ }
+                LyrifyButton("The page", onClick = { taps++ })
+                HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it }
+            }
+        }
+        // A start with the phone locked: no window over the page, whose taps and Back are its own.
+        fun waiting() {
+            runCatching { compose.waitUntil(5_000) { windows() == 1 } }
+            compose.waitForIdle()
+            assertEquals(1, windows())
+            compose.onNodeWithText("The page").performClick()
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.runOnIdle { assertEquals(HuddleSheet.Menu(wren.id), sheet) }
+        }
+        fun shown() {
+            runCatching { compose.waitUntil(5_000) { count("Rename") > 0 } }
+            assertEquals(1, count("Rename"))
+        }
+        waiting()
+        assertEquals(1 to 1, taps to backs)
+        // Read now: the sheet is there. One already open waits the same way.
+        val read = HuddleState(name = "Me", self = "s-me", friends = listOf(wren))
+        huddle(read)
+        shown()
+        huddle(unread)
+        waiting()
+        assertEquals(2 to 2, taps to backs)
+        huddle(read)
+        shown()
+        // Wren, the only friend, really gone.
+        huddle(read.copy(friends = emptyList()))
+        runCatching { compose.waitUntil(5_000) { sheet == null } }
+        compose.runOnIdle { assertNull(sheet) }
     }
 
     @Test
