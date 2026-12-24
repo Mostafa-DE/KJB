@@ -75,7 +75,8 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
-// Song actions, the one door: the song sheet, Add to, selection, Song info, Move to trash, and the toasts with Undo.
+// Song actions, the one door: the song sheet's rows, Add to's targets, each action, and its toast with Undo. The sheets
+// that ask for them are drawn by SongSheetsHost.kt.
 
 /**
  * The parts of the song sheet, in the order they show (the player's "⋯" since user feedback 2026-11-25 item 86, every
