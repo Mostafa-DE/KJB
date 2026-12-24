@@ -66,6 +66,7 @@ import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.UniformTypeIdentifiers.UTTypeSourceCode
 import platform.UniformTypeIdentifiers.UTTypeText
+import platform.UniformTypeIdentifiers.conformsToType
 import platform.posix.ENOSPC
 import kotlin.coroutines.resume
 import kotlin.experimental.ExperimentalObjCRefinement
