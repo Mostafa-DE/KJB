@@ -459,8 +459,8 @@ class LibraryListsTest {
     @Test
     fun `the queue's rows show each song's length at the end of the artist's line, Left at, the handle and the title kept (read from the source)`() {
         // On purpose (LN2): the queue shows the length too; LN1 kept it to the shared row.
-        val row = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun QueueSongRow(").substringBefore("\n}\n")
-        assertTrue(row.contains("R.string.queue_left_at"))
+        val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun QueueSongRow(").substringBefore("\n}\n")
+        assertTrue(row.contains("Res.string.queue_left_at"))
         assertTrue(row.contains("listOfNotNull(label, sub, lengthWords(song?.durationMs ?: 0).ifEmpty { null }, mark, reason)"))
         // The line under the title: the artist (or where the song was left) takes what is left, the length ends it.
         val line = row.substringAfter("Text(sub, ").substringBefore("if (reason != null) ReasonLine(reason)")
