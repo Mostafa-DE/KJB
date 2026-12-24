@@ -47,6 +47,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -1324,10 +1325,11 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         assertEquals("a menu over the songs", 1, compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().size)
         compose.onNodeWithContentDescription(more).performClick()
+        assertEquals("the playlists' files only over the playlists", 0, compose.onAllNodesWithText(compose.activity.getString(R.string.m3u_export_all)).fetchSemanticsNodes().size)
         compose.onNodeWithText("Add music").performClick()
         compose.waitForIdle()
         assertEquals(1, asked)
-        assertEquals("the menu closes, and has no playlist's row here", 0, compose.onAllNodesWithText("Add music").fetchSemanticsNodes().size)
+        assertEquals("the menu closes", 0, compose.onAllNodesWithText("Add music").fetchSemanticsNodes().size)
     }
 
     @Test

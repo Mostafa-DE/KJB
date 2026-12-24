@@ -258,7 +258,7 @@ class IosShellTest {
         waitFor(hasText("Add songs to the KJB folder in the Files app."))
         onNode(hasText("Add music") and hasClickAction()).performClick()
         waitFor(hasText("From Files"))
-        onNodeWithText("From the Music app").assertExists()
+        onNodeWithText("From your Music app").assertExists()
     }
 
     @Test
