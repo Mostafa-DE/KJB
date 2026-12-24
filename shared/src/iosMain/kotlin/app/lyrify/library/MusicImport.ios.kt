@@ -240,23 +240,28 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }
 
         /**
-         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again.
-         * [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more.
+         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again,
+         * also when iOS said it could pass the audio on and then failed. [run] runs an export and gives its error. One that iOS
+         * cut off, as it may once KJB is left, runs once more; that and a full phone are no reason to encode.
          */
         suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
-            fun session(): AVAssetExportSession = listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)
-                .firstNotNullOfOrNull { preset -> AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes } }
-                ?.apply {
+            fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
+            var error: NSError? = null
+            for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
+                fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
                     metadata = asset.metadata
-                } ?: throw IOException("no export to M4A")
-            var error = run(session())
-            if (error != null && error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted) {
-                FileSystem.SYSTEM.delete(to)
-                error = run(session())
+                }
+                error = run(session() ?: continue) ?: return
+                FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
+                if (cut(error)) {
+                    error = run(session() ?: break) ?: return
+                    FileSystem.SYSTEM.delete(to)
+                }
+                if (cut(error) || error.noRoom()) break
             }
-            if (error != null) throw failure("export", error)
+            throw failure("export", error)
         }
 
         private suspend fun exported(session: AVAssetExportSession): NSError? {
