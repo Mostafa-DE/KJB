@@ -34,22 +34,12 @@
     </plurals>
 
     <!-- The player -->
-    <!-- What TalkBack calls the open player, as a pane. -->
-    <string name="player_pane">Player</string>
     <string name="player_from">From %1$s</string>
     <string name="player_more">More options</string>
-    <!-- TalkBack on the queue's handle at the bottom of the player; a swipe up from there, or a tap, opens the queue. -->
-    <string name="player_next_open">Open the queue. Next: %1$s. Or swipe up.</string>
-    <string name="player_queue_open">Open the queue. Or swipe up.</string>
     <string name="player_no_effects">Your phone has no sound effects panel.</string>
-    <string name="player_lyrics_chip">Lyrics</string>
-    <string name="player_show_lyrics">Show the lyrics</string>
     <string name="player_show_cover">Show the cover of %1$s</string>
-    <string name="player_cover">Cover of %1$s. Tap for lyrics, swipe to skip.</string>
     <string name="player_flip_hint">Tap the cover for lyrics</string>
-    <string name="player_no_artist">No artist</string>
     <string name="player_unknown_album">Unknown album</string>
-    <string name="player_no_album">No album</string>
     <string name="player_not_on_phone">Not on your phone</string>
     <string name="player_play">Play</string>
     <string name="player_pause">Pause</string>
@@ -82,7 +72,6 @@
 
     <!-- Queues -->
     <string name="queue_title">Queue</string>
-    <string name="queue_close">Close the queue</string>
     <string name="queue_from">From %1$s · %2$s</string>
     <string name="queue_others">Other queues</string>
     <!-- Under "Other queues" in the player's Queue sheet: what the chips are (3.1; the user took them for lyrics). -->

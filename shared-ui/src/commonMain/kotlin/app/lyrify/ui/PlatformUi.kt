@@ -41,6 +41,9 @@ internal expect fun reducedMotion(): Boolean
 @Composable
 internal expect fun glassBlur(): Boolean
 
+/** Whether the phone draws a blur at all ([Backdrop]): Android 11 does not. */
+internal expect val blurs: Boolean
+
 /** A back swipe as the phone reports it: how far ([progress], 0 to 1) and whether it started at the left edge. */
 @HiddenFromObjC
 data class BackProgress(val progress: Float, val fromLeft: Boolean)

@@ -71,7 +71,6 @@ import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStatus
 import app.lyrify.books.BooksGraph
-import app.lyrify.books.Chapter
 import app.lyrify.books.bookNow
 import app.lyrify.books.bookSource
 import app.lyrify.books.bookStatus
@@ -395,15 +394,6 @@ internal fun rememberBookNow(ui: PlayerUi): BookNow? {
     }
     return remember(playing, state, chapter) { look() }
 }
-
-/** A chapter's title, or "Chapter 7" when the file names none. */
-@Composable
-internal fun chapterTitle(chapters: List<Chapter>, index: Int): String =
-    chapters.getOrNull(index)?.title ?: stringResource(R.string.book_chapter, index + 1)
-
-/** "Chapter 7 of 22" for the book playing; null without chapters. */
-@Composable
-internal fun chapterOf(now: BookNow): String? = now.chapter.takeIf { it >= 0 }?.let { stringResource(R.string.book_chapter_of, it + 1, now.chapters.size) }
 
 /** On the progress bar of a single file with chapters: a tick where each chapter starts. Touches go to the bar. */
 @Composable
