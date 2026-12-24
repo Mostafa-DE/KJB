@@ -496,14 +496,17 @@ private fun OnChip() {
     }
 }
 
-/** A fan of covers filling in while the library is read, the title, and where the rest lives; the iPhone's music without [grants]. */
+/**
+ * A fan of covers filling in while the library is read, the title, and where the rest lives. Without [grants], the iPhone:
+ * its folder and how music gets there, as nothing is read yet and Settings has none of the rest.
+ */
 @Composable
 private fun Ready(title: FocusRequester, grants: Boolean) {
     val large = LocalDensity.current.fontScale > LARGE_TEXT
-    CoverFan(if (large) LARGE_HERO else 1f)
+    if (grants) CoverFan(if (large) LARGE_HERO else 1f) else GrantTile(glyph(Glyph.FOLDER_OPEN), on = false)
     Text(stringResource(Res.string.ob_ready_title), style = TitleText, modifier = Modifier.screenTitle(title).testTag(SETUP_READY_TAG))
     Text(stringResource(if (grants) Res.string.ob_ready_text else Res.string.ob_ready_text_iphone), style = BodyText)
-    SmallFact(glyph(Glyph.INFO), stringResource(Res.string.ob_ready_more))
+    if (grants) SmallFact(glyph(Glyph.INFO), stringResource(Res.string.ob_ready_more))
 }
 
 /** Five covers popping in one after another and a sixth still shimmering, with a check: the scan has started. Decorative. */

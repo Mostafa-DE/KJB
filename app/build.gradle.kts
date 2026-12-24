@@ -513,6 +513,8 @@ tasks.withType<Test>().configureEach {
     inputs.dir(rootProject.file("shared-ui/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedUiSources")
     // ComposeStabilityTest reads it.
     inputs.file(rootProject.file("compose-stability.conf")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("composeStability")
+    // AccessTest reads it.
+    inputs.file(rootProject.file("iosApp/project.yml")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosProject")
 }
 
 dependencies {
