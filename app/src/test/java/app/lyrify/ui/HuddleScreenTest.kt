@@ -775,7 +775,7 @@ class HuddleScreenTest {
         // Friends' songs are matched again, off the main thread, when the library is read again or a download ends: the
         // app's one matcher since fx5 (item 16).
         // Changed on purpose (fx8): and Huddle's song files, so a saved one plays from its card.
-        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("cardMatchers(LibraryGraph.repository(context).state, Downloads.state, files(context).incoming.map { it.values.toList() })"))
+        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("cardMatchers(LibraryGraph.repository(context).state, Downloads.state.map { it.items.savedCards() to it.answers }, files(context).incoming.map { it.values.toList() })"))
     }
 
     @Test
@@ -794,7 +794,7 @@ class HuddleScreenTest {
         assertTrue(history.contains("onDismiss = { asking = null },\n            onDismissButton = {"))
         assertTrue(sheets.contains("onDismiss = { asking = null },\n                onDismissButton = {"))
         // The cards look again once an answer is kept. Changed on purpose (fx8): with Huddle's saved song files too.
-        assertTrue(File("src/main/java/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, links.first, links.second, saved)"))
+        assertTrue(File("../shared/src/commonMain/kotlin/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, linked.first, linked.second, saved)"))
     }
 
     @Test

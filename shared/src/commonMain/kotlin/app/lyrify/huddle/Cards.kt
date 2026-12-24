@@ -11,10 +11,21 @@ import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.SongMatcher
 import app.lyrify.cut.CutFormats
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.lyrics.Conversion
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.TrackNames
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -1274,9 +1285,57 @@ sealed interface Match {
 }
 
 /**
+ * The user's answer to "Is this the song?" (Huddle, item 142) for a friend's [song] and the copy of it at [path] here:
+ * [yes], their cards play that copy from then on; no, that copy is never offered for it again.
+ */
+@Serializable
+data class CardAnswer(val song: CardSong, val path: String, val yes: Boolean)
+
+/**
+ * A [CardMatcher] over [songs] with what KJB keeps beside it: each friend's song saved from its Search on YouTube
+ * ([downloads] on Android, with each one's file, the newest first), from the song file they sent once saved ([received], fx8: the
+ * saved file is the card's, whatever its tags), or said Yes to in "Is this the song?" ([answers], kept beside it, item
+ * 142); saved twice, the newer one, and the friend's own file before a YouTube save, being the song itself; a Yes on a
+ * copy still here comes before it. Each keeps only the paths still in [songs] before they merge, so a Yes on a copy since
+ * deleted never hides a download still here. A No's copies are never offered for that song again.
+ */
+fun cardMatcher(songs: List<Song>, downloads: List<Pair<CardSong, String>> = emptyList(), answers: List<CardAnswer> = emptyList(), received: List<IncomingFile> = emptyList()): CardMatcher {
+    val paths = songs.mapTo(HashSet()) { it.path }
+    return CardMatcher(
+        songs,
+        downloads.asReversed().filter { (_, path) -> path in paths }.toMap() +
+            received.mapNotNull { file -> file.saved?.takeIf(paths::contains)?.let { file.song to it } } +
+            answers.asReversed().filter { it.yes }.mapNotNull { answer -> answer.path.takeIf(paths::contains)?.let { answer.song to it } },
+        answers.filterNot { it.yes }.groupBy({ it.song }, { it.path }).mapValues { it.value.toSet() },
+    )
+}
+
+/**
+ * One [CardMatcher] for each read of the library, each change to its [links] (the songs saved for friends'
+ * songs, from KJB Downloads on Android, and the answers to "Is this the song?"; a download's progress makes none)
+ * and each song file a friend sent being saved ([received], Huddle's; one still on its way makes none, fx8),
+ * built on [compute], the newest replacing one still building (fx5, item 16; perf audit findings 1 and 2: every sheet and
+ * page built its own, 0.1 to 0.3 s at 7,000 songs, and a second once Downloads' list came). Android's HuddleGraph shares it.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+fun cardMatchers(
+    libraries: Flow<LibraryState>,
+    links: Flow<Pair<List<Pair<CardSong, String>>, List<CardAnswer>>>,
+    received: Flow<List<IncomingFile>>,
+    compute: CoroutineDispatcher = Dispatchers.Default,
+    build: (List<Song>, List<Pair<CardSong, String>>, List<CardAnswer>, List<IncomingFile>) -> CardMatcher = ::cardMatcher,
+): Flow<CardMatcher> = combine(
+    libraries.mapNotNull { (it as? LibraryState.Ready)?.library?.songs }.distinctUntilChanged { old, new -> old === new },
+    links.distinctUntilChanged(),
+    // Saved only: a name written down as it lands (c5) is no song yet (council).
+    received.map { files -> files.filter { it.saved != null && it.stage == FileStage.SAVED } }.distinctUntilChanged { old, new -> old.map { it.song to it.saved } == new.map { it.song to it.saved } },
+) { songs, linked, saved -> Triple(songs, linked, saved) }
+    .mapLatest { (songs, linked, saved) -> withContext(compute) { build(songs, linked.first, linked.second, saved) } }
+
+/**
  * Friends' songs in this phone's library ([songs]), made off the main thread once per library read and once per change
  * to what KJB keeps beside it: the file saved for each friend's song ([saved], its path) and the copies a No to "Is
- * this the song?" said each one is not ([notIt]); `cardMatcher` in `:app` builds both. Several composables each hold one.
+ * this the song?" said each one is not ([notIt]); [cardMatcher] builds both. Several composables each hold one.
  */
 class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), private val notIt: Map<CardSong, Set<String>> = emptyMap()) {
     private val matcher = SongMatcher(songs)

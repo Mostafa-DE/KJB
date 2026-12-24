@@ -1,7 +1,7 @@
 package app.lyrify.ui
 
-import app.lyrify.downloads.CardAnswer
 import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardAnswer
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
