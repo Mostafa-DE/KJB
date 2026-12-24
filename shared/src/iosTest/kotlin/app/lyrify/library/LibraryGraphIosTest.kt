@@ -132,6 +132,24 @@ class LibraryGraphIosTest {
     }
 
     @Test
+    fun `an empty folder gets one file that says what it is for and which is no song`() = runBlocking {
+        fun names() = FileSystem.SYSTEM.list(folder).map { it.name }
+        FileSystem.SYSTEM.createDirectory(folder / ".Trash")
+        IosLibraryGraph.putHint(folder)
+        assertEquals(listOf(".Trash", "Put your songs here.txt"), names())
+        assertEquals(emptyList(), songs { _, song, _ -> TagsRead.Read(song) })
+
+        // Never over what is there, and not again beside a song.
+        FileSystem.SYSTEM.write(folder / "Put your songs here.txt") { writeUtf8("mine") }
+        IosLibraryGraph.putHint(folder)
+        assertEquals("mine", FileSystem.SYSTEM.read(folder / "Put your songs here.txt") { readUtf8() })
+        FileSystem.SYSTEM.delete(folder / "Put your songs here.txt")
+        write("Tide Bell.mp3")
+        IosLibraryGraph.putHint(folder)
+        assertEquals(listOf(".Trash", "Tide Bell.mp3"), names())
+    }
+
+    @Test
     fun `KJB has one library over the folder it was first given until it is let go`() = runBlocking {
         IosSettings.close()
         IosSettings.store { folder / "KJB" }
@@ -143,6 +161,12 @@ class LibraryGraphIosTest {
             assertEquals(listOf("Tide Bell"), state.library.all.map(Song::title))
             IosLibraryGraph.close()
             assertNotSame(made, IosLibraryGraph.graph { folder })
+            IosLibraryGraph.close()
+
+            // A start with nothing in the folder.
+            FileSystem.SYSTEM.delete(folder / "Tide Bell.mp3")
+            IosLibraryGraph.graph { folder }
+            withTimeout(10.seconds) { while (!FileSystem.SYSTEM.exists(folder / "Put your songs here.txt")) delay(20) }
         } finally {
             IosLibraryGraph.close()
             IosSettings.close()

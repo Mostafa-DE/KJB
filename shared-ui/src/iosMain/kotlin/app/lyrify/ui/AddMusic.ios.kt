@@ -48,6 +48,7 @@ import app.lyrify.sharedui.add_failed
 import app.lyrify.sharedui.add_fetching
 import app.lyrify.sharedui.add_files
 import app.lyrify.sharedui.add_files_line
+import app.lyrify.sharedui.add_lyrics
 import app.lyrify.sharedui.add_more
 import app.lyrify.sharedui.add_no_room
 import app.lyrify.sharedui.add_none
@@ -118,7 +119,12 @@ internal fun AddMusicSheet(
     LaunchedEffect(adding) {
         if (adding !is Adding.Ended || shown) return@LaunchedEffect
         val left = adding.imported
-        if (toasts.show(Toast(if (left.songs.isEmpty()) getString(Res.string.add_none) else getPluralString(Res.plurals.add_added, left.songs.size, plainNumber(left.songs.size.toLong())), glyph(Glyph.LIBRARY_MUSIC), action = getString(Res.string.add_details)))) {
+        val text = when {
+            left.songs.isNotEmpty() -> getPluralString(Res.plurals.add_added, left.songs.size, plainNumber(left.songs.size.toLong()))
+            left.lyrics > 0 -> getPluralString(Res.plurals.add_lyrics, left.lyrics, plainNumber(left.lyrics.toLong()))
+            else -> getString(Res.string.add_none)
+        }
+        if (toasts.show(Toast(text, glyph(Glyph.LIBRARY_MUSIC), action = getString(Res.string.add_details)))) {
             details = true
         } else if (!shown && left.noRoom == 0 && left.notPlayable.isEmpty() && left.failed.isEmpty()) {
             // Something left out waits for the next time the sheet opens.
@@ -267,7 +273,7 @@ private fun RunningSheet(running: Adding.Running, onStop: () -> Unit, onDismiss:
 /** What came in, then a line for each thing that did not and why. */
 @Composable
 private fun EndedSheet(ended: Adding.Ended, onDismiss: () -> Unit) {
-    val (songs, there, notPlayable, failed, noRoom) = ended.imported
+    val (songs, there, notPlayable, failed, noRoom, lyrics) = ended.imported
     LyrifySheet(
         onDismiss,
         footer = { LyrifyButton(stringResource(Res.string.insights_close), onDismiss, Modifier.fillMaxWidth()) },
@@ -279,6 +285,7 @@ private fun EndedSheet(ended: Adding.Ended, onDismiss: () -> Unit) {
             modifier = Modifier.semantics { heading() },
         )
         if (ended.stopped) Fact(glyph(Glyph.INFO), stringResource(Res.string.add_stopped))
+        if (lyrics > 0) Fact(glyph(Glyph.LYRICS), pluralStringResource(Res.plurals.add_lyrics, lyrics, plainNumber(lyrics.toLong())))
         if (there.isNotEmpty()) Fact(glyph(Glyph.CHECK_CIRCLE), pluralStringResource(Res.plurals.add_there, there.size, plainNumber(there.size.toLong())))
         if (noRoom > 0) Fact(glyph(Glyph.ERROR), pluralStringResource(Res.plurals.add_no_room, noRoom, plainNumber(noRoom.toLong())))
         LeftOut(Res.plurals.add_not_playable, notPlayable)

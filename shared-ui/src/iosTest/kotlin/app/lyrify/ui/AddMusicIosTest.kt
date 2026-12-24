@@ -111,12 +111,13 @@ class AddMusicIosTest {
         adding = Adding.Ended(
             Imported(
                 List(2) { SongRef("kjb-docs:/$it.mp3") }, listOf(SongRef("kjb-docs:/Kite.mp3")),
-                notPlayable = listOf("Kite.ogg"), failed = List(7) { "Rook $it.mp3" }, noRoom = 3,
+                notPlayable = listOf("Kite.ogg"), failed = List(7) { "Rook $it.mp3" }, noRoom = 3, lyrics = 2,
             ),
             stopped = false,
         )
         show()
         await("Added 2 songs")
+        onNodeWithText("Added 2 lyrics files").assertExists()
         onNodeWithText("1 song was here already").assertExists()
         onNodeWithText("No room for 3 more songs. Free up some space, then add them again.").assertExists()
         onNodeWithText("KJB can't play this kind of file:\nKite.ogg").assertExists()
@@ -141,5 +142,16 @@ class AddMusicIosTest {
         await("You stopped it. The songs already added stay.")
         onNodeWithText("This file couldn't be added:\nTide Bell.mp3").assertExists()
         assertEquals(emptyList(), told)
+    }
+
+    @Test
+    fun `lyrics that came without a song are told of`() = runComposeUiTest {
+        open = false
+        show()
+        adding = Adding.Ended(nothing.copy(lyrics = 1), stopped = false)
+        await("Added 1 lyrics file")
+        onNodeWithText("Details").performClick()
+        await("No new songs")
+        await("Added 1 lyrics file")
     }
 }

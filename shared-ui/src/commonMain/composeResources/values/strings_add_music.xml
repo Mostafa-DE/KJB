@@ -25,6 +25,11 @@
         <item quantity="one">Added %1$s song</item>
         <item quantity="other">Added %1$s songs</item>
     </plurals>
+    <!-- Lyrics files that came without a new song -->
+    <plurals name="add_lyrics">
+        <item quantity="one">Added %1$s lyrics file</item>
+        <item quantity="other">Added %1$s lyrics files</item>
+    </plurals>
     <string name="add_none">No new songs</string>
     <string name="add_details">Details</string>
     <plurals name="add_there">
