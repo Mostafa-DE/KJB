@@ -3508,7 +3508,11 @@ class CampPlayerLayoutTest {
                     compose.mainClock.advanceTimeByFrame()
                     compose.onAllNodesWithTag(CAMP_REACTION_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.waitUntil(5_000) { runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] == 1 }
+                // The write takes its change back on the test's clock: with no frame it never ends, and holds every later one.
+                compose.waitUntil(5_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] == 1
+                }
                 compose.onNodeWithText(sharedWords("camp_cue_riff")).performScrollTo().performClick()
                 compose.waitUntil(5_000) {
                     compose.mainClock.advanceTimeByFrame()
