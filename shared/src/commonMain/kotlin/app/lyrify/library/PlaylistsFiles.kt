@@ -6,12 +6,12 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.core.okio.OkioSerializer
 import androidx.datastore.core.okio.OkioStorage
-import app.lyrify.data.ReadAgain
 import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -142,8 +142,7 @@ object PlaylistsJson {
 
 /**
  * [PlaylistStore] and [FavouritesPort] on a DataStore: app-private `datastore/playlists.json`, on Android never backed up by
- * the phone (allowBackup is off; KJB's own backup holds it from 3.0). While the file cannot be read there are none, then
- * what it holds once it can. A failed write is retried a few times, then reported. Built once per process: Android's
+ * the phone (allowBackup is off; KJB's own backup holds it from 3.0). While the file cannot be read there are none. A failed write is retried a few times, then reported. Built once per process: Android's
  * LibraryGraph, the iPhone's IosPlaylists.
  */
 class PlaylistsRepository(
@@ -152,11 +151,10 @@ class PlaylistsRepository(
     private val newId: () -> String,
     private val log: (String) -> Unit,
 ) : PlaylistStore {
-    private val reads = ReadAgain()
-
-    override val state: Flow<PlaylistsState> = reads.reading(store.data) { e ->
+    override val state: Flow<PlaylistsState> = store.data.catch { e ->
+        if (e !is IOException) throw e
         log("playlists unreadable: ${e::class.simpleName}")
-        PlaylistsState()
+        emit(PlaylistsState())
     }
 
     override val songs: Flow<List<SongRef>> = state.map { it.favouriteSongs }.distinctUntilChanged()
@@ -202,7 +200,6 @@ class PlaylistsRepository(
 
     private suspend fun write(change: (PlaylistsState) -> PlaylistsState): Boolean =
         writeWithRetries(onFailure = { log("playlists not written: ${it::class.simpleName}") }) { store.updateData(change) }
-            .also { if (it) reads.worked() }
 }
 
 /**
