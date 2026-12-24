@@ -117,6 +117,18 @@ class HuddleGraphIosTest {
         assertEquals(listOf(true, false), listOf(folder / "huddle", folder).map(::excluded), "only huddle.json's folder is left out of backups")
     }
 
+    @Test
+    fun `an answer to Is this the song is kept in the graph's folder and a new graph reads it back`() = runBlocking {
+        val answer = CardAnswer(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000), "Music/Paper Lantern.mp3", yes = true)
+        val first = graph()
+        first.answer(answer.song, answer.path, answer.yes)
+        assertEquals(listOf(answer), withTimeoutOrNull(5.seconds) { first.answers.kept.first { it.isNotEmpty() } })
+        first.close()
+
+        assertEquals(listOf(answer), graph().answers.kept.first())
+        assertTrue(FileSystem.SYSTEM.exists(folder / "datastore" / "card-answers.json"))
+    }
+
     @OptIn(ExperimentalForeignApi::class)
     @Test
     fun `a huddle_json not to be read yet is asked nothing for and nothing is lost and its friends show once it can be read`() = runBlocking {

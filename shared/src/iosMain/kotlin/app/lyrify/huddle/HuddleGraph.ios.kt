@@ -126,6 +126,14 @@ internal class IosHuddleGraph(
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
 
+    /** Left in iCloud backups, as the settings are: no key in it. */
+    internal val answers = OkioCardAnswers(FileSystem.SYSTEM, folder / "datastore" / "card-answers.json", folder, scope, ::now, ::syncFile, log)
+
+    /** [yes] to "Is this the song?" for a friend's [song] and the copy at [path], kept for good ([CardAnswer]), as Android's Downloads.answer. */
+    fun answer(song: CardSong, path: String, yes: Boolean) {
+        scope.launch { answers.answered(song, path, yes) }
+    }
+
     private val _unmetered = MutableStateFlow(false)
 
     /**

@@ -14,8 +14,11 @@ import app.lyrify.dl.api.isWebLink
 import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.Confidence
 import app.lyrify.dupes.DuplicateGrouping
+import app.lyrify.huddle.CARD_ANSWERS
 import app.lyrify.huddle.CardAnswer
+import app.lyrify.huddle.CardAnswersJson
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.answered
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -224,7 +227,7 @@ data class DownloadsMemory(val settings: DownloadSettings = DownloadSettings(), 
 
     /** [yes] to "Is this the song?" for a friend's [song] and the copy at [path], kept in place of an earlier answer for them. */
     fun answered(song: CardSong, path: String, yes: Boolean): DownloadsMemory =
-        copy(answers = listOf(CardAnswer(song, path, yes)) + answers.filterNot { it.song == song && it.path == path })
+        copy(answers = answers.answered(song, path, yes))
 
     /** The queued download to run next: the oldest, and of songs added together the first. Null when none waits. */
     fun next(): DownloadItem? = items.filter { it.state == DownloadState.Queued }.minByOrNull { it.addedAt }
@@ -241,18 +244,15 @@ data class DownloadsMemory(val settings: DownloadSettings = DownloadSettings(), 
 
     /**
      * Every download under way, and the newest [HISTORY] of the rest (VidGrab kept 200 in its Finished list); the newest
-     * [ANSWERS] answers.
+     * [CARD_ANSWERS] answers.
      */
     fun capped(): DownloadsMemory {
         val kept = items.filterNot { it.active }.sortedByDescending { it.addedAt }.take(HISTORY).toSet()
-        return copy(items = items.filter { it.active || it in kept }, answers = answers.take(ANSWERS))
+        return copy(items = items.filter { it.active || it in kept }, answers = answers.take(CARD_ANSWERS))
     }
 
     companion object {
         const val HISTORY: Int = 200
-
-        /** The answers to "Is this the song?" kept, the newest: one for each song friends sent, for years. */
-        const val ANSWERS: Int = 1000
     }
 }
 
@@ -397,7 +397,7 @@ object DownloadsJson {
                 "version" to JsonPrimitive(VERSION),
                 "settings" to json.encodeToJsonElement(DownloadSettings.serializer(), memory.settings),
                 "items" to JsonArray(memory.items.map { json.encodeToJsonElement(DownloadItem.serializer(), it) }),
-                "answers" to JsonArray(memory.answers.map { json.encodeToJsonElement(CardAnswer.serializer(), it) }),
+                "answers" to CardAnswersJson.encode(memory.answers),
             ),
         ),
     )
@@ -419,14 +419,7 @@ object DownloadsJson {
                 null
             }
         }.map { if (it.state == DownloadState.Running) it.copy(state = DownloadState.Queued) else it }
-        val answers = (root["answers"] as? JsonArray).orEmpty().mapNotNull { element ->
-            try {
-                json.decodeFromJsonElement(CardAnswer.serializer(), element)
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-        }
-        return DownloadsMemory(settings((root["settings"] as? JsonObject) ?: JsonObject(emptyMap())), items, answers)
+        return DownloadsMemory(settings((root["settings"] as? JsonObject) ?: JsonObject(emptyMap())), items, CardAnswersJson.decode(root["answers"]))
     }
 
     private fun settings(stored: JsonObject): DownloadSettings {
