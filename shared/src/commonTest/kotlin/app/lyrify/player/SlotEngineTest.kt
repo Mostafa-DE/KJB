@@ -287,6 +287,43 @@ class SlotEngineTest {
     }
 
     @Test
+    fun `a song is heard once its start is past the speaker's delay and at once where it runs on from the one before`() {
+        graph.pathDelayUs = 40_000
+        playing()
+        graph.render(0, 1_920, atNs = 1_000)
+        assertTrue(engine.isPlaying)
+        assertFalse(engine.isHeard, "still on its way to the speaker")
+        graph.render(0, 1_968, atNs = 2_000)
+        assertTrue(engine.isHeard)
+        graph.render(0, frames(176), atNs = 3_000)
+        engine.tick()
+        graph.render(0, frames(180), atNs = 4_000)
+        graph.render(1, 480, atNs = 4_000)
+        assertEquals(1, engine.index)
+        assertTrue(engine.isHeard, "run on")
+        engine.seek(1, 60_000)
+        graph.render(0, 480, atNs = 5_000)
+        assertFalse(engine.isHeard, "after a seek")
+        graph.render(0, 1_968, atNs = 6_000)
+        assertTrue(engine.isHeard)
+        engine.setPlayWhenReady(false)
+        assertFalse(engine.isHeard)
+    }
+
+    @Test
+    fun `a song's length is its file's once opened to play and stays through a pause`() {
+        graph.formats[songs[0].path] = SongFormat(44_100, 170L * 44_100)
+        engine.load(items, 0, 0)
+        assertEquals(0L, engine.durationMs)
+        engine.setPlayWhenReady(true)
+        assertEquals(170_000L, engine.durationMs)
+        engine.setPlayWhenReady(false)
+        assertEquals(170_000L, engine.durationMs)
+        engine.seek(1, 0)
+        assertEquals(0L, engine.durationMs, "the next song, not opened yet")
+    }
+
+    @Test
     fun `T-I3-2 a different sample rate sends the next song to the other slot started at the boundary`() {
         graph.formats[songs[1].path] = SongFormat(44_100, 180L * 44_100)
         graph.formats[songs[2].path] = SongFormat(44_100, 180L * 44_100)

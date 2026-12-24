@@ -201,7 +201,10 @@ class SlotEngine(
             return current?.let { rendered(it) } != null
         }
 
-    /** Whether the player sounds from the speaker since the last start: [isPlaying], and [positionMs] moves or the song before is still heard out. */
+    /**
+     * Whether the player sounds from the speaker since the last start: [isPlaying], and more was rendered than is still on its
+     * way to the speaker, or the song runs on from the one before, which is heard meanwhile.
+     */
     val isHeard: Boolean
         get() {
             entry(::promoteIfStarted)

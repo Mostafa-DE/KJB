@@ -296,6 +296,39 @@ class SlotFollowTest {
     }
 
     @Test
+    fun `a pause for everyone is no pause of the listener's and the Resume is back in step`() = runTest {
+        val kit = listening()
+        kit.sim["wren"].camp.control(CampAction.PAUSE)
+        wait(5_000)
+        assertFalse(kit.follow.playing)
+        assertFalse(kit.engine.playWhenReady)
+        assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+        assertFalse(CampCall.PAUSED in kit.called)
+        kit.sim["wren"].camp.control(CampAction.PLAY)
+        wait(15_000)
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `a host's own song playing is carried on into the Camp's queue unbroken and a held song after it tells no load`() = runTest {
+        val kit = IPhone(this, camped(own = setOf("kit")))
+        kit.playsOwn()
+        kit.heard.clear()
+        kit.follow.apply(CampMoves(source = source, step = CampStep(play = refs[0], next = refs[1])), hosting = true)
+        wait(1_000)
+        assertEquals(source, kit.core.book.value.current?.source)
+        assertEquals(emptyList(), kit.graph.calls.filterNot { it.startsWith("rate") })
+        assertEquals(100, kit.heard.size, "heard all the while")
+        kit.follow.apply(CampMoves(source = source, step = CampStep(play = refs[1], playing = false, held = true), hold = true, prepareFor = refs[1].path), hosting = true)
+        wait(700)
+        kit.follow.apply(CampMoves(source = source, step = CampStep()), hosting = true)
+        wait(500)
+        assertEquals(refs[1].path, kit.playing)
+        assertTrue(kit.engine.isHeard)
+        assertEquals(600L, kit.follower.leadMs(CampSeek.PREPARE), "the longest, as no put-on was heard")
+    }
+
+    @Test
     fun `a call holds a member who is back in step after it with no step out`() = runTest {
         val kit = listening()
         kit.free = false
