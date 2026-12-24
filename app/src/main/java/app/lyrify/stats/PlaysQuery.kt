@@ -14,7 +14,7 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.logFailures
-import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerGraph
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -153,7 +153,7 @@ object StatsGraph {
                 PageSources(
                     favouriteAdded = lists.favouriteAdded,
                     synced = ledger.ledger.first().entries.filterValues { it.status.written || it.status == LyricsStatus.EXISTING }.keys,
-                    bookmarks = PlayerExtras.of(app).state.value.bookmarks.values.flatten().map { it.addedAt }.filter { it > 0 },
+                    bookmarks = PlayerGraph.extras(app).state.value.bookmarks.values.flatten().map { it.addedAt }.filter { it > 0 },
                     finishedBooks = BooksGraph.store(app).state.value.books.values.filter { it.finished }.mapNotNull { it.lastPlayedAt },
                     friends = friends.friends.map { FriendName(it.id, it.shownName, past = false) } + friends.past.map { FriendName(it.id, it.name, past = true) },
                     friendPlays = huddle.historySince(from ?: 0),

@@ -54,7 +54,7 @@ import app.lyrify.media.NowPlaying
 import app.lyrify.overnight.AiHold
 import app.lyrify.overnight.AiQueue
 import app.lyrify.overnight.audioWithoutLyrics
-import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerGraph
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.StatsGraph
@@ -177,7 +177,7 @@ fun AppShell(
     val tones by remember(context) { ToneListStore.of(context).state }.collectAsStateWithLifecycle(TonesState())
     // Bookmarks' count once they are read: a place kept as music plays changes no count, so it redraws nothing here.
     val bookmarks by remember(context) {
-        PlayerExtras.of(context).state.combine(PlayerExtras.of(context).ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
+        PlayerGraph.extras(context).state.combine(PlayerGraph.extras(context).ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
     }.collectAsStateWithLifecycle(null)
     val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts?.first, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
     val own = rememberOwnNow()
