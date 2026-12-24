@@ -29,6 +29,7 @@ import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
+import okio.Sink
 import okio.Source
 
 /**
@@ -211,6 +212,19 @@ class OkioSettingsFilesTest {
     fun `a settings_json that cannot be written is tried 4 times in all and then gives false and never throws`() = runBlocking {
         write(folder / "taken", "a file where the folder should be")
         assertFalse(store(folder / "taken" / "settings.json").update(::asked))
+        assertEquals(4, logged.count { it.startsWith("settings not written: ") })
+    }
+
+    @Test
+    fun `a change that leaves the settings as they are writes no file so one that cannot be written does not fail it`() = runBlocking {
+        write(file, SettingsJson.encode(asked(Settings())))
+        val unwritable = object : ForwardingFileSystem(files) {
+            override fun sink(file: Path, mustCreate: Boolean): Sink = throw IOException("made up")
+        }
+        val store = store(fileSystem = unwritable)
+        assertTrue(store.update { it.copy() })
+        assertEquals(emptyList(), logged)
+        assertFalse(store.update { Settings() })
         assertEquals(4, logged.count { it.startsWith("settings not written: ") })
     }
 
