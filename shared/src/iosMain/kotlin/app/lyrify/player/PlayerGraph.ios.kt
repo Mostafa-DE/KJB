@@ -121,7 +121,7 @@ internal class IosPlayerGraph(
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */
         override fun onEnded() {
             if (engine.loaded.isEmpty() || following()) return
-            engine.setPlayWhenReady(false)
+            engine.pauseAtQueueEnd()
             engine.seek(0, 0)
             // The pause stored the end, and a queue of one song starts no other.
             savePlace()

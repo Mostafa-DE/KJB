@@ -1427,4 +1427,415 @@ class SlotEngineTest {
         assertEquals(listOf("seeked 250 0"), heard)
         assertEquals(0L, engine.positionMs)
     }
+
+    /** Song 1 played to its end in a live Camp, which paused the player there; calls and heard cleared. */
+    private fun atSongEnd() {
+        engine.setPauseAtEndOfItems(true)
+        playing()
+        graph.render(0, frames(180), atNs = 1_000)
+        graph.finish(0)
+        graph.deliver()
+        graph.calls.clear()
+        heard.clear()
+    }
+
+    @Test
+    fun `in a live Camp each song pauses at its end and the next one is never scheduled`() {
+        engine.setPauseAtEndOfItems(true)
+        playing()
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        assertEquals(emptyList(), graph.scheduled(1))
+        heard.clear()
+        graph.finish(0)
+        graph.deliver()
+        assertEquals(listOf("playing false"), heard)
+        assertEquals(0, engine.index)
+        assertEquals(180_000L, engine.positionMs)
+        assertFalse(engine.playWhenReady)
+        assertTrue(engine.atItemEnd)
+        assertTrue(engine.pausedAtEnd)
+        assertEquals(emptyList(), graph.scheduled(0) + graph.scheduled(1))
+    }
+
+    @Test
+    fun `a song paused at its end by the tick stays there when its done comes late`() {
+        engine.setPauseAtEndOfItems(true)
+        playing()
+        graph.render(0, frames(181), atNs = 1_000)
+        engine.tick()
+        assertTrue(engine.atItemEnd)
+        graph.deliver()
+        engine.tick()
+        assertEquals(0, engine.index)
+        assertEquals(180_000L, engine.positionMs)
+    }
+
+    @Test
+    fun `the last song pauses at its end in a live Camp and the queue's end is told once`() {
+        following = true
+        engine.setPauseAtEndOfItems(true)
+        playing(index = 3)
+        graph.render(0, frames(180), atNs = 1_000)
+        engine.tick()
+        heard.clear()
+        graph.finish(0)
+        graph.deliver()
+        assertEquals(listOf("playing false", "ended"), heard)
+        assertTrue(engine.atItemEnd)
+        assertFalse(engine.playWhenReady)
+        assertEquals(3, engine.index)
+        assertEquals(180_000L, engine.positionMs)
+    }
+
+    @Test
+    fun `asked to pause at the song's end the player takes the next song back and asked no more schedules it again`() {
+        playing()
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.calls.clear()
+        engine.setPauseAtEndOfItems(true)
+        assertEquals(listOf("stop 1"), graph.calls)
+        engine.setPauseAtEndOfItems(true)
+        engine.apply(Edit.Move(1, 3))
+        assertEquals(listOf("stop 1"), graph.calls)
+        engine.setPauseAtEndOfItems(false)
+        assertEquals(listOf("stop 1", "schedule 1 03 from 0", "play 1 at node ${frames(180)}"), graph.calls)
+        assertEquals(1, graph.scheduled(0).size)
+    }
+
+    @Test
+    fun `asked to pause at the song's end after the next one sounded leaves that song sounding`() {
+        nextStarted()
+        engine.setPauseAtEndOfItems(true)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+        assertEquals(listOf("stop 0"), graph.calls)
+        assertTrue(engine.isPlaying)
+    }
+
+    @Test
+    fun `a Play at the end of a song goes on to the next one and at the queue's end tells the end`() {
+        atSongEnd()
+        engine.setPlayWhenReady(true)
+        assertEquals(listOf("started 2 lap false natural true"), heard)
+        assertEquals(listOf("schedule 0 02 from 0", "play 0 now"), graph.calls)
+        assertFalse(engine.atItemEnd)
+        assertFalse(engine.pausedAtEnd)
+
+        following = true
+        engine.seek(3, 0)
+        graph.render(0, frames(180), atNs = 2_000)
+        graph.finish(0)
+        graph.deliver()
+        assertTrue(engine.atItemEnd)
+        graph.calls.clear()
+        heard.clear()
+        engine.setPlayWhenReady(true)
+        assertEquals(listOf("ended"), heard)
+        assertEquals(emptyList(), graph.calls)
+        assertEquals(3, engine.index)
+        assertFalse(engine.atItemEnd)
+    }
+
+    @Test
+    fun `a song put on after the pause at an end is no end though the pause stays the player's own till a Play or a Pause`() {
+        atSongEnd()
+        engine.seek(2, 1_000)
+        assertFalse(engine.atItemEnd)
+        assertTrue(engine.pausedAtEnd)
+        engine.setPlayWhenReady(false)
+        assertFalse(engine.pausedAtEnd)
+
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(179), atNs = 2_000)
+        graph.finish(0)
+        graph.deliver()
+        assertTrue(engine.pausedAtEnd)
+        engine.load(items, 0, 0)
+        assertFalse(engine.atItemEnd)
+        assertEquals(0L, engine.positionMs)
+        engine.setPlayWhenReady(true)
+        assertFalse(engine.pausedAtEnd)
+        assertEquals(1L, engine.loaded[engine.index])
+    }
+
+    @Test
+    fun `a queue change leaves a song at its end there and the song taken out puts the next one on paused`() {
+        atSongEnd()
+        engine.apply(Edit.Move(3, 1))
+        assertTrue(engine.atItemEnd)
+        assertEquals(180_000L, engine.positionMs)
+        engine.apply(Edit.Remove(0, 1))
+        assertFalse(engine.atItemEnd)
+        assertEquals(4L, engine.loaded[engine.index])
+        assertEquals(0L, engine.positionMs)
+        assertEquals(emptyList(), graph.calls)
+    }
+
+    @Test
+    fun `an empty queue put on at a song's end is at no song's end`() {
+        atSongEnd()
+        engine.load(emptyList(), -1, 0)
+        assertFalse(engine.atItemEnd)
+    }
+
+    @Test
+    fun `the queue's end parked is a pause of the player's own`() {
+        atEnd = {
+            engine.pauseAtQueueEnd()
+            engine.seek(0, 0)
+        }
+        playing(index = 3)
+        graph.finish(0)
+        graph.deliver()
+        assertFalse(engine.playWhenReady)
+        assertTrue(engine.pausedAtEnd)
+        assertFalse(engine.atItemEnd)
+        assertEquals(0, engine.index)
+    }
+
+    @Test
+    fun `a live Camp's held start is silent yet reads as playing and plays from its place when let go`() {
+        playing()
+        graph.render(0, frames(30), atNs = 1_000)
+        engine.tick()
+        graph.calls.clear()
+        heard.clear()
+        engine.campHold(true)
+        assertEquals(listOf("stop 0"), graph.calls)
+        assertEquals(listOf("playing false"), heard)
+        assertTrue(engine.playWhenReady)
+        assertTrue(engine.campHolding)
+        assertFalse(engine.isPlaying)
+        assertEquals(30_000L, engine.positionMs)
+        // Its move made meanwhile, and a Play: nothing sounds yet.
+        engine.seek(1, 5_000)
+        engine.setPlayWhenReady(true)
+        engine.tick()
+        assertEquals(1, engine.index)
+        assertEquals(5_000L, engine.positionMs)
+        assertEquals(listOf("stop 0"), graph.calls.distinct())
+        graph.calls.clear()
+        engine.campHold(false)
+        assertEquals(listOf("schedule 0 02 from ${frames(5)}", "play 0 now"), graph.calls.filter { it != "stop 0" })
+        assertTrue(engine.playWhenReady)
+        assertFalse(engine.campHolding)
+        assertFalse(engine.isPlaying)
+        graph.render(0, 480, atNs = 2_000)
+        assertTrue(engine.isPlaying)
+        assertEquals(5_010L, engine.positionMs)
+    }
+
+    @Test
+    fun `a Pause ends a held start and letting it go then plays nothing`() {
+        playing()
+        graph.render(0, frames(30), atNs = 1_000)
+        engine.campHold(true)
+        graph.calls.clear()
+        engine.setPlayWhenReady(false)
+        assertFalse(engine.playWhenReady)
+        assertFalse(engine.campHolding)
+        assertFalse(engine.pausedAtEnd)
+        engine.campHold(false)
+        assertEquals(30_000L, engine.positionMs)
+        assertEquals(emptyList(), graph.calls.filter { it != "stop 0" })
+        assertFalse(engine.playWhenReady)
+    }
+
+    @Test
+    fun `a start held from a pause plays when let go`() {
+        engine.load(items, 1, 7_000)
+        engine.campHold(true)
+        assertTrue(engine.playWhenReady)
+        assertEquals(emptyList(), graph.calls)
+        engine.campHold(false)
+        assertEquals(listOf("schedule 0 02 from ${frames(7)}", "play 0 now"), graph.calls)
+    }
+
+    @Test
+    fun `nothing the phone or the queue does while a start is held makes a sound`() {
+        playing()
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.campHold(true)
+        graph.calls.clear()
+        graph.stopItself()
+        engine.setPlayWhenReady(true)
+        engine.playAgain()
+        engine.seek(1, 178_000)
+        engine.playAgain()
+        engine.setRepeat(Repeat.ALL)
+        engine.apply(Edit.Move(3, 0))
+        engine.load(items, 2, 179_000)
+        engine.seek(2, 180_000)
+        engine.tick()
+        assertEquals(2, engine.index)
+        assertEquals(180_000L, engine.positionMs)
+        assertEquals(emptyList(), graph.calls.filter { it != "stop 0" })
+        assertTrue(engine.campHolding)
+        assertFalse(engine.running)
+    }
+
+    @Test
+    fun `a held start let go during a call waits for the call too`() {
+        playing()
+        graph.render(0, frames(30), atNs = 1_000)
+        engine.campHold(true)
+        engine.suppressed = true
+        graph.calls.clear()
+        engine.campHold(false)
+        assertEquals(emptyList(), graph.calls.filter { it != "stop 0" })
+        engine.suppressed = false
+        engine.playAgain()
+        assertEquals("play 0 now", graph.calls.last())
+        assertEquals(listOf("schedule 0 01 from ${frames(30)}"), graph.scheduled(0))
+    }
+
+    @Test
+    fun `a held start whose song cannot be read goes on to the next one still held`() {
+        engine.load(items, 0, 0)
+        engine.campHold(true)
+        graph.formats -= songs[1].path
+        engine.seek(1, 0)
+        assertTrue("error UNREADABLE next 2" in heard)
+        assertEquals(2, engine.index)
+        assertTrue(engine.campHolding)
+        assertEquals(emptyList(), graph.calls)
+    }
+
+    @Test
+    fun `at a song's end in a live Camp's wait a Play plays nothing and a Pause is told once`() {
+        atSongEnd()
+        engine.campWaits = true
+        engine.setPlayWhenReady(true)
+        assertFalse(engine.playWhenReady)
+        assertEquals(emptyList(), graph.calls)
+        assertFalse(engine.takeWaitPause())
+        engine.setPlayWhenReady(false)
+        assertTrue(engine.pausedAtEnd)
+        assertTrue(engine.takeWaitPause())
+        assertFalse(engine.takeWaitPause())
+        // Moved meanwhile, a song of the person's own: Play plays.
+        engine.seek(2, 0)
+        engine.setPlayWhenReady(true)
+        assertEquals(listOf("schedule 0 03 from 0", "play 0 now"), graph.calls)
+    }
+
+    @Test
+    fun `the graph rests neither while a start is held nor while a live Camp waits at a song's end`() {
+        atSongEnd()
+        engine.campWaits = true
+        engine.rest()
+        assertTrue(engine.running)
+        engine.campHold(true)
+        assertFalse(engine.pausedAtEnd)
+        engine.rest()
+        assertTrue(engine.running)
+        engine.campWaits = false
+        engine.setPlayWhenReady(false)
+        engine.rest()
+        assertFalse(engine.running)
+    }
+
+    @Test
+    fun `a live Camp's gain stays apart from the volume on both slots and on each song after`() {
+        playing()
+        engine.volume = 0.5f
+        engine.campGain = 0.5f
+        assertEquals(0.25f, graph.gains[0])
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        assertEquals(mapOf(0 to 0.25f, 1 to 0.25f), graph.gains)
+        engine.campGain = 0f
+        assertEquals(mapOf(0 to 0f, 1 to 0f), graph.gains)
+        engine.volume = 1f
+        assertEquals(mapOf(0 to 0f, 1 to 0f), graph.gains)
+        assertEquals(1f, engine.volume)
+        engine.seek(2, 0)
+        assertEquals(0f, graph.gains[0])
+        engine.campGain = 1f
+        assertEquals(1f, graph.gains[0])
+    }
+
+    @Test
+    fun `a live Camp's host takes each move of its player before the engine moves and the engine moves only when it does not`() {
+        playing()
+        graph.render(0, frames(30), atNs = 1_000)
+        engine.tick()
+        graph.calls.clear()
+        heard.clear()
+        val asked = mutableListOf<Triple<Long, Long, Long>>()
+        var takes = true
+        engine.campMoves = { uid, positionMs -> takes.also { asked += Triple(uid, positionMs, engine.positionMs) } }
+        engine.seek(2, 0)
+        engine.seek(0, 42_000)
+        engine.seek(9, 0)
+        assertEquals(listOf(Triple(3L, 0L, 30_000L), Triple(1L, 42_000L, 30_000L)), asked)
+        assertEquals(0, engine.index)
+        assertEquals(emptyList(), graph.calls + heard)
+        takes = false
+        engine.seek(1, 0)
+        assertEquals(1, engine.index)
+        assertEquals("play 0 now", graph.calls.last())
+    }
+
+    @Test
+    fun `another queue's song a live Camp's host takes is loaded held and one it does not take plays`() {
+        playing()
+        graph.render(0, frames(30), atNs = 1_000)
+        graph.calls.clear()
+        var takes = true
+        engine.campMoves = { _, _ -> takes }
+        engine.load(items.reversed(), 1, 3_000)
+        assertTrue(engine.campHolding)
+        assertEquals(3L, engine.loaded[engine.index])
+        assertEquals(3_000L, engine.positionMs)
+        assertEquals(listOf("stop 0"), graph.calls.distinct())
+        engine.setPlayWhenReady(false)
+        engine.setPlayWhenReady(true)
+        takes = false
+        engine.load(items, 0, 0)
+        assertFalse(engine.campHolding)
+        assertEquals(listOf("schedule 0 01 from 0"), graph.scheduled(0))
+        takes = true
+        engine.load(emptyList(), -1, 0)
+        assertFalse(engine.campHolding)
+    }
+
+    @Test
+    fun `the queue's own songs go on without asking a live Camp's host`() {
+        var asked = 0
+        engine.campMoves = { _, _ -> true.also { asked++ } }
+        playing()
+        asked = 0
+        engine.campHold(false)
+        graph.formats -= songs[1].path
+        graph.finish(0)
+        graph.deliver()
+        engine.apply(Edit.Remove(2, 1))
+        assertEquals(4L, engine.loaded[engine.index])
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun `after a media services reset a held start and a wait at a song's end stay silent till a Play`() {
+        playing()
+        graph.render(0, frames(30), atNs = 1_000)
+        engine.campHold(true)
+        val second = FakeNodeGraph().apply { songs.forEach { formats[it.path] = SongFormat(48_000, frames(180)) } }
+        engine.replace(second)
+        assertFalse(engine.playWhenReady)
+        assertFalse(engine.campHolding)
+        assertEquals(30_000L, engine.positionMs)
+        engine.campHold(false)
+        assertEquals(emptyList(), second.scheduled(0))
+
+        // While it waits at a song's end the reset stands as a Pause: no song starts by itself after it.
+        engine.setPauseAtEndOfItems(true)
+        engine.setPlayWhenReady(true)
+        second.finish(0)
+        second.deliver()
+        engine.campWaits = true
+        engine.replace(FakeNodeGraph())
+        assertTrue(engine.takeWaitPause())
+    }
 }

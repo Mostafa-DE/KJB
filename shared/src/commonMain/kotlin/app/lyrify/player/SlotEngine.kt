@@ -184,7 +184,7 @@ class SlotEngine(
     var volume: Float = 1f
         set(value) {
             field = value
-            listOfNotNull(current, next).forEach { graph.setGain(it.slot, value) }
+            applyGain()
         }
 
     /** The sample heard now: the last render less the path's delay, which at [rate] is that much more of the song. */
@@ -200,12 +200,14 @@ class SlotEngine(
     override fun load(items: List<Projected>, index: Int, positionMs: Long) = entry {
         promoteIfStarted()
         val before = currentUid()
+        if (index in items.indices && campMoves?.invoke(items[index].uid, positionMs) == true) campHold(true)
         this.items = items
         failedInARow = 0
         if (items.isEmpty() || index < 0) {
             drop()
             currentIndex = -1
             heldMs = 0
+            atItemEnd = false
             silence()
             return@entry
         }
@@ -232,7 +234,7 @@ class SlotEngine(
 
     override fun seek(index: Int, positionMs: Long) = entry {
         promoteIfStarted()
-        if (index !in items.indices) return@entry
+        if (index !in items.indices || campMoves?.invoke(items[index].uid, positionMs) == true) return@entry
         val from = this.positionMs
         if (index == currentIndex) tell { onSeeked(from, positionMs) }
         start(index, positionMs, currentUid())
@@ -250,12 +252,18 @@ class SlotEngine(
     /** Play or pause. A Play while asked to play starts a graph that stopped again ([playAgain]). */
     fun setPlayWhenReady(play: Boolean) = entry {
         promoteIfStarted()
+        if (campWaits && atItemEnd) {
+            if (!play) waitPaused = true
+            return@entry
+        }
+        pausedAtEnd = false
         if (play == playWhenReady) return@entry if (play && !graph.running) playAgain() else Unit
         if (!play) heldMs = positionMs
         playWhenReady = play
         if (play) {
-            begin()
+            goOn()
         } else {
+            campHolding = false
             drop()
             silence()
         }
@@ -279,12 +287,78 @@ class SlotEngine(
     /** While the phone holds the sound (a call), nothing starts: a seek, a song chosen or an edit moves the place alone. */
     var suppressed: Boolean = false
 
+    /** Each song pauses at its end instead of going on to the next: a live Camp's follower puts each song on itself. */
+    private var pauseAtEnd = false
+
+    fun setPauseAtEndOfItems(pause: Boolean) = entry {
+        promoteIfStarted()
+        if (pause == pauseAtEnd) return@entry
+        pauseAtEnd = pause
+        next?.let { graph.stop(it.slot) }
+        next = null
+        lookAhead()
+    }
+
+    /** It paused itself at its song's end ([setPauseAtEndOfItems]) and has not moved since: no seek, load, Play or song start. */
+    var atItemEnd: Boolean = false
+        private set
+
+    /** The last pause was the player's own, at a song's end or the queue's, not one asked for. */
+    var pausedAtEnd: Boolean = false
+        private set
+
+    /** The owner parks at the queue's end: a pause of the player's own. */
+    fun pauseAtQueueEnd() = entry {
+        setPlayWhenReady(false)
+        pausedAtEnd = true
+    }
+
+    /** A live Camp's start is held: silent, yet [playWhenReady], so nothing reads "Paused" for the second it waits. */
+    var campHolding: Boolean = false
+        private set
+
+    /** Holds the player for a live Camp's start, or lets it go to play. A Pause ends the hold; a Play leaves it. */
+    fun campHold(hold: Boolean) = entry {
+        promoteIfStarted()
+        if (hold == campHolding) return@entry
+        heldMs = positionMs
+        drop()
+        campHolding = hold
+        playWhenReady = true
+        pausedAtEnd = false
+        if (hold) silence() else goOn()
+    }
+
+    /**
+     * A live Camp waits at a song's end for its timeline: while the player is still there ([atItemEnd]) a Play would start
+     * the next song too soon, so it waits too, and a Pause is the person's own ([takeWaitPause]).
+     */
+    var campWaits: Boolean = false
+
+    private var waitPaused = false
+
+    /** A Pause came while [campWaits] held the player: true once, then false till another. */
+    fun takeWaitPause(): Boolean = waitPaused.also { waitPaused = false }
+
+    /** A live Camp's own gain, apart from the sleep timer's [volume]. */
+    var campGain: Float = 1f
+        set(value) {
+            field = value
+            applyGain()
+        }
+
+    /**
+     * Asked before each move from outside to a song's uid and place: true when a live Camp's host takes it, to make it itself
+     * at its start. A new queue's song taken is loaded all the same, held.
+     */
+    var campMoves: ((uid: Long, positionMs: Long) -> Boolean)? = null
+
     /** How long after a pause its last sound is out, and [rest] cuts nothing. */
     val restInMs: Long get() = (graph.pathDelayUs + END_MARGIN_US) / 1000
 
-    /** The graph rests till the next play, unless it is asked to play. */
+    /** The graph rests till the next play, unless it is asked to play or a live Camp waits at a song's end. */
     fun rest() {
-        if (!playWhenReady && graph.running) graph.rest()
+        if (!playWhenReady && !(campWaits && atItemEnd) && graph.running) graph.rest()
     }
 
     /** On to a new [graph], the old one released (a media services reset): paused, at the place and speed it had. */
@@ -417,10 +491,14 @@ class SlotEngine(
         drop()
         currentIndex = at
         heldMs = positionMs
+        atItemEnd = false
         val uid = items[at].uid
         if (uid != before) tell { onSongStarted(uid, lap = false, natural = false) }
         if (playWhenReady) begin()
     }
+
+    /** Plays from its place; paused at its song's end, on to the next song. */
+    private fun goOn() = if (atItemEnd) onward() else begin()
 
     /**
      * The song playing scheduled on slot 0 from [heldMs], playing now; from its end, it ended. One that cannot be read goes
@@ -442,10 +520,10 @@ class SlotEngine(
         }
         val segment = Segment(0, item.uid, item.song.path, format, (heldMs * format.sampleRate / 1000).coerceIn(0, format.frames))
         current = segment
-        if (segment.fromFrame == format.frames) return ended(segment)
-        // Till [playAgain]: no render from before places it.
-        if (suppressed) return playedAtNs.set(0, graph.nowNs)
-        graph.setGain(0, volume)
+        if (segment.fromFrame == format.frames && !campHolding) return ended(segment)
+        // Till [playAgain], or the hold let go: no render from before places it.
+        if (suppressed || campHolding) return playedAtNs.set(0, graph.nowNs)
+        graph.setGain(0, volume * campGain)
         graph.schedule(0, segment.path, segment.fromFrame) { entry { ended(segment) } }
         play(0, null)
         lookAhead()
@@ -463,7 +541,7 @@ class SlotEngine(
      */
     private fun lookAhead() {
         val segment = current ?: return
-        if (next != null || suppressed) return
+        if (next != null || suppressed || campHolding || pauseAtEnd) return
         val at = nextIndex().takeIf { it >= 0 } ?: return
         val render = rendered(segment) ?: Render(0, startNode[segment.slot], 0)
         val sampleRate = segment.format.sampleRate
@@ -478,7 +556,7 @@ class SlotEngine(
         }
         val waiting = Segment(1 - segment.slot, item.uid, item.song.path, format, 0)
         next = waiting
-        graph.setGain(waiting.slot, volume)
+        graph.setGain(waiting.slot, volume * campGain)
         graph.schedule(waiting.slot, waiting.path, 0) { entry { ended(waiting) } }
         play(waiting.slot, render.nodeFrame + left)
     }
@@ -503,11 +581,24 @@ class SlotEngine(
         lookAhead()
     }
 
-    /** [segment] played to its end: on to the next song, already scheduled or started now, or the queue's end. */
+    /** [segment] played to its end: paused there for a live Camp, else on to the next song or the queue's end. */
     private fun ended(segment: Segment) {
         if (segment !== current) return
+        if (!pauseAtEnd) return onward()
+        heldMs = segment.format.frames * 1000 / segment.format.sampleRate
+        drop()
+        playWhenReady = false
+        atItemEnd = true
+        pausedAtEnd = true
+        silence()
+        if (nextIndex() < 0) tell { onEnded() }
+    }
+
+    /** On to the next song, already scheduled or started now, or the queue's end. */
+    private fun onward() {
         val at = nextIndex()
         if (at < 0) return end()
+        atItemEnd = false
         next?.let { return promote(it) }
         val uid = items[at].uid
         val lap = at == currentIndex
@@ -523,9 +614,12 @@ class SlotEngine(
         val lastMs = current?.let { it.format.frames * 1000 / it.format.sampleRate } ?: heldMs
         drop()
         heldMs = lastMs
+        atItemEnd = false
         silence()
         tell { onEnded() }
     }
+
+    private fun applyGain() = listOfNotNull(current, next).forEach { graph.setGain(it.slot, volume * campGain) }
 
     private fun drop() {
         listOfNotNull(current, next).map { it.slot }.distinct().forEach(graph::stop)
