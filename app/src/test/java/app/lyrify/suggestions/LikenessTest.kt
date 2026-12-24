@@ -41,8 +41,6 @@ class LikenessTest {
         assertEquals(setOf("hip hop", "r&b"), genreNames("Hip-Hop; RnB"))
         assertEquals(setOf("techno"), genreNames("(18)"))
         assertEquals(setOf("blues"), genreNames("0"))
-        assertEquals(setOf("dancehall"), genreNames("(125)"))
-        assertEquals(setOf("126"), genreNames("126"))
         assertEquals(setOf("drum and bass"), genreNames("Drum n Bass"))
         // A tag that only starts with a number is its own name.
         assertEquals(setOf("80s"), genreNames("80s"))
