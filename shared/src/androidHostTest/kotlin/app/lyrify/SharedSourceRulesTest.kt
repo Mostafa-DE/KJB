@@ -17,8 +17,9 @@ import java.io.File
  * left out, as ProfileKeysTest reads the profile journeys. And no public name in their main sets that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
  * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
- * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite) and navigationevent (the
- * iPhone's back swipe), multiplatform too. The sets are listed from the folders on disk, so a new one is read too.
+ * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite), Lifecycle and
+ * repeatOnLifecycle (the player's clock) and navigationevent (the iPhone's back swipe), multiplatform too. The sets are
+ * listed from the folders on disk, so a new one is read too.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -135,11 +136,15 @@ class SharedSourceRulesTest {
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.compose.LifecycleResumeEffect", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.compose.LifecycleResumeEffect"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.ViewModel", UI_IMPORTS))
-        // Of lifecycle-runtime, lifecycleScope alone.
+        // Of the rest of lifecycle, lifecycleScope, Lifecycle and repeatOnLifecycle alone.
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.lifecycleScope", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScope"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.LifecycleOwner", UI_IMPORTS))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScopeOf", UI_IMPORTS))
+        assertEquals(emptyList<String>(), broken("import androidx.lifecycle.Lifecycle", UI_IMPORTS))
+        assertEquals(emptyList<String>(), broken("import androidx.lifecycle.repeatOnLifecycle", UI_IMPORTS))
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.Lifecycle"))
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.repeatOnLifecycle"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.activity.compose.BackHandler", UI_IMPORTS))
         assertEquals(emptyList<String>(), broken("import androidx.navigationevent.NavigationEventHandler", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.navigationevent.NavigationEventHandler"))
@@ -215,7 +220,7 @@ class SharedSourceRulesTest {
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
-        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.lifecycleScope\b|\.navigationevent\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.(?:Lifecycle|lifecycleScope|repeatOnLifecycle)\b|\.navigationevent\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")

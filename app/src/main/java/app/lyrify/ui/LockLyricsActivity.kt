@@ -600,13 +600,6 @@ fun seekMsAt(share: Float, durationMs: Long): Long? = if (durationMs > 0) (share
  */
 fun lockSeekStarts(dx: Float, dy: Float, slop: Float): Boolean = abs(dx) > slop && abs(dx) >= SIDEWAYS * abs(dy)
 
-/**
- * How often the lock screen's bar moves on while the song plays: about a pixel of a bar [widthPx] wide at a time, so it
- * glides, never more often than every frame, and at least four times a second for the time shown.
- */
-fun lockBarTickMs(durationMs: Long, widthPx: Int): Long =
-    if (durationMs > 0 && widthPx > 0) (durationMs / widthPx).coerceIn(FRAME_MS, TIME_TICK_MS) else TIME_TICK_MS
-
 private val SWIPE_CLOSE = 80.dp
 
 /** The lock screen's lines: the one playing in the coral, those sung muted, those to come dimmer than the text. */
@@ -650,8 +643,6 @@ fun lockFrame(viewportPx: Int, linePx: Int, fadePx: Int): LyricsFrame {
 
 /** A seek starts only on a move at least this many times as far sideways as up or down. */
 private const val SIDEWAYS = 2f
-private const val FRAME_MS = 16L
-private const val TIME_TICK_MS = 250L
 
 /** How long TalkBack's time stays where a drag landed while the player takes the seek. */
 private const val LANDING_MS = 1_000L

@@ -1,15 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import android.content.ComponentName
-import android.media.MediaMetadata
-import android.media.session.MediaController
-import android.media.session.MediaSession
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
-import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,16 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,9 +41,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -66,22 +52,31 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import app.lyrify.LOG_TAG
-import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
-import app.lyrify.media.CurrentTrack
-import app.lyrify.media.NowPlayingListener
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.nowbar_in_app
+import app.lyrify.sharedui.nowbar_open_other
+import app.lyrify.sharedui.nowbar_open_player
+import app.lyrify.sharedui.nowbar_other_app
+import app.lyrify.sharedui.nowbar_pause
+import app.lyrify.sharedui.nowbar_pause_in
+import app.lyrify.sharedui.nowbar_play
+import app.lyrify.sharedui.nowbar_play_in
+import app.lyrify.sharedui.player_no_album
+import app.lyrify.sharedui.player_no_artist
+import app.lyrify.sinceBootNanos
+import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * KJB's own player as the Now bar shows it: the song loaded, its cover and whether it plays; how far it is comes apart
- * ([OwnNowSource.progress]). Milestone P1 supplies it ([rememberOwnNow] in PlayerScreen.kt); the bar only shows it.
+ * ([OwnNowSource.progress]). Milestone P1 supplies it (`rememberOwnNow` in PlayerScreen.kt); the bar only shows it.
  */
+@HiddenFromObjC
 @Immutable
 data class OwnNow(val title: String, val artist: String?, val cover: Any?, val playing: Boolean, val path: String? = null, val album: String? = null)
 
@@ -89,6 +84,7 @@ data class OwnNow(val title: String, val artist: String?, val cover: Any?, val p
  * KJB's own player for the Now bar: what is loaded ([now], null when nothing is), how far it is (0 to 1, moving on while
  * it plays: read it where the ring is drawn, so a tick redraws the ring alone) and its Play/Pause.
  */
+@HiddenFromObjC
 @Stable
 interface OwnNowSource {
     val now: OwnNow?
@@ -99,6 +95,7 @@ interface OwnNowSource {
 }
 
 /** Until milestone P1: KJB's own player has nothing loaded. */
+@HiddenFromObjC
 object NothingLoaded : OwnNowSource {
     override val now: OwnNow? = null
 
@@ -107,20 +104,29 @@ object NothingLoaded : OwnNowSource {
     override fun playPause() = Unit
 }
 
+/**
+ * Another app's song as the bar shows it (Android's Companion mode only): its [cover] as [CoverPort.Cover] takes one, the
+ * [paths] of its copies on the phone, and the [app] that plays it, null when it is not known.
+ */
+@HiddenFromObjC
+data class OtherNow(val title: String, val cover: Any?, val paths: List<String>, val app: String?, val packageName: String?)
+
 /** What the Now bar shows: KJB's own song, another app's song (companion mode), or nothing. */
+@HiddenFromObjC
 sealed interface NowBarShows {
     data object Hidden : NowBarShows
 
     data class Own(val now: OwnNow) : NowBarShows
 
-    data class Companion(val track: CurrentTrack, val playing: Boolean) : NowBarShows
+    data class Companion(val track: OtherNow, val playing: Boolean) : NowBarShows
 }
 
 /**
  * The bar's one rule: KJB's own song while it plays, or while it is loaded and no other app plays; another app's song
  * when that app plays, or when KJB has nothing loaded; hidden when nothing is loaded anywhere.
  */
-fun nowBarShows(own: OwnNow?, other: CurrentTrack?, otherPlaying: Boolean): NowBarShows = when {
+@HiddenFromObjC
+fun nowBarShows(own: OwnNow?, other: OtherNow?, otherPlaying: Boolean): NowBarShows = when {
     own != null && own.playing -> NowBarShows.Own(own)
     other != null && otherPlaying -> NowBarShows.Companion(other, playing = true)
     own != null -> NowBarShows.Own(own)
@@ -129,11 +135,13 @@ fun nowBarShows(own: OwnNow?, other: CurrentTrack?, otherPlaying: Boolean): NowB
 }
 
 /** What the orb shows for another app's song: its cover, the status of the first copy with one, its title for TalkBack. */
+@HiddenFromObjC
 @Immutable
 data class NowOrb(val cover: Any?, val status: LyricsStatus?, val title: String)
 
-fun nowOrb(track: CurrentTrack, ledger: LedgerState): NowOrb = NowOrb(
-    cover = nowCover(track),
+@HiddenFromObjC
+fun nowOrb(track: OtherNow, ledger: LedgerState): NowOrb = NowOrb(
+    cover = track.cover,
     status = track.paths.firstNotNullOfOrNull { ledger.entries[it]?.status },
     title = track.title,
 )
@@ -143,118 +151,29 @@ fun nowOrb(track: CurrentTrack, ledger: LedgerState): NowOrb = NowOrb(
  * on at [speed] while [playing], kept between the start and [durationMs]. A session that never said when ([reportedAt]
  * 0) is not moved on.
  */
+@HiddenFromObjC
 fun sessionPosition(positionMs: Long, reportedAt: Long, speed: Float, playing: Boolean, now: Long, durationMs: Long?): Long {
     val moved = if (playing && reportedAt > 0) positionMs + ((now - reportedAt) * speed).toLong() else positionMs
     return moved.coerceIn(0, durationMs?.takeIf { it > 0 } ?: Long.MAX_VALUE)
 }
 
 /** How much of the ring is drawn: the position over the length, none while the length is unknown. */
+@HiddenFromObjC
 fun ringShare(positionMs: Long, durationMs: Long?): Float =
     if (durationMs == null || durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
-// Another app's session
+// Another app's song
 
 /** What another app's media session says: whether it plays, its last reported position and speed, and the song's length. */
+@HiddenFromObjC
 @Immutable
 data class OtherPlayback(val playing: Boolean, val positionMs: Long, val reportedAt: Long, val speed: Float, val durationMs: Long?)
-
-/**
- * The session the listener follows ([followed], NowPlaying.followed), for the Now bar's ring and Play/Pause: its play
- * state as it changes, and its controls. Null without notification access, and from the moment that session ends.
- */
-@Composable
-fun rememberOtherSession(followed: MediaSession.Token?): OtherSession? {
-    val context = LocalContext.current
-    var controller by remember(followed) { mutableStateOf<MediaController?>(null) }
-    // The sessions are looked up off the main thread (a call into the system as KJB comes back, area council u1); their
-    // changes are heard on it, from before the lookup, whose older list then gives way to a change heard meanwhile.
-    LaunchedEffect(context, followed) {
-        val manager = context.getSystemService(MediaSessionManager::class.java)
-        val listener = ComponentName(context, NowPlayingListener::class.java)
-        var heard = false
-        val changed = MediaSessionManager.OnActiveSessionsChangedListener { sessions ->
-            heard = true
-            controller = followedSession(sessions.orEmpty(), followed) { it.sessionToken }
-        }
-        try {
-            if (followed != null) {
-                try {
-                    manager.addOnActiveSessionsChangedListener(changed, listener)
-                    val found = withContext(Dispatchers.IO) { followedSession(manager.getActiveSessions(listener), followed) { it.sessionToken } }
-                    if (!heard) controller = found
-                } catch (e: SecurityException) {
-                    // Notification access was turned off: the bar shows the song without its controls.
-                    Log.d(LOG_TAG, "now bar: no session access (${e.javaClass.simpleName})")
-                }
-            }
-            awaitCancellation()
-        } finally {
-            manager.removeOnActiveSessionsChangedListener(changed)
-        }
-    }
-    val session = remember(controller) { controller?.let(::OtherSession) }
-    DisposableEffect(session) {
-        session?.let { it.controller.registerCallback(it.callback, Handler(Looper.getMainLooper())) }
-        onDispose { session?.let { it.controller.unregisterCallback(it.callback) } }
-    }
-    return session?.takeUnless { it.ended }
-}
-
-/** Another app's session while the Now bar shows it: its [playback] as it changes, and whether it [ended]. */
-@Stable
-class OtherSession internal constructor(internal val controller: MediaController) {
-    var playback: OtherPlayback? by mutableStateOf(playbackOf(controller))
-        private set
-
-    var ended: Boolean by mutableStateOf(false)
-        private set
-
-    internal val callback = object : MediaController.Callback() {
-        override fun onPlaybackStateChanged(state: PlaybackState?) {
-            playback = playbackOf(controller)
-        }
-
-        override fun onMetadataChanged(metadata: MediaMetadata?) {
-            playback = playbackOf(controller)
-        }
-
-        override fun onSessionDestroyed() {
-            ended = true
-            playback = null
-        }
-    }
-
-    /** Pauses the app while it [playing], else plays it, as its own button would; a session that died meanwhile does nothing. */
-    fun playPause(playing: Boolean) {
-        try {
-            if (playing) controller.transportControls.pause() else controller.transportControls.play()
-        } catch (e: RuntimeException) {
-            Log.w(LOG_TAG, "now bar: the other app's session did not take the command (${e.javaClass.simpleName})")
-        }
-    }
-}
-
-private fun playbackOf(controller: MediaController): OtherPlayback? {
-    val state = controller.playbackState ?: return null
-    return OtherPlayback(
-        playing = state.state == PlaybackState.STATE_PLAYING || state.state == PlaybackState.STATE_BUFFERING,
-        positionMs = state.position,
-        reportedAt = state.lastPositionUpdateTime,
-        speed = state.playbackSpeed,
-        durationMs = controller.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0 },
-    )
-}
-
-/**
- * The session among [sessions] whose [token] is the one the listener follows ([followed], NowPlaying.followed); null
- * when it is gone. Never another session of the same app: that one may be paused, or another player of the app.
- */
-fun <C, T> followedSession(sessions: List<C>, followed: T?, token: (C) -> T): C? = followed?.let { sessions.firstOrNull { session -> token(session) == it } }
 
 /**
  * The bar's Play/Pause: KJB's own player's; for another app's song only while its session lives ([otherToggle], which
  * takes whether it plays) and has told its state ([otherPlayback]), so a session that ended gives none.
  */
+@HiddenFromObjC
 fun barPlayPause(bar: NowBarShows, ownPlayPause: () -> Unit, otherPlayback: OtherPlayback?, otherToggle: ((Boolean) -> Unit)?): (() -> Unit)? = when (bar) {
     NowBarShows.Hidden -> null
     is NowBarShows.Own -> ownPlayPause
@@ -274,7 +193,7 @@ fun barPlayPause(bar: NowBarShows, ownPlayPause: () -> Unit, otherPlayback: Othe
  * Without the other app's session, its Play/Pause is left out. It rises in when a song loads and fades away when
  * nothing is left, keeping its last song while it leaves. [progress]: how far KJB's own song is ([OwnNowSource.progress]),
  * read only where its ring is drawn. [friend]: before Play/Pause on KJB's own song, a friend playing it or its artist now
- * (Huddle's face, [NowBarFriend]).
+ * (Huddle's face, [NowBarFriend]). [tour]: the first-run tour's mark on the bar.
  */
 @Composable
 fun NowBar(
@@ -286,6 +205,7 @@ fun NowBar(
     modifier: Modifier = Modifier,
     progress: () -> Float = { 0f },
     friend: (@Composable (OwnNow) -> Unit)? = null,
+    tour: Modifier = Modifier,
 ) {
     val reduced = LocalReducedMotion.current
     val kept = remember { Kept(shows) }
@@ -293,7 +213,7 @@ fun NowBar(
     AnimatedVisibility(shows != NowBarShows.Hidden, modifier, enter = barEnter(reduced), exit = barExit(reduced)) {
         // The gap above the dock goes with the bar, so nothing is left where it was.
         // The tour's Play a song points at the bar itself, above its gap; a tap there opens the player as the bar does.
-        Box(Modifier.padding(bottom = 8.dp).tourTarget(TourStop.NOW_BAR, stringResource(R.string.tour_open_player), onOpen)) { BarFor(kept.value, ledger, other, onOpen, onPlayPause, progress, friend) }
+        Box(Modifier.padding(bottom = 8.dp).then(tour)) { BarFor(kept.value, ledger, other, onOpen, onPlayPause, progress, friend) }
     }
 }
 
@@ -305,8 +225,8 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
         is NowBarShows.Own -> {
             val now = shows.now
             val meta = metaLine(now.artist, now.album)
-            val artist = meta.artist.text ?: stringResource(R.string.player_no_artist)
-            val album = meta.album.text ?: stringResource(R.string.player_no_album)
+            val artist = meta.artist.text ?: stringResource(Res.string.player_no_artist)
+            val album = meta.album.text ?: stringResource(Res.string.player_no_album)
             BarRow(
                 cover = now.cover,
                 status = null,
@@ -314,8 +234,8 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
                 title = now.title,
                 line = { BarLine(metaText(meta, artist, album, ink.line, MaterialTheme.colorScheme.outline)) },
                 playing = now.playing,
-                openLabel = stringResource(R.string.nowbar_open_player, listOf(now.title, artist, album).joinToString(", ")),
-                playLabel = stringResource(if (now.playing) R.string.nowbar_pause else R.string.nowbar_play),
+                openLabel = stringResource(Res.string.nowbar_open_player, listOf(now.title, artist, album).joinToString(", ")),
+                playLabel = stringResource(if (now.playing) Res.string.nowbar_pause else Res.string.nowbar_play),
                 onOpen = onOpen,
                 onPlayPause = onPlayPause,
                 sharedCover = true,
@@ -324,11 +244,11 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
         }
         is NowBarShows.Companion -> {
             val orb = nowOrb(shows.track, ledger)
-            val player = shows.track.player
-            val app = player?.name ?: stringResource(R.string.nowbar_other_app)
-            val clock by produceState(SystemClock.elapsedRealtime(), shows.playing) {
+            val packageName = shows.track.packageName
+            val app = shows.track.app ?: stringResource(Res.string.nowbar_other_app)
+            val clock by produceState(sinceBootNanos() / 1_000_000, shows.playing) {
                 while (shows.playing) {
-                    value = SystemClock.elapsedRealtime()
+                    value = sinceBootNanos() / 1_000_000
                     delay(RING_TICK_MS)
                 }
             }
@@ -341,13 +261,13 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
                 line = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // Its place is kept while the icon is drawn, so the line does not move when it comes.
-                        if (player != null) Box(Modifier.size(14.dp)) { rememberAppIcon(player.packageName, 14.dp)?.let { Image(it, contentDescription = null, modifier = Modifier.size(14.dp).clip(RoundedCornerShape(4.dp))) } }
-                        BarLine(AnnotatedString(stringResource(R.string.nowbar_in_app, app)))
+                        if (packageName != null) Box(Modifier.size(14.dp)) { LocalUiGraph.current.rememberOtherAppIcon(packageName, 14.dp)?.let { Image(it, contentDescription = null, modifier = Modifier.size(14.dp).clip(RoundedCornerShape(4.dp))) } }
+                        BarLine(AnnotatedString(stringResource(Res.string.nowbar_in_app, app)))
                     }
                 },
                 playing = shows.playing,
-                openLabel = stringResource(R.string.nowbar_open_other, app, orb.title),
-                playLabel = stringResource(if (shows.playing) R.string.nowbar_pause_in else R.string.nowbar_play_in, app),
+                openLabel = stringResource(Res.string.nowbar_open_other, app, orb.title),
+                playLabel = stringResource(if (shows.playing) Res.string.nowbar_pause_in else Res.string.nowbar_play_in, app),
                 onOpen = onOpen,
                 onPlayPause = onPlayPause,
                 sharedCover = false,
@@ -356,7 +276,22 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
     }
 }
 
+/** One name on the line under a song's title: the tag's [text], or null for a missing tag, shown as its placeholder. */
+@HiddenFromObjC
+data class MetaName(val text: String?) {
+    /** A tag opens its page; a placeholder ("No artist", "No album") does nothing. */
+    val tappable: Boolean get() = text != null
+}
+
+/** The line under a song's title: "Artist · Album", each as tagged (the same name twice included), or its placeholder. */
+@HiddenFromObjC
+data class MetaLine(val artist: MetaName, val album: MetaName)
+
+@HiddenFromObjC
+fun metaLine(artist: String?, album: String?): MetaLine = MetaLine(MetaName(artist?.trim()?.takeIf(String::isNotEmpty)), MetaName(album?.trim()?.takeIf(String::isNotEmpty)))
+
 /** "Artist · Album" with a missing tag's placeholder ([MetaName.text] null) in the quieter [placeholder] ink. */
+@HiddenFromObjC
 fun metaText(meta: MetaLine, artist: String, album: String, ink: Color, placeholder: Color): AnnotatedString = buildAnnotatedString {
     withStyle(SpanStyle(color = if (meta.artist.tappable) ink else placeholder)) { append(artist) }
     withStyle(SpanStyle(color = ink)) { append(" · ") }

@@ -13,7 +13,6 @@ import androidx.activity.compose.BackHandler
 import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.State
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.graphics.BlendMode
@@ -27,11 +26,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.Crossfade
 import android.os.Build
 import android.os.SystemClock
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxScope
@@ -42,8 +39,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -87,7 +82,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -99,7 +93,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -142,11 +135,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
@@ -203,65 +193,14 @@ import kotlin.math.roundToInt
 
 // Rules, as pure functions
 
-/** How long a seek button is held before the jump repeats, and how often it repeats then. */
-const val HOLD_DELAY_MS: Long = 420
-const val HOLD_EVERY_MS: Long = 260
-
-/** The seek button's icon for a jump of [seconds] back or forward ("Skip amounts"); another amount shows the default's. */
-@DrawableRes
-fun seekIcon(back: Boolean, seconds: Int): Int = when (seconds) {
-    5 -> if (back) R.drawable.ic_replay_5 else R.drawable.ic_forward_5
-    10 -> if (back) R.drawable.ic_replay_10 else R.drawable.ic_forward_10
-    15 -> if (back) R.drawable.ic_replay_15 else R.drawable.ic_forward_15
-    30 -> if (back) R.drawable.ic_replay_30 else R.drawable.ic_forward_30
-    else -> if (back) R.drawable.ic_replay_30 else R.drawable.ic_forward_10
-}
-
-/**
- * How many jumps a seek button pressed for [heldMs] has made: let go before [HOLD_DELAY_MS], one, at the lift; held, one
- * at [HOLD_DELAY_MS], then one every [HOLD_EVERY_MS] ([seekPress]).
- */
-fun jumpsWhileHeld(heldMs: Long): Int = if (heldMs < HOLD_DELAY_MS) 1 else 1 + ((heldMs - HOLD_DELAY_MS) / HOLD_EVERY_MS).toInt()
-
-/** What a finger pressed on a seek button is so far ([seekPress]). */
-enum class SeekPress { WAIT, JUMP, NONE }
-
-/**
- * A finger pressed on a seek button, [moved] dp from where it landed: once the player's drag would decide on it
- * ([playerSwipe], past its 12 dp lock), or has taken it first ([consumed]), no press at all ([SeekPress.NONE]: a drag
- * down that minimises, or a finger sliding off); lifted before that, a tap ([SeekPress.JUMP], one jump, a small drift
- * too); else still a press ([SeekPress.WAIT]), which held past [HOLD_DELAY_MS] starts the jumps. Never a jump at the
- * press itself: it may be a drag down's start.
- */
-fun seekPress(moved: Offset, lifted: Boolean, consumed: Boolean): SeekPress = when {
-    consumed || playerSwipe(moved.x, moved.y, inEdge = false) != SheetDrag.WAIT -> SeekPress.NONE
-    lifted -> SeekPress.JUMP
-    else -> SeekPress.WAIT
-}
-
-/**
- * A drag on the seek bar or an A-B handle, [moved] px from where it landed: past the touch [slop], mostly sideways (45
- * degrees too) it is theirs ([SheetDrag.TAKE]); mostly up or down it is left, unconsumed, to what is under it
- * ([SheetDrag.LEAVE]), so a drag down from the bar minimises the player ([playerSwipe]); until then, wait.
- */
-fun sidewaysDrag(moved: Offset, slop: Float): SheetDrag = when {
-    moved.getDistance() <= slop -> SheetDrag.WAIT
-    abs(moved.x) >= abs(moved.y) -> SheetDrag.TAKE
-    else -> SheetDrag.LEAVE
-}
-
 // The cover's swipe (the prototype's coverSwipe) and the player's drag down, in dp
 
-/** How far a drag goes before it locks to an axis; how far sideways it skips. */
-const val SWIPE_LOCK_DP: Float = 12f
+/** How far sideways a drag skips. */
 const val SWIPE_SKIP_DP: Float = 70f
 
 /** The cover moves this share of the finger's way, and tilts a degree for each [TILT_DP] of it. */
 const val COVER_FOLLOW: Float = 0.6f
 const val TILT_DP: Float = 40f
-
-/** The axis a drag on the cover, or anywhere on the player, keeps once it is clear. */
-enum class SwipeAxis { SIDEWAYS, DOWN }
 
 /** A swipe to the left plays the next song, to the right the previous one. */
 enum class SkipWay { NEXT, PREVIOUS }
@@ -271,28 +210,6 @@ sealed interface SwipeOutcome {
     data class Skip(val way: SkipWay) : SwipeOutcome
 
     data object Return : SwipeOutcome
-}
-
-/** The axis a drag of [dx], [dy] (dp) locks to: sideways past 12 dp and more than down, down past 12 dp and more than sideways; null until then. */
-fun swipeAxis(dx: Float, dy: Float): SwipeAxis? = when {
-    abs(dx) > SWIPE_LOCK_DP && abs(dx) > abs(dy) -> SwipeAxis.SIDEWAYS
-    dy > SWIPE_LOCK_DP && dy > abs(dx) -> SwipeAxis.DOWN
-    else -> null
-}
-
-/**
- * What the player makes of a finger [dx], [dy] dp from where it landed that nothing on it has taken (the seek bar, the
- * cover's sideways swipe, a list scrolling): down first ([swipeAxis]) it drags the player ([SheetDrag.TAKE]); sideways,
- * or up past [SWIPE_LOCK_DP], it is left to what is under it; until then, wait. One that landed in the system's gesture
- * edge ([inEdge]) is the system's back, never the player's.
- */
-fun playerSwipe(dx: Float, dy: Float, inEdge: Boolean): SheetDrag {
-    if (inEdge) return SheetDrag.LEAVE
-    return when (swipeAxis(dx, dy)) {
-        SwipeAxis.DOWN -> SheetDrag.TAKE
-        SwipeAxis.SIDEWAYS -> SheetDrag.LEAVE
-        null -> if (dy < -SWIPE_LOCK_DP) SheetDrag.LEAVE else SheetDrag.WAIT
-    }
 }
 
 // The queue's swipe up from the bottom of the player (user feedback 2026-11-25, items 87, 120 and 121)
@@ -461,17 +378,6 @@ fun comingFrom(shift: Float): SkipWay? = when {
     else -> null
 }
 
-/** One name on the line under a song's title: the tag's [text], or null for a missing tag, shown as its placeholder. */
-data class MetaName(val text: String?) {
-    /** A tag opens its page; a placeholder ("No artist", "No album") does nothing. */
-    val tappable: Boolean get() = text != null
-}
-
-/** The line under a song's title: "Artist · Album", each as tagged (the same name twice included), or its placeholder. */
-data class MetaLine(val artist: MetaName, val album: MetaName)
-
-fun metaLine(artist: String?, album: String?): MetaLine = MetaLine(MetaName(artist?.trim()?.takeIf(String::isNotEmpty)), MetaName(album?.trim()?.takeIf(String::isNotEmpty)))
-
 /** "Tap the cover for lyrics": once, when the player opens on a song's cover; a [book]'s cover never flips, so not there. */
 fun flipHintOnOpen(ui: PlayerUiSettings, book: Boolean): Boolean = !book && !ui.flipHintShown && !ui.showLyrics
 
@@ -639,34 +545,6 @@ private class OwnPlayer(override val now: OwnNow?, private val connection: Playe
     override val progress: Float get() = share()
 
     override fun playPause() = connection.playPause()
-}
-
-/** Elapsed realtime, ticking while [running], for positions that move on. */
-@Composable
-internal fun rememberClock(running: Boolean, everyMs: Long = 250): Long = rememberClockState(running, everyMs).value
-
-/**
- * [rememberClock] as a state, for a reader that draws or derives: read in a draw lambda, a tick redraws without
- * recomposing; read in a derivedStateOf, only a change of what it derives recomposes. Each tick lands on the frame after
- * [everyMs], so a reader that draws moves as the screen draws.
- */
-@Composable
-internal fun rememberClockState(running: Boolean, everyMs: Long = 250): State<Long> {
-    // Only while the app is started: with the screen off or the app in the background it never wakes the app, and it
-    // catches up as the app comes back (council u2, round 3).
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    return produceState(SystemClock.elapsedRealtime(), running, everyMs, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            value = SystemClock.elapsedRealtime()
-            while (running) {
-                delay(everyMs)
-                // A frame wait that never ends while it plays: a Compose or Espresso test lets it go, so the screen can
-                // settle even on a short clip's 16 ms tick.
-                withInfiniteAnimationFrameMillis {}
-                value = SystemClock.elapsedRealtime()
-            }
-        }
-    }
 }
 
 // The player
@@ -850,7 +728,7 @@ fun PlayerView(settings: Settings) {
                                 // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
                                 // starting and ending recomposes this slot alone.
                                 seek = {
-                                    if (!inCamp) PartHandles(ui, extras)
+                                    if (!inCamp) PartHandles(ui, extras.extras)
                                     ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
                                 },
                             )
@@ -1530,25 +1408,6 @@ private fun PlayerMenuSheet(
 }
 
 /**
- * A row of the player's "⋯" sheet in its part, half a row wide (left alone, the whole row): the sheet's row ([ActionRow])
- * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words.
- */
-@Composable
-internal fun RowScope.MenuTile(@DrawableRes icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null) {
-    ActionRow(
-        icon,
-        text,
-        Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp))
-            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
-        supporting = supporting,
-        onClick = onClick,
-    )
-}
-
-/**
  * The cover, and the lyrics panel on its back, in the free space: a tap flips it (a short 3D turn; a crossfade under
  * reduced motion), the "Lyrics" chip and the round cover chip are its visible twins; a book's part never [flips], so its
  * cover has neither tap nor chip ([showsLyrics]). A sideways swipe on the cover skips (twins: Previous and Next; in a
@@ -2016,7 +1875,8 @@ private fun PlayerLink(text: String, onClick: (() -> Unit)?, modifier: Modifier)
 
 /** The chips row (speed, A-B) while one is active (P2); it keeps [CHIPS_GAP] above the progress bar's touch area. */
 @Composable
-private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) = ExtrasChips(ui, extras, camp)
+private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) =
+    ExtrasChips(ui, extras.extras, camp, onSpeed = { extras.open = ExtrasSheet.SPEED }, onSleep = { extras.open = ExtrasSheet.SLEEP }, onStopPart = extras::stopPart)
 
 private const val FADE_MS = 220
 private const val CAMERA = 16f
