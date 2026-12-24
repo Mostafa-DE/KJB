@@ -1,5 +1,7 @@
 package app.lyrify.library.search
 
+import app.lyrify.reading.CharClass
+import app.lyrify.reading.classOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -8,7 +10,8 @@ import kotlin.random.Random
 
 /**
  * [fold] and [match] held to :app's before their move (U4d), over java.lang.Character and java.text.Normalizer: the
- * lyrics index on people's phones holds lines folded so. [Before] is that code, not to be changed.
+ * lyrics index on people's phones holds lines folded so, but for characters newer than the phone's Unicode, which KJB's
+ * table now names. [Before] is that code, not to be changed.
  */
 class SearchFoldTest {
     /** Every code point's fold, some 100 MB, not left for the tests after this one. */
@@ -19,6 +22,20 @@ class SearchFoldTest {
     fun `every code point Java knows folds as before the move`() {
         val wrong = (0..0x10FFFF).filter { point -> Character.isDefined(point) && "a${String(Character.toChars(point))}b".let { fold(it) != Before(it).folded } }
         assertEquals("the first of ${wrong.size} code points that fold another way", emptyList<String>(), wrong.take(20).map { "%X".format(it) })
+    }
+
+    @Test
+    fun `a code point Java doesn't know is a space unless KJB's table has it, and so is half a pair`() {
+        val wrong = (0..0x10FFFF).filter { point ->
+            val unknown = point in 0xD800..0xDFFF || !Character.isDefined(point) && classOf(point) != CharClass.LETTER && classOf(point) != CharClass.MARK
+            unknown && fold("a${String(Character.toChars(point))}b") != "a b"
+        }
+        assertEquals("the first of ${wrong.size} that are no space", emptyList<String>(), wrong.take(20).map { "%X".format(it) })
+    }
+
+    @Test
+    fun `Java doesn't know Garay, so SearchIndexTest's Garay letters are answered by KJB's table`() {
+        assertEquals(emptyList<Int>(), listOf(0x10D50, 0x10D69, 0x10D70).filter(Character::isDefined))
     }
 
     @Test
