@@ -118,6 +118,7 @@
     <string name="recap_see_insights">Relive it in Insights</string>
     <string name="recap_lock">Everything else from this Camp is deleted. Only this recap is kept. It stays on your phone.</string>
     <string name="lib_add">Add</string>
+    <string name="lib_more">More</string>
     <string name="player_more">More options</string>
     <string name="player_queue">Queue</string>
     <string name="queue_playlist_failed">The playlist could not be saved.</string>

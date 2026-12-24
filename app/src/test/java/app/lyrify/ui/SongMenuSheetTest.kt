@@ -44,6 +44,7 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -247,9 +248,61 @@ class SongMenuSheetTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.lib_add)).performClick()
+        compose.onNodeWithText(sharedWords("lib_add")).performClick()
         compose.waitForIdle()
         assertEquals(OpenSheet.AddTo(listOf(lantern.ref, bell.ref), QueueSource(SourceKind.PICKED, "picked", "2 songs"), "Picked · 2 songs"), sheets.open)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theSelectionPlaysThroughTheGraphsPlayerAndEndsWhenItsSongsWereSharedAndOnlyThen() {
+        val both = SongSelection(setOf(lantern.path, bell.path))
+        val refs = listOf(lantern.ref, bell.ref)
+        var selection by mutableStateOf(both)
+        var goes: Shared = Shared.TooMany
+        val played = mutableListOf<Triple<List<SongRef>, Int, QueueSource>>()
+        val shared = mutableListOf<List<String>>()
+        lateinit var toasts: ToastState
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val player = object : PlayerUiPort by app.player {
+                        override fun play(songs: List<SongRef>, start: Int, source: QueueSource) {
+                            played += Triple(songs, start, source)
+                        }
+                    }
+                    override val shareSheet = object : ShareSheet {
+                        override fun shareText(text: String): Boolean = error("a selection shares no text")
+
+                        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = goes.also { shared += songs.map(title) }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell {
+                    toasts = LocalToasts.current
+                    SelectionHost(selection, listOf(lantern, bell), loaded = true, ui, SongSheets()) { selection = it }
+                    LocalNavigator.current.selectionBar?.invoke()
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("share")).performClick()
+        compose.waitUntil(5_000) { toasts.current != null }
+        assertEquals("Share up to 500 songs at once", toasts.current?.toast?.text)
+        assertEquals(both, selection)
+        goes = Shared.Opened
+        compose.onNodeWithText(sharedWords("share")).performClick()
+        compose.waitForIdle()
+        assertEquals(List(2) { listOf("Paper Lantern", "Tide Bell") }, shared)
+        assertEquals(SongSelection(), selection)
+        compose.onAllNodesWithText(sharedWords("share")).assertCountEquals(0)
+        compose.runOnIdle { selection = both }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("lib_play")).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(Triple(refs, 0, QueueSource(SourceKind.PICKED, "picked", "2 songs"))), played)
+        assertEquals(SongSelection(), selection)
     }
 
     @Test(timeout = TIMEOUT_MS)

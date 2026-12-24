@@ -103,10 +103,6 @@ interface UiGraph {
     @Composable
     fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
 
-    /** What a page's selection does (Back, its bar of verbs): a slot till U4c, Android's `SelectionHost`. */
-    @Composable
-    fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit)
-
     /** The card of [month]'s recap, first on the tab Library opens on ([recapCard]): a slot till U4i, Android's `RecapStartCard`. */
     @Composable
     fun RecapCard(month: YearMonth, modifier: Modifier)

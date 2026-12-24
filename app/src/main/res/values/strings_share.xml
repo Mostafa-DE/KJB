@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Share's button; what it says when songs or lyrics can't go, its menu and Share lyrics are :shared-ui's. -->
-<resources>
-    <string name="share">Share</string>
-</resources>

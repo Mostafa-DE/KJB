@@ -217,10 +217,6 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
 
-    /** None till U4c. */
-    @Composable
-    override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) = Unit
-
     /** Never asked till U4i: Insights is off on the iPhone, so no month's recap is due. */
     @Composable
     override fun RecapCard(month: YearMonth, modifier: Modifier) = Unit
