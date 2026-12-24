@@ -685,7 +685,7 @@ class SongActionsTest {
     fun `the toasts say Hidden, how many songs, and Hidden songs is a short label`() {
         val app = File("src/main/res/values/strings_library_extras.xml").readText()
         val shared = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
-        assertTrue("""<string name="lib_hide">Hide</string>""" in app)
+        assertTrue("""<string name="lib_hide">Hide</string>""" in shared)
         assertTrue("""<string name="lib_hidden">Hidden</string>""" in shared)
         assertTrue("""<string name="lib_hide_folder">Hide folder</string>""" in shared)
         assertTrue("""<string name="lib_unhide">Unhide</string>""" in shared)
