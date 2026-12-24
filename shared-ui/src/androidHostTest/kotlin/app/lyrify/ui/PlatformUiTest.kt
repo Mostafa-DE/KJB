@@ -78,7 +78,7 @@ class PlatformUiTest {
         )
     }
 
-    /** The iPhone reads the font and drawable folders and the reactions' art (build.gradle.kts), linked from iosFont, and nothing else. */
+    /** The iPhone reads the font and drawable folders, the reactions' art and its licence texts (LicencesTest) from iosFont (build.gradle.kts), and nothing else. */
     @Test
     fun `the iPhone reads the font and drawable folders and nothing else`() {
         assertEquals(listOf("anim", "drawable", "drawable-nodpi", "font", "raw", "values"), File("src/androidMain/res").list()?.sorted())
@@ -86,8 +86,9 @@ class PlatformUiTest {
         assertEquals(listOf("drawable", "files", "font"), File("src/iosFont").list()?.sorted())
         // The reactions' art, each its own link to :shared-ui's Android copy (the Camp, U2f).
         val art = File("src/androidMain/res/raw").listFiles().orEmpty().toList() + File("src/androidMain/res/drawable-nodpi/reaction_pig_face.png")
-        assertEquals(art.map { it.canonicalFile }.sortedBy { it.name }, File("src/iosFont/files").listFiles().orEmpty().map { it.canonicalFile }.sortedBy { it.name })
-        File("src/iosFont/files").listFiles().orEmpty().forEach { link ->
+        val links = File("src/iosFont/files").listFiles().orEmpty().filter { it.name != "licences" }
+        assertEquals(art.map { it.canonicalFile }.sortedBy { it.name }, links.map { it.canonicalFile }.sortedBy { it.name })
+        links.forEach { link ->
             val folder = if (link.name == "reaction_pig_face.png") "drawable-nodpi" else "raw"
             assertEquals("../../androidMain/res/$folder/${link.name}", Files.readSymbolicLink(link.toPath()).toString())
         }
@@ -107,7 +108,7 @@ class PlatformUiTest {
         val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
         assertEquals(icons.map { it.nameWithoutExtension }.sorted(), Glyph.entries.map { compose.activity.resources.getResourceEntryName(glyph(it)) }.sorted())
         val kept = icons.filter { File("../app/src/main/res/drawable", it.name).isFile }
-        assertEquals(95, kept.size)
+        assertEquals(105, kept.size)
         kept.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
         Glyph.entries.forEach { which ->
             assertEquals(which.name, "ic_${which.name.lowercase()}", compose.activity.resources.getResourceEntryName(glyph(which)))

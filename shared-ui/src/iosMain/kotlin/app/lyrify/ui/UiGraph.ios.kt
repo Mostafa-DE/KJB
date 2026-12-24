@@ -29,6 +29,10 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.search.IosSearch
+import app.lyrify.library.search.LyricsSearch
+import app.lyrify.library.search.NoLyricsSearch
+import app.lyrify.library.search.RecentSearches
 import app.lyrify.player.CampPicked
 import app.lyrify.player.NoPlayback
 import app.lyrify.player.PlaybackCommands
@@ -47,6 +51,8 @@ import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.lib_unreadable_title
+import app.lyrify.stats.InteractionsPort
+import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
 import app.lyrify.stats.PlaysQuery
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -81,8 +87,8 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, otherPlayers = false, songSheets = false, suggestions = false,
-        books = false, newPlaylists = false, backupFiles = false,
+        insights = false, huddle = true, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
+        books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
     )
 
     override val settings: SettingsStore
@@ -96,6 +102,14 @@ internal object IosUiGraph : UiGraph {
     override val plays: PlaysQuery = NoPlays
 
     override val playsWritten: StateFlow<Int> = MutableStateFlow(0)
+
+    override val recentSearches: RecentSearches get() = IosSearch.recent()
+
+    override val lyricsSearch: LyricsSearch = NoLyricsSearch
+
+    override fun refreshLyrics() = Unit
+
+    override val interactions: InteractionsPort = NoInteractions
 
     override val favourites: FavouritesPort get() = playlists
 

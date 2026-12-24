@@ -35,6 +35,9 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.search.LyricsSearch
+import app.lyrify.library.search.RecentSearches
+import app.lyrify.library.search.SearchGraph
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -43,6 +46,7 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
+import app.lyrify.stats.InteractionsPort
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Target
@@ -64,8 +68,8 @@ class AndroidUiGraph(
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, otherPlayers = true, songSheets = true, suggestions = true,
-        books = true, newPlaylists = true, backupFiles = true,
+        huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
+        books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
     )
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
@@ -78,6 +82,14 @@ class AndroidUiGraph(
     override val plays: PlaysQuery get() = Lyrify.plays(context)
 
     override val playsWritten: StateFlow<Int> get() = StatsGraph.counter(context).written
+
+    override val recentSearches: RecentSearches get() = SearchGraph.recent(context)
+
+    override val lyricsSearch: LyricsSearch get() = SearchGraph.lyrics(context)
+
+    override fun refreshLyrics() = SearchGraph.refreshLyrics()
+
+    override val interactions: InteractionsPort get() = StatsGraph.interactions(context)
 
     override val favourites: FavouritesPort get() = LibraryGraph.favourites(context)
 

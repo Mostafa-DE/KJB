@@ -693,7 +693,7 @@ class SongActionsTest {
         assertTrue("""<string name="lib_hidden">Hidden</string>""" in shared)
         assertTrue("""<string name="lib_hide_folder">Hide folder</string>""" in shared)
         assertTrue("""<string name="lib_unhide">Unhide</string>""" in shared)
-        listOf(app, shared).forEach { assertTrue("""<string name="set_hidden">Hidden songs</string>""" in it) }
+        assertTrue("""<string name="set_hidden">Hidden songs</string>""" in shared)
     }
 
     @Test

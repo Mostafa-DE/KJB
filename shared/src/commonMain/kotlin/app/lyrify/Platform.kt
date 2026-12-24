@@ -108,6 +108,15 @@ internal fun String.cutMatches(pattern: Regex, with: String = ""): String {
     }
 }
 
+/** Whether [codePoint] is a letter or a decimal digit (general categories L and Nd), as Character.isLetterOrDigit(int). */
+expect fun isLetterOrDigitCodePoint(codePoint: Int): Boolean
+
+/** Whether [codePoint] is a mark or an invisible format character (general categories M and Cf). */
+expect fun isMarkOrFormatCodePoint(codePoint: Int): Boolean
+
+/** [codePoint]'s simple lower case, one code point in and one out, as Character.toLowerCase(int). */
+expect fun lowerCodePoint(codePoint: Int): Int
+
 /** [codePoint]'s simple upper case, one code point in and one out, as Character.toUpperCase(int): "ß" stays "ß". */
 expect fun upperCodePoint(codePoint: Int): Int
 

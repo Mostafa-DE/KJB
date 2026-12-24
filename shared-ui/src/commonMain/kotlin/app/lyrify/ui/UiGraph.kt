@@ -24,6 +24,8 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.search.LyricsSearch
+import app.lyrify.library.search.RecentSearches
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
@@ -32,6 +34,7 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
+import app.lyrify.stats.InteractionsPort
 import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -58,6 +61,16 @@ interface UiGraph {
     /** Each song's plays, and how many times the play log was written, for the lists sorted by plays ([rememberPlays]). */
     val plays: PlaysQuery
     val playsWritten: StateFlow<Int>
+
+    /** Search: what was searched before, and the songs it finds by their lyrics. */
+    val recentSearches: RecentSearches
+    val lyricsSearch: LyricsSearch
+
+    /** Has [lyricsSearch] read the lyrics that changed, soon: Search opened, or lyrics were written or removed. */
+    fun refreshLyrics()
+
+    /** What the user does besides playing, noted for Insights and Suggestions. */
+    val interactions: InteractionsPort
 
     /** Favourites, for a song's heart ([rememberHeart]). */
     val favourites: FavouritesPort
@@ -285,12 +298,14 @@ data class UiFeatures(
     val photos: Boolean,
     /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
     val camp: Boolean,
-    /** Send a friend a song picked from the library: off on the iPhone until its song picker (U4b). */
+    /** Send a friend a song picked from the library, and Settings' rows for friends' song files: off on the iPhone until its picker (U4b) and transfer (I2d). */
     val sendSongs: Boolean,
     /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played, and Playlists' Most played, Recently played and Not played. */
     val playCounts: Boolean,
+    /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: off on the iPhone till its lyrics index (I4f). */
+    val lyricsSearch: Boolean,
     /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till U4c brings them. */
     val songSheets: Boolean,
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
@@ -302,13 +317,23 @@ data class UiFeatures(
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,
+    /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
+    val mediaService: Boolean,
+    /** What Android asks the user to turn on in the phone's settings: notification access, All files access, no battery limits. */
+    val phoneAccess: Boolean,
+    /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
+    val crashReports: Boolean,
 ) {
-    /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
+    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
         DockTab.DOWNLOADS -> downloads
         DockTab.INSIGHTS -> insights
+        DockTab.BOOKS -> books
         else -> true
     }
+
+    /** Whether Library may have [tab] at all: Books only where its feature is. */
+    fun offers(tab: LibraryTab): Boolean = tab != LibraryTab.BOOKS || books
 }
 
 /**
