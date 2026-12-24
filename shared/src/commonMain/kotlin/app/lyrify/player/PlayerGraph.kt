@@ -216,7 +216,7 @@ class PlayerCore(
         val (kept, repeat) = ReadAgain().reading<Pair<QueueBook, Repeat>?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
         while (true) {
             val before = _book.value
-            val book = before.over(kept, wall())
+            val book = before.over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
             // In the file first: both books count their ids from 1, so a place told of the new one must not meet the old one.
             if (!storage.saveBook(book)) return
             if (_book.value !== before) continue
@@ -312,10 +312,14 @@ class PlayerCore(
             queues = after.queues.map { queue -> before.queue(queue.id)?.takeIf(copy) ?: queue },
             jumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.jumps else after.jumps,
             leftJumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.leftJumps else after.leftJumps,
-        ).let { book -> book.queues.filter { copy(it) && before.queue(it.id) == null && it.id != book.currentId }.fold(book) { made, queue -> made.delete(queue.id) } }
+        ).withoutCopies(before)
         if (!touches(before, kept)) put(kept)
         false
     }
+
+    /** Without the copies of this phone's Camp queue that [before] has not: there is one of a Camp. */
+    private fun QueueBook.withoutCopies(before: QueueBook): QueueBook =
+        queues.filter(copy).filter { before.queue(it.id) == null }.fold(this) { book, queue -> book.delete(queue.id) }
 
     /**
      * A change that may move the queue left into Recent; null [change] results change nothing. The user's [move] to the
