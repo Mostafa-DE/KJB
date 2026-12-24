@@ -35,25 +35,33 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.SocketEvents
+import app.lyrify.huddle.SocketLink
+import app.lyrify.huddle.SocketPort
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okio.FileSystem
-import platform.posix.chmod
+import platform.Foundation.NSLock
 import platform.UIKit.UIViewController
 import platform.UserNotifications.UNAuthorizationStatusAuthorized
 import platform.UserNotifications.UNAuthorizationStatusDenied
 import platform.UserNotifications.UNAuthorizationStatusEphemeral
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNAuthorizationStatusProvisional
+import platform.posix.chmod
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.assertEquals
@@ -356,7 +364,9 @@ class IosShellTest {
         // U2h-a council r1 J: the iPhone has no Camp, song files or player yet, so neither of a friend's sheets offers them.
         val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = Messages.LEVEL)
         val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
-        val graph = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, 1_700_000_000_000, tide))))
+        // Tide Line is here, so its Play would show but for the player's switch.
+        val here = Song(SongRef("/music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "music/", null, null, 4_000_000, "audio/mpeg")
+        val graph = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, 1_700_000_000_000, tide))), cardMatcher = MutableStateFlow(CardMatcher(listOf(here))))
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
         // The shell's navigator, as IosApp provides it: the sheets' Camp host reads it.
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
@@ -407,19 +417,53 @@ internal object Offline : HttpPort {
     override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Unsent
 }
 
+/** No live link: a socket that never opens, so Huddle in front reaches no host; any address but [host]'s is kept in [stray]. */
+internal class Unopened(private val host: String) : SocketPort {
+    private val lock = NSLock()
+    private var strayUrl: String? = null
+
+    val stray: String? get() = lock.withLock { strayUrl }
+
+    override fun open(url: String, headers: Map<String, String>, subprotocol: String, events: SocketEvents): SocketLink {
+        if (url != "wss://$host/ws") lock.withLock { strayUrl = strayUrl ?: url }
+        return object : SocketLink {
+            override fun send(text: String) = false
+
+            override fun close(code: Int) = Unit
+
+            override fun cancel() = Unit
+        }
+    }
+
+    private fun <T> NSLock.withLock(block: () -> T): T {
+        lock()
+        try {
+            return block()
+        } finally {
+            unlock()
+        }
+    }
+}
+
 /**
  * The iPhone's graph over a Huddle graph of its own in a new folder, offline: the process's graph reads Info.plist's
  * host, which a test binary has none of, and lives as long as the process.
  */
-internal class OfflineGraph(http: HttpPort = Offline, state: HuddleState? = null, override val shareSheet: ShareSheet = IosUiGraph.shareSheet) : UiGraph by IosUiGraph {
+internal class OfflineGraph(
+    http: HttpPort = Offline,
+    state: HuddleState? = null,
+    override val shareSheet: ShareSheet = IosUiGraph.shareSheet,
+    override val cardMatcher: StateFlow<CardMatcher?> = IosUiGraph.cardMatcher,
+) : UiGraph by IosUiGraph {
     private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-ui-${Random.nextLong().toULong()}"
+    private val sockets = Unopened("kjb-huddle.test")
     private val made = run {
         // A Huddle with [state] already kept, as a launch reads huddle.json.
         state?.let { kept ->
             FileSystem.SYSTEM.createDirectories(folder / "huddle")
             FileSystem.SYSTEM.write(folder / "huddle" / "huddle.json") { writeUtf8(HuddleJson.encode(kept)) }
         }
-        IosHuddleGraph(folder, "kjb-huddle.test", "kjb.test", "4.6.0", http)
+        IosHuddleGraph(folder, "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
     }
 
     override val huddle get() = made.huddle
@@ -431,5 +475,6 @@ internal class OfflineGraph(http: HttpPort = Offline, state: HuddleState? = null
     fun close() = runBlocking {
         made.close()
         FileSystem.SYSTEM.deleteRecursively(folder)
+        assertNull(sockets.stray, "a socket was asked for an address that is not the stand-in's")
     }
 }

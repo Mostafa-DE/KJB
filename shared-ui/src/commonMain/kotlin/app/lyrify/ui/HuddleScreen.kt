@@ -268,7 +268,8 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null) { sheet = it }
     val state = rememberHuddleState() ?: return
     LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
-        if (noticeAsked || state.friends.isEmpty() || notificationsAsked && !graph.noticesUndecided()) return@LaunchedEffect
+        // noticeAsked last: iOS's answer comes back even to an effect cancelled meanwhile, which must not ask again.
+        if (state.friends.isEmpty() || notificationsAsked && !graph.noticesUndecided() || noticeAsked) return@LaunchedEffect
         // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns. Once a
         // run: iOS says "not determined" until its question is answered.
         noticeAsked = true

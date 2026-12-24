@@ -322,7 +322,8 @@ class HuddleScreenTest {
         // Changed on purpose (fx13): Play along is gone, Camp plays along.
         assertFalse(sheets.contains("playAlongMs(play, System.currentTimeMillis())"))
         val invite = uiSources().single { it.name == "HuddleInvite.kt" }.readText()
-        assertTrue(invite.contains("if (card?.kind == CardKind.SONG && found is Match.Found) {"))
+        // Changed on purpose (U2h-a council r2 B1): and only where the phone has the player.
+        assertTrue(invite.contains("if (card?.kind == CardKind.SONG && found is Match.Found && LocalUiGraph.current.features.player) {"))
         assertTrue(invite.contains("val ticket = rememberSaveable { Uuid.random().toString() }"))
         assertTrue(invite.contains("huddle.ticketLink(ticket, card)"))
     }

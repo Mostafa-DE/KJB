@@ -63,7 +63,8 @@ final class LaunchTest: XCTestCase {
         let gone = NSPredicate(format: "exists == false")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: app.buttons["Library"])], timeout: 30), .completed, "no bar over the keyboard")
         let save = app.buttons["Save"]
-        XCTAssertTrue(save.isHittable)
+        let hittable = NSPredicate(format: "isHittable == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: save)], timeout: 30), .completed, "Save can be tapped above the keyboard")
         let atName = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         atName.name = "U2h-a name step, keyboard up"
         atName.lifetime = .keepAlways

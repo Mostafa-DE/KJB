@@ -287,6 +287,20 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `the process's graph closes plays db before it is let go`() = runBlocking {
+        // U2h-a council r2: a test's next graph over the same folder never opens plays.db beside the old connection.
+        val card = Sent("m1", "f1", 4_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000))))
+        val wal = folder / "plays.db-wal"
+        assertTrue(launch().history.keep(listOf(card), emptyList(), 0))
+        assertTrue(FileSystem.SYSTEM.exists(wal), "open, plays.db has its WAL")
+
+        IosHuddleGraph.close()
+
+        assertFalse(FileSystem.SYSTEM.exists(wal), "closed, SQLite took the WAL back into plays.db")
+        assertNull(IosHuddleGraph.made)
+    }
+
+    @Test
     fun `KJB's launch asks Info plist's host with Info plist's version`() = serve({
         routing {
             route("/api/v1/clock") {
