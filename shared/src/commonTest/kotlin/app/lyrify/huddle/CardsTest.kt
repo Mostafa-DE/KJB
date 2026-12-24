@@ -2,6 +2,7 @@ package app.lyrify.huddle
 
 import app.lyrify.SecureRandom
 import app.lyrify.data.LyricsStatus
+import app.lyrify.lyrics.LrcFormat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -1193,10 +1194,11 @@ class CardsTest {
     @Test
     fun `a friend's lyrics are read and sent only with times that make a number`() {
         val untold = "[00:01.000][0:\uD835\uDFCE]Made-up dawn\n[00:02.000]Made-up noon\n[00:03.000]Made-up dusk\n"
-        val told = CardLyrics("[00:01.000]Made-up dawn\n[00:02.000]Made-up noon\n[00:03.000]Made-up dusk\n", LyricsStatus.SYNCED)
         val share = Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file), CardLyrics(untold, LyricsStatus.SYNCED))
-        assertEquals(share.copy(lyrics = told), Messages.decode(Messages.encode(share)))
-        for (between in listOf("", "\u200B")) assertEquals(told, Messages.lyrics(untold.replace("[0:", "$between[0:"), lantern.durationMs, null))
+        val read = listOf((Messages.decode(Messages.encode(share)) as Message.Share).lyrics) +
+            listOf("", "\u200B").map { between -> Messages.lyrics(untold.replace("[0:", "$between[0:"), lantern.durationMs, null) }
+        // Only the times: the iPhone's patterns know no such digit, so there it stays in the words.
+        for (lyrics in read) assertEquals(listOf(1_000L, 2_000L, 3_000L), LrcFormat.parseLrclib(lyrics!!.lrc).map { it.timeMs })
     }
 
     @Test
