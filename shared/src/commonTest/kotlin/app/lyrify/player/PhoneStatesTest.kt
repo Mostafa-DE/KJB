@@ -808,6 +808,27 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `headphones out once a call KJB saw no end of paused it leaves nothing for the late end to play`() {
+        for (away in listOf(false, true)) {
+            states.inFront(true)
+            phone.output = OutputKey(OutputKind.WIRED)
+            playing()
+            call()
+            phone.othersSound = false
+            states.inFront(false)
+            states.inFront(true)
+            assertPaused(PausedBy.PHONE)
+            if (away) states.inFront(false)
+            phone.output = OutputKey.SPEAKER
+            states.outputChanged(lost = true)
+            callEnds()
+            after(1_000)
+            assertPaused(PausedBy.USER)
+            assertEquals(emptyList(), starts)
+        }
+    }
+
+    @Test
     fun `a call or headphones out before or after a configuration change never lets it start`() {
         val held: List<Pair<() -> Unit, Boolean>> = listOf(
             { call() } to true,
@@ -1119,6 +1140,18 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `KJB that leaves a hold for another app's sound or as its task ends early stops the silence first`() {
+        for (leave in listOf({ states.holdBegan() }, { configurationChanges(); states.taskExpired() })) {
+            held()
+            phone.othersSound = true
+            leave()
+            after(5_000)
+            assertEquals(listOf("silence stops", "task begins", "deactivate, engine running false", "task ends"), asked)
+            phone.othersSound = false
+        }
+    }
+
+    @Test
     fun `a call in a hold ends the silence and its end brings it back but plays nothing and without leave to resume KJB goes`() {
         for (mayResume in listOf(true, false)) {
             held()
@@ -1145,6 +1178,7 @@ class PhoneStatesTest {
         assertPaused(PausedBy.CAMP)
         assertEquals(emptyList(), starts)
     }
+
     @Test
     fun `a Camp paused in a call stays so after it and its own Play plays then`() {
         playing()
@@ -1327,6 +1361,7 @@ class PhoneStatesTest {
         assertTrue(engine.playWhenReady)
         after(60_000)
         assertPaused(PausedBy.PHONE)
+        assertEquals(1 + PhoneStates.MAX_RETRIES, starts.size)
         assertEquals(1, logged.size)
         assertEquals(1, letGo)
         graph.refuses = false
@@ -1439,6 +1474,7 @@ class PhoneStatesTest {
         assertPaused(PausedBy.CAMP)
         assertEquals(emptyList(), starts)
     }
+
     @Test
     fun `a call that outlives the task lets the Camp's last jobs run before KJB pauses and its end stops waiting for them`() {
         camp.spareMs = 13_000
@@ -1455,13 +1491,30 @@ class PhoneStatesTest {
         assertEquals(listOf("task begins", "last jobs", "last jobs done", "task ends"), asked)
 
         phone.free = true
+        phone.taskLeftMs = 30_000
         playing()
         call()
+        after(1_000)
+        assertEquals(listOf("task begins"), asked)
+        phone.taskLeftMs = 13_000
         after(1_000)
         callEnds()
         after(10_000)
         assertEquals(listOf("task begins", "last jobs", "activate true", "task ends"), asked)
         assertTrue(engine.playWhenReady)
+    }
+
+    @Test
+    fun `the last jobs of a paused host in a call run to their end when they end its Camp`() {
+        camp.jobsMs = 4_000
+        held()
+        call()
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+        after(1_000)
+        camp.holds = false
+        states.holdEnded()
+        after(4_000)
+        assertEquals(listOf("silence stops", "task begins", "last jobs", "last jobs done", "task ends"), asked)
     }
 
     @Test
@@ -1500,21 +1553,17 @@ class PhoneStatesTest {
     @Test
     fun `a configuration change in a hold brings the silence back after the wait and in front does nothing`() {
         held()
-        camp.stop()
-        forget()
         configurationChanges()
         after(PhoneStates.SETTLE_MS)
-        assertEquals(listOf("task begins", "activate true", "silence starts true", "task ends"), asked)
+        assertEquals(listOf("silence stops", "task begins", "activate true", "silence starts true", "task ends"), asked)
         assertPaused(PausedBy.CAMP)
         // The fourth in a row that hardly ran: KJB leaves.
         repeat(3) {
             forget()
-            camp.stop()
             configurationChanges()
             after(1_000)
         }
-        assertEquals("task ends", asked.last())
-        assertEquals(1, asked.count { it.startsWith("deactivate") })
+        assertEquals(listOf("silence stops", "task begins", "deactivate, engine running false", "task ends"), asked)
 
         // A start held in front, asked to play already: the Camp starts it.
         states.inFront(true)
@@ -1547,7 +1596,6 @@ class PhoneStatesTest {
     fun `the Camp's silence comes back after every new output once it ran a while`() {
         held()
         repeat(PhoneStates.MAX_RETRIES + 2) {
-            camp.stop()
             configurationChanges()
             after(PhoneStates.SETTLE_MS + PhoneStates.PLAYED_MS)
         }
