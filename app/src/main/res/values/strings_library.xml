@@ -41,7 +41,6 @@
     <!-- The Favourites row at the top of Songs, with no favourite songs. -->
     <string name="lib_none_yet">None yet</string>
     <string name="lib_queues">Queues</string>
-    <!-- The Queues row's line: every queue, the one playing too. Never shown for none. -->
     <string name="lib_built_for_you">Built for you</string>
     <string name="lib_favourites">Favourites</string>
     <string name="lib_most_played">Most played</string>

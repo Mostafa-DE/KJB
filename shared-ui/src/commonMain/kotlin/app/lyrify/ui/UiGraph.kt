@@ -257,7 +257,7 @@ data class UiFeatures(
     val camp: Boolean,
     /** Send a friend a song picked from the library: off on the iPhone until its song picker (U4b). */
     val sendSongs: Boolean,
-    /** Play a friend's song or card, and the player it opens: off on the iPhone until its player (U3h). */
+    /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played. */
     val playCounts: Boolean,
