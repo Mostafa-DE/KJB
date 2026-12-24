@@ -113,6 +113,7 @@ fun LibraryPage(
     tabsMark: Modifier = Modifier,
     barMark: (DockTab) -> Modifier = { Modifier },
     songMark: @Composable (title: String, onTap: () -> Unit) -> Modifier = { _, _ -> Modifier },
+    onAddMusic: (() -> Unit)? = null,
 ) {
     val graph = LocalUiGraph.current
     val nav = LocalNavigator.current

@@ -1312,6 +1312,50 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun libraryOffersAddMusicInItsMenuOnlyWhereThePhoneHasIt() {
+        var asked = 0
+        var adds by mutableStateOf<(() -> Unit)?>(null)
+        useLibrary(songs)
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage(onAddMusic = adds) } }
+        compose.waitUntil(10_000) { rows().size == 5 }
+        val more = compose.activity.getString(R.string.menu_more)
+        assertEquals("no menu over the songs without it", 0, compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().size)
+        compose.runOnIdle { adds = { asked++ } }
+        compose.waitForIdle()
+        assertEquals("a menu over the songs", 1, compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().size)
+        compose.onNodeWithContentDescription(more).performClick()
+        compose.onNodeWithText("Add music").performClick()
+        compose.waitForIdle()
+        assertEquals(1, asked)
+        assertEquals("the menu closes, and has no playlist's row here", 0, compose.onAllNodesWithText("Add music").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun anEmptyLibraryOffersAddMusicOnlyWhereThePhoneHasIt() {
+        var asked = 0
+        var adds by mutableStateOf<(() -> Unit)?>(null)
+        useLibrary(emptyList())
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage(onAddMusic = adds) } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Songs on your phone show here.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, compose.onAllNodesWithText("Add music").fetchSemanticsNodes().size)
+        compose.runOnIdle { adds = { asked++ } }
+        compose.waitForIdle()
+        assertEquals("a button under the words", 1, compose.onAllNodes(hasText("Add music") and hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNodeWithText("Add music").performClick()
+        compose.waitForIdle()
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun anEmptyLibrarySaysWhereSongsGoOnAPhoneWithoutOtherPlayers() {
+        val app = uiGraph
+        useLibrary(emptyList())
+        compose.setContent { Phone(app.features.copy(otherPlayers = false), remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("No songs yet").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, compose.onAllNodesWithText("Add songs to the KJB folder in the Files app.").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun libraryLeadsWithBuiltForYouOnlyWithSuggestions() {
         val app = uiGraph
         var features by mutableStateOf(app.features)

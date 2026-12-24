@@ -17,7 +17,10 @@ final class HuddleStartTest: XCTestCase {
         let huddle = kjb.appendingPathComponent("Library/Application Support/KJB/huddle").path
         let made = expectation(for: NSPredicate { _, _ in FileManager.default.fileExists(atPath: huddle) }, evaluatedWith: nil)
         wait(for: [made], timeout: 30)
-        let documents = try? FileManager.default.contentsOfDirectory(atPath: kjb.appendingPathComponent("Documents").path)
-        XCTAssertEqual(documents?.filter { $0 != "Put your songs here.txt" }, [])
+        // The launch makes the library too, which says in its folder what it's for.
+        let songs = kjb.appendingPathComponent("Documents").path
+        let told = expectation(for: NSPredicate { _, _ in FileManager.default.fileExists(atPath: songs + "/Put your songs here.txt") }, evaluatedWith: nil)
+        wait(for: [told], timeout: 30)
+        XCTAssertEqual(try? FileManager.default.contentsOfDirectory(atPath: songs), ["Put your songs here.txt"])
     }
 }

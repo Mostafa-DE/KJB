@@ -47,6 +47,7 @@ import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -240,6 +241,46 @@ class IosShellTest {
             onNodeWithText("Skip tour").performClick()
             for (name in listOf("Tide", "Glass")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("$name, No artist", substring = true).fetchSemanticsNodes().isNotEmpty() }
         }
+    }
+
+    @Test
+    fun anEmptyLibraryOpensAddMusic() = runComposeUiTest {
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        waitFor(hasText("Add songs to the KJB folder in the Files app."))
+        onNode(hasText("Add music") and hasClickAction()).performClick()
+        waitFor(hasText("From Files"))
+        onNodeWithText("From the Music app").assertExists()
+    }
+
+    @Test
+    fun aSongCopiedInWhileAnotherTabShowsIsThereOnceLibraryIsOpenedAgain() = runComposeUiTest {
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        waitFor(hasText("No songs yet"))
+        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
+        waitForIdle()
+        // Past the library's own next look (3 s after a change), which would find the song too.
+        runBlocking { delay(5_000) }
+        FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
+        onNode(hasContentDescription("Library") and isSelectable()).performClick()
+        waitFor(hasContentDescription("Tide, No artist", substring = true))
     }
 
     @Test
