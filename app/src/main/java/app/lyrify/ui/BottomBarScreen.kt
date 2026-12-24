@@ -153,14 +153,6 @@ private fun BarSectionTitle(@StringRes title: Int, first: Boolean = false) {
     SectionTitle(stringResource(title), Modifier.padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = if (first) 4.dp else 18.dp, bottom = 8.dp))
 }
 
-/** The bar's look in words: Standard or Slim. */
-@get:StringRes
-val DockStyle.label: Int
-    get() = when (this) {
-        DockStyle.STANDARD -> R.string.set_bar_standard
-        DockStyle.SLIM -> R.string.set_bar_slim
-    }
-
 @get:StringRes
 private val DockStyle.detail: Int
     get() = when (this) {

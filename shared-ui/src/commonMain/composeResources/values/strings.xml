@@ -102,4 +102,6 @@
     <string name="settings_files">All files access</string>
     <string name="settings_battery">Battery use</string>
     <string name="settings_about">About</string>
+    <string name="settings_title">Settings</string>
+    <string name="version_label">Version %1$s</string>
 </resources>

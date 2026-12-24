@@ -259,7 +259,6 @@
     <string name="settings_turn_on">Turn on</string>
     <string name="settings_unrestricted">Unrestricted</string>
     <string name="settings_restricted">Restricted</string>
-    <string name="version_label">Version %1$s</string>
 
     <!-- Notifications -->
     <string name="ai_models_downloading">%1$d%% (%2$s of %3$s)</string>

@@ -14,8 +14,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import app.lyrify.R
 import app.lyrify.settings.SettingsSection
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
@@ -30,8 +28,6 @@ class SettingsSectionsDeviceTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
-
     @Test
     fun aClosedSectionOpensFromItsTitleAndClosesFromTalkBack() {
         var open by mutableStateOf(false)
@@ -45,12 +41,12 @@ class SettingsSectionsDeviceTest {
         }
         val title = compose.onNodeWithText(runBlocking { getString(SettingsSection.LYRICS.title) })
         title.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        title.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.set_section_collapsed)))
+        title.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
         compose.onNodeWithText("A made-up row").assertDoesNotExist()
 
         title.performClick()
         compose.onNodeWithText("A made-up row").assertIsDisplayed()
-        title.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.set_section_expanded)))
+        title.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
 
         title.performSemanticsAction(SemanticsActions.Collapse)
         compose.onNodeWithText("A made-up row").assertDoesNotExist()

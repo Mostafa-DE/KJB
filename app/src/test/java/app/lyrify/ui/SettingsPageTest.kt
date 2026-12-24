@@ -105,11 +105,21 @@ class SettingsPageTest {
         assertFalse(SettingItem.NOTIFICATION_BUTTONS in drawn())
     }
 
+    // Library is the iPhone's second section and Android's third, and the ones after it are long enough to fill the page.
     @Test
-    @Config(qualifiers = "w411dp-h300dp")
+    @Config(qualifiers = "w411dp-h400dp")
     fun `a link to a section starts at it, past the ones this phone has none of`() {
-        show(iphone) { IphonePage(Settings(), SettingsSection.HUDDLE) }
-        compose.onNodeWithText(sharedWords(SettingsSection.HUDDLE.title)).assertIsDisplayed()
+        show(iphone) { IphonePage(all, SettingsSection.LIBRARY) }
+        compose.onNodeWithText(sharedWords(SettingsSection.LIBRARY.title)).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h400dp")
+    fun `a row search found is gone to, past the sections this phone has none of`() {
+        show(iphone) { IphonePage(all) }
+        search("library tab")
+        compose.onNodeWithText(sharedWords(SettingItem.TABS.title)).performClick()
+        compose.onNodeWithText(sharedWords(SettingItem.TABS.title)).assertIsDisplayed()
     }
 
     private val rows = SettingItem.entries.filter { it.page == null }

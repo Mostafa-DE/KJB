@@ -58,7 +58,7 @@ class SettingsSectionsTest {
 
     @Test
     fun `a section's title tells TalkBack whether it is expanded or collapsed`() {
-        val words = strings("strings_settings.xml")
+        val words = strings("strings_settings.xml", "../shared-ui/src/commonMain/composeResources/values")
         assertEquals(listOf("Expanded", "Collapsed", "Expand", "Collapse"), listOf("set_section_expanded", "set_section_collapsed", "set_section_expand", "set_section_collapse").map { words[it] })
     }
 
@@ -67,7 +67,7 @@ class SettingsSectionsTest {
     fun `Advanced tells TalkBack whether it is expanded or collapsed, as a section's title does`() {
         val advanced = screen.substring(screen.indexOf("item(key = \"advanced\""), screen.indexOf("if (advanced) CompositionLocalProvider"))
         assertFalse(advanced.contains("toggleable("))
-        listOf("R.string.set_section_expanded", "R.string.set_section_collapse", "stateDescription = ", "collapse(", "expand(").forEach { assertTrue(it, advanced.contains(it)) }
+        listOf("Res.string.set_section_expanded", "Res.string.set_section_collapse", "stateDescription = ", "collapse(", "expand(").forEach { assertTrue(it, advanced.contains(it)) }
     }
 
     /** Sense audit M-12: offload never runs while a stage processes the sound or a Camp is live (offloadWanted). */
@@ -98,6 +98,6 @@ class SettingsSectionsTest {
         )
     }
 
-    private fun strings(file: String): Map<String, String> =
-        Regex("""<string name="(\w+)">([^<]*)</string>""").findAll(File("src/main/res/values/$file").readText()).associate { it.groupValues[1] to it.groupValues[2].replace("\\'", "'") }
+    private fun strings(file: String, folder: String = "src/main/res/values"): Map<String, String> =
+        Regex("""<string name="(\w+)">([^<]*)</string>""").findAll(File("$folder/$file").readText()).associate { it.groupValues[1] to it.groupValues[2].replace("\\'", "'") }
 }

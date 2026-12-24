@@ -140,7 +140,7 @@ class VectorIconsTest {
         assertTrue(Regex("""fun BrandMark\([\s\S]*?background\(BrandBlack\)[\s\S]*?BrandK\(""").containsMatchIn(components))
         // Companion Now's top bar, onboarding, About, empty states and the AI ring's centre.
         listOf("CompanionNowScreen.kt", "OnboardingScreen.kt", "SettingsScreen.kt", "AiScreen.kt").forEach { name ->
-            assertTrue(name, Regex("""BrandMark\(|BrandK\(|R\.drawable\.ic_brand_k""").containsMatchIn(ui.getValue(name)))
+            assertTrue(name, Regex("""BrandMark\(|BrandK\(|glyph\(Glyph\.BRAND_K\)""").containsMatchIn(ui.getValue(name)))
         }
         assertTrue(Regex("""EmptyArt\.Glyph -> BrandK\(""").containsMatchIn(components))
         // The karaoke line stays only as the "Looking up" signature and the missing cover's stand-in.

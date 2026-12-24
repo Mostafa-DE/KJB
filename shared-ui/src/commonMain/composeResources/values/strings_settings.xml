@@ -55,4 +55,43 @@
     <string name="set_boost_sheet">Added to what Volume levelling does, for songs that still sound too quiet or too loud.</string>
     <string name="set_albums_gapless">Keep albums gapless</string>
     <string name="set_albums_gapless_detail">No crossfade in albums</string>
+    <string name="settings_done">Done</string>
+    <string name="set_search">Search settings</string>
+    <string name="set_remember_long">Long songs</string>
+    <string name="set_remember_long_detail">10 minutes or longer</string>
+    <string name="set_remember_all">All songs</string>
+    <string name="set_remember_all_detail">Every song</string>
+    <string name="set_remember_off">Off</string>
+    <string name="set_remember_off_detail">Always from the start</string>
+    <string name="set_playpct_value">%1$s% heard</string>
+    <string name="set_playpct_option">%1$s%</string>
+    <string name="set_skips_value">Back %1$s s · Forward %2$s s</string>
+    <string name="set_skips_back">Back</string>
+    <string name="set_skips_forward">Forward</string>
+    <string name="set_seconds">%1$s s</string>
+    <string name="set_levelling_off">Off</string>
+    <string name="set_levelling_off_detail">Songs as they are</string>
+    <string name="set_levelling_auto">Auto</string>
+    <string name="set_levelling_auto_detail">Albums in order as one</string>
+    <string name="set_levelling_song">Song</string>
+    <string name="set_levelling_song_detail">Every song alike</string>
+    <string name="set_levelling_album">Album</string>
+    <string name="set_levelling_album_detail">Albums as mastered</string>
+    <string name="set_crossfade_off">Off</string>
+    <string name="set_tab_up">Move %1$s up</string>
+    <string name="set_tab_down">Move %1$s down</string>
+    <string name="set_skip_none">None</string>
+    <string name="set_nbtn_favourite">Favourite</string>
+    <string name="set_nbtn_favourite_detail">A heart beside Next</string>
+    <string name="set_nbtn_shuffle">Shuffle and repeat</string>
+    <string name="set_nbtn_shuffle_detail">Both beside the controls</string>
+    <string name="set_boost_value">%1$s dB</string>
+    <plurals name="set_tabs_value">
+        <item quantity="one">%1$s shown</item>
+        <item quantity="other">%1$s shown</item>
+    </plurals>
+    <plurals name="set_skip_value">
+        <item quantity="one">%1$s folder</item>
+        <item quantity="other">%1$s folders</item>
+    </plurals>
 </resources>

@@ -475,7 +475,7 @@ class HuddleScreenTest {
     @Test
     fun `Settings' Wi-Fi only says it is for songs friends send, and a Camp plays on any network`() {
         // The lead's ruling (2026-11-26, a2's open finding): Wi-Fi only holds back background downloads; a Camp streams.
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         assertTrue("""<string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi. A Camp plays on any network</string>""" in strings)
         assertTrue("""<string name="set_huddle_wifi_off">Songs friends send come on any network</string>""" in strings)
     }

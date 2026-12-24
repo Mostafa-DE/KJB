@@ -24,4 +24,15 @@
     <string name="set_bar_icons_sheet">Up to 6, in the order you like. Use the arrows to move one. Library always stays.</string>
     <string name="set_bar_hide">Hide while scrolling</string>
     <string name="set_bar_hide_detail">Scroll down and the bar slides away</string>
+    <string name="set_tabs_opens">Library opens on %1$s</string>
+    <string name="set_tabs_opens_first">The first tab in the order. Hold a tab in Library to choose another.</string>
+    <string name="set_tabs_opens_chosen">You chose it. Hold a tab in Library to change it.</string>
+    <string name="set_tabs_opens_reset">Use the first</string>
+    <string name="set_tabs_opens_here">Library opens here</string>
+    <plurals name="set_bar_value">
+        <item quantity="one">%1$s, %2$s icon</item>
+        <item quantity="other">%1$s, %2$s icons</item>
+    </plurals>
+    <string name="set_bar_standard">Standard</string>
+    <string name="set_bar_slim">Slim</string>
 </resources>
