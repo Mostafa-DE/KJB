@@ -1,5 +1,7 @@
 package app.lyrify.library
 
+import app.lyrify.NormalForm
+import app.lyrify.normalize
 import app.lyrify.settings.Settings
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -295,12 +297,16 @@ class FolderSourceTest {
         val lock = SynchronizedObject()
         var reading = 0
         var most = 0
+        var started = 0
         val tags = TagReader { _, song, _ ->
-            synchronized(lock) { most = maxOf(most, ++reading) }
-            // Until three more are being read beside it, then long enough for a fifth to show.
+            val place = synchronized(lock) {
+                most = maxOf(most, ++reading)
+                ++started
+            }
+            // Until four are being read together; then the first four give a fifth, which must not come, a second to start.
             runBlocking {
-                withTimeoutOrNull(1.seconds) { while (synchronized(lock) { most } < 4) delay(5.milliseconds) }
-                delay(30.milliseconds)
+                withTimeoutOrNull(20.seconds) { while (synchronized(lock) { most } < 4) delay(5.milliseconds) }
+                if (place <= 4) withTimeoutOrNull(1.seconds) { while (synchronized(lock) { most } < 5) delay(5.milliseconds) }
             }
             synchronized(lock) { reading-- }
             TagsRead.Read(song.copy(artist = "Wren"))
@@ -386,6 +392,24 @@ class FolderSourceTest {
         } finally {
             files.deleteRecursively(moved)
         }
+    }
+
+    @Test
+    fun `a song's path is the same whichever Unicode form a copy gave its folder's names`() {
+        /** The files' names as a disk that gives them in [form] lists them; made-up audio is in plain ones. */
+        fun songs(form: NormalForm): List<Song> {
+            val folder = root / normalize("Dérive", form)
+            val song = folder / normalize("Été.mp3", form)
+            val disk = object : ForwardingFileSystem(files) {
+                override fun list(dir: Path): List<Path> = if (dir == root) listOf(folder) else listOf(song)
+                override fun metadataOrNull(path: Path): FileMetadata = FileMetadata(isRegularFile = path == song, isDirectory = path == folder, size = 3)
+            }
+            return assertIs<SongsRead.Songs>(FolderSource(disk, root, lanternTags, emptyFlow(), Dispatchers.Unconfined).read()).songs
+        }
+
+        val song = songs(NormalForm.NFD).single()
+        assertEquals(listOf(normalize("Dérive/Été.mp3", NormalForm.NFC), normalize("Dérive/", NormalForm.NFC), normalize("Été", NormalForm.NFC)), listOf(song.path.removePrefix("kjb-docs:/"), song.folder, song.title))
+        assertEquals(songs(NormalForm.NFC).single(), song)
     }
 
     @Test

@@ -88,7 +88,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.knownBookPart
@@ -406,13 +409,16 @@ fun SyncedLyrics(
     var woken by remember { mutableStateOf(0L, neverEqualPolicy()) }
     val latest by rememberUpdatedState(position)
     val at by remember(lines) { derivedStateOf { currentLine(lines, latest(maxOf(clock.value, woken))) } }
-    LaunchedEffect(lines, at, playing) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lines, at, playing, lifecycle) {
         val next = nextStart(lines, at)
         if (!playing || next >= lines.size) return@LaunchedEffect
         // One wake a line: one that comes early (a slower speed) or never sees the song move (a test's clock, a line past
-        // the song's end) leaves it to the tick, never waits again and again.
-        delay(lines[next].timeMs - latest(SystemClock.elapsedRealtime()))
-        woken = SystemClock.elapsedRealtime()
+        // the song's end) leaves it to the tick, never waits again and again. None while the app is stopped, as the clock.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            delay(lines[next].timeMs - latest(SystemClock.elapsedRealtime()))
+            woken = SystemClock.elapsedRealtime()
+        }
     }
     // Opened at the line playing, never at the top to scroll from (u5fix).
     val list = rememberLazyListState(initialFirstVisibleItemIndex = at.coerceAtLeast(0))
@@ -478,7 +484,7 @@ fun SyncedLyrics(
             }
             return@BoxWithConstraints
         }
-        LaunchedEffect(at, follow, viewport) {
+        LaunchedEffect(at, follow, viewport, lifecycle) {
             if (last.value.at != at) {
                 val moved = followed(follow, last.value, at, lines)
                 last.value = LinePlace(lines, at)
@@ -487,17 +493,20 @@ fun SyncedLyrics(
                     return@LaunchedEffect
                 }
             }
-            delay(follow.waitMs(SystemClock.elapsedRealtime()))
-            // A finger still on the list: its lift starts the wait again.
-            if (!follow.follows(SystemClock.elapsedRealtime())) return@LaunchedEffect
-            following.value = true
-            try {
-                // Left alone a while ([LyricsFollow.touched]), it glides back; anything else is a seek, a tap or the song going on.
-                followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value, seek = follow == LyricsFollow())
-            } finally {
-                following.value = false
+            // Not while the app is stopped, as the clock: the lines go back to their place as it comes back.
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                delay(follow.waitMs(SystemClock.elapsedRealtime()))
+                // A finger still on the list: its lift starts the wait again.
+                if (!follow.follows(SystemClock.elapsedRealtime())) return@repeatOnLifecycle
+                following.value = true
+                try {
+                    // Left alone a while ([LyricsFollow.touched]), it glides back; anything else is a seek, a tap or the song going on.
+                    followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value, seek = follow == LyricsFollow())
+                } finally {
+                    following.value = false
+                }
+                opening.value = false
             }
-            opening.value = false
         }
         // A scroll with no finger on the list that is not its follow (TalkBack's) is a touch, as it starts and as it ends.
         LaunchedEffect(list) {

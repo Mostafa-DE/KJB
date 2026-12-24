@@ -2,7 +2,9 @@
 
 package app.lyrify.library
 
+import app.lyrify.NormalForm
 import app.lyrify.lyrics.LyricsTagFixtures
+import app.lyrify.normalize
 import app.lyrify.player.fixture
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -11,12 +13,12 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.Buffer
 import okio.FileSystem
 import okio.Path
@@ -24,15 +26,27 @@ import platform.AVFoundation.AVAssetResourceLoader
 import platform.AVFoundation.AVAssetResourceLoaderDelegateProtocol
 import platform.AVFoundation.AVAssetResourceLoadingRequest
 import platform.AVFoundation.AVKeyValueStatusCancelled
+import platform.AVFoundation.AVMetadataCommonKeyAlbumName
+import platform.AVFoundation.AVMetadataCommonKeyArtist
+import platform.AVFoundation.AVMetadataCommonKeyTitle
 import platform.AVFoundation.AVMetadataItem
+import platform.AVFoundation.AVMetadataKeySpaceQuickTimeUserData
+import platform.AVFoundation.AVMetadataKeySpaceiTunes
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.commonKey
+import platform.AVFoundation.key
+import platform.AVFoundation.keySpace
 import platform.AVFoundation.metadata
 import platform.AVFoundation.resourceLoader
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.NSEC_PER_MSEC
 import platform.darwin.NSObject
+import platform.darwin.dispatch_after
 import platform.darwin.dispatch_get_global_queue
+import platform.darwin.dispatch_time
 import platform.posix.QOS_CLASS_UTILITY
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -44,7 +58,6 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
 
@@ -67,11 +80,24 @@ class LibraryGraphIosTest {
 
     private fun songs(tags: TagReader): List<Song> = (FolderSource(FileSystem.SYSTEM, folder, tags, emptyFlow()).read() as SongsRead.Songs).songs
 
-    /** What a song lists, and what AVFoundation gave for it should that be wrong. */
-    private fun assertTags(expected: String, path: Path) {
-        val song = (AvTagReader().read(path, songs({ _, song, _ -> TagsRead.Read(song) }).single { it.fileName == path.name }, 10_000) as? TagsRead.Read)?.song
-        val given = AVURLAsset(uRL = NSURL.fileURLWithPath(path.toString()), options = null).metadata.map { (it as AVMetadataItem).identifier }
+    /** What a song lists, and what AVFoundation gave for it should that be wrong. Returns the items the reader loaded. */
+    private fun assertTags(expected: String, path: Path): List<AVMetadataItem> {
+        val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(path.toString()), options = null)
+        val song = (AvTagReader { asset }.read(path, songs({ _, song, _ -> TagsRead.Read(song) }).single { it.fileName == path.name }, 10_000) as? TagsRead.Read)?.song
+        val items = asset.metadata.map { it as AVMetadataItem }
+        val given = items.map { it.identifier ?: "${it.key()} of ${it.keySpace()}" }
         assertEquals(expected, song?.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, "${path.name}: $given")
+        return items
+    }
+
+    /** KJB comes to the front, again until it has [count] songs: the repository listens on a thread of its own, from when isn't told. */
+    private suspend fun titlesInFront(count: Int): List<String> = withTimeout(20.seconds) {
+        var found: List<String>? = null
+        while (found == null) {
+            NSNotificationCenter.defaultCenter.postNotificationName(checkNotNull(UIApplicationWillEnterForegroundNotification), null)
+            found = withTimeoutOrNull(3.seconds) { titles(count) }
+        }
+        found
     }
 
     private suspend fun titles(count: Int): List<String> = withTimeout(10.seconds) {
@@ -81,15 +107,11 @@ class LibraryGraphIosTest {
     @Test
     fun `a song added in the Files app is listed when KJB comes back to the front and only its tags are read`() = runBlocking {
         titles(0)
-        // Heard only once the repository listens, which it does after its first read.
-        delay(500.milliseconds)
         write("Tide Bell.mp3")
-        NSNotificationCenter.defaultCenter.postNotificationName(checkNotNull(UIApplicationWillEnterForegroundNotification), null)
-        assertEquals(listOf("Tide Bell"), titles(1))
+        assertEquals(listOf("Tide Bell"), titlesInFront(1))
 
         write("Paper Lantern.mp3")
-        NSNotificationCenter.defaultCenter.postNotificationName(checkNotNull(UIApplicationWillEnterForegroundNotification), null)
-        assertEquals(listOf("Paper Lantern", "Tide Bell"), titles(2))
+        assertEquals(listOf("Paper Lantern", "Tide Bell"), titlesInFront(2))
         assertEquals(listOf("Tide Bell.mp3", "Paper Lantern.mp3"), read)
     }
 
@@ -127,6 +149,40 @@ class LibraryGraphIosTest {
         val m4a = bytes(tagged / "northbound-tide.m4a")
         val at = Buffer().write(m4a).indexOf(Buffer().writeUtf8("trkn").readByteString()).toInt()
         assertTags("Northbound Tide, Mira Solen, Glass Harbour Sessions, Mira Solen, null, 5, 2021, null", write("disc.m4a", m4a.copyOf().also { "disk".encodeToByteArray().copyInto(it, at) }))
+
+        // Its last two items, 186 bytes, made a genre by number, as iTunes wrote it, and a composer that fills their place.
+        fun item(name: String, type: Int, value: ByteArray) = TagFixtures.box(name, TagFixtures.box("data", Buffer().writeInt(type).writeInt(0).readByteArray(), value))
+        val genre = item("gnre", 0, byteArrayOf(0, 18)) + item("©wrt", 1, "x".repeat(136).encodeToByteArray())
+        assertEquals(186, genre.size)
+        assertTags("Northbound Tide, Mira Solen, Glass Harbour Sessions, Mira Solen, 5, null, 2021, Rock", write("genre.m4a", m4a.copyOf(m4a.size - genre.size) + genre))
+    }
+
+    @Test
+    fun `a FLAC's names in any case and in both spellings are read and the last of a name given twice counts`() {
+        val salt = bytes(tagged / "salt-clock.flac")
+        /** The FLAC with [fields] for its comment, which is its second block: 4 bytes and 286. */
+        fun flac(name: String, vararg fields: Pair<String, String>): Path {
+            val comment = LyricsTagFixtures.vorbisComment(*fields)
+            return write(name, salt.copyOf(42) + byteArrayOf(4) + byteArrayOf(0, (comment.size shr 8).toByte(), comment.size.toByte()) + comment + salt.copyOfRange(42 + 4 + 286, salt.size))
+        }
+        assertTags("Paper Lantern, Kit, Tides, Wren, 3, 1, 1999, Folk", flac("small.flac", "title" to "Paper Lantern", "artist" to "Kit", "album" to "Tides", "album artist" to "Wren", "tracknumber" to "3", "discnumber" to "1", "date" to "2004-05-06", "year" to "1999", "genre" to "Folk"))
+        assertTags("twice, Kit, null, null, null, null, 2004, Folk", flac("twice.flac", "ARTIST" to "Rook", "ARTIST" to "Kit", "DATE" to "05/2004", "GENRE" to "Rock", "GENRE" to "Folk"))
+        // Names near the song's own aren't taken for them; they come last here, as the last counts.
+        assertTags("Paper Lantern, Kit, Tides, Wren, null, null, null, null", flac("capitals.flac", "TITLE" to "Paper Lantern", "ARTIST" to "Kit", "ALBUM" to "Tides", "ALBUMARTIST" to "Wren", "PERFORMER" to "Rook", "SUBTITLE" to "Tide Bell", "DISCSUBTITLE" to "Tin Roof"))
+        assertTags("group, Wren, null, Wren, null, null, null, null", flac("group.flac", "ALBUM ARTIST" to "Wren"))
+
+        // iOS gives each of the three common keys to one item here, its own name's, so either finds the same.
+        val common = assertTags("Salt Clock, Mira Solen, Glass Harbour Sessions, Mira Solen, 4, null, 2021, null", write("salt-clock.flac", salt)).map { it.commonKey() to it.identifier }
+            .filter { it.first in setOf(AVMetadataCommonKeyTitle, AVMetadataCommonKeyArtist, AVMetadataCommonKeyAlbumName) }
+        assertEquals(listOf(AVMetadataCommonKeyAlbumName to "vorb/ALBUM", AVMetadataCommonKeyArtist to "vorb/ARTIST", AVMetadataCommonKeyTitle to "vorb/TITLE"), common.sortedBy { it.second })
+    }
+
+    @Test
+    fun `an item without an identifier has a name only among the ID3 frames`() {
+        val reader = AvTagReader()
+        assertEquals("ID3/TP2", reader.name(null, "org.id3", "TP2"))
+        assertEquals(listOf(null, null, null), listOf(AVMetadataKeySpaceQuickTimeUserData, AVMetadataKeySpaceiTunes, null).map { reader.name(null, it, "TP2") })
+        assertEquals("itsk/aART", reader.name("itsk/aART", AVMetadataKeySpaceiTunes, "aART"))
     }
 
     @Test
@@ -136,8 +192,12 @@ class LibraryGraphIosTest {
         val v23 = TagFixtures.id3v2(text("TIT2", "Paper Lantern") + text("TPE1", "Kit") + text("TALB", " ") + text("TPE2", "Wren") + text("TRCK", "03/12") + text("TPOS", "1/2") + text("TCON", "(17)") + text("TDAT", "2512") + text("TYER", "1999"))
         assertTags("Paper Lantern, Kit, null, Wren, 3, 1, 1999, Rock", write("v23.mp3", v23 + audio))
 
-        val v24 = LyricsTagFixtures.frame("TDRC", byteArrayOf(3) + "2004-05-06".encodeToByteArray()) + LyricsTagFixtures.frame("TRCK", byteArrayOf(3) + "0".encodeToByteArray())
-        assertTags("v24, null, null, null, null, null, 2004, null", write("v24.mp3", TagFixtures.id3v2(v24, version = 4) + audio))
+        val v24 = LyricsTagFixtures.frame("TDRC", byteArrayOf(3) + "2004-05-06".encodeToByteArray()) + LyricsTagFixtures.frame("TRCK", byteArrayOf(3) + "0".encodeToByteArray()) +
+            LyricsTagFixtures.frame("TPE1", byteArrayOf(1) + LyricsTagFixtures.string("ريم", LyricsTagFixtures.UTF16, terminated = false))
+        assertTags("v24, ريم, null, null, null, null, 2004, null", write("v24.mp3", TagFixtures.id3v2(v24, version = 4) + audio))
+
+        val both = LyricsTagFixtures.frame("TDRC", byteArrayOf(3) + "2004".encodeToByteArray()) + LyricsTagFixtures.frame("TYER", byteArrayOf(3) + "1999".encodeToByteArray())
+        assertTags("both, null, null, null, null, null, 1999, null", write("both.mp3", TagFixtures.id3v2(both, version = 4) + audio))
 
         fun old(id: String, text: String) = LyricsTagFixtures.frame22(id, byteArrayOf(0) + text.encodeToByteArray())
         val v22 = TagFixtures.id3v2(old("TT2", "Paper Lantern") + old("TP1", "Kit") + old("TAL", "Tides") + old("TP2", "Wren") + old("TRK", "3/12") + old("TPA", "1/2") + old("TYE", "1999") + old("TCO", "(17)"), version = 2)
@@ -191,6 +251,33 @@ class LibraryGraphIosTest {
     }
 
     @Test
+    fun `an answer that came in while its time ran out counts`() {
+        write("paper-comet.mp3", bytes(tagged / "paper-comet-v23.mp3"))
+        val file = songs({ _, song, _ -> TagsRead.Read(song) }).single()
+        // It starts loading after a while and tells nobody, so only a reader that waits its time out finds it loaded.
+        val late = AvTagReader(load = { asset, _ ->
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC.toLong()), dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
+                asset.loadValuesAsynchronouslyForKeys(listOf("metadata", "duration")) {}
+            }
+        })
+
+        assertEquals("Paper Comet", (late.read(folder / "paper-comet.mp3", file, 5_000) as? TagsRead.Read)?.song?.title)
+    }
+
+    @Test
+    fun `a song's file is found by its path whichever Unicode form its name is in`() {
+        // The second is a compatibility letter, which either form writes as another.
+        for (name in listOf("Dérive.mp3", "\uFA19.mp3").flatMap { listOf(it, normalize(it, NormalForm.NFC), normalize(it, NormalForm.NFD)) }) {
+            val file = write(name)
+            val source = FolderSource(FileSystem.SYSTEM, folder, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
+            val ref = (source.read() as SongsRead.Songs).songs.single().ref
+            assertEquals(SongRef("kjb-docs:/" + normalize(name, NormalForm.NFC)), ref)
+            assertNotNull(source.fileOf(ref), name.map { it.code.toString(16) }.toString())
+            FileSystem.SYSTEM.delete(file)
+        }
+    }
+
+    @Test
     fun `a file that always hangs is asked twice in three scans of one run`() {
         val never = Never()
         val asked = mutableListOf<AVURLAsset>()
@@ -207,7 +294,8 @@ class LibraryGraphIosTest {
         val lock = SynchronizedObject()
         val asked = mutableListOf<AVURLAsset>()
         repeat(40) { write("hangs-$it.mp3") }
-        write("paper-comet.mp3", bytes(tagged / "paper-comet-v23.mp3"))
+        // Read first, with the two seconds a run's first file may need.
+        write("a-paper-comet.mp3", bytes(tagged / "paper-comet-v23.mp3"))
         val tags = hangingTags(never) { asset -> synchronized(lock) { asked += asset } }
 
         // Eight to eleven at two seconds each, four at once, then the rest at a quarter of a second: 8 s, not 20.

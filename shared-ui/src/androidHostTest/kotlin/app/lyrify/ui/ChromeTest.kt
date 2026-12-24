@@ -685,6 +685,9 @@ class ChromeTest {
         override fun Cover(model: Any, at: CoverAt, modifier: Modifier) {
             drawn += model to at
         }
+
+        @Composable
+        override fun backdropReady(art: SongArt): Boolean = false
     }
 
     /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */
