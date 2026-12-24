@@ -671,6 +671,54 @@ class LibrarySmoothnessTest {
         assertEquals(listOf(sharedWords("lib_rename"), sharedWords("lib_delete_playlist")), menu())
     }
 
+||||||| b53cef83b
+
+    /** With the app's own graph, so its rows reach Android's rename, merge, Covers & tags and Mark as book. */
+    @Test(timeout = 60_000)
+    fun theCollectionMenusOpenTheAppsOwnRenameMergeCoversAndBooks() {
+        useLibrary(songs)
+        lateinit var nav: Navigator
+        var page by mutableStateOf<Page.CollectionPages>(Page.Artist("Made-up artist"))
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                nav = LocalNavigator.current
+                key(page) { CollectionPage(page) }
+            }
+        }
+        fun shows(text: String) {
+            runCatching { compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
+            assertTrue(text, compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty())
+        }
+        fun menu(words: String) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(sharedWords(words)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(sharedWords(words)).performClick()
+        }
+        fun tap(row: String) {
+            shows(sharedWords(row))
+            compose.onNodeWithText(sharedWords(row)).performClick()
+        }
+        try {
+            menu("lib_more_artist")
+            tap("edit_merge_with")
+            shows(compose.activity.getString(R.string.edit_merge_artists))
+            // An artist no page shows: the sheet goes, and none is left for another test.
+            compose.runOnIdle { openRename("") }
+            menu("lib_more_artist")
+            tap("edit_rename_artist")
+            shows(compose.activity.getString(R.string.edit_next))
+        } finally {
+            compose.runOnIdle { openRename("") }
+        }
+        compose.runOnIdle { page = Page.Album(albumKey(songs.first())!!) }
+        menu("lib_more_album")
+        tap("tools_covers")
+        compose.waitForIdle()
+        assertEquals(Page.CoversTags, nav.state.pages.lastOrNull())
+        compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
+        menu("lib_more_folder")
+        shows(sharedWords("book_mark"))
+    }
+
     /** Taps the sort chip that says [chip], the one on the screen: a header measures its chip twice, and a pager places its neighbour's. */
     private fun openSortSheet(chip: String) {
         val shown = hasContentDescription(chip) and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
