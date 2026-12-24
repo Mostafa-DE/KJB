@@ -1,25 +1,40 @@
 package app.lyrify.ui
 
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
+import app.lyrify.data.LedgerState
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.IosSettings
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import platform.UIKit.UIViewController
 
 /**
@@ -43,14 +58,24 @@ fun MainViewController(): UIViewController {
 }
 
 /**
- * Onboarding, then the shell: the bottom bar holding the tabs [dock] switches on that the graph's features offer, each
- * empty until its screens come (u-plan.md U2b).
+ * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell: the bottom bar holding
+ * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Huddle has
+ * its screens (U2h-a); every other tab shows its header until its screens come (u-plan.md U2b), Huddle at its end.
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
     LyrifyTheme {
-        var setUp by rememberSaveable { mutableStateOf(false) }
-        if (!setUp) {
+        val store = LocalUiGraph.current.settings
+        // Neither Welcome nor the shell until settings.json is read: the defaults standing in while the phone is still
+        // locked would show Welcome to someone who finished it.
+        val done = remember { IosSettings.read().map { it.nav.setupDone }.distinctUntilChanged() }.collectAsState(null).value
+        var finished by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(finished) {
+            if (finished) store.update { it.copy(nav = it.nav.copy(setupDone = true)) }
+        }
+        if (done == null) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        } else if (!done && !finished) {
             OnboardingScreen(
                 access = Access(notifications = false, allFiles = true),
                 setupDone = false,
@@ -60,25 +85,63 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 onOpenNotificationAccess = {},
                 onOpenAppInfo = {},
                 onLeave = null,
-                onFinish = { setUp = true },
+                onFinish = { finished = true },
             )
         } else {
             val nav = rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) }
             val features = LocalUiGraph.current.features
             val items = remember(dock, features) { dockItems(dock, features::offers) }
-            SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                Box(Modifier.fillMaxSize()) {
-                    BottomChrome(
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                        barTop = remember { Kept(Float.NaN) },
-                        slot = BottomSlot.BAR_AND_DOCK,
-                        still = false,
-                        hidden = false,
-                        selection = null,
-                        bar = {},
-                        dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier }) },
-                    )
+            val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
+            val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+            val swipe = remember { BackSwipe() }
+            val holder = rememberSaveableStateHolder()
+            val reduced = LocalReducedMotion.current
+            val density = LocalDensity.current
+            var bottom by remember { mutableStateOf(0.dp) }
+            val ledger = remember { mutableStateOf(LedgerState()) }
+            LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
+            PagesBack(nav, pages, swipe, reduced)
+            CompositionLocalProvider(
+                LocalNavigator provides nav,
+                LocalLedger provides ledger,
+                LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()),
+                LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value,
+            ) {
+                SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    Box(Modifier.fillMaxSize()) {
+                        CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
+                            PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
+                                holder.SaveableStateProvider(shown.key) {
+                                    when (val page = shown.stack.lastOrNull()) {
+                                        null -> if (shown.tab == DockTab.HUDDLE) HuddlePage(onBack = null) else MainTopBar(shown.tab, under = false, backdrop = null)
+                                        is Page.Huddle -> HuddlePage { nav.back() }
+                                        is Page.HuddlePages -> HuddleHistoryPage(page)
+                                        // Nothing on the iPhone opens another page yet.
+                                        else -> Unit
+                                    }
+                                }
+                            }
+                        }
+                        BottomChrome(
+                            modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { bottom = with(density) { it.height.toDp() } },
+                            barTop = remember { Kept(Float.NaN) },
+                            slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0),
+                            still = false,
+                            hidden = false,
+                            selection = null,
+                            bar = {},
+                            dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier }) },
+                        )
+                    }
                 }
+                // No player on the iPhone until U3h, and no card it could play: nothing here shows one.
+                HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = ledger.value)
+            }
+            // A page that left its stack forgets its saved state.
+            var kept by remember { mutableStateOf(nav.state) }
+            LaunchedEffect(nav.state.stacks) {
+                (pageKeys(kept) - pageKeys(nav.state)).forEach(holder::removeState)
+                kept = nav.state
             }
         }
     }

@@ -112,6 +112,12 @@ interface UiGraph {
      */
     fun huddleInFront(): Job
 
+    /**
+     * Whether the phone itself has not yet asked to let KJB notify, whatever KJB's asked mark says ([HuddleHost]): the
+     * iPhone's settings come back from an iCloud backup with the mark of a phone that asked. Android keeps its mark alone.
+     */
+    suspend fun noticesUndecided(): Boolean
+
     /** The phone's share sheet ([InviteTicketSheet]'s Share link). */
     val shareSheet: ShareSheet
 
@@ -158,6 +164,12 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
+    /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
+    val camp: Boolean,
+    /** Send a friend a song picked from the library: off on the iPhone until its song picker (U4b). */
+    val sendSongs: Boolean,
+    /** Play a friend's song or card, and the player it opens: off on the iPhone until its player (U3h). */
+    val player: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

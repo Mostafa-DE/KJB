@@ -16,15 +16,20 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -40,6 +45,8 @@ import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.NowCover
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -249,6 +256,65 @@ class HuddleProfileTest {
         runCatching { compose.waitUntil(10_000) { toasts.current != null } }
         assertEquals(Toast("Couldn't use that photo"), toasts.current?.toast)
         compose.onNodeWithText("Use this photo").assertDoesNotExist()
+    }
+
+    @Test
+    fun whileAPickedPhotoIsReadTheSheetSaysSoWithSaveOffThenShowsTheCropOrWhatWentWrong() {
+        // U2h-c council r1: the iPhone's picker closes before an iCloud photo is there. Android's never says it reads.
+        val toasts = ToastState()
+        lateinit var reading: () -> Unit
+        lateinit var picked: suspend (ImageBitmap?) -> Unit
+        lateinit var scope: CoroutineScope
+        val mine = photo(0xFF2244CC.toInt())
+        compose.setContent {
+            scope = rememberCoroutineScope()
+            Shell(toasts) {
+                ProfileSheet("Kestrel", mine, onDismiss = {}, photoPicker = { _, onReading, onPicked ->
+                    reading = onReading
+                    picked = onPicked
+                    { }
+                }) { _, _ -> }
+            }
+        }
+        val getting = "Getting your photo…"
+        val use = "Use this photo"
+        val busy = hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)
+        val save = compose.onNodeWithText(compose.activity.getString(R.string.huddle_save))
+        fun answer(picture: ImageBitmap?) {
+            compose.runOnUiThread { scope.launch { picked(picture) } }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithText("Kestrel").performTextReplacement("Kestrel Vale")
+        save.assertIsEnabled()
+        compose.onNodeWithText(getting).assertDoesNotExist()
+
+        compose.runOnUiThread { reading() }
+        compose.onNodeWithText(getting).assertExists()
+        compose.onNode(busy).assertExists()
+        save.assertIsNotEnabled()
+        compose.onNodeWithText("Remove photo").assertIsNotEnabled()
+        // One that takes too long can be picked over.
+        compose.onNodeWithText("Change photo").assertIsEnabled()
+
+        answer(null)
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals(Toast("Couldn't use that photo"), toasts.current?.toast)
+        compose.onNodeWithText(getting).assertDoesNotExist()
+        compose.onNode(busy).assertDoesNotExist()
+        save.assertIsEnabled()
+
+        val photo = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).asImageBitmap()
+        compose.runOnUiThread { reading() }
+        answer(photo)
+        compose.onNodeWithText(use).assertExists()
+        save.assertIsNotEnabled()
+
+        // A newer pick takes the place of the crop still open.
+        compose.runOnUiThread { reading() }
+        compose.onNodeWithText(use).assertDoesNotExist()
+        compose.onNodeWithText(getting).assertExists()
+        answer(photo)
+        compose.onNodeWithText(use).assertExists()
     }
 
     @Test

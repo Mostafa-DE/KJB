@@ -11,6 +11,7 @@ import app.lyrify.data.keepAside
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filterNotNull
 import okio.BufferedSink
 import okio.BufferedSource
 import okio.FileSystem
@@ -45,6 +46,9 @@ internal class OkioSettingsFiles(
         log("settings unreadable: ${e::class.simpleName}, using the defaults")
         Settings()
     }
+
+    /** [settings] with no defaults standing in: nothing until the file is read, so setup is not taken as never done (U1g). */
+    val read: Flow<Settings> = reads.reading<Settings?>(store.data) { null }.filterNotNull()
 
     override suspend fun update(change: (Settings) -> Settings): Boolean =
         writeWithRetries(onFailure = { log("settings not written: ${it::class.simpleName}") }) { store.updateData(change) }

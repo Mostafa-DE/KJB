@@ -624,7 +624,7 @@ class ChromeTest {
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false,
+            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, player = false,
         )
 
         override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -653,6 +653,7 @@ class ChromeTest {
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
         override fun huddleInFront(): Job = Job()
+        override suspend fun noticesUndecided(): Boolean = false
         override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 

@@ -197,11 +197,11 @@ class AndroidChromeTest {
         val ui = uiSources().associate { it.name to it.readText() }
         val uses = ui.mapValues { (_, text) -> Regex("MainTopBar\\(").findAll(text).count() }.filterValues { it > 0 } - "Chrome.kt"
         // KJB 3.1: Queues, Favourites, Downloads and Books are roots too when the user puts them on the bar; Insights in
-        // 3.2 (changed on purpose, IN1).
+        // 3.2 (changed on purpose, IN1). Changed on purpose (U2h-a): the iPhone's roots show their header until their screens come.
         assertEquals(
             mapOf(
                 "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueueScreens.kt" to 1, "CollectionScreens.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
-                "ListeningScreen.kt" to 1, "HuddleScreen.kt" to 1,
+                "ListeningScreen.kt" to 1, "HuddleScreen.kt" to 1, "MainViewController.kt" to 1,
             ),
             uses,
         )
@@ -283,6 +283,16 @@ class AndroidChromeTest {
     }
 
     @Test
+    fun `the iPhone's bar leaves the keyboard to the screen, by the shared bottomSlot as Android's does`() {
+        // U2h-a council r1 C: on the name step the bar rode up on the keyboard over Save. The simulator's LaunchTest checks
+        // Save stays hittable with the keyboard up; iOS has no isImeVisible, so the keyboard's inset says it.
+        val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
+        assertTrue("val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime, fullScreen = state.views.isNotEmpty())" in java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
+        assertTrue(shell, "slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0)," in shell)
+        assertFalse(shell, "BottomSlot.BAR_AND_DOCK" in shell)
+    }
+
+    @Test
     fun `the header's Huddle opens the page Tools' Huddle row opens, from every bar root, so it asks for a name there first`() {
         // Back from it comes back to the header's page (NavTest); Tools' row keeps going back to Tools.
         assertTrue(mainHeader(), "HuddleButton(word) { nav.open(Page.Huddle(), keepOrigin = true) }" in mainHeader())
@@ -351,8 +361,9 @@ class AndroidChromeTest {
         assertTrue("fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int = EQ_MS.size, gap: Color? = null)" in parts)
         // One state for the bar's dot and every header: the shell's, never a second clock that could disagree with the bar.
         assertTrue(button, "val live = LocalDockBar.current.huddleLive?.value ?: HuddleLive()" in button)
-        val ui = uiSources().map { it.readText() }
-        assertEquals(1, ui.sumOf { text -> Regex("(?<!fun )rememberHuddleLive\\(\\)").findAll(text).count() })
+        // Changed on purpose (U2h-a): once in each shell, Android's and the iPhone's.
+        val reads = uiSources().associate { it.name to Regex("(?<!fun )rememberHuddleLive\\(\\)").findAll(it.readText()).count() }.filterValues { it > 0 }
+        assertEquals(mapOf("AndroidShell.kt" to 1, "MainViewController.kt" to 1), reads)
         val shell = java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText()
         assertTrue("LocalDockBar provides DockBar(items, dot, offers, huddleLive)" in shell && "live = huddleLive.value.playing.isNotEmpty()" in shell)
         assertNull(DockBar().huddleLive)

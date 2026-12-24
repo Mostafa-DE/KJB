@@ -92,7 +92,7 @@ class Huddle(
     /** The open Camp this phone is in ([Camp.openCampId]), read for each now (cj1); none: no Camp. */
     private val openCamp: () -> String? = { null },
     /** Your photo and friends' (4.3, av1): told in your profile, kept as friends' profiles bring theirs. */
-    private val photos: HuddlePhotos,
+    val photos: HuddlePhotos,
     /** Whether a photo opens as a picture on this phone: one that does not is kept as none. */
     private val opens: (NowCover) -> Boolean,
 ) {

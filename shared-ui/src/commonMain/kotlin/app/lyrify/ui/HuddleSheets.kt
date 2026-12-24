@@ -410,7 +410,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         onDismiss()
         onSendBack(kept.friend)
     }
-    if (playNow && card.kind == CardKind.SONG) {
+    if (playNow && card.kind == CardKind.SONG && graph.features.player) {
         LaunchedEffect(found) { (found?.singleOrNull() as? Match.Found)?.let { play(listOf(it.song)) } }
     }
     if (card.kind == CardKind.SONG) {
@@ -427,7 +427,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
-            footer = {
+            // No room for buttons where none shows: without the player, only Send back and a song not here have one.
+            footer = if (other == null && !graph.features.player && !(answerable && (offer == PeekOffer.Missing || offer is PeekOffer.Play && graph.features.sendSongs))) null else ({
                 when {
                     // Asked for, it is done even if the sheet closes meanwhile, as Download is.
                     other != null -> {
@@ -461,8 +462,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                         )
                     }
                     offer is PeekOffer.Play -> {
-                        LyrifyButton(stringResource(Res.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
-                        if (answerable) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
+                        if (graph.features.player) LyrifyButton(stringResource(Res.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
+                        if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
                     }
                     offer is PeekOffer.Ask -> {
                         LyrifyButton(
@@ -481,7 +482,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                     // A past friend's card, or one you sent: nothing to play until it is here.
                     else -> LyrifyButton(stringResource(Res.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
                 }
-            },
+            }),
         ) {
             SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
@@ -517,7 +518,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
             when {
                 // The question, where the chip says the song is here (a chip of its file says it itself).
                 other != null && (match is Match.Found || match is Match.Maybe) -> Text(stringResource(Res.string.huddle_file_other_copy), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                offer is PeekOffer.Ask -> Row(
+                offer is PeekOffer.Ask && graph.features.player -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
@@ -537,12 +538,12 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
-        footer = {
-            if (have.isNotEmpty()) {
+        footer = if (!graph.features.player && !(answerable && graph.features.sendSongs)) null else ({
+            if (have.isNotEmpty() && graph.features.player) {
                 LyrifyButton(pluralStringResource(Res.plurals.huddle_play_found, have.size, plainNumber(have.size.toLong())), onClick = { play(have) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
             }
-            if (answerable) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
-        },
+            if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
+        }),
     ) {
         SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
         Fact(if (card.kind == CardKind.ALBUM) glyph(Glyph.ALBUM) else glyph(Glyph.QUEUE_MUSIC), cardLine(card))
@@ -753,7 +754,7 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
     when (sheet) {
         null -> Unit
         is HuddleSheet.Peek -> PeekSheet(checkNotNull(friend), state, rememberCardMatcher(), onPlayer, onPage, onSheet)
-        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), onPage, { campSheet = CampSheet.Start(friend.id) }.takeIf { onPage != null && !campPlayer(campView) && !campRejoin(campView) }, onSheet)
+        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), onPage, { campSheet = CampSheet.Start(friend.id) }.takeIf { graph.features.camp && onPage != null && !campPlayer(campView) && !campRejoin(campView) }, onSheet)
         HuddleSheet.Ticket -> InviteTicketSheet(card = null, onDismiss = close)
         HuddleSheet.Privately -> PrivatelySheet(state, onDismiss = close)
         is HuddleSheet.SendTo -> {
@@ -908,7 +909,7 @@ fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlaye
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
             // Their open Camp, or the one they are in (cj1): Join or Ask to join, as the Library card's Join does; with its
             // host on a KJB before 4.4, "Needs KJB 4.4" (ss1).
-            campJoinable(campView, friend, state.live[friend.id]?.openCamp, now)?.let { invite ->
+            campJoinable(campView, friend, state.live[friend.id]?.openCamp, now)?.takeIf { graph.features.camp }?.let { invite ->
                 val joins = campJoins(invite, state)
                 CampCardRow(stringResource(Res.string.camp_queue, invite.hostName), invite.song, stringResource(if (!joins) Res.string.camp_host_old else if (invite.join == CampJoin.ASK) Res.string.camp_join_ask else Res.string.camp_join), Modifier) {
                     if (!joins) {
@@ -924,8 +925,8 @@ fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlaye
             }
             when {
                 // Nothing shared yet: a song of yours for them.
-                play == null -> LyrifyButton(stringResource(Res.string.huddle_send_song_to, name), onClick = { onSheet(HuddleSheet.SendTo(friend.id)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.SEND))
-                offer is PeekOffer.Ask -> {
+                play == null -> if (graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_song_to, name), onClick = { onSheet(HuddleSheet.SendTo(friend.id)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.SEND))
+                offer is PeekOffer.Ask -> if (graph.features.player) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1035,7 +1036,7 @@ fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: (() -> Un
                 friend.taken?.let { Text(stringResource(Res.string.huddle_taken_note, it, friend.name), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
-        ActionRow(glyph(Glyph.SEND), stringResource(Res.string.huddle_send_song_to, name)) { onSheet(HuddleSheet.SendTo(friend.id)) }
+        if (LocalUiGraph.current.features.sendSongs) ActionRow(glyph(Glyph.SEND), stringResource(Res.string.huddle_send_song_to, name)) { onSheet(HuddleSheet.SendTo(friend.id)) }
         // The Camp's start sheet with them ticked (fx16); a KJB before 4.4 cannot join (ss1), as the start sheet says too.
         onCamp?.let { camp ->
             ActionRow(
