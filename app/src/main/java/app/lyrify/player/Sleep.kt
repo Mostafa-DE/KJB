@@ -96,7 +96,7 @@ class SleepPart : ServicePart {
 
     override fun start(service: PlaybackService, session: MediaLibraryService.MediaLibrarySession) {
         val engine = service.playbackEngine
-        val shared = PlayerExtras.of(service).also { extras = it }
+        val shared = PlayerGraph.extras(service).also { extras = it }
         val driver = SleepDriver(
             EngineExtras(engine),
             shared.sleep,

@@ -29,7 +29,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.Bookmark
-import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerGraph
 import app.lyrify.player.SongMark
 import app.lyrify.player.SongState
 import app.lyrify.player.marksOf
@@ -70,8 +70,8 @@ fun bookmarkGroups(state: SongState, library: Library): List<BookmarkGroup> {
 fun BookmarksPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val nav = LocalNavigator.current
-    val state by remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle()
-    val ready by remember(context) { PlayerExtras.of(context) }.ready.collectAsStateWithLifecycle()
+    val state by remember(context) { PlayerGraph.extras(context) }.state.collectAsStateWithLifecycle()
+    val ready by remember(context) { PlayerGraph.extras(context) }.ready.collectAsStateWithLifecycle()
     val ui = rememberLibraryUi()
     val library = ui?.library
     // Null until the bookmarks and the library are read.

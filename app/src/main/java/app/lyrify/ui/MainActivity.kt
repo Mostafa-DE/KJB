@@ -14,7 +14,6 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -30,9 +29,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
@@ -121,20 +120,20 @@ class MainActivity : ComponentActivity() {
         // from the small copy kept for it, read at once; settings.json takes over as soon as it is read.
         val drawnBefore = StartCopy.read(this)
         paintWindow(window, themeVariant(drawnBefore, resources.configuration.isNightModeActive))
-        setContent {
+        setKjbContent {
             // Nothing is drawn until the stored theme is read (the app waits for the settings anyway): KJB's first frame
             // is in the chosen theme, never the phone's first, and the window behind it is that theme's page.
-            val chosen = display.collectAsStateWithLifecycle(initialValue = null).value ?: return@setContent
+            val chosen = display.collectAsStateWithLifecycle(initialValue = null).value ?: return@setKjbContent
             val variant = themeVariant(chosen, isSystemInDarkTheme())
             ThemeWindow(variant, chosen)
             NightMode(chosen.theme, drawnBefore.theme)
             LyrifyTheme(display = chosen) {
-                // The app's one message queue: the shell shows it above the dock, a sheet or full screen above its buttons.
-                val a11y = LocalAccessibilityManager.current
-                val toasts = rememberToastState(a11y)
+                // The app's one message queue, setKjbContent's: the shell shows it above the dock, a sheet or full screen
+                // above its buttons.
+                val toasts = LocalToasts.current
                 val resources = LocalResources.current
                 val graph = remember(toasts, resources) { AndroidUiGraph(this@MainActivity, resources, toasts) }
-                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
+                CompositionLocalProvider(LocalUiGraph provides graph) {
                     App(
                         ledger,
                         destination.collectAsStateWithLifecycle().value,
@@ -224,7 +223,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current
     val store = remember(context) { Lyrify.settings(context) }
-    var access by remember { mutableStateOf(Access.of(context)) }
+    var access by remember { mutableStateOf(accessOf(context)) }
     var unrestricted by remember { mutableStateOf(isUnrestricted(context)) }
     var notifications by remember { mutableStateOf(notificationsAllowed(context)) }
     var aiExempt by remember { mutableStateOf(AddonExemptions.exempt(context, KjbAddons.AI)) }
@@ -236,7 +235,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     }
     // The grants are switched in Settings; check again whenever the user comes back.
     LifecycleResumeEffect(Unit) {
-        access = Access.of(context)
+        access = accessOf(context)
         unrestricted = isUnrestricted(context)
         notifications = notificationsAllowed(context)
         aiExempt = AddonExemptions.exempt(context, KjbAddons.AI)
@@ -277,9 +276,12 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         OnboardingScreen(
             access = access,
             setupDone = settings.nav.setupDone,
+            grants = true,
+            appName = stringResource(R.string.app_name),
             onOpenAllFilesAccess = { context.startFirst(allFilesAccessIntents(context), toasts) },
             onOpenNotificationAccess = { context.startFirst(notificationAccessIntents(context), toasts) },
             onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
+            onLeave = { activity?.finish() },
             onFinish = { declinesTour ->
                 if (declinesTour) tour.decline()
                 setup = false

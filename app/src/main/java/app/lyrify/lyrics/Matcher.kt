@@ -1,6 +1,5 @@
 package app.lyrify.lyrics
 
-import kotlinx.serialization.Serializable
 import java.io.File
 import java.text.Normalizer
 import java.util.Collections
@@ -130,22 +129,6 @@ object Matcher {
         return held && shorter.split(' ').any(::tellingWord)
     }
 }
-
-/**
- * A record LRCLIB may have for a song, offered for the user to check ([Candidates]). Only what tells records apart:
- * never their lyrics. [duration] is in seconds; [synced] is false for plain lyrics only. [differingLines]: how many lines
- * tell its lyrics from those of a card above that has most of them ([Candidates.differingLines]); null for none.
- */
-@Serializable
-data class Candidate(
-    val id: Long,
-    val title: String,
-    val artist: String,
-    val album: String? = null,
-    val duration: Double,
-    val synced: Boolean,
-    val differingLines: Int? = null,
-)
 
 /**
  * Records that may be the song when [Matcher] found nothing to write, for the user to pick from. Each one has lyrics

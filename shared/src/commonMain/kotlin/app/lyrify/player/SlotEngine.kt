@@ -1,0 +1,479 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
+package app.lyrify.player
+
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
+
+/** A song's audio as the graph reads it ([NodeGraph.open]): [frames] long at [sampleRate] Hz. */
+data class SongFormat(val sampleRate: Int, val frames: Long)
+
+/**
+ * A slot's last render: [frame] of its player time and [nodeFrame] of its node time (the render clock), at host time
+ * [hostNs] on [NodeGraph.nowNs]'s clock.
+ */
+data class Render(val frame: Long, val nodeFrame: Long, val hostNs: Long)
+
+/**
+ * The iPhone's audio graph as [SlotEngine] drives it, on the main thread: two player slots (0 and 1) into one mixer, then
+ * the speed unit and the output. AvNodeGraph over AVAudioEngine on the iPhone, a fake in tests. A slot's player and node
+ * time count its own song's frames, whatever rate the graph connects it at, and a node sample of one slot is mapped onto
+ * the other's at the other's rate.
+ */
+interface NodeGraph {
+    /** The format of the song at [path]; null when it cannot be read (a file gone or unreadable) or holds no frame. */
+    fun open(path: String): SongFormat?
+
+    /**
+     * [path] from [fromFrame] to its end on [slot], from the slot's player time 0. [done] is posted to the main thread after
+     * this call returns, never run inline, and only for a segment played to its end: a stop, [stop]'s or the engine's own
+     * (a route change, an interruption, a media services reset), never calls it. AvNodeGraph drops the handler
+     * AVAudioPlayerNode runs on a stop (.dataPlayedBack, and a generation per slot that every stop bumps).
+     */
+    fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit)
+
+    /**
+     * [slot] plays from sample [atNodeFrame] of the other slot's node time ([Render.nodeFrame], at that slot's song rate),
+     * mapped onto [slot]'s own: AVAudioPlayerNode.play(at:) with that AVAudioTime; null: on the first sample past its last
+     * render. Returns the sample of [slot]'s own node time its player time 0 lands on.
+     */
+    fun play(slot: Int, atNodeFrame: Long?): Long
+
+    /** [slot] stops and drops what it holds; its player time starts again at 0. */
+    fun stop(slot: Int)
+
+    fun setGain(slot: Int, gain: Float)
+
+    /** Speed [rate] and [pitch] (1: as recorded); with [keepPitch] off both change together (varispeed). */
+    fun setRate(rate: Float, pitch: Float, keepPitch: Boolean)
+
+    /**
+     * [slot]'s last render; null while it does not play. Before a start [play] set in the future, its frame is negative; past
+     * its segment's end it goes on counting till [stop], as [SlotEngine.tick] ends a song by it.
+     */
+    fun lastRender(slot: Int): Render?
+
+    /** From a render to the speaker: the output's latency, its IO buffer and the speed unit's own, in microseconds. */
+    val pathDelayUs: Long
+
+    /** The IO buffer alone, in microseconds: how far the render may have run past [lastRender] when a call lands. */
+    val ioBufferUs: Long
+
+    /** The host clock in ns (mach host time), monotonic: [Render.hostNs]'s, so a render after a [play] reads later than it did then. */
+    val nowNs: Long
+
+    /** Drops every decoded buffer but those of [paths] (F-14). */
+    fun keepBuffers(paths: Set<String>)
+}
+
+/** Why a song could not be played. */
+@HiddenFromObjC
+enum class SlotError { UNREADABLE }
+
+/**
+ * What [SlotEngine] tells its owner: EngineListener's five calls, with a [SlotError] instead of Media3's exception. As on
+ * Media3, each is told once the engine's call that made it is done, so a call back into the engine from one is the last word.
+ */
+@HiddenFromObjC
+interface SlotListener {
+    /** The song [uid] started: after the one before, after a jump, or again ([lap]); [natural] when the one before played to its end. */
+    fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {}
+
+    fun onSeeked(fromMs: Long, toMs: Long) {}
+
+    fun onPlayingChanged(playing: Boolean) {}
+
+    /** The last song ended with Repeat off. The owner parks (at the first song, paused, but for a Camp's follower), as on Android. */
+    fun onEnded() {}
+
+    /** The song could not be played; [next] is the song it would play after it, -1 for none. */
+    fun onError(error: SlotError, next: Int) {}
+}
+
+/**
+ * Before its song's end, this long in time, the next song is scheduled on the other slot: a queue edit until then reaches
+ * the graph as nothing at all, and after it stops and schedules that slot alone.
+ */
+private const val NEXT_AHEAD_MS: Long = 5_000
+
+/**
+ * How long after its end was heard a song whose done has not come ends by itself: more than the path's delay was off
+ * offline (6 ms at most), so nothing of it is cut and a done on time comes first, and less than a tick.
+ */
+private const val END_MARGIN_US: Long = 100_000
+
+/**
+ * The iPhone's player over [graph] (design 6.3): the songs [loaded] as the queue bridge hands them, the song playing on a
+ * slot and the next one on the other slot, started on the sample after the boundary, gapless whatever its format. A queue
+ * edit never touches the slot playing, since AVAudioPlayerNode can take back only all of a slot's segments, never one
+ * (lead ruling 2026-12-20). A next song that started before the done of the one before arrived is the song playing from
+ * every call on. A song that cannot be read is skipped as [afterError] says, waiting while a live Camp's follower drives
+ * it ([following]). Main thread only; [tick] at least every second while [playWhenReady].
+ */
+@HiddenFromObjC
+class SlotEngine(
+    private val graph: NodeGraph,
+    private val listener: SlotListener,
+    private val log: (String) -> Unit = {},
+    private val following: () -> Boolean = { false },
+) : PlayerPort {
+    /** What a slot holds of song [uid]: from its [fromFrame] on, from the slot's player time 0. */
+    private class Segment(val slot: Int, val uid: Long, val path: String, val format: SongFormat, val fromFrame: Long)
+
+    private var items: List<Projected> = emptyList()
+    private var current: Segment? = null
+    private var next: Segment? = null
+    private var currentIndex = -1
+
+    /** Where the song is while no render places it: paused, or since a seek or a load till the slot renders. */
+    private var heldMs = 0L
+
+    /** Per slot, when its last play was asked: a render from before it is an older song's. */
+    private val playedAtNs = LongArray(2)
+
+    /** Per slot, the node sample its last play's player time 0 lands on. */
+    private val startNode = LongArray(2)
+    private var sounded = false
+    private var failedInARow = 0
+    private var repeat = Repeat.OFF
+    private var rate = 1f
+
+    /** A next song that could not be opened, and the song playing it was to follow: not opened again till either changes. */
+    private var unreadable: Pair<Segment, Projected>? = null
+
+    /** What the call from outside running ([entry]) tells the listener, in order. */
+    private val told = ArrayDeque<SlotListener.() -> Unit>()
+    private var entered = false
+
+    override val loaded: List<Long>
+        get() {
+            entry(::promoteIfStarted)
+            return items.map { it.uid }
+        }
+
+    override val index: Int
+        get() {
+            entry(::promoteIfStarted)
+            return currentIndex
+        }
+
+    var playWhenReady: Boolean = false
+        private set
+
+    /** Whether it sounds: playing, and rendered since the last seek or load. */
+    val isPlaying: Boolean
+        get() {
+            entry(::promoteIfStarted)
+            return current?.let { rendered(it) } != null
+        }
+
+    var volume: Float = 1f
+        set(value) {
+            field = value
+            listOfNotNull(current, next).forEach { graph.setGain(it.slot, value) }
+        }
+
+    /** The sample heard now: the last render less the path's delay, which at [rate] is that much more of the song. */
+    override val positionMs: Long
+        get() {
+            entry(::promoteIfStarted)
+            val segment = current ?: return heldMs
+            val render = rendered(segment) ?: return heldMs
+            return heard(segment, render, graph.pathDelayUs).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / segment.format.sampleRate
+        }
+
+    override fun load(items: List<Projected>, index: Int, positionMs: Long) = entry {
+        promoteIfStarted()
+        val before = currentUid()
+        this.items = items
+        failedInARow = 0
+        if (items.isEmpty() || index < 0) {
+            drop()
+            currentIndex = -1
+            heldMs = 0
+            silence()
+            return@entry
+        }
+        start(index, positionMs, before)
+    }
+
+    override fun apply(edit: Edit) = applyAll(listOf(edit))
+
+    override fun applyAll(edits: List<Edit>) = entry {
+        promoteIfStarted()
+        val before = items
+        val at = currentIndex
+        items = edits.fold(items) { list, edit ->
+            when (edit) {
+                is Edit.Remove -> list.subList(0, edit.at) + list.subList(edit.at + edit.count, list.size)
+                is Edit.Insert -> list.subList(0, edit.at) + edit.items + list.subList(edit.at, list.size)
+                is Edit.Move -> list.toMutableList().apply { add(edit.to, removeAt(edit.from)) }
+                is Edit.Replace -> list.toMutableList().apply { set(edit.at, edit.item) }
+                is Edit.Refresh -> list.toMutableList().apply { edit.items.forEachIndexed { offset, item -> set(edit.at + offset, item) } }
+            }
+        }
+        settle(before, at)
+    }
+
+    override fun seek(index: Int, positionMs: Long) = entry {
+        promoteIfStarted()
+        if (index !in items.indices) return@entry
+        val from = this.positionMs
+        if (index == currentIndex) tell { onSeeked(from, positionMs) }
+        start(index, positionMs, currentUid())
+    }
+
+    /**
+     * A jump a queue edit made: the song at [index] goes on when it is the one sounding, as a next song started at its turn.
+     * Paused, nothing sounds: it seeks from the start, as Media3's seek(index, 0) does.
+     */
+    override fun jumpAfterEdit(index: Int) = entry {
+        promoteIfStarted()
+        if (index != currentIndex || current == null) seek(index, 0)
+    }
+
+    fun setPlayWhenReady(play: Boolean) = entry {
+        promoteIfStarted()
+        if (play == playWhenReady) return@entry
+        if (!play) heldMs = positionMs
+        playWhenReady = play
+        if (play) {
+            begin()
+        } else {
+            drop()
+            silence()
+        }
+    }
+
+    fun setRepeat(repeat: Repeat) = entry {
+        promoteIfStarted()
+        this.repeat = repeat
+        settle(items, currentIndex)
+    }
+
+    /** Speed and pitch ([NodeGraph.setRate]); the next song's start, a node sample before the speed unit, stays on the boundary. */
+    fun setSpeed(speed: Float, pitch: Float, keepPitch: Boolean) = entry {
+        promoteIfStarted()
+        rate = speed
+        graph.setRate(speed, pitch, keepPitch)
+    }
+
+    /**
+     * Tells a change of [isPlaying], schedules the next song once the one playing is [NEXT_AHEAD_MS] from its end, and ends
+     * a song heard to its end whose done has not come: AVAudioPlayerNode's was seen missing for 10 s.
+     */
+    fun tick() = entry {
+        val playing = isPlaying
+        if (playing != sounded) {
+            sounded = playing
+            tell { onPlayingChanged(playing) }
+        }
+        val segment = current ?: return@entry
+        val render = rendered(segment) ?: return@entry
+        failedInARow = 0
+        if (heard(segment, render, graph.pathDelayUs + END_MARGIN_US) > segment.format.frames) {
+            log("no done for song ${segment.uid}, ended by the tick")
+            // The stop cuts nothing: it ends the slot alone, and what the slot rendered plays out.
+            return@entry ended(segment)
+        }
+        lookAhead()
+    }
+
+    /** F-14: every decoded buffer goes but the song playing's and the next one's, by the files their slots read. */
+    fun memoryWarning() {
+        entry(::promoteIfStarted)
+        graph.keepBuffers(setOfNotNull(current?.path ?: items.getOrNull(currentIndex)?.song?.path, next?.path ?: items.getOrNull(nextIndex())?.song?.path))
+    }
+
+    /**
+     * Runs a call from outside (a public member or a done), then tells the listener what it did, in order, once its state
+     * is final; the listener's own calls back in run inside it, and what they tell joins the same queue. A listener that
+     * calls back on every call it is told never ends the queue; KJB's owners do not. On a throw, what is left is dropped:
+     * an owner that throws may miss a call.
+     */
+    private fun <T> entry(body: () -> T): T {
+        if (entered) return body()
+        entered = true
+        try {
+            val result = body()
+            while (told.isNotEmpty()) told.removeFirst().invoke(listener)
+            return result
+        } finally {
+            told.clear()
+            entered = false
+        }
+    }
+
+    private fun tell(call: SlotListener.() -> Unit) {
+        told += call
+    }
+
+    private fun currentUid(): Long? = items.getOrNull(currentIndex)?.uid
+
+    /** [segment]'s slot's last render when it is of the slot's last play and past the segment's start. */
+    private fun rendered(segment: Segment): Render? =
+        graph.lastRender(segment.slot)?.takeIf { playWhenReady && it.hostNs > playedAtNs[segment.slot] && it.frame >= 0 }
+
+    /** The frame of its song [segment] was at [agoUs] before [render], at [rate]. */
+    private fun heard(segment: Segment, render: Render, agoUs: Long): Long =
+        segment.fromFrame + render.frame - (agoUs * segment.format.sampleRate * rate.toDouble() / 1_000_000).toLong()
+
+    /** The song after the one playing for the repeat mode: the same one for Repeat one, the first after the last for Repeat all. */
+    private fun nextIndex(): Int = when {
+        currentIndex !in items.indices -> -1
+        repeat == Repeat.ONE -> currentIndex
+        currentIndex < items.lastIndex -> currentIndex + 1
+        repeat == Repeat.ALL -> 0
+        else -> -1
+    }
+
+    /**
+     * After the songs changed from [before], song [at] then: the song playing keeps its place in the new list and its slot,
+     * a moved file read on from the file it opened; taken out, the next song after it that stayed plays from its start, as
+     * Media3 goes on, or with none the queue ends at its last song. A next song scheduled that is no longer the next is
+     * taken back and the new one scheduled.
+     */
+    private fun settle(before: List<Projected>, at: Int) {
+        val uid = before.getOrNull(at)?.uid ?: return run { currentIndex = currentIndex.coerceAtMost(items.lastIndex) }
+        val now = items.indexOfFirst { it.uid == uid }
+        if (now < 0) {
+            val stayed = before.drop(at + 1).firstOrNull { old -> items.any { it.uid == old.uid } }
+            if (stayed != null) return start(items.indexOfFirst { it.uid == stayed.uid }, 0, uid)
+            currentIndex = items.lastIndex
+            currentUid()?.let { last -> tell { onSongStarted(last, lap = false, natural = false) } }
+            return end()
+        }
+        currentIndex = now
+        val waiting = next ?: return lookAhead()
+        val wanted = items.getOrNull(nextIndex())
+        if (wanted?.uid == waiting.uid && wanted.song.path == waiting.path) return
+        graph.stop(waiting.slot)
+        next = null
+        lookAhead()
+    }
+
+    /** Song [at] from [positionMs], told as a song started when it is not [before]'s. */
+    private fun start(at: Int, positionMs: Long, before: Long?) {
+        drop()
+        currentIndex = at
+        heldMs = positionMs
+        val uid = items[at].uid
+        if (uid != before) tell { onSongStarted(uid, lap = false, natural = false) }
+        if (playWhenReady) begin()
+    }
+
+    /**
+     * The song playing scheduled on slot 0 from [heldMs], playing now; from its end, it ended. One that cannot be read goes
+     * on to the next song, stops where it is, or waits for the Camp ([afterError]).
+     */
+    private fun begin() {
+        val item = items.getOrNull(currentIndex) ?: return
+        val format = graph.open(item.song.path)
+        if (format == null) {
+            failedInARow++
+            val at = nextIndex()
+            tell { onError(SlotError.UNREADABLE, at) }
+            when (val step = afterError(at, failedInARow, items.size, following())) {
+                is AfterError.Skip -> start(step.index, 0, currentUid())
+                AfterError.Stop -> setPlayWhenReady(false)
+                AfterError.Wait -> Unit
+            }
+            return
+        }
+        val segment = Segment(0, item.uid, item.song.path, format, (heldMs * format.sampleRate / 1000).coerceIn(0, format.frames))
+        current = segment
+        if (segment.fromFrame == format.frames) return ended(segment)
+        graph.setGain(0, volume)
+        graph.schedule(0, segment.path, segment.fromFrame) { entry { ended(segment) } }
+        play(0, null)
+        lookAhead()
+    }
+
+    private fun play(slot: Int, atNodeFrame: Long?) {
+        playedAtNs[slot] = graph.nowNs
+        startNode[slot] = graph.play(slot, atNodeFrame)
+    }
+
+    /**
+     * Once the song playing is [NEXT_AHEAD_MS] from its end, the next song on the other slot from the node sample after its
+     * last frame: by its last render, or by its start before one. A start not past the render by more than the IO buffer is
+     * left to [ended], and a song that cannot be read to its turn, which tells the error.
+     */
+    private fun lookAhead() {
+        val segment = current ?: return
+        if (next != null) return
+        val at = nextIndex().takeIf { it >= 0 } ?: return
+        val render = rendered(segment) ?: Render(0, startNode[segment.slot], 0)
+        val sampleRate = segment.format.sampleRate
+        val left = segment.format.frames - segment.fromFrame - render.frame
+        if (left * 1000 / sampleRate > NEXT_AHEAD_MS * rate || left * 1_000_000 / sampleRate <= graph.ioBufferUs * rate) return
+        val item = items[at]
+        if (unreadable?.let { it.first === segment && it.second == item } == true) return
+        val format = graph.open(item.song.path)
+        if (format == null) {
+            unreadable = segment to item
+            return
+        }
+        val waiting = Segment(1 - segment.slot, item.uid, item.song.path, format, 0)
+        next = waiting
+        graph.setGain(waiting.slot, volume)
+        graph.schedule(waiting.slot, waiting.path, 0) { entry { ended(waiting) } }
+        play(waiting.slot, render.nodeFrame + left)
+    }
+
+    /** The next song past its start (player time 0 or on) before the done of the one before came: it is the song playing. */
+    private fun promoteIfStarted() {
+        val waiting = next ?: return
+        if (rendered(waiting) != null) promote(waiting)
+    }
+
+    /** [waiting] plays on from the boundary: the slot before stops, and it is told as started after the song that ended. */
+    private fun promote(waiting: Segment) {
+        val at = nextIndex()
+        val uid = items[at].uid
+        val lap = at == currentIndex
+        current?.let { graph.stop(it.slot) }
+        current = waiting
+        next = null
+        currentIndex = at
+        heldMs = 0
+        tell { onSongStarted(uid, lap, natural = true) }
+        lookAhead()
+    }
+
+    /** [segment] played to its end: on to the next song, already scheduled or started now, or the queue's end. */
+    private fun ended(segment: Segment) {
+        if (segment !== current) return
+        val at = nextIndex()
+        if (at < 0) return end()
+        next?.let { return promote(it) }
+        val uid = items[at].uid
+        val lap = at == currentIndex
+        currentIndex = at
+        drop()
+        heldMs = 0
+        tell { onSongStarted(uid, lap, natural = true) }
+        begin()
+    }
+
+    /** The queue played to its end with Repeat off: it stops at the last song's end and tells the owner, who parks it (G6). */
+    private fun end() {
+        val lastMs = current?.let { it.format.frames * 1000 / it.format.sampleRate } ?: heldMs
+        drop()
+        heldMs = lastMs
+        silence()
+        tell { onEnded() }
+    }
+
+    private fun drop() {
+        listOfNotNull(current, next).map { it.slot }.distinct().forEach(graph::stop)
+        current = null
+        next = null
+    }
+
+    private fun silence() {
+        if (!sounded) return
+        sounded = false
+        tell { onPlayingChanged(false) }
+    }
+}

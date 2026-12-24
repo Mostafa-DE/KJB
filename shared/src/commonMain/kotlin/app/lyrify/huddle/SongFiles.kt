@@ -2,6 +2,11 @@
 
 package app.lyrify.huddle
 
+import app.lyrify.library.Song
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 import okio.Buffer
 import okio.HashingSink
 import okio.blackholeSink
@@ -139,6 +144,93 @@ interface FileServer {
     suspend fun deleteFile(owner: String, file: String): Boolean
 }
 
+/**
+ * A friend's song file as the screens ask for it: Android's SongFiles in :app, [NoSongFiles] on the iPhone until U2h
+ * and I2d bring its transfers. It grows with the screens that read it (U2c part 2).
+ */
+interface SongFilesPort {
+    /** "Get <name>'s copy": asks [friendId]'s phone for its copy of [song]; false when that did not go. */
+    suspend fun getCopy(friendId: String, song: CardSong): Boolean
+
+    /** Download or Get it, for the file [fileId] left on the server or another version of a song here. */
+    suspend fun download(fileId: String)
+
+    /** "Ask <name> to send it again" for the expired file [fileId]; false when that did not go. */
+    suspend fun askAgain(fileId: String): Boolean
+
+    /** Whether a saved song's copy at [path] is still on the disk. */
+    suspend fun onDisk(path: String): Boolean
+
+    /** Friends' files by id, as their cards say them (a kept postcard's file words). */
+    val cards: StateFlow<Map<String, IncomingFile>>
+
+    /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
+    val incoming: StateFlow<Map<String, IncomingFile>>
+
+    /** A full disk's Camp songs: their audio's hash by file id, while they only play, never saved (fx12). */
+    val streaming: StateFlow<Map<String, String>>
+
+    /** Save on the Camp song [fileId]'s temporary copy (fx14); Get it ([other]) saves it beside another version here (u6). */
+    suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer
+
+    /** Send to a friend's "Send the song file too": [song]'s file to [friendIds] with the card's [note]. */
+    suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer
+
+    /** No thanks to the friend's file [fileId] with another version of its song here (u6); false when that did not go. */
+    suspend fun decline(fileId: String): Boolean
+
+    /** "Get <name>'s copy" asks waiting on a friend's phone ([Want]). */
+    val wants: StateFlow<List<Want>>
+
+    /** Friends' asks to send a song again, the oldest first. */
+    val asks: StateFlow<List<ResendAsk>>
+
+    /**
+     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
+     * Null while the library cannot be read, which says nothing either way (fx16).
+     */
+    suspend fun canSend(ask: ResendAsk): Boolean?
+
+    /** Sends [ask]'s song to its friend; the ask goes. Null when it was answered already, so nothing is said. */
+    suspend fun sendAgain(ask: ResendAsk): Boolean?
+
+    /** Not now: [ask] goes, its friend told first. False, the ask kept, when that could not reach them. */
+    suspend fun dismiss(ask: ResendAsk): Boolean
+}
+
+/** No friend's song files: nothing goes, nothing comes. */
+object NoSongFiles : SongFilesPort {
+    override suspend fun getCopy(friendId: String, song: CardSong): Boolean = false
+
+    override suspend fun download(fileId: String) = Unit
+
+    override suspend fun askAgain(fileId: String): Boolean = false
+
+    override suspend fun onDisk(path: String): Boolean = false
+
+    override val cards: StateFlow<Map<String, IncomingFile>> = MutableStateFlow(emptyMap<String, IncomingFile>()).asStateFlow()
+
+    override val incoming: StateFlow<Map<String, IncomingFile>> = MutableStateFlow(emptyMap<String, IncomingFile>()).asStateFlow()
+
+    override val streaming: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap<String, String>()).asStateFlow()
+
+    override suspend fun keep(fileId: String, other: Boolean): KeepAnswer = KeepAnswer.NOT_SAVED
+
+    override suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer = SendAnswer.NO_ANSWER
+
+    override suspend fun decline(fileId: String): Boolean = false
+
+    override val wants: StateFlow<List<Want>> = MutableStateFlow(emptyList<Want>()).asStateFlow()
+
+    override val asks: StateFlow<List<ResendAsk>> = MutableStateFlow(emptyList<ResendAsk>()).asStateFlow()
+
+    override suspend fun canSend(ask: ResendAsk): Boolean? = null
+
+    override suspend fun sendAgain(ask: ResendAsk): Boolean? = null
+
+    override suspend fun dismiss(ask: ResendAsk): Boolean = false
+}
+
 /** What a bucket's link answered: its status and its bytes. */
 class Got(val status: Int, val bytes: ByteArray)
 
@@ -148,3 +240,65 @@ interface Bucket {
 
     suspend fun get(url: String, from: Long, to: Long): Got?
 }
+
+/**
+ * Where a received song file stands: waiting for its job (or Wi-Fi), arriving, saved, not to be had, or [HELD] on the server
+ * till the owner's Download, with "Download songs friends send me" off (fx13); or [OTHER_COPY], on the server till Get it or
+ * No thanks, as this phone has another version of the song (u6).
+ */
+enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD, OTHER_COPY }
+
+/**
+ * A song file a friend sent ([friendId]; none for a Camp's, which the Camp fetches): the card's [song] and [file], where it
+ * stands, how many of its records are [got], and the path it was [saved] at. A Camp's [temporary] copy (fx14) is saved in
+ * the app's own folder instead of the kjb folder, and goes on leave, end or the next start. The synced [lyrics] that came
+ * with it (4.3), till they go to the lyrics pipeline with the song saved; a temporary copy keeps them for Save. [had]: the
+ * same audio was on this phone already (u6), [saved] names that copy, and nothing was fetched or saved for it. [tries]: the
+ * runs whose save did not go, All files access given (c5). [yes]: another version of the song here, theirs was wanted all
+ * the same (Get <name>'s copy, or Get it to "Get theirs too?", c5): nothing else saves another version. [stalledAt]: since
+ * when a kept Camp song's upload brought none of it (council, Grok review). [card]: the friend's card as it was, while a
+ * Camp holds its file (c5 presence design): shown as it was (`SongFiles.cards`), and its row again when the Camp is over,
+ * unless the Camp's copy became that card's own.
+ */
+@Serializable
+data class IncomingFile(
+    val fileId: String,
+    val friendId: String?,
+    val song: CardSong,
+    val file: SongFile,
+    val stage: FileStage = FileStage.WAITING,
+    val got: Int = 0,
+    val saved: String? = null,
+    val at: Long = 0,
+    val temporary: Boolean = false,
+    val lyrics: CardLyrics? = null,
+    val had: Boolean = false,
+    val tries: Int = 0,
+    val yes: Boolean = false,
+    val stalledAt: Long = 0,
+    val card: IncomingFile? = null,
+)
+
+/**
+ * A friend's ask for a song, kept until it is sent or let go: "Ask <name> to send it again" ([CampSignalType.RESEND]) for
+ * the song file [fileId], [song] of [hash]; or "Get <name>'s copy" ([CampSignalType.WANT], item 140, neither [hash] nor
+ * [fileId]) while "Song requests from friends" is on Ask me, or when the copy could not go at once.
+ */
+@Serializable
+data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?, val fileId: String?, val at: Long)
+
+/**
+ * "Get <name>'s copy" asked of the friend [friendId] for [song] at [at] (item 140): waiting for their phone, until the song's
+ * file comes ([IncomingFile] of the same friend and song), or until they say it is [notHere], or [notNow] (fx13).
+ */
+@Serializable
+data class Want(val friendId: String, val song: CardSong, val at: Long, val notHere: Boolean = false, val notNow: Boolean = false)
+
+/** How a send went: sent (or under way), too big, the file not readable, or the server's no or none. */
+enum class SendAnswer { SENT, TOO_BIG, NOT_READ, REFUSED, NO_ANSWER }
+
+/**
+ * How a Camp's Save went (fx14, u6): saved, the same audio here already, another version here (asked first), not saved, or
+ * not saved as the library cannot be read now.
+ */
+enum class KeepAnswer { SAVED, HAD, OTHER_COPY, NOT_SAVED, NOT_READ }

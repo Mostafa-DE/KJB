@@ -51,6 +51,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
@@ -83,11 +87,25 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lyrify.library.SongRef
+import app.lyrify.library.displayTitle
+import app.lyrify.player.PlayerUi
+import app.lyrify.settings.LibrarySettings
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.player_close
+import app.lyrify.sharedui.player_favourite_failed
+import app.lyrify.sharedui.player_favourited
+import app.lyrify.sharedui.player_undo
+import app.lyrify.sharedui.player_unfavourited
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
 
 // Buttons
 
@@ -604,3 +622,80 @@ fun PlayPauseIcon(playing: Boolean, tint: Color, modifier: Modifier = Modifier) 
         Icon(painterOf(if (shown) glyph(Glyph.PAUSE_FILL) else glyph(Glyph.PLAY_ARROW_FILL)), contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize())
     }
 }
+
+/** The least tap target, 48 dp. */
+val TOUCH = 48.dp
+
+/** A round icon button [size] across; [container] and [tint] fill it (Insights' play buttons), [modifier] places it. */
+@Composable
+fun RoundButton(
+    icon: Int,
+    label: String,
+    modifier: Modifier = Modifier,
+    size: Dp = TOUCH,
+    iconSize: Dp = 26.dp,
+    container: Color = Color.Transparent,
+    tint: Color = LocalContentColor.current,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(size).clip(CircleShape).background(container).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
+    ) { Icon(painterOf(icon), contentDescription = null, tint = tint, modifier = Modifier.size(iconSize)) }
+}
+
+/**
+ * The chevron that closes the player ([onClose]), with TalkBack's dismiss on it: the labelled, clickable node TalkBack
+ * focuses, so the dismiss reaches it (review 2026-11-17: on the player's unnamed frame it never did).
+ */
+@Composable
+fun PlayerCloseButton(onClose: () -> Unit) {
+    val label = stringResource(Res.string.player_close)
+    ChromeIconButton(
+        glyph(Glyph.KEYBOARD_ARROW_DOWN),
+        label,
+        onClose,
+        modifier = Modifier.semantics {
+            dismiss(label) {
+                onClose()
+                true
+            }
+        },
+    )
+}
+
+/**
+ * The heart of [song]: whether it is a favourite, and its tap, which turns that over and says so with Undo ("Added to
+ * Favourites"). The player's second row's, and the Camp's row's on this phone's own copy (CampScreen.kt, fx5).
+ */
+@Composable
+fun rememberHeart(song: SongRef): Pair<Boolean, () -> Unit> {
+    val graph = LocalUiGraph.current
+    val toasts = LocalToasts.current
+    val scope = rememberCoroutineScope()
+    val favourites = remember(graph) { graph.favourites }
+    val favouriteSongs by favourites.songs.collectAsStateWithLifecycle(initialValue = emptyList())
+    val favourite = favouriteSongs.any { it.path == song.path }
+    return favourite to {
+        scope.launch {
+            if (!favourites.setSongs(listOf(song), !favourite)) {
+                toasts.show(Toast(getString(Res.string.player_favourite_failed), glyph(Glyph.SYNC_PROBLEM), Tone.ERROR))
+                return@launch
+            }
+            val undo = toasts.show(Toast(getString(if (favourite) Res.string.player_unfavourited else Res.string.player_favourited), glyph(Glyph.FAVORITE), action = getString(Res.string.player_undo)))
+            if (undo) favourites.setSongs(listOf(song), favourite)
+        }
+    }
+}
+
+/** The player's top bar: the chevron, "From ...", and "⋯". */
+val PLAYER_BAR = 64.dp
+
+/**
+ * The song's name on every player surface ([displayTitle]): the library's song's, else the tags of the file another app
+ * opened ([PlayerUi.named]), else the file's name.
+ */
+fun shownTitle(ui: PlayerUi, settings: LibrarySettings): String = ui.named?.let { displayTitle(it, settings) } ?: ui.item.song.path.substringAfterLast('/')
+
+/** The song playing as its extras know it: the library's file, else the queue's. */
+fun PlayerUi.path(): String = song?.path ?: item.song.path

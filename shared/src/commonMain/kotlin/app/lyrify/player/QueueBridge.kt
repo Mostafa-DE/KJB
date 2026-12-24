@@ -253,6 +253,12 @@ interface PlayerPort {
     fun applyAll(edits: List<Edit>) = edits.forEach(::apply)
 
     fun seek(index: Int, positionMs: Long)
+
+    /**
+     * The jump a queue edit made (the queue's song taken out): to the song at [index] from its start. An engine whose next
+     * song already sounds there may go on with it instead.
+     */
+    fun jumpAfterEdit(index: Int) = seek(index, 0)
 }
 
 /**
@@ -260,8 +266,9 @@ interface PlayerPort {
  * its place; a change to the queue playing reaches the player as a few edits ([plan]), however large, so the song
  * playing never stops; a song whose file moved is replaced with its new path ([Edit.Replace]), and one whose tags (an
  * edit's new title) or cover ([coverVersion]: its version in this process, by path) changed is handed again in place
- * ([refreshes]); a jump in the book ([QueueBook.jumps]) moves the player to the current song at its position. The player
- * moving on by itself comes back through [QueueBook.at], which leaves the player as it is.
+ * ([refreshes]); a jump in the book ([QueueBook.jumps]) moves the player to the current song at its position, and one an
+ * edit made ([QueueBook.leftJumps]) through [PlayerPort.jumpAfterEdit]. The player moving on by itself comes back
+ * through [QueueBook.at], which leaves the player as it is.
  *
  * The song playing that leaves (Remove from queue, the trash, a controller's remove, its file gone from the phone) is
  * never taken from under the player: it moves to the queue's song first, and only then the songs change. Media3 goes on
@@ -278,6 +285,7 @@ class QueueBridge(
 ) {
     private var loadedId: String? = null
     private var jumps: Long = 0
+    private var leftJumps: Long = 0
 
     /** The path the player was handed for each song it holds, by uid. */
     private var paths: Map<Long, String> = emptyMap()
@@ -309,12 +317,16 @@ class QueueBridge(
             port.load(projected, start, position)
             loadedId = queue.id
             jumps = book.jumps
+            leftJumps = book.leftJumps
             paths = projected.associate { it.uid to it.song.path }
             handed = now
             return
         }
         val jumped = book.jumps != jumps
+        // Every jump since the last sync an edit's: the player keeps a next song it already went on to.
+        val edited = book.leftJumps - leftJumps == book.jumps - jumps
         jumps = book.jumps
+        leftJumps = book.leftJumps
         val playing = port.loaded.getOrNull(port.index)
         val leaves = playing != null && projected.none { it.uid == playing }
         if (leaves) {
@@ -340,7 +352,9 @@ class QueueBridge(
         val edits = plan + refreshes(projected, handed, now, plan)
         handed = now
         if (edits.isNotEmpty()) port.applyAll(edits)
-        if (jumped && !leaves && start >= 0) port.seek(start, position)
+        if (jumped && !leaves && start >= 0) {
+            if (edited) port.jumpAfterEdit(start) else port.seek(start, position)
+        }
     }
 }
 

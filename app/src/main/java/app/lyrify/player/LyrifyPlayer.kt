@@ -164,9 +164,6 @@ fun moveOf(seekCommand: Int): Move? = when (seekCommand) {
     else -> null
 }
 
-/** The jumps of the seek buttons ("Skip amounts"), for the session's seek back and forward. */
-data class SkipAmounts(val backMs: Long, val forwardMs: Long)
-
 /**
  * The player the media session sees: a facade KJB owns over a [PlaybackEngine], so the notification, the lock screen,
  * Bluetooth, the widget and Auto all read one player that never changes identity, whichever engine plays (A2 adds a

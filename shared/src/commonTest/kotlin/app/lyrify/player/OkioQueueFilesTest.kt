@@ -1,0 +1,219 @@
+package app.lyrify.player
+
+import app.lyrify.library.SongRef
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
+import okio.Path
+import okio.Source
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertContentEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * The iPhone's `queues.json` and `playback.json` ([OkioQueueFiles]), held to what QueueFiles, QueuesSerializer and
+ * PlaceFile do on Android (:app's QueueStoreTest). Made-up names only.
+ */
+class OkioQueueFilesTest {
+    private val files = FileSystem.SYSTEM
+    private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-queues-${Random.nextLong().toULong()}").also { files.createDirectories(it) }
+    private val queuesFile = folder / "datastore" / "queues.json"
+    private val placeFile = folder / "playback.json"
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val log = MutableStateFlow<List<String>>(emptyList())
+    private val logged: List<String> get() = log.value
+
+    @AfterTest
+    fun close() {
+        scope.cancel()
+        files.deleteRecursively(folder)
+    }
+
+    private fun queues(backupDir: Path = folder, fileSystem: FileSystem = files) = OkioQueueFiles(fileSystem, queuesFile, placeFile, backupDir, scope, Dispatchers.Default, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+
+    private fun write(path: Path, text: String) {
+        files.createDirectories(checkNotNull(path.parent))
+        files.write(path) { writeUtf8(text) }
+    }
+
+    private fun read(path: Path): String = files.read(path) { readUtf8() }
+
+    private fun names(): Set<String> = files.list(folder).map { it.name }.toSet()
+
+    private fun song(name: String, id: Long? = null) = SongRef("/storage/emulated/0/Music/$name.flac", id)
+
+    /** A book with a playing album queue, shuffled, and a recent folder queue. */
+    private fun book(): QueueBook {
+        var book = QueueBook().play((1..4).map { song("Paper Lantern $it", it.toLong()) }, 1, QueueSource(SourceKind.ALBUM, "album:lantern", "Paper Lantern"), now = 10).book
+        book = book.play((1..3).map { song("Rips $it") }, 0, QueueSource(SourceKind.FOLDER, "folder:Music/Rips", "Rips"), now = 20).book.place(0, 4_000)
+        return book.resume(book.recent.single(), now = 40).book.toggleShuffle(Random(5)).place(1, 75_000)
+    }
+
+    @Test
+    fun `the iPhone's queues file reads back the same book and place as Android's JSON`() = runBlocking {
+        val book = book()
+        val playing = checkNotNull(book.current)
+        val place = PlaybackPlace(playing.id, playing.items[2].uid, 9_000, Repeat.ALL, at = 60)
+        // [book] and [place] as Android's QueuesSerializer and PlaceFile encode them, pinned as text on 2026-12-21.
+        write(queuesFile, ANDROID_QUEUES)
+        write(placeFile, """{"queueId":"q1","uid":4,"positionMs":9000,"repeat":"ALL","at":60}""")
+        val queues = queues()
+        assertEquals(withPlace(book.copy(jumps = 0), place) to Repeat.ALL, queues.load())
+        assertEquals(ANDROID_QUEUES, read(queuesFile))
+
+        // Written back as Android writes them: the same text, and the place whole with nothing left aside.
+        val next = book.place(0, 1_000)
+        assertTrue(queues.saveBook(next))
+        assertEquals(QueuesJson.encode(next), read(queuesFile))
+        queues.savePlace(place.copy(positionMs = 12_000))
+        assertEquals(PlaybackJson.encode(place.copy(positionMs = 12_000)), read(placeFile))
+        assertEquals(setOf("datastore", "playback.json"), names())
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a place file that is not JSON is no place and the queues open at their own places`() = runBlocking {
+        val book = book()
+        write(queuesFile, QueuesJson.encode(book))
+        write(placeFile, "{broken")
+        assertEquals(book.copy(jumps = 0) to Repeat.OFF, queues().load())
+        assertEquals(listOf("playback place unreadable (7 chars)"), logged)
+    }
+
+    @Test
+    fun `a queues file that is not JSON is kept aside with its note and the book starts empty`() = runBlocking {
+        write(folder / "queues-corrupt-1.json", "an older copy")
+        write(queuesFile, "[not queues]")
+        val queues = queues()
+        assertEquals(QueueBook() to Repeat.OFF, queues.load())
+        assertEquals(setOf("datastore", "queues-started-over", "queues-corrupt-1800000000000.json"), names())
+        assertEquals("[not queues]", read(folder / "queues-corrupt-1800000000000.json"))
+        assertEquals(listOf("queues unreadable: kept as queues-corrupt-1800000000000.json (12 bytes), starting over"), logged)
+        assertTrue(queues.saveBook(book()))
+        assertEquals(QueuesJson.encode(book()), read(queuesFile))
+    }
+
+    @Test
+    fun `a place that cannot be written leaves the one before and nothing aside`() = runBlocking {
+        val place = PlaybackPlace("q1", 2, 9_000, Repeat.ONE, at = 3)
+        val queues = queues()
+        queues.savePlace(place)
+        // A folder where the place is written aside: the write fails.
+        files.createDirectory(folder / "playback.json.tmp")
+        queues.savePlace(place.copy(positionMs = 1))
+        assertEquals(PlaybackJson.encode(place), read(placeFile))
+        assertTrue(logged.single().startsWith("playback place not written ("))
+        assertFalse(files.exists(folder / "playback.json.tmp"))
+    }
+
+    @Test
+    fun `a queues file that cannot be written is tried 4 times in all and then gives false and never throws`() = runBlocking {
+        write(folder / "datastore", "a file where the folder should be")
+        assertFalse(queues().saveBook(book()))
+        assertEquals(4, logged.count { it.startsWith("queues not written: ") })
+    }
+
+    @Test
+    fun `two places written at once land whole as one or the other with nothing aside`() = runBlocking {
+        val queues = queues()
+        val one = PlaybackPlace("q1", 2, 9_000, Repeat.ONE, at = 3)
+        val other = PlaybackPlace("q2", 5, 61_000, Repeat.ALL, at = 4)
+        repeat(300) {
+            listOf(one, other).map { scope.async { queues.savePlace(it) } }.awaitAll()
+            assertTrue(read(placeFile) in setOf(PlaybackJson.encode(one), PlaybackJson.encode(other)))
+            assertEquals(setOf("playback.json"), names())
+        }
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a queues file kept aside on a full disk stays as it is and the read fails`() = runBlocking {
+        write(queuesFile, "[not queues]")
+        // The note cannot be made where it goes.
+        files.createDirectory(folder / "queues-started-over")
+        assertIs<IOException>(runCatching { queues().load() }.exceptionOrNull())
+        assertContentEquals("[not queues]".encodeToByteArray(), files.read(queuesFile) { readByteArray() })
+        assertEquals(setOf("datastore", "queues-started-over"), names())
+    }
+
+    @Test
+    fun `a longer place file left aside by a crash is written over whole`() = runBlocking {
+        write(folder / "playback.json.tmp", "x".repeat(5_000))
+        val place = PlaybackPlace("q1", 2, 9_000, Repeat.ONE, at = 3)
+        queues().savePlace(place)
+        assertEquals(PlaybackJson.encode(place), read(placeFile))
+        assertEquals(setOf("playback.json"), names())
+    }
+
+    @Test
+    fun `a queues file kept aside makes its backup folder when there is none`() = runBlocking {
+        write(queuesFile, "[not queues]")
+        val aside = folder / "aside"
+        assertEquals(QueueBook() to Repeat.OFF, runCatching { queues(backupDir = aside).load() }.getOrNull())
+        assertEquals(setOf("queues-started-over", "queues-corrupt-1800000000000.json"), files.listOrNull(aside).orEmpty().map { it.name }.toSet())
+    }
+
+    @Test
+    fun `a folder where the place file goes is no place as on Android`() = runBlocking {
+        val book = book()
+        write(queuesFile, QueuesJson.encode(book))
+        files.createDirectories(placeFile)
+        assertEquals(book.copy(jumps = 0) to Repeat.OFF, queues().load())
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a place said at once while one is on its way returns on a one thread main`() = runBlocking {
+        val main = Dispatchers.Default.limitedParallelism(1)
+        val core = PlayerCore(queues(), CoroutineScope(scope.coroutineContext + main), wall = { 70 })
+        core.ready.first { it }
+        val done = CompletableDeferred<Unit>()
+        // As on the iPhone's main thread: a launched write starts and leaves for io, then the session's end writes at once.
+        scope.launch(main) {
+            core.savePlace(2, 1_000)
+            yield()
+            core.savePlaceNow(3, 2_000)
+            done.complete(Unit)
+        }
+        assertNotNull(withTimeoutOrNull(5_000) { done.await() }, "savePlaceNow still blocked")
+        assertEquals(PlaybackJson.encode(PlaybackPlace(null, 3, 2_000, Repeat.OFF, at = 70)), read(placeFile))
+    }
+
+    @Test
+    fun `a place file the phone cannot read is no place and is logged`() = runBlocking {
+        val book = book()
+        write(queuesFile, QueuesJson.encode(book))
+        write(placeFile, PlaybackJson.encode(PlaybackPlace("q1", 2, 9_000, Repeat.ONE, at = 3)))
+        val refusing = object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = if (file == placeFile) throw IOException("denied") else super.source(file)
+        }
+        assertEquals(book.copy(jumps = 0) to Repeat.OFF, queues(fileSystem = refusing).load())
+        assertEquals(listOf("playback place not readable (IOException)"), logged)
+    }
+
+    private companion object {
+        const val ANDROID_QUEUES: String = """{"schemaVersion":1,"current":"q1","recent":["q2"],"saved":[],"nextId":3,"nextUid":8,"queues":[""" +
+            """{"id":"q1","source":{"kind":"ALBUM","key":"album:lantern","name":"Paper Lantern"},"index":1,"positionMs":75000,"updatedAt":40,"startedAt":10,"unshuffled":[2,3,4,1],"items":[{"uid":2,"path":"/storage/emulated/0/Music/Paper Lantern 2.flac","mediaStoreId":2,"sourceIndex":1},{"uid":3,"path":"/storage/emulated/0/Music/Paper Lantern 3.flac","mediaStoreId":3,"sourceIndex":2},{"uid":4,"path":"/storage/emulated/0/Music/Paper Lantern 4.flac","mediaStoreId":4,"sourceIndex":3},{"uid":1,"path":"/storage/emulated/0/Music/Paper Lantern 1.flac","mediaStoreId":1,"sourceIndex":0}]}""" +
+            """,{"id":"q2","source":{"kind":"FOLDER","key":"folder:Music/Rips","name":"Rips"},"index":0,"positionMs":4000,"updatedAt":40,"startedAt":20,"items":[{"uid":5,"path":"/storage/emulated/0/Music/Rips 1.flac","sourceIndex":0},{"uid":6,"path":"/storage/emulated/0/Music/Rips 2.flac","sourceIndex":1},{"uid":7,"path":"/storage/emulated/0/Music/Rips 3.flac","sourceIndex":2}]}]}"""
+    }
+}

@@ -28,6 +28,7 @@ import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayEvents
 import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.FriendsSource
+import app.lyrify.ui.picture
 import app.lyrify.widget.centerCrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -270,14 +271,14 @@ object HuddleGraph {
         return SharedPlays({ path, at -> scope.launch { shared(app, path)?.let { (song, favourite) -> huddle(app).played(song, at, favourite) } } }) { path, state, positionMs, at ->
             huddle(app).listening(state, positionMs, at, coverOf = {
                 // Read as the notification reads it, square from its middle as the widget's (sharpCover), at the best of
-                // COVER_QUALITIES within Messages.COVER_MAX_BYTES: NoArt for a song without a cover of its own, or one no
-                // quality fits; null for one not read now.
+                // Messages.COVER_QUALITIES within Messages.COVER_MAX_BYTES: NoArt for a song without a cover of its own, or
+                // one no quality fits; null for one not read now.
                 (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library?.song(path)?.let { song ->
                     withContext(Dispatchers.IO) {
                         CarCovers.read<CoverFound<ByteArray>>(app, coverUri(CarCovers.uris(app), song), { own ->
                             val crop = centerCrop(own.width, own.height, 1f)
                             val square = Bitmap.createBitmap(own, crop.x, crop.y, crop.width, crop.height).let { if (it.width > Messages.COVER_PX) it.scale(Messages.COVER_PX, Messages.COVER_PX) else it }
-                            COVER_QUALITIES.asSequence().map { quality -> ByteArrayOutputStream().also { out -> square.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray() }
+                            Messages.COVER_QUALITIES.asSequence().map { quality -> ByteArrayOutputStream().also { out -> square.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray() }
                                 .firstOrNull { it.size in 1..Messages.COVER_MAX_BYTES }?.let { jpeg -> CoverFound.Own(jpeg) } ?: CoverFound.NoArt
                         }) { CoverFound.NoArt }
                     }
@@ -285,18 +286,6 @@ object HuddleGraph {
             }) { shared(app, path, now = true) }
         }
     }
-
-    /**
-     * The photo your profile carries (4.3, av1) from [square], the circle's square the owner cut: at [Messages.PHOTO_PX], else
-     * [Messages.COVER_PX], at the best of [COVER_QUALITIES] within [Messages.PHOTO_MAX_BYTES]; null when none fits.
-     */
-    fun photoOf(square: Bitmap): NowCover? = listOf(Messages.PHOTO_PX, Messages.COVER_PX).asSequence().flatMap { px ->
-        val scaled = if (square.width > px) square.scale(px, px) else square
-        COVER_QUALITIES.asSequence().map { quality -> ByteArrayOutputStream().also { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray() }
-    }.firstOrNull { it.size in 1..Messages.PHOTO_MAX_BYTES }?.let(::NowCover)
-
-    /** The JPEG qualities a now's cover is tried at ([plays]), the best first. */
-    private val COVER_QUALITIES = listOf(85, 70, 55, 40)
 
     /**
      * The song at [path] as friends get it, and whether it is a favourite: music only (no audiobook, podcast or book), its

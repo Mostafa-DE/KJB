@@ -1,9 +1,21 @@
 package app.lyrify.ui
 
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.lib_length_hours
+import app.lyrify.sharedui.lib_length_minutes
+import app.lyrify.sharedui.tones_seconds
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import org.jetbrains.compose.resources.getPluralString
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 
 /** Pins the locale, zone and 12 or 24-hour clock setting the English strings were taken from Android in. */
 internal expect fun pinFormats(language: String, country: String, zoneId: String, hour24: Boolean)
@@ -176,9 +188,117 @@ internal fun aSignedNumberMatchesAndroid() {
     assertEquals("+6", signedNumber(6), "high")
 }
 
+/** DateUtils' date with the month abbreviated, its weekday and year as asked, on the day as it starts in New York. */
+internal fun aDayMatchesAndroid() {
+    pin()
+    val monday = LocalDate(2026, 11, 23)
+    assertEquals("Nov 23", dayText(monday), "day")
+    assertEquals("Mon, Nov 23", dayText(monday, weekday = true), "weekday")
+    assertEquals("Nov 23, 2026", dayText(monday, year = true), "year")
+    assertEquals("Mon, Nov 23, 2026", dayText(monday, weekday = true, year = true), "weekday and year")
+    // The day clocks go forward in New York, which starts at midnight all the same.
+    assertEquals("Sun, Mar 8", dayText(LocalDate(2026, 3, 8), weekday = true), "spring forward")
+    assertEquals("Jan 1, 2027", dayText(LocalDate(2027, 1, 1), year = true), "new year")
+    assertEquals("Nov 3", dayText(LocalDate(2026, 11, 3)), "one-digit day")
+    // FORMAT_NO_YEAR: a day of another year without its year when none is asked.
+    assertEquals("Nov 23", dayText(LocalDate(2025, 11, 23)), "a year before")
+}
+
+/** DateUtils' FORMAT_SHOW_DATE: the month in full, the year only for another year's day than now's, in New York. */
+internal fun aFullDateMatchesAndroid() {
+    pin()
+    assertEquals("June 15", fullDate(at(2026, 6, 15, 12, 0), now), "this year")
+    assertEquals("March 3", fullDate(at(2026, 3, 3, 0, 30), now), "one-digit day, just past midnight")
+    assertEquals("November 23, 2025", fullDate(at(2025, 11, 23, 12, 0), now), "a year before")
+    assertEquals("January 1, 2027", fullDate(at(2027, 1, 1, 12, 0), now), "a year after")
+    assertEquals("June 15", fullDate(at(2026, 6, 16, 2, 0, TimeZone.UTC), now), "still the 15th in New York")
+    assertEquals("December 31", fullDate(at(2026, 12, 31, 23, 30), now), "still this year in New York, the next in UTC")
+}
+
+/**
+ * Song info's date: DateUtils' date with the month abbreviated and the year, on the phone's clock. Its zone is
+ * kotlinx-datetime's, which pinFormats does not pin on the iPhone, so the times are the phone's own.
+ */
+internal fun aSongInfoDateMatchesAndroid() {
+    pin()
+    val here = TimeZone.currentSystemDefault()
+    assertEquals("Nov 4, 2026", dateText(at(2026, 11, 4, 12, 0, here)), "a day")
+    assertEquals("Jan 1, 2027", dateText(at(2027, 1, 1, 0, 0, here)), "new year's midnight")
+    assertEquals("Dec 31, 2025", dateText(at(2025, 12, 31, 23, 59, here)), "a minute before")
+}
+
+/** The day turns as Your listening's does (stats/Listening.kt's dayOf, ListeningTest): at the next day's first moment. */
+internal fun aDayTurnsAtTheNextDaysFirstMoment() {
+    val berlin = TimeZone.of("Europe/Berlin")
+    val hour = 3_600_000L
+    // A minute before midnight.
+    val sunday = at(2026, 11, 15, 23, 59, berlin)
+    assertEquals(Day(LocalDate(2026, 11, 15), at(2026, 11, 16, 0, 0, berlin)), dayOf(sunday, berlin))
+    assertEquals(LocalDate(2026, 11, 16), dayOf(dayOf(sunday, berlin).nextStart, berlin).date)
+    // Berlin's clocks went forward on 29 March 2026 (a 23 hour day) and back on 25 October (25 hours).
+    assertEquals(23 * hour, dayOf(at(2026, 3, 29, 0, 0, berlin), berlin).nextStart - at(2026, 3, 29, 0, 0, berlin))
+    assertEquals(25 * hour, dayOf(at(2026, 10, 25, 0, 0, berlin), berlin).nextStart - at(2026, 10, 25, 0, 0, berlin))
+    // São Paulo's clocks jumped from midnight to 01:00 on 4 November 2018: Saturday 23:59 turns a minute later, at 01:00.
+    val saoPaulo = TimeZone.of("America/Sao_Paulo")
+    val night = at(2018, 11, 3, 23, 59, saoPaulo)
+    assertEquals(Day(LocalDate(2018, 11, 3), night + 60_000), dayOf(night, saoPaulo))
+    assertEquals(LocalDate(2018, 11, 4), dayOf(night + 60_000, saoPaulo).date)
+}
+
 internal fun aMonthAndYearMatchesAndroid() {
     pin()
     assertEquals("Nov 2026", monthYear(at(2026, 11, 15, 12, 0)), "november")
     assertEquals("Mar 2025", monthYear(at(2025, 3, 15, 12, 0)), "march")
     assertEquals("Nov 2026", monthYear(at(2026, 12, 1, 2, 0, TimeZone.UTC)), "still november in new york")
+}
+
+/** A song row's length (LN1), as the player's clock writes it, and TalkBack's words for it: each part but those at none. */
+internal suspend fun songLengthsReadAsTheRowsDo() {
+    pin()
+    assertEquals("5:07", rowLength(307_000))
+    assertEquals("0:01", rowLength(1_000))
+    assertEquals("59:59", rowLength(3_599_999))
+    assertEquals("1:02:13", rowLength(3_733_000))
+    // MediaStore's 0 for a length it could not read, and under a second, which would say "0:00".
+    assertNull(rowLength(0))
+    assertNull(rowLength(-1))
+    assertNull(rowLength(999))
+    // The player's labels show the start, and a position read before the song begins, as no time.
+    assertEquals("0:00", clock(0))
+    assertEquals("0:00", clock(-5_000))
+    assertEquals("1:00:00", clock(3_600_000))
+    val (hours, minutes, seconds) = listOf(Res.plurals.lib_length_hours, Res.plurals.lib_length_minutes, Res.plurals.tones_seconds)
+    assertEquals(listOf(minutes to 5, seconds to 7), spokenLength(307_000))
+    assertEquals(listOf(hours to 1, minutes to 2, seconds to 13), spokenLength(3_733_000))
+    assertEquals(listOf(minutes to 3), spokenLength(180_000))
+    assertEquals(listOf(hours to 1, seconds to 5), spokenLength(3_605_000))
+    assertEquals(listOf(seconds to 45), spokenLength(45_900))
+    // A length the row hides is not said either.
+    assertEquals(emptyList(), spokenLength(0))
+    assertEquals(emptyList(), spokenLength(999))
+    assertEquals(emptyList(), spokenLength(-61_000))
+    assertEquals(
+        listOf("1 hour", "2 hours", "1 minute", "2 minutes", "1 second", "2 seconds"),
+        listOf(hours, minutes, seconds).flatMap { words -> listOf(1, 2).map { getPluralString(words, it, plainNumber(it.toLong())) } },
+    )
+}
+
+/**
+ * Huddle's card times, on New York's clock: a card that came today says its time, from just past midnight on; one from
+ * yesterday, up to a minute before midnight, says Yesterday; "ago" goes by the minute. Today is the real date there.
+ */
+internal fun aCardsTimeIsItsClockTodayAndItsDayBefore() {
+    pin()
+    fun on(date: LocalDate, hour: Int, minute: Int, second: Int = 0) = LocalDateTime(date, LocalTime(hour, minute, second)).toInstant(newYork).toEpochMilliseconds()
+    fun today() = Clock.System.now().toLocalDateTime(newYork).date
+    // whenSent reads the clock itself: a run across New York's midnight reads its four times again on the new date.
+    fun times(today: LocalDate): List<String> {
+        val yesterday = today.minus(1, DateTimeUnit.DAY)
+        val tenPast = on(today, 0, 10)
+        return listOf(whenSent(on(today, 0, 0, 30), tenPast), whenSent(on(today, 12, 0), tenPast), whenSent(on(yesterday, 23, 59, 30), tenPast), whenSent(on(yesterday, 12, 0), tenPast))
+    }
+    val date = today()
+    val read = times(date).takeIf { today() == date } ?: times(today())
+    assertEquals(listOf("12:00 AM", "12:00 PM", "Yesterday", "Yesterday"), read, "just past midnight, noon today, just before midnight, noon yesterday")
+    assertEquals("5 minutes ago", ago(now - 5 * MINUTE_MS, now), "5 minutes")
 }

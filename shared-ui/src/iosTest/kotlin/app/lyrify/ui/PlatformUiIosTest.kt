@@ -5,6 +5,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
@@ -14,15 +20,69 @@ import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import app.lyrify.huddle.NowCover
+import app.lyrify.widget.CropRect
 import kotlinx.coroutines.CancellationException
 import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
-/** What the shared screens take from the iPhone through PlatformUi: its back swipe and VoiceOver (u-plan.md, U1d). */
+/** What the shared screens take from the iPhone: its back swipe, VoiceOver (u-plan.md, U1d) and its one root (U1e). */
 @OptIn(ExperimentalTestApi::class)
 class PlatformUiIosTest {
+    @Test
+    fun `Huddle's glyph reads as its vector with the friends and the note HuddleButton cuts apart and an id no glyph has as nothing`() = runComposeUiTest {
+        var names = emptyList<String>()
+        var none = listOf(-1, -1)
+        setContent {
+            names = vectorOf(glyph(Glyph.HUDDLE)).root.filterIsInstance<VectorPath>().map { it.name }
+            none = listOf(0, Glyph.entries.size + 1).map { vectorOf(it).root.size }
+        }
+        waitForIdle()
+        assertEquals(listOf("friends", "note"), names)
+        assertEquals(listOf(0, 0), none)
+    }
+
+    @Test
+    fun `a friend's cover decodes to its picture and one that is not a picture to none`() {
+        // A 3 by 2 PNG.
+        val png = intArrayOf(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 2, 0, 0, 0, 18, 22, 241, 77, 0, 0, 0, 16, 73, 68, 65, 84, 120, 218, 99, 56, 161, 17, 5, 65, 12, 112, 22, 0, 80, 0, 7, 189, 80, 172, 182, 209, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130).map { it.toByte() }.toByteArray()
+        assertEquals(3 to 2, NowCover(png).picture?.let { it.width to it.height })
+        assertNull(NowCover(byteArrayOf(1, 2, 3)).picture)
+    }
+
+    @Test
+    fun `a picture is a JPEG of its own width and height and px across when a square is wider`() {
+        val red = ImageBitmap(3, 2).also { Canvas(it).drawRect(0f, 0f, 3f, 2f, Paint().apply { color = Color.Red }) }
+        val jpeg = red.jpeg(128, 90)
+        assertEquals(listOf(0xFF, 0xD8, 0xFF), jpeg.take(3).map { it.toInt() and 0xFF })
+        val made = NowCover(jpeg).picture
+        assertEquals(3 to 2, made?.let { it.width to it.height })
+        val middle = made!!.toPixelMap()[1, 1]
+        assertTrue(middle.red > 0.8f && middle.green < 0.2f && middle.blue < 0.2f, "$middle")
+        assertEquals(128 to 128, NowCover(ImageBitmap(300, 300).jpeg(128, 90)).picture?.let { it.width to it.height })
+    }
+
+    @Test
+    fun `the circle's square is cut pixel for pixel and one not inside the picture is refused`() {
+        // 4 by 3, every pixel its own colour.
+        val picture = ImageBitmap(4, 3).also { bitmap ->
+            val canvas = Canvas(bitmap)
+            for (x in 0 until 4) for (y in 0 until 3) canvas.drawRect(x.toFloat(), y.toFloat(), x + 1f, y + 1f, Paint().apply { color = Color(x * 60, y * 100, 255 - x * 40) })
+        }
+        val source = picture.toPixelMap()
+        val cut = picture.cropped(CropRect(1, 1, 2, 2)).toPixelMap()
+        assertEquals(2 to 2, cut.width to cut.height)
+        for (x in 0 until 2) for (y in 0 until 2) assertEquals(source[x + 1, y + 1], cut[x, y], "($x, $y)")
+        for (square in listOf(CropRect(-1, 0, 2, 2), CropRect(0, -1, 2, 2), CropRect(3, 0, 2, 2), CropRect(0, 2, 2, 2))) {
+            assertFailsWith<IllegalArgumentException>("$square") { picture.cropped(square) }
+        }
+    }
+
     @Test
     fun `a back swipe's moves reach PredictiveBack with their edge and it ends in Back or a cancel`() = runComposeUiTest {
         val back = DirectNavigationEventInput()
@@ -43,7 +103,7 @@ class PlatformUiIosTest {
     }
 
     @Test
-    fun `a swipe under way when PredictiveBack leaves ends in a cancel and the next back is the one under it's`() = runComposeUiTest {
+    fun `a swipe under way when PredictiveBack leaves ends in a cancel and the next back goes to the one under it`() = runComposeUiTest {
         val back = DirectNavigationEventInput()
         var shown by mutableStateOf(true)
         val ends = mutableListOf<String>()
@@ -59,6 +119,44 @@ class PlatformUiIosTest {
         back.backCompleted()
         waitForIdle()
         assertEquals(listOf("cancelled", "outer back"), ends)
+    }
+
+    @Test
+    fun `BackHandler takes a back while enabled and the one under it takes the next once it is not`() = runComposeUiTest {
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        var enabled by mutableStateOf(true)
+        val ends = mutableListOf<String>()
+        setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner) {
+                PredictiveBack { events ->
+                    events.collect {}
+                    ends += "outer back"
+                }
+                BackHandler(enabled) { ends += "back" }
+            }
+        }
+        waitForIdle()
+        back.backCompleted()
+        waitForIdle()
+        enabled = false
+        waitForIdle()
+        back.backCompleted()
+        waitForIdle()
+        assertEquals(listOf("back", "outer back"), ends)
+    }
+
+    @Test
+    fun `the iPhone's one root provides a live LocalToasts`() = runComposeUiTest {
+        var seen: ToastState? = null
+        val failure = runCatching {
+            setContent { KjbRoot { seen = LocalToasts.current } }
+            waitForIdle()
+        }.exceptionOrNull()
+        assertNull(failure, failure?.toString())
+        assertTrue(seen != null && seen !== ToastState.Detached)
     }
 
     @Test

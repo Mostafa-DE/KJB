@@ -8,30 +8,49 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
-import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.FriendPlay
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleFiles
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleLog
+import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.Messages
+import app.lyrify.huddle.Received
 import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFilesPort
+import app.lyrify.huddle.cardMatcher
 import app.lyrify.settings.DockTab
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 /**
  * A friend's card opened (fx8, the owner's r5: a friend's card said Not in your library while its file came): the chip says
@@ -97,6 +116,12 @@ class ReceivedCardTest {
     }
 
     @Test
+    fun aListsChipSaysHowManyOfItsSongsAreHereOfHowMany() {
+        compose.setContent { Shell { HaveChip(null, some = 3 to 12) } }
+        compose.onNodeWithText("3 of 12 in your library").assertExists()
+    }
+
+    @Test
     fun aSongWhoseAudioIsAlreadyHereReadsAsAnySongInYourLibraryAndItsButtonIsPlay() {
         // u6 round 3, the owner's pick A: In your library with its check, as any received song you have, never "Already in
         // your library" (Camp Save's toast keeps those words).
@@ -115,9 +140,9 @@ class ReceivedCardTest {
                 }
             }
         }
-        assertEquals(2, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_found))).fetchSemanticsNodes().size)
+        assertEquals(2, compose.onAllNodes(hasText(sharedWords("huddle_found"))).fetchSemanticsNodes().size)
         assertEquals(1, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_not_found))).fetchSemanticsNodes().size)
-        assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_file_had))).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodes(hasText(sharedWords("huddle_file_had"))).fetchSemanticsNodes().size)
         // Its copy gone (the library no longer lists it): Get Wren's copy, never a Play that does nothing (council).
         compose.onNodeWithText("Get Wren's copy").assertIsEnabled()
     }
@@ -148,7 +173,7 @@ class ReceivedCardTest {
             compose.waitForIdle()
             HuddleGraph.unmetered.value = true
             compose.waitForIdle()
-            compose.onNodeWithText(compose.activity.getString(R.string.huddle_get_getting)).assertExists()
+            compose.onNodeWithText("Getting the song…").assertExists()
             HuddleGraph.unmetered.value = false
             compose.waitForIdle()
             compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()
@@ -158,9 +183,160 @@ class ReceivedCardTest {
         }
     }
 
+    @Test
+    fun aFriendsCardSaysTheirSongByItsArtistAndACardThatCameTodayItsTime() {
+        // The shared helpers' call sites (U2d0b): Listening now's card says the song by its artist to TalkBack, and a card
+        // from a friend says the time it came today.
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        val now = System.currentTimeMillis()
+        val received = Received("m1", "f-wren", now, Card(CardKind.SONG, listOf(lantern)))
+        compose.setContent {
+            Shell {
+                Column {
+                    FriendCard(FriendNow(wren, FriendPlay("f-wren", now, lantern), playing = true), PeekOffer.Missing, null, "Wren", onPlay = {}, onOpen = {}, onSend = {}, onMore = {})
+                    FromCard(received, wren, now, null, Modifier, onOpen = {}, onSendBack = {}, onHide = {})
+                }
+            }
+        }
+        compose.onNode(hasContentDescription("Wren, Playing now, Paper Lantern by Kit Calloway", substring = true)).assertExists()
+        compose.onNodeWithText("· " + clockTime(now), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun anInviteFromAPlaylistWithNoSongsLeftOpensAndNamesThePlaylist() {
+        // The invite reads a song only for a song's card (Send to a friend closes on an empty playlist first, HuddleSheets.kt).
+        // Any failure to open is caught, so it fails by assertion.
+        val failure = runCatching {
+            compose.setContent { Shell { InviteTicketSheet(Card(CardKind.PLAYLIST, emptyList(), name = "Night Ferry"), onDismiss = {}) } }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Playlist · Night Ferry", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        }.exceptionOrNull()
+        assertNull(failure?.toString(), failure)
+        compose.onNodeWithText("Invite a friend").assertExists()
+    }
+
+    @Test
+    fun anAlbumsGetItAsksTheFriendsPhoneThroughTheGraphsSongFiles() {
+        // u-plan.md U2e: the card opened reads friends' song files through UiGraph, so the iPhone's asks go its own way.
+        val activity = compose.activity
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
+        val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 180_000)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleLog
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) }
+            assertTrue(history.keep(listOf(Received("c-glass", wren.id, System.currentTimeMillis(), Card(CardKind.ALBUM, listOf(lantern, bell), name = "Harbour Glass"))), playsFrom = 0))
+        }
+        val asked = mutableListOf<Pair<String, CardSong>>()
+        try {
+            compose.setContent {
+                Shell(graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow<CardMatcher?>(cardMatcher(emptyList()))
+                        override val songFiles = object : SongFilesPort by app.songFiles {
+                            override suspend fun getCopy(friendId: String, song: CardSong): Boolean = true.also { asked += friendId to song }
+                        }
+                    }
+                }) {
+                    ReceivedHost("c-glass", onPlayer = {}, onSendBack = {}, onClose = {})
+                }
+            }
+            // Bounded, so a card that never opens fails by the count below.
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Get it")).fetchSemanticsNodes().size == 2 } }
+            assertEquals(2, compose.onAllNodes(hasText("Get it")).fetchSemanticsNodes().size)
+            compose.onAllNodes(hasText("Get it"))[1].performClick()
+            runCatching { compose.waitUntil(5_000) { asked.isNotEmpty() } }
+            assertEquals(listOf(wren.id to bell), asked)
+        } finally {
+            runBlocking { history.forget(wren.id) }
+        }
+    }
+
+    @Test
+    fun anotherCopysGetItAndNoThanksGoThroughTheGraphsSongFiles() {
+        // The card's file with another version here (u6): Get it downloads it, No thanks declines it, each through UiGraph.
+        val activity = compose.activity
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleLog
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) }
+            assertTrue(history.keep(listOf(Received("c-lantern", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(lantern), file = file))), playsFrom = 0))
+        }
+        val asked = mutableListOf<String>()
+        val toasts = ToastState()
+        try {
+            compose.setContent {
+                Shell(toasts = toasts, graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow<CardMatcher?>(cardMatcher(emptyList()))
+                        override val songFiles = object : SongFilesPort by app.songFiles {
+                            override val cards = MutableStateFlow(mapOf(file.fileId to IncomingFile(file.fileId, wren.id, lantern, file, FileStage.OTHER_COPY)))
+                            override suspend fun download(fileId: String) {
+                                asked += "download $fileId"
+                            }
+
+                            override suspend fun decline(fileId: String): Boolean = true.also { asked += "decline $fileId" }
+                        }
+                    }
+                }) {
+                    ReceivedHost("c-lantern", onPlayer = {}, onSendBack = {}, onClose = {})
+                }
+            }
+            // Bounded, so a card that never opens fails by the count below.
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("No thanks")).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNodeWithText("Get it").performClick()
+            runCatching { compose.waitUntil(5_000) { asked.size == 1 } }
+            compose.onNodeWithText("No thanks").performClick()
+            runCatching { compose.waitUntil(5_000) { asked.size == 2 } }
+            compose.runOnIdle { assertEquals(listOf("download ${file.fileId}", "decline ${file.fileId}"), asked) }
+            // Declined, so no "no answer" toast.
+            compose.runOnIdle { assertNull(toasts.current) }
+        } finally {
+            runBlocking { history.forget(wren.id) }
+        }
+    }
+
+    @Test
+    fun anOpenedCardsFileWaitsForWiFiOnlyWhileTheGraphSaysItIsMetered() {
+        val activity = compose.activity
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleLog
+        runBlocking {
+            Lyrify.settings(activity).update { it.copy(huddle = it.huddle.copy(wifiOnly = true)) }
+            HuddleFiles.of(activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) }
+            assertTrue(history.keep(listOf(Received("c-lantern", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(lantern), file = file))), playsFrom = 0))
+        }
+        val onWiFi = MutableStateFlow(false)
+        try {
+            compose.setContent {
+                Shell(graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow<CardMatcher?>(cardMatcher(emptyList()))
+                        override val unmetered = onWiFi
+                        override val songFiles = object : SongFilesPort by app.songFiles {
+                            override val cards = MutableStateFlow(mapOf(file.fileId to IncomingFile(file.fileId, wren.id, lantern, file, FileStage.WAITING)))
+                        }
+                    }
+                }) {
+                    ReceivedHost("c-lantern", onPlayer = {}, onSendBack = {}, onClose = {})
+                }
+            }
+            // The chip and the friend's song button both say it.
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().isNotEmpty() } }
+            assertEquals(2, compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().size)
+            onWiFi.value = true
+            compose.waitForIdle()
+            assertEquals(0, compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().size)
+        } finally {
+            runBlocking {
+                history.forget(wren.id)
+                Lyrify.settings(activity).update { it.copy(huddle = it.huddle.copy(wifiOnly = false)) }
+            }
+        }
+    }
+
     @Composable
-    private fun Shell(content: @Composable () -> Unit) {
+    private fun Shell(graph: (UiGraph) -> UiGraph = { it }, toasts: ToastState = remember { ToastState() }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+        val app = rememberAndroidUiGraph(toasts)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides toasts, LocalUiGraph provides remember(app) { graph(app) }) { LyrifyTheme(content = content) }
     }
 }

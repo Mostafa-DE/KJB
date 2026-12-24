@@ -351,6 +351,15 @@ sealed interface Message {
 class NowCover(val jpeg: ByteArray)
 
 /**
+ * The photo your profile carries (4.3, av1) from the square the owner cut, [jpegOf] encoding it at a side of px (scaled
+ * down only when larger) and a JPEG quality: at [Messages.PHOTO_PX], else [Messages.COVER_PX], at the best of
+ * [Messages.COVER_QUALITIES] within [Messages.PHOTO_MAX_BYTES]; null when none fits.
+ */
+fun photoOf(jpegOf: (px: Int, quality: Int) -> ByteArray): NowCover? = listOf(Messages.PHOTO_PX, Messages.COVER_PX).asSequence().flatMap { px ->
+    Messages.COVER_QUALITIES.asSequence().map { quality -> jpegOf(px, quality) }
+}.firstOrNull { it.size in 1..Messages.PHOTO_MAX_BYTES }?.let(::NowCover)
+
+/**
  * Messages as their sealed boxes hold them: JSON, then 0x80 and zero bytes up to one of a few sizes ([SIZES]), so the
  * server learns little from a box's length. Keys are short to fit long playlists: "v" format, "i" id, "t" time, "k" kind,
  * "c" card, "s" song or songs, "n" name, "m" note, "f" a favourite, "x" your name taken, "e" a now's state, "p" its place
@@ -495,6 +504,9 @@ object Messages {
 
     /** A profile's photo is cut square to this many pixels a side (4.3, av1): sharp on the Huddle page's largest faces. */
     const val PHOTO_PX: Int = 128
+
+    /** The JPEG qualities a now's cover or a photo is tried at, the best first. */
+    val COVER_QUALITIES: List<Int> = listOf(85, 70, 55, 40)
 
     /**
      * The largest photo a profile carries, in bytes (4.3, av1): base64url beside the longest name and a wake-up address,

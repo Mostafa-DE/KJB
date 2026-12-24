@@ -13,6 +13,7 @@ import okio.IOException
 import okio.Path
 import okio.Source
 import platform.Foundation.NSCharacterSet
+import platform.Foundation.NSLog
 import platform.Foundation.NSString
 import platform.Foundation.decomposedStringWithCanonicalMapping
 import platform.Foundation.decomposedStringWithCompatibilityMapping
@@ -20,8 +21,10 @@ import platform.Foundation.localizedCompare
 import platform.Foundation.precomposedStringWithCanonicalMapping
 import platform.Foundation.precomposedStringWithCompatibilityMapping
 import platform.Foundation.uppercaseString
+import platform.posix.CLOCK_MONOTONIC_RAW
 import platform.posix.F_FULLFSYNC
 import platform.posix.O_RDONLY
+import platform.posix.clock_gettime_nsec_np
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.fcntl
@@ -133,6 +136,10 @@ internal actual fun syncFile(path: Path) {
     }
 }
 
+// mach_continuous_time: the awake clock's base plus sleep (design.md F-T1), never Darwin's CLOCK_MONOTONIC on another base.
+@OptIn(ExperimentalForeignApi::class)
+actual fun sinceBootNanos(): Long = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW.toUInt()).toLong()
+
 // In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
 // non-base characters M.
 actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
@@ -155,3 +162,6 @@ actual fun isLatin(codePoint: Int): Boolean = inLatinScript(codePoint)
 internal actual fun inflaterInput(data: ByteArray): Source = object : ForwardingSource(Buffer().write(data)) {
     override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { if (it == -1L) throw EOFException("stream cut short") }
 }
+
+/** KJB's lines in the phone's log. The line as the format, no varargs: a Kotlin String through NSLog's "%@" crashed the simulator (signal 11). */
+internal val phoneLog: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }

@@ -1,0 +1,683 @@
+package app.lyrify.ui
+
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.core.SnapSpec
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import app.lyrify.audio.OutputKey
+import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampLog
+import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.NoSongFiles
+import app.lyrify.library.FavouritesPort
+import app.lyrify.library.LibraryState
+import app.lyrify.library.NoFavourites
+import app.lyrify.library.PlaylistsState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerUiPort
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.NavSettings
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.nav_downloads
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ChromeTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    // Toasts: the newest replaces the one on screen
+
+    @Test
+    fun `a newer message replaces the one on screen at once, never waiting behind it`() = runTest {
+        val toasts = ToastState()
+        val first = async { toasts.show(Toast("Added to a made-up list", action = "Undo")) }
+        runCurrent()
+        assertEquals("Added to a made-up list", toasts.current?.toast?.text)
+        val second = async { toasts.show(Toast("Shuffle on")) }
+        runCurrent()
+        assertEquals("Shuffle on", toasts.current?.toast?.text)
+        // Its Undo went away untapped; its caller hears so at the message's own time (the tests below).
+        assertFalse(first.await())
+        toasts.current?.dismiss()
+        runCurrent()
+        assertNull(toasts.current)
+        assertFalse(second.isActive)
+    }
+
+    @Test
+    fun `a replaced message ends once, and its late timer or tap does not touch the newer one`() = runTest {
+        val toasts = ToastState()
+        var ended = 0
+        var acted: Boolean? = null
+        launch {
+            acted = toasts.show(Toast("Removed from a made-up list", action = "Undo"))
+            ended++
+        }
+        runCurrent()
+        val replaced = toasts.current!!
+        val newer = async { toasts.show(Toast("Lyrics saved")) }
+        runCurrent()
+        // The replaced pill's own timer, or a tap on its Undo while it fades, arrives late: nothing changes.
+        replaced.dismiss(acted = true)
+        replaced.dismiss()
+        advanceUntilIdle()
+        assertEquals(1, ended)
+        assertEquals(false, acted)
+        assertEquals("Lyrics saved", toasts.current?.toast?.text)
+        assertTrue(newer.isActive)
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
+    }
+
+    @Test
+    fun `three quick messages leave only the last on screen, each earlier caller ended once`() = runTest {
+        val toasts = ToastState()
+        val calls = (1..3).map { n -> async { toasts.show(Toast("Message $n")) } }
+        runCurrent()
+        assertEquals("Message 3", toasts.current?.toast?.text)
+        // Without an action there is nothing to keep: the replaced callers are done at once.
+        assertFalse(calls[0].isActive)
+        assertFalse(calls[1].isActive)
+        assertTrue(calls[2].isActive)
+        toasts.current?.dismiss()
+        runCurrent()
+        assertNull(toasts.current)
+    }
+
+    // Toasts: a compact pill just above the Now bar or the dock (phone test 2026-11-11)
+
+    @Test
+    fun `a message is a one-line pill 40 dp high, centred, floating 10 dp above the bar and never over it`() {
+        assertEquals(40f, TOAST_HEIGHT.value, 0f)
+        assertEquals(10f, TOAST_GAP.value, 0f)
+        // Up from its slot (the top of the Now bar, or of the dock when nothing plays): centred, its bottom edge the gap above.
+        assertEquals(IntOffset(300, -(120 + 30)), toastPlace(ToastFloat.UP, slotWidth = 1000, size = IntSize(400, 120), gap = 30))
+        // Down from its slot (under the player's top bar): centred, its top edge the gap below.
+        assertEquals(IntOffset(300, 30), toastPlace(ToastFloat.DOWN, slotWidth = 1000, size = IntSize(400, 120), gap = 30))
+        // As wide as its slot at most, never off its start.
+        assertEquals(0, toastPlace(ToastFloat.UP, slotWidth = 1000, size = IntSize(1000, 120), gap = 30).x)
+    }
+
+    // Toasts: what an Undo needs is never let go sooner than its message's own time
+
+    @Test
+    fun `a replaced Undo message lets go of what its Undo needs no sooner than its own time`() = runTest {
+        val toasts = ToastState()
+        var letGo = false
+        var undone = false
+        // As the sync editor's Save: Undo tapped, it is undone; else its backup is deleted.
+        launch {
+            val acted = toasts.show(Toast("Synced lyrics saved", action = "Undo"))
+            undone = acted
+            letGo = !acted
+        }
+        runCurrent()
+        val newer = async { toasts.show(Toast("Shuffle on")) }
+        runCurrent()
+        // Its Undo went away at once, as Snackbar's does; the backup stays until its 6 s are up.
+        assertEquals("Shuffle on", toasts.current?.toast?.text)
+        advanceTimeBy(5_999)
+        assertFalse(letGo)
+        advanceTimeBy(2)
+        assertTrue(letGo)
+        assertFalse(undone)
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
+    }
+
+    @Test
+    fun `an Undo tapped still undoes at once, and one whose time ran out or was swiped away still lets go at once`() = runTest {
+        val toasts = ToastState()
+        val tapped = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        runCurrent()
+        toasts.current?.dismiss(acted = true)
+        runCurrent()
+        assertFalse(tapped.isActive)
+        assertTrue(tapped.await())
+        val gone = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        runCurrent()
+        toasts.current?.dismiss()
+        runCurrent()
+        assertFalse(gone.isActive)
+        assertFalse(gone.await())
+    }
+
+    @Test
+    fun `with a longer accessibility timeout a replaced Undo message keeps what its Undo needs that long`() = runTest {
+        val toasts = ToastState(phone { own, controls -> if (controls) 30_000L else own })
+        var letGo = false
+        launch { letGo = !toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        runCurrent()
+        // The pill on screen waits the same time.
+        assertEquals(30_000L, toasts.current?.millis)
+        val newer = async { toasts.show(Toast("Shuffle on")) }
+        runCurrent()
+        assertEquals(3_000L, toasts.current?.millis)
+        advanceTimeBy(29_999)
+        assertFalse(letGo)
+        advanceTimeBy(2)
+        assertTrue(letGo)
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
+    }
+
+    @Test
+    fun `a message replaced after its own time was up ends for its caller at once`() = runTest {
+        val toasts = ToastState()
+        val held = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        runCurrent()
+        // Held under a finger past its 6 s, then replaced.
+        advanceTimeBy(7_000)
+        val newer = async { toasts.show("Shuffle on") }
+        runCurrent()
+        assertFalse(held.isActive)
+        assertFalse(held.await())
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
+    }
+
+    @Test
+    fun `the caller hears whether the message's action was tapped`() = runTest {
+        val toasts = ToastState()
+        val acted = async { toasts.show(Toast("Song moved to trash", action = "Undo")) }
+        runCurrent()
+        toasts.current?.dismiss(acted = true)
+        assertTrue(acted.await())
+        val timedOut = async { toasts.show("Tone deleted") }
+        runCurrent()
+        toasts.current?.dismiss()
+        assertFalse(timedOut.await())
+    }
+
+    @Test
+    fun `a message whose caller went away leaves the screen`() = runTest {
+        val toasts = ToastState()
+        val shown = async { toasts.show("Tone deleted") }
+        runCurrent()
+        shown.cancel()
+        runCurrent()
+        assertNull(toasts.current)
+    }
+
+    @Test
+    fun `the newest slot on screen shows the message, and the one under it takes over when it leaves`() {
+        val toasts = ToastState()
+        val shell = Any()
+        val sheet = Any()
+        toasts.register(shell)
+        assertTrue(toasts.showsIn(shell))
+        toasts.register(sheet)
+        assertFalse(toasts.showsIn(shell))
+        assertTrue(toasts.showsIn(sheet))
+        toasts.unregister(sheet)
+        assertTrue(toasts.showsIn(shell))
+        toasts.unregister(shell)
+        assertFalse(toasts.showsIn(shell))
+    }
+
+    /** Council u7 r2 (Grok P3): a turn of the phone left a message's caller waiting for ever on a state no screen had. */
+    @Test
+    fun `a ToastState that ended lets its message's caller go, and drops any message shown after`() = runTest {
+        val toasts = ToastState()
+        val shown = async { toasts.show(Toast("Saved", action = "Undo")) }
+        runCurrent()
+
+        toasts.end()
+
+        assertFalse(shown.await())
+        assertTrue(toasts.ended)
+        assertEquals(false, withTimeoutOrNull(1_000) { toasts.show(Toast("Lyrics saved")) })
+        assertNull(toasts.current)
+    }
+
+    @Test
+    fun `say shows a shared string's words as a plain message`() = runTest {
+        val toasts = ToastState()
+        val said = async { toasts.say(Res.string.nav_downloads) }
+        // The words are read off the main thread, so wait for them in real time.
+        val shown = withContext(Dispatchers.Default) { withTimeoutOrNull(5_000) { while (toasts.current == null) delay(10); toasts.current?.toast } }
+        assertEquals(Toast("Downloads"), shown)
+        toasts.current?.dismiss()
+        assertFalse(said.await())
+    }
+
+    /** The lock screen and an editor not yet on screen (EditTagsScreen) hold Detached: no slot ends a message there. */
+    @Test
+    fun `Detached drops a message at once instead of waiting for ever`() = runTest {
+        val shown = async { ToastState.Detached.show(Toast("Tone deleted", action = "Undo")) }
+        runCurrent()
+        assertEquals(false, shown.await())
+        assertEquals(0L, testScheduler.currentTime)
+        assertNull(ToastState.Detached.current)
+    }
+
+    @Test
+    fun `a screen with no ToastState above it fails loud in any build`() {
+        assertThrows(IllegalStateException::class.java) { compose.setContent { LocalToasts.current } }
+    }
+
+    @Test
+    fun `a message stays 3 seconds, 6 with an action or two lines`() {
+        assertEquals(3_000L, toastMillis(Toast("Tone deleted"), a11y = null))
+        assertEquals(6_000L, toastMillis(Toast("Tone deleted", action = "Undo"), a11y = null))
+        assertEquals(6_000L, toastMillis(Toast("Couldn't open your Clock app. Open it from your home screen."), a11y = null))
+    }
+
+    @Test
+    fun `the phone's accessibility timeout stretches a message, an action asked as controls, and never shortens it`() {
+        val asked = mutableListOf<Boolean>()
+        // As Android's: one time for controls, another for text alone.
+        val slow = phone { own, controls ->
+            asked += controls
+            if (controls) 30_000L else maxOf(own, 10_000L)
+        }
+        assertEquals(30_000L, toastMillis(Toast("Song moved to trash", action = "Undo"), slow))
+        assertEquals(10_000L, toastMillis(Toast("Tone deleted"), slow))
+        assertEquals(listOf(true, false), asked)
+        // A phone that answers less than the message's own time never cuts it short.
+        val hasty = phone { _, _ -> 1_000L }
+        assertEquals(6_000L, toastMillis(Toast("Song moved to trash", action = "Undo"), hasty))
+        assertEquals(3_000L, toastMillis(Toast("Tone deleted"), hasty))
+    }
+
+    @Test
+    fun `a new tab slides in from the side of the tab tapped`() {
+        assertEquals(1, tabSlide(DockTab.LIBRARY, DockTab.SEARCH))
+        assertEquals(-1, tabSlide(DockTab.TOOLS, DockTab.LIBRARY))
+        assertEquals(0, tabSlide(DockTab.SEARCH, DockTab.SEARCH))
+        // Playlists sits between Library and Search.
+        assertEquals(1, tabSlide(DockTab.LIBRARY, DockTab.PLAYLISTS))
+        assertEquals(-1, tabSlide(DockTab.SEARCH, DockTab.PLAYLISTS))
+        assertEquals(1, tabSlide(DockTab.PLAYLISTS, DockTab.TOOLS))
+    }
+
+    @Test
+    fun `on the user's own bar a new tab slides in from its side there, and one off the bar from the end`() {
+        val bar = listOf(DockTab.FAVOURITES, DockTab.LIBRARY, DockTab.TOOLS)
+        assertEquals(-1, tabSlide(DockTab.LIBRARY, DockTab.FAVOURITES, bar))
+        assertEquals(1, tabSlide(DockTab.FAVOURITES, DockTab.TOOLS, bar))
+        // Search, off this bar (Library's top bar opens it): from the end, and back from it from the start.
+        assertEquals(1, tabSlide(DockTab.TOOLS, DockTab.SEARCH, bar))
+        assertEquals(-1, tabSlide(DockTab.SEARCH, DockTab.TOOLS, bar))
+    }
+
+    // Dialogs
+
+    @Test
+    fun `a dialog's buttons read Cancel first, then the confirm, stacked or side by side`() {
+        assertEquals(listOf(DialogButton.DISMISS, DialogButton.CONFIRM), DIALOG_BUTTONS)
+    }
+
+    // Covers
+
+    @Test
+    fun `a song's cover is drawn by the app's covers at its version in this process`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        try {
+            compose.setContent { SongCover(SongArt("/music/Wren.mp3", 7), at = CoverAt.PLAYER) }
+            compose.waitForIdle()
+            assertEquals("a song's cover is drawn by the app's covers at its version in this process", SongArt("/music/Wren.mp3", 7, 2) to CoverAt.PLAYER, covers.drawn.lastOrNull())
+            covers.versions.value = mapOf("/music/Wren.mp3" to 3, "/music/Auk.mp3" to 4)
+            compose.waitForIdle()
+            assertEquals("a song's cover is drawn by the app's covers at its version in this process", SongArt("/music/Wren.mp3", 7, 3) to CoverAt.PLAYER, covers.drawn.lastOrNull())
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    fun `a friend's song glows behind their card from the app's covers, asked as the backdrop at its version`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        val song = Song(SongRef("/music/Wren.mp3", 7), "Paper Lantern", "Kit Calloway", "Harbour Glass", null, 200_000, null, null, null, null, "Music/", 7, 7, 4_000_000, "audio/mpeg")
+        try {
+            compose.setContent { Box { FriendGlow(song, Color(0xFF884422), 22.dp) } }
+            compose.waitForIdle()
+            assertEquals(SongArt("/music/Wren.mp3", null, 2) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    fun `no cover asks nothing of the app's covers`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        try {
+            compose.setContent { SongCover(null) }
+            compose.waitForIdle()
+            assertEquals("no cover asks nothing of the app's covers", emptyList<Pair<Any, CoverAt>>(), covers.drawn)
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    fun `covers read before the app sets them fail loudly`() {
+        val old = appCovers
+        appCovers = null
+        try {
+            val failed = assertThrows(IllegalStateException::class.java) { coverPort }
+            assertTrue(failed.message.orEmpty(), failed.message.orEmpty().contains("coverPort"))
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    fun `covers are set once, again to the same port, never to another`() {
+        val old = appCovers
+        appCovers = null
+        try {
+            val covers = FakeCovers()
+            coverPort = covers
+            coverPort = covers
+            assertSame(covers, coverPort)
+            assertThrows(IllegalStateException::class.java) { coverPort = FakeCovers() }
+            assertSame(covers, coverPort)
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    fun `the iPhone sets its covers in MainViewController before its first composition`() {
+        // Read from the source: an iPhone test cannot make a controller (its Info.plist check aborts the test run).
+        val start = File("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText().substringAfter("fun MainViewController(): UIViewController {")
+        assertTrue(start, start.indexOf("coverPort = IosCovers") in 0..<start.indexOf("kjbViewController {"))
+    }
+
+    // The app's graph
+
+    @Test
+    fun `a screen given no graph before the app sets one fails loudly`() {
+        val old = appGraph
+        appGraph = null
+        try {
+            val failed = assertThrows(IllegalStateException::class.java) {
+                compose.setContent { LocalUiGraph.current }
+                compose.waitForIdle()
+            }
+            assertTrue(failed.message.orEmpty(), failed.message.orEmpty().contains("set uiGraph at app start"))
+        } finally {
+            appGraph = old
+        }
+    }
+
+    @Test
+    fun `the iPhone sets its graph in MainViewController before its first composition, and provides none`() {
+        val start = File("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText().substringAfter("fun MainViewController(): UIViewController {")
+        assertTrue(start, start.indexOf("uiGraph = IosUiGraph") in 0..<start.indexOf("kjbViewController {"))
+        assertFalse(start, "LocalUiGraph provides" in start)
+    }
+
+    @Test
+    fun `a graph provided above a screen overrides the app's, and the shared helpers read its settings`() {
+        val graph = FakeGraph()
+        var read: UiGraph? = null
+        var store: SettingsStore? = null
+        var settings: Settings? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                read = LocalUiGraph.current
+                store = rememberSettingsStore()
+                settings = rememberSettings()
+            }
+        }
+        compose.waitForIdle()
+        assertSame(graph, read)
+        assertSame(graph.settings, store)
+        assertEquals(graph.now.value, settings)
+    }
+
+    @Test
+    fun `a settings change is stored in the graph's settings, and one that could not be says so`() {
+        listOf(true, false).forEach { stores ->
+            val graph = FakeGraph(stores)
+            val toasts = ToastState()
+            var change: (((Settings) -> Settings) -> Unit)? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { change = rememberSettingsChange() } } }
+            compose.runOnIdle { change?.invoke { it.copy(nav = it.nav.copy(setupDone = false)) } }
+            runCatching { compose.waitUntil { if (stores) !graph.now.value.nav.setupDone else toasts.current != null } }
+            assertEquals("$stores", if (stores) null else Toast("Couldn't save that setting. Try again."), toasts.current?.toast)
+            assertEquals("$stores", !stores, graph.now.value.nav.setupDone)
+        }
+    }
+
+    @Test
+    fun `a song's heart makes it a favourite and says so with Undo, and says when that could not be stored`() {
+        listOf(true, false).forEach { stores ->
+            val graph = FakeGraph(stores)
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(SongRef("/music/Kit.mp3")) } } }
+            compose.runOnIdle { heart?.second?.invoke() }
+            runCatching { compose.waitUntil { toasts.current != null } }
+            val said = if (stores) Toast("Added to Favourites", glyph(Glyph.FAVORITE), action = "Undo") else Toast("Favourites could not be saved.", glyph(Glyph.SYNC_PROBLEM), Tone.ERROR)
+            assertEquals("$stores", said, toasts.current?.toast)
+            assertEquals("$stores", if (stores) listOf(SongRef("/music/Kit.mp3")) else emptyList(), graph.hearts.value)
+            runCatching { compose.waitUntil { heart?.first == stores } }
+            assertEquals("$stores", stores, heart?.first)
+        }
+    }
+
+    @Test
+    fun `a selection's bar says how many are selected and what a Camp takes, and All selects all`() {
+        var all = 0
+        compose.runOnUiThread {
+            compose.activity.setContent { LyrifyTheme { SelectionTopBar(12, all = false, under = false, backdrop = null, cap = 10, onLeave = {}) { all++ } } }
+        }
+        compose.onNodeWithText("12 selected").assertExists()
+        compose.onNodeWithText("Camp takes 10").assertExists()
+        compose.onNodeWithText("All").performClick()
+        compose.runOnIdle { assertEquals(1, all) }
+    }
+
+    @Test
+    fun `a main page's header ends with Huddle, opening its page, only where the phone has Huddle`() {
+        listOf(true, false).forEach { huddle ->
+            val nav = Navigator(NavState.start(DockTab.LIBRARY))
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    CompositionLocalProvider(LocalUiGraph provides FakeGraph(huddle = huddle), LocalNavigator provides nav) {
+                        LyrifyTheme { MainTopBar(DockTab.LIBRARY, under = false, backdrop = null) }
+                    }
+                }
+            }
+            // The copy measured only for its width is in the tree too, never placed.
+            val pill = compose.onAllNodes(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced })
+            pill.assertCountEquals(if (huddle) 1 else 0)
+            if (huddle) {
+                pill.onFirst().performClick()
+                compose.runOnIdle { assertEquals(listOf<Page>(Page.Huddle()), nav.state.pages) }
+            }
+        }
+    }
+
+    @Test
+    fun `the backdrop's art carries the cover's version`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        try {
+            var art: SongArt? = null
+            compose.setContent { art = backdropArt("/music/Auk.mp3", 5) }
+            compose.waitForIdle()
+            assertEquals("the backdrop's art carries the cover's version", SongArt("/music/Auk.mp3", 5, 4), art)
+        } finally {
+            appCovers = old
+        }
+    }
+
+    // Foundations
+
+    @Test
+    fun `contrast is the WCAG ratio`() {
+        assertEquals(21f, contrast(Color.Black, Color.White), 0.01f)
+        assertEquals(21f, contrast(Color.White, Color.Black), 0.01f)
+        assertEquals(1f, contrast(Color.White, Color.White), 0.001f)
+    }
+
+    @Test
+    fun `glass keeps text at 4_5 to 1 and the coral at 3 to 1 over the brightest or the darkest content, light and dark`() {
+        listOf(Triple(LightColors, LightBrandColors, false), Triple(DarkColors, DarkBrandColors, true)).forEach { (scheme, brand, dark) ->
+            val chrome = chromeColors(scheme, brand, dark)
+            // The worst content for the glass: white under dark glass, black under light glass.
+            val worst = if (dark) Color.White else Color.Black
+            listOf(chrome.glass, chrome.glassSolid).forEach { glass ->
+                val tint = glass.compositeOver(worst)
+                val name = "dark $dark, glass ${glass.alpha}"
+                assertTrue("$name: muted text ${contrast(scheme.onSurfaceVariant, tint)}", contrast(scheme.onSurfaceVariant, tint) >= 4.5f)
+                assertTrue("$name: text ${contrast(scheme.onSurface, tint)}", contrast(scheme.onSurface, tint) >= 4.5f)
+                assertTrue("$name: coral ${contrast(brand.highlight, tint)}", contrast(brand.highlight, tint) >= 3f)
+            }
+            assertTrue(chrome.glass.alpha >= 0.72f)
+        }
+    }
+
+    @Test
+    fun `glass is no more opaque than it needs to be`() {
+        assertEquals(0.72f, glassAlpha(Color.White, text = Color.Black, mark = Color.Black, behind = Color.Black), 0.001f)
+        assertEquals(1f, glassAlpha(Color.Gray, text = Color.Gray, mark = Color.Gray, behind = Color.White), 0.001f)
+    }
+
+    @Test
+    fun `glass blurs on Android 12 and later, not in Battery Saver or with raised contrast`() {
+        assertTrue(glassBlurs(Build.VERSION_CODES.S, powerSave = false, contrast = 0f))
+        assertFalse(glassBlurs(Build.VERSION_CODES.R, powerSave = false, contrast = 0f))
+        assertFalse(glassBlurs(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, powerSave = true, contrast = 0f))
+        assertFalse(glassBlurs(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, powerSave = false, contrast = 0.5f))
+    }
+
+    @Test
+    fun `with reduced motion every motion snaps and nothing squashes`() {
+        assertTrue(motion(Motion.indicator, reduced = true) is SnapSpec)
+        assertTrue(motion(tween<Float>(180), reduced = true) is SnapSpec)
+        assertSame(Motion.indicator, motion(Motion.indicator, reduced = false))
+        assertEquals(1f, pressScale(0.92f, reduced = true))
+        assertEquals(0.92f, pressScale(0.92f, reduced = false))
+    }
+
+    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither. */
+    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false) : UiGraph {
+        val now = MutableStateFlow(Settings(nav = NavSettings(setupDone = true)))
+        val hearts = MutableStateFlow(emptyList<SongRef>())
+        override val features = UiFeatures(
+            ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
+            lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
+            insights = false, huddle = huddle, photos = false,
+        )
+
+        override suspend fun addFavourite(target: FavouriteTarget) = Unit
+
+        override val settings = object : SettingsStore {
+            override val settings: Flow<Settings> = now
+
+            override suspend fun update(change: (Settings) -> Settings): Boolean = stores.also { if (it) now.value = change(now.value) }
+        }
+        override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        override val playlists = flowOf(PlaylistsState())
+        override val favourites = object : FavouritesPort by NoFavourites {
+            override val songs: Flow<List<SongRef>> = hearts
+
+            override suspend fun setSongs(songs: List<SongRef>, favourite: Boolean): Boolean = stores.also {
+                if (it) hearts.value = if (favourite) songs + hearts.value else hearts.value - songs.toSet()
+            }
+        }
+        override val huddle: Huddle get() = error("ChromeTest reads no Huddle")
+        override val camp: Camp get() = error("ChromeTest reads no Camp")
+        override val campLog: CampLog get() = error("ChromeTest reads no Camp log")
+        override val shareSheet: ShareSheet get() = error("ChromeTest shares nothing")
+
+        override fun copyText(label: String, text: String): Boolean = error("ChromeTest copies nothing")
+        override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
+        override val songFiles = NoSongFiles
+        override val unmetered = MutableStateFlow(false)
+        override fun huddleInFront(): Job = Job()
+        override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
+        override val output = MutableStateFlow(OutputKey.SPEAKER)
+
+        @Composable
+        override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = error("ChromeTest trashes nothing")
+
+        @Composable
+        override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = error("ChromeTest picks no song")
+
+        override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
+    }
+
+    private class FakeCovers : CoverPort {
+        val drawn = mutableListOf<Pair<Any, CoverAt>>()
+        override val versions = MutableStateFlow(mapOf("/music/Wren.mp3" to 2, "/music/Auk.mp3" to 4))
+
+        @Composable
+        override fun Cover(model: Any, at: CoverAt, modifier: Modifier) {
+            drawn += model to at
+        }
+    }
+
+    /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */
+    private fun phone(answer: (own: Long, controls: Boolean) -> Long) = object : AccessibilityManager {
+        override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean): Long {
+            assertTrue(containsText)
+            return answer(originalTimeoutMillis, containsControls)
+        }
+    }
+}

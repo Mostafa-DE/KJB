@@ -13,11 +13,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import app.lyrify.huddle.NowCover
 import kotlinx.coroutines.flow.Flow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -48,20 +53,104 @@ data class BackProgress(val progress: Float, val fromLeft: Boolean)
 @HiddenFromObjC
 expect fun PredictiveBack(enabled: Boolean = true, onBack: suspend (Flow<BackProgress>) -> Unit)
 
+/** Back as the phone reports it, with no swipe to follow: Android's [androidx.activity.compose.BackHandler]. */
+@Composable
+@HiddenFromObjC
+expect fun BackHandler(enabled: Boolean = true, onBack: () -> Unit)
+
 /** The icons the shared files draw or hand out; callers' own icons stay Android drawable ids ([painterOf]). */
 internal enum class Glyph {
     CHEVRON_RIGHT, PAUSE_FILL, PLAY_ARROW_FILL, FAVORITE_FILL,
     LYRICS_FILL, LYRICS, AUTO_AWESOME_FILL, HEARING_FILL, HELP_FILL, HOURGLASS_TOP_FILL,
     SYNC_PROBLEM, REPLAY, SAVE, SEARCH_OFF, PIANO, VOICE_OVER_OFF, DO_NOT_DISTURB_ON,
-    DIFFERENCE, PERSON_OFF, DELETE,
+    DIFFERENCE, PERSON_OFF, DELETE, SEARCH, CHECK, BRAND_K,
+    FOLDER_OPEN, LIBRARY_MUSIC, HELP, ARROW_BACK, SMARTPHONE, LOCK, INFO,
+    QUEUE_MUSIC, QUEUES, FAVORITE, DOWNLOAD, AUTO_STORIES, BAR_CHART, GROUP, HANDYMAN,
+    LIBRARY_MUSIC_FILL, HANDYMAN_FILL, SHUFFLE, PLAYLIST_ADD, SORT, KEYBOARD_ARROW_DOWN,
+    HUDDLE, ADD, CLOSE, CONTENT_PASTE, ERROR, MORE_HORIZ, MUSIC_NOTE, SEND, CONTENT_COPY, NOTES, SHARE, TUNE, VISIBILITY,
+    PHOTO_LIBRARY, HIDE_IMAGE,
+    BLUETOOTH, DRAG_INDICATOR, HEADPHONES, LOCAL_FIRE_DEPARTMENT, LOGOUT, PERSON, SKIP_NEXT_FILL, STOP_CIRCLE,
+    ADD_REACTION, EXPAND_LESS, EXPAND_MORE, MAIL, SETTINGS,
+    ALBUM, CHECK_CIRCLE, EDIT, HISTORY, SWAP_HORIZ, VISIBILITY_OFF,
+    CHECKLIST,
 }
 
-/** [which] as an Android drawable id; 0 on the iPhone, which shows none of these screens yet. */
+/**
+ * Inside a sheet's content: its window's exit (the SheetWindow style in androidMain res). A sheet its own button closes
+ * leaves the composition at once, so the window slides a little and fades away with its scrim instead of vanishing.
+ */
+@Composable
+internal expect fun SheetWindowExit()
+
+/** A dialog window whose system bars' icons follow the theme; [platformDim] false for one that draws its own scrim. */
+@Composable
+@HiddenFromObjC
+expect fun PlainDialogWindow(platformDim: Boolean = true)
+
+/** ConfirmDialog's, FullScreen's and JoinedDialog's window: both actuals keep KJB's own scrim edge to edge. */
+internal expect fun confirmDialogProperties(): DialogProperties
+
+/** [which] as an Android drawable id; on the iPhone, 1 plus its place in [Glyph], 0 meaning no icon. */
 internal expect fun glyph(which: Glyph): Int
 
-/** [icon], an Android drawable id of :app's or :shared-ui's, painted; nothing on the iPhone. */
+/** [icon], an Android drawable id of :app's or :shared-ui's, painted; on the iPhone, the glyph [glyph] gave. */
 @Composable
 internal expect fun painterOf(icon: Int): Painter
+
+/** [icon], as [painterOf] takes it, as its vector: for a glyph drawn path by path (HuddleButton's friends and note). */
+@Composable
+internal expect fun vectorOf(icon: Int): ImageVector
+
+/**
+ * Each of [app.lyrify.huddle.Messages.CAMP_REACTIONS]' art (Google's Noto Animated Emoji, credited in NOTICE): on Android
+ * its raw WebP's id, or the pig face's still PNG's; on the iPhone, 1 plus its place.
+ */
+@HiddenFromObjC
+expect val REACTION_ART: List<Int>
+
+/** [art] of [REACTION_ART] still, as its image is (the pig face, which [ReactionEmoji] bounces); null when it does not decode. */
+@Composable
+internal expect fun reactionStill(art: Int): Painter?
+
+/**
+ * [art] of [REACTION_ART] at [size], playing as [ReactionEmoji] says ([taps]): Coil's animated decoder on Android; on the
+ * iPhone its first frame, still, which Skia decodes (u-plan.md 3). [onError] once it cannot be drawn.
+ */
+@Composable
+internal expect fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> Unit)
+
+/** A friend's cover or photo to draw, decoded; null when it does not decode. */
+@HiddenFromObjC
+expect val NowCover.picture: ImageBitmap?
+
+/**
+ * The phone's photo picker, which needs no permission to the photos (ProfileSheet's Add photo): the function opens it,
+ * and [onPicked] gets the photo picked, turned as the camera held it, at the largest halving still [px] across, or null
+ * when it could not be read; nothing when none was picked. The iPhone's opens nothing until U2h ([UiFeatures.photos]).
+ */
+@Composable
+internal expect fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit
+
+/** What the clipboard holds as text, if anything: read only on a tap that asks for it (Paste invite), as Android 12 and later tell the user. */
+@HiddenFromObjC
+expect fun clipText(): String?
+
+/** Asks the phone, once called, to let KJB notify (Huddle's first friend) when it does not yet; nothing when it does. */
+@Composable
+@HiddenFromObjC
+expect fun rememberNoticeAsk(): () -> Unit
+
+/**
+ * This square picture as a JPEG at [quality], scaled down to [px] across when wider ([app.lyrify.huddle.photoOf]'s
+ * encoder); empty when the phone cannot encode it, which photoOf takes as no fit.
+ */
+internal expect fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray
+
+/**
+ * [text] cut to at most [max] characters where a grapheme ends, so an emoji of several (a ZWJ family, a flag) is never
+ * split: BreakIterator on Android, NSString's composed character sequences on the iPhone.
+ */
+internal expect fun graphemeCut(text: String, max: Int): String
 
 /** The scripts the index strip has a stop for, and every other. */
 internal enum class NameScript { GREEK, CYRILLIC, ARABIC, HANGUL, HIRAGANA, KATAKANA, HAN, OTHER }

@@ -1,7 +1,7 @@
 package app.lyrify.huddle
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import app.lyrify.ui.picture
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -65,7 +65,7 @@ class HuddlePhotosTest {
     }
 
     /** A made-up picture [px] square, bands of colour with a little noise, as a JPEG of a phone's camera. */
-    private fun picture(px: Int, seed: Int = 1, quality: Int = 70): ByteArray {
+    private fun picture(px: Int, seed: Int = 1): ByteArray {
         val noise = Random(seed)
         val pixels = IntArray(px * px) { at ->
             val x = at % px
@@ -76,7 +76,7 @@ class HuddlePhotosTest {
             (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
         val bitmap = Bitmap.createBitmap(pixels, px, px, Bitmap.Config.ARGB_8888)
-        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray()
     }
 
     private fun photo(seed: Int = 1): NowCover = NowCover(picture(Messages.PHOTO_PX, seed)).also { assertTrue("${it.jpeg.size} bytes", it.jpeg.size <= Messages.PHOTO_MAX_BYTES) }
@@ -268,20 +268,5 @@ class HuddlePhotosTest {
         // A file that is not a photo of its own (a half-written one) is not read as one.
         File(dir, "f-rook.jpg.part").writeBytes(photo(4).jpeg)
         assertEquals(setOf(HuddlePhotos.OWN), tempPhotos(dir).load().keys)
-    }
-
-    @Test
-    fun `the photo made from the circle's square is 128 px within the cap, at the best quality that fits`() {
-        for (px in listOf(300, 1_000)) {
-            val bytes = picture(px, quality = 95)
-            val square = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            val made = HuddleGraph.photoOf(square)!!
-            assertTrue("${made.jpeg.size} bytes", made.jpeg.size in 1..Messages.PHOTO_MAX_BYTES)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(made.jpeg, 0, made.jpeg.size, bounds)
-            assertEquals(Messages.PHOTO_PX, bounds.outWidth)
-            assertEquals(Messages.PHOTO_PX, bounds.outHeight)
-            assertTrue(made.picture != null)
-        }
     }
 }

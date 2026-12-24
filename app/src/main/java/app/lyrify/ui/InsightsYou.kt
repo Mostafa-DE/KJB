@@ -101,6 +101,8 @@ import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.flow.first
+import kotlinx.datetime.toKotlinLocalDate
+import org.jetbrains.compose.resources.stringResource
 
 // Insights' cards about you (the approved mockup, handoff/insights/preview-insights-v1.html): new to you and back
 // again, you and your friends, Camp (KJB 4.4), read along with new favourites, your searches, where you listen with top playlists,
@@ -554,9 +556,9 @@ internal fun CampRecapRow(recap: CampRecap, names: Map<String, FriendName>, modi
             Text(recapTitle(recap, names), style = RowTitle, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 if (recap.inMs > 0) {
-                    pluralStringResource(R.plurals.insights_recap_row, recap.songs.size, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), heardText(recap.inMs), formatCount(recap.songs.size))
+                    pluralStringResource(R.plurals.insights_recap_row, recap.songs.size, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate().toKotlinLocalDate(), weekday = true), heardText(recap.inMs), formatCount(recap.songs.size))
                 } else {
-                    stringResource(R.string.stats_row_line, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), pluralStringResource(R.plurals.insights_songs, recap.songs.size, formatCount(recap.songs.size)))
+                    stringResource(R.string.stats_row_line, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate().toKotlinLocalDate(), weekday = true), pluralStringResource(R.plurals.insights_songs, recap.songs.size, formatCount(recap.songs.size)))
                 },
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                 color = colors.onSurfaceVariant,
@@ -977,11 +979,11 @@ internal fun boldIn(text: String, vararg bold: String): AnnotatedString {
 private fun momentWords(moment: Moment, settings: Settings): MomentWords = when (moment) {
     is Moment.OnRepeat -> {
         val title = displayTitle(moment.song, settings.library)
-        val day = dayText(moment.day, weekday = true)
+        val day = dayText(moment.day.toKotlinLocalDate(), weekday = true)
         MomentWords(R.drawable.ic_repeat, stringResource(R.string.insights_moment_repeat), playsNote(moment.plays), boldIn(stringResource(R.string.insights_moment_repeat_line, title, day), title), moment.song)
     }
     is Moment.LongestSession -> {
-        val day = dayText(moment.start.toLocalDate(), weekday = true)
+        val day = dayText(moment.start.toLocalDate().toKotlinLocalDate(), weekday = true)
         MomentWords(
             R.drawable.ic_schedule,
             stringResource(R.string.insights_moment_session),
@@ -992,7 +994,7 @@ private fun momentWords(moment: Moment, settings: Settings): MomentWords = when 
     }
     is Moment.LatestNight -> {
         val title = displayTitle(moment.song, settings.library)
-        MomentWords(R.drawable.ic_dark_mode, stringResource(R.string.insights_moment_night), timeText(moment.at), boldIn(stringResource(R.string.insights_moment_night_line, title, dayText(moment.at.toLocalDate(), weekday = true)), title), moment.song)
+        MomentWords(R.drawable.ic_dark_mode, stringResource(R.string.insights_moment_night), timeText(moment.at), boldIn(stringResource(R.string.insights_moment_night_line, title, dayText(moment.at.toLocalDate().toKotlinLocalDate(), weekday = true)), title), moment.song)
     }
     is Moment.StartToFinish -> MomentWords(
         R.drawable.ic_album,
@@ -1023,12 +1025,12 @@ private fun momentWords(moment: Moment, settings: Settings): MomentWords = when 
             R.drawable.ic_calendar_month,
             stringResource(R.string.insights_moment_year_ago),
             displayTitle(moment.song, settings.library),
-            boldIn(pluralStringResource(R.plurals.insights_moment_year_ago_line, moment.plays, artist, moment.plays, dayText(moment.day, year = true)), artist),
+            boldIn(pluralStringResource(R.plurals.insights_moment_year_ago_line, moment.plays, artist, moment.plays, dayText(moment.day.toKotlinLocalDate(), year = true)), artist),
             moment.song,
         )
     }
     is Moment.FirstPlay -> {
-        val day = dayText(moment.day, year = true)
+        val day = dayText(moment.day.toKotlinLocalDate(), year = true)
         MomentWords(R.drawable.ic_auto_awesome, stringResource(R.string.insights_moment_first), displayTitle(moment.song, settings.library), boldIn(stringResource(R.string.insights_moment_first_line, day), day), moment.song)
     }
 }

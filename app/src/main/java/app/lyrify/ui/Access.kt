@@ -1,11 +1,9 @@
 package app.lyrify.ui
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -40,7 +38,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import app.lyrify.LOG_TAG
 import app.lyrify.R
 import app.lyrify.addon.AddonExemptions
@@ -48,29 +45,7 @@ import app.lyrify.addon.ExemptionChoices
 import app.lyrify.addon.KjbAddon
 import app.lyrify.media.NowPlayingListener
 
-/**
- * KJB's two grants. All files access is required (the library, `.lrc` files, tags): the setup screen shows until it is
- * on. Notification access is optional, only for music played in other apps (companion mode).
- */
-data class Access(val notifications: Boolean, val allFiles: Boolean) {
-    val complete: Boolean get() = allFiles
-
-    companion object {
-        fun of(context: Context): Access = Access(hasNotificationAccess(context), Environment.isExternalStorageManager())
-    }
-}
-
-/**
- * Whether the first-run screen shows, given whether it [was] showing (null when KJB just opened). On opening: unless All
- * files access is on and setup was finished before ([setupDone]) or the phone already has both grants (an update from
- * 2.0). Once showing, until the user taps Continue (which needs All files access). Afterwards, again whenever All files
- * access is off.
- */
-fun setupShows(access: Access, setupDone: Boolean, was: Boolean?): Boolean = when (was) {
-    null -> !access.allFiles || !(setupDone || access.notifications)
-    true -> true
-    false -> !access.allFiles
-}
+fun accessOf(context: Context): Access = Access(hasNotificationAccess(context), Environment.isExternalStorageManager())
 
 /**
  * True when KJB is exempt from battery optimisation (battery use "Unrestricted"): the phone then lets it start the
@@ -167,10 +142,6 @@ fun aiAsks(switchedOn: Boolean, notifications: NotificationGrant, unrestricted: 
     AiAsk.BATTERY.takeIf { switchedOn && !unrestricted },
     AiAsk.ADDON.takeIf { switchedOn && addonOffer },
 )
-
-/** True when KJB may post notifications: allowed on Android 13 and later, always on 11 and 12. */
-fun notificationsAllowed(context: Context): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 /** KJB's own notification settings, else App info. */
 fun notificationSettingsIntents(context: Context): List<Intent> =

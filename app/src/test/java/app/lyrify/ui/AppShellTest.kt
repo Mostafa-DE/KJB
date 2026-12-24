@@ -1,6 +1,14 @@
 package app.lyrify.ui
 
+import android.app.Application
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
 import android.graphics.drawable.ColorDrawable
+import android.os.Looper
+import android.view.ContextThemeWrapper
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
@@ -13,30 +21,94 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ApplicationProvider
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
+import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FakeServer
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.Friend
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.JdbcHuddleLog
+import app.lyrify.huddle.MemoryHuddle
+import app.lyrify.huddle.NoSongFiles
+import app.lyrify.huddle.Received
+import app.lyrify.huddle.Sent
+import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFilesPort
+import app.lyrify.huddle.campLink
+import app.lyrify.huddle.tempPhotos
+import app.lyrify.library.FakeLibrarySource
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.SongsRead
+import app.lyrify.library.song
+import app.lyrify.lyrics.Removal
+import app.lyrify.player.PlaybackService
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.HuddleSettings
+import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import app.lyrify.settings.SettingsStore
+import java.security.SecureRandom
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
+import app.lyrify.player.PlayerGraph
+import app.lyrify.audio.LiveEq
 
 /**
  * The shell's kept roots and the tab it opens on next time (area council u1, 2026-12-02): a dock destination's root
@@ -84,6 +156,18 @@ class AppShellTest {
     }
 
     @Test
+    fun androidsFeaturesAreAllOnSoItsAppHidesNothing() {
+        // The graph MainActivity builds; read by its text, so a flag added later is checked too (IosShellTest's mirror).
+        val graph = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState())
+        assertFalse(graph.features.toString(), "=false" in graph.features.toString())
+        // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
+        assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
+        // The Camp's sheets play and read "My speaker is late" through the app's own player and output (U2g).
+        assertSame(PlayerGraph.connection(compose.activity), graph.player)
+        assertSame(LiveEq.of(compose.activity).output, graph.output)
+    }
+
+    @Test
     fun aDockSwitchWritesNothingAndLeavingTheScreenKeepsTheTabShownOutsideTheSettings() {
         val context = compose.activity
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
@@ -98,7 +182,7 @@ class AppShellTest {
         // The next start opens on it; settings.json does not hold it, so coming back sends the screens no new settings.
         assertEquals(DockTab.PLAYLISTS, StartCopy.tab(context))
         assertFalse("lastTab" in SettingsJson.encode(Settings()))
-        assertTrue("remember(context) { StartCopy.tab(context) }" in File("src/main/java/app/lyrify/ui/AppShell.kt").readText())
+        assertTrue("remember(context) { StartCopy.tab(context) }" in File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
     }
 
     @Test
@@ -115,7 +199,7 @@ class AppShellTest {
         // Counted once at the start as before (no "All done" the first time Tools or the AI page opens), then only where
         // they show or the dock's dot needs them, never in MainActivity (area council u1, item 9). The first count waits
         // for the ledger's first read: an empty ledger before it would count 0 and stay "All done" (Grok on w1fix).
-        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        val shell = File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText()
         listOf(
             "val aiCounted = state.aiWaitingShows || ai.hold == AiHold.NOT_ALLOWED",
             "produceState<Pair<Int, Int>?>(null, ledger, ledgerRead, ai.enabled, aiCounted) {",
@@ -135,9 +219,9 @@ class AppShellTest {
         // bp1's dump on the phone (2026-12-02): an item's click and its name on two nodes. Both looks, both trees.
         val tabs = listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
         var style by mutableStateOf(DockStyle.STANDARD)
-        compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}) } }
+        compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}, capsule = Modifier, itemTarget = { Modifier }) } }
         val resources = compose.activity.resources
-        val names = tabs.associateBy { dockItemName(resources.getString(it.label), resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
+        val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
         DockStyle.entries.forEach { shown ->
             compose.runOnUiThread { style = shown }
             compose.waitForIdle()
@@ -156,6 +240,430 @@ class AppShellTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun theAppSetsItsCoversAtStartBeforeAnyScreenIsDrawn() {
+        // u-plan.md D4: the Application's onCreate sets coverPort; SongCover and backdropArt read it, and fail unset.
+        assertSame(AndroidCovers, runCatching { coverPort }.getOrNull())
+        // Read from the source too: the port lives the whole sandbox, so an earlier class's MainActivity could have set it.
+        val start = File("src/main/java/app/lyrify/Lyrify.kt").readText().substringAfter("class LyrifyApplication : Application()").substringAfter("override fun onCreate() {", "")
+        assertTrue(start.substringBefore("\n    }\n").contains("\n        coverPort = AndroidCovers\n"))
+    }
+
+    @Test
+    fun theAppSetsItsGraphAtStartAndAScreenWithNoGraphProvidedReadsIt() {
+        // u-plan.md D4: the Application's onCreate sets uiGraph, LocalUiGraph's default; a provider still overrides it.
+        val graph = runCatching { uiGraph }.getOrNull()
+        assertTrue("$graph", graph is AndroidUiGraph)
+        var read: UiGraph? = null
+        compose.setContent { read = LocalUiGraph.current }
+        compose.waitForIdle()
+        assertSame(graph, read)
+    }
+
+    @Test
+    fun aFullScreenKeepsTheDialogThemesDimBehindItAndAConfirmDialogDrawsItsOwnScrim() {
+        // FullScreen (Tones' song picker) is the dialog window it was before U2d0a, the theme's dim behind it as it fades
+        // in and out; ConfirmDialog's window has no dim, as it draws its own scrim.
+        var confirming by mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme {
+                    SongPickerScreen(LedgerState(), onDismiss = {}, onPick = {})
+                    if (confirming) ConfirmDialog("Delete Rook's tone?", "Delete", "Cancel", onConfirm = {}, onDismiss = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        val picker = checkNotNull(ShadowDialog.getLatestDialog().window).attributes
+        val themeDim = ShadowDialog.getLatestDialog().context.obtainStyledAttributes(intArrayOf(android.R.attr.backgroundDimAmount))
+            .run { getFloat(0, 0f).also { recycle() } }
+        assertTrue("$themeDim", themeDim > 0f)
+        assertTrue(picker.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0)
+        assertEquals(themeDim, picker.dimAmount, 0f)
+        confirming = true
+        compose.waitForIdle()
+        val confirm = checkNotNull(ShadowDialog.getLatestDialog().window).attributes
+        assertTrue(confirm !== picker)
+        assertEquals(0f, confirm.dimAmount, 0f)
+    }
+
+    @Test
+    fun theSharedHelpersWithNoGraphProvidedReadAndChangeTheAppsOwnStores() {
+        // Call sites of uiGraph's members: the settings, the library, the playlists and Favourites the app keeps are
+        // what the shared helpers show, and a change through them is the app's. Each wait ends in an assertion.
+        val app = compose.activity.application
+        val rook = song("Music/Rook/Lantern.mp3")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(rook))), flowOf(Settings()), scope))
+        val playlists = LibraryGraph.playlists(app)
+        val before = runBlocking { Lyrify.settings(app).settings.first() }.library
+        val made = runBlocking { playlists.create("Rook's", listOf(rook.ref)) }
+        try {
+            runBlocking { assertTrue(Lyrify.settings(app).update { it.copy(library = it.library.copy(showFileNames = !before.showFileNames)) }) }
+            runBlocking { assertTrue(playlists.setSongs(listOf(rook.ref), true)) }
+            var ui: LibraryUi? = null
+            var settings: Settings? = null
+            var store: SettingsStore? = null
+            var change: (((Settings) -> Settings) -> Unit)? = null
+            var favourite = false
+            compose.setContent {
+                CompositionLocalProvider(LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides remember { ToastState() }) {
+                    ui = rememberLibraryUi()
+                    settings = rememberSettings()
+                    store = rememberSettingsStore()
+                    change = rememberSettingsChange()
+                    favourite = rememberHeart(rook.ref).first
+                }
+            }
+            runCatching { compose.waitUntil(5_000) { ui?.library != null && favourite && ui?.playlists?.playlists.orEmpty().any { it.id == made?.id } && settings?.library?.showFileNames != before.showFileNames } }
+            assertEquals(listOf(rook.ref), ui?.library?.songs?.map { it.ref })
+            assertTrue(ui?.playlists?.playlists.orEmpty().any { it.id == made?.id })
+            assertTrue(favourite)
+            assertEquals(!before.showFileNames, settings?.library?.showFileNames)
+            assertEquals(!before.showFileNames, ui?.settings?.library?.showFileNames)
+            assertEquals(!before.showFileNames, runBlocking { store?.settings?.first() }?.library?.showFileNames)
+            compose.runOnIdle { change?.invoke { it.copy(library = it.library.copy(showFileNames = before.showFileNames)) } }
+            runCatching { compose.waitUntil(5_000) { runBlocking { Lyrify.settings(app).settings.first() }.library.showFileNames == before.showFileNames } }
+            assertEquals(before.showFileNames, runBlocking { Lyrify.settings(app).settings.first() }.library.showFileNames)
+        } finally {
+            runBlocking {
+                Lyrify.settings(app).update { it.copy(library = before) }
+                playlists.setSongs(listOf(rook.ref), false)
+                made?.let { playlists.delete(it.id) }
+            }
+            LibraryGraph.putRepository(library)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun theHuddleHelpersWithNoGraphProvidedReadTheAppsHuddleCampAndTheMatcherItHasNow() {
+        // The app graph reads HuddleGraph at each use: a matcher put in place after the app started is the one shown.
+        val app = compose.activity.application
+        val matcher = CardMatcher(listOf(song("Music/Rook/Lantern.mp3")))
+        val before = HuddleGraph.putMatcher(MutableStateFlow(matcher))
+        try {
+            var huddle: Huddle? = null
+            var camp: Camp? = null
+            var read: CardMatcher? = null
+            var graph: UiGraph? = null
+            compose.setContent {
+                huddle = rememberHuddle()
+                camp = rememberCamp()
+                read = rememberCardMatcher()
+                graph = LocalUiGraph.current
+            }
+            compose.waitForIdle()
+            assertSame(HuddleGraph.huddle(app), huddle)
+            assertSame(HuddleGraph.camp(app), camp)
+            assertSame(matcher, read)
+            assertSame(HuddleGraph.files(app), graph?.songFiles)
+            assertSame(HuddleGraph.unmetered, graph?.unmetered)
+        } finally {
+            HuddleGraph.putMatcher(before)
+        }
+    }
+
+    @Test
+    fun theHuddleHelpersReadTheProvidedGraphsHuddleCampSongFilesAndNetwork() {
+        // A provider's Huddle, Camp, matcher, song files and network are what Huddle's state, the Camp's view and a friend's
+        // song button use, never the app's. Each wait ends in an assertion.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
+        val asked = mutableListOf<Pair<String, CardSong>>()
+        val files = object : SongFilesPort by NoSongFiles {
+            override suspend fun getCopy(friendId: String, song: CardSong): Boolean = false.also { asked += friendId to song }
+        }
+        val unmetered = MutableStateFlow(false)
+        val matcher = CardMatcher(listOf(song("Music/Kit/Harbour.mp3")))
+        var read: CardMatcher? = null
+        val camp = Camp(campLink(huddle), HuddleGraph.files(compose.activity.application), scope, ticks = { 0L }, bootMs = { 0L })
+        var campView: CampView? = null
+        val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = 2)
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        val waiting = IncomingFile("Zm9vYmFyYmF6cXV4MTIzNA", "f1", lantern, SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000), FileStage.WAITING, at = 6)
+        val toasts = ToastState()
+        var copy by mutableStateOf<CopyState>(CopyState.Offer)
+        var name: String? = null
+        try {
+            compose.setContent {
+                val app = rememberAndroidUiGraph(toasts)
+                val graph = remember(app) {
+                    object : UiGraph by app {
+                        override val settings = object : SettingsStore {
+                            override val settings = flowOf(Settings(huddle = HuddleSettings(wifiOnly = true)))
+
+                            override suspend fun update(change: (Settings) -> Settings): Boolean = true
+                        }
+                        override val huddle = huddle
+                        override val camp = camp
+                        override val cardMatcher = MutableStateFlow(matcher)
+                        override val songFiles = files
+                        override val unmetered = unmetered
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) {
+                    LyrifyTheme {
+                        name = rememberHuddleState()?.name
+                        read = rememberCardMatcher()
+                        campView = rememberCampView()
+                        FriendSongButton(wren, lantern, PeekOffer.Missing, copy, onPlay = {})
+                    }
+                }
+            }
+            runCatching { compose.waitUntil(5_000) { name != null } }
+            assertEquals("Kit", name)
+            assertSame(matcher, read)
+            camp.putView(CampView(CampPhase.INVITED))
+            runCatching { compose.waitUntil(5_000) { campView?.phase == CampPhase.INVITED } }
+            assertEquals(CampPhase.INVITED, campView?.phase)
+            compose.onNodeWithText("Get Wren's copy").performClick()
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            assertEquals(listOf("f1" to lantern), asked)
+            assertEquals("Couldn't reach Huddle. Check your connection and try again.", toasts.current?.toast?.text)
+            copy = CopyState.File(waiting)
+            compose.waitForIdle()
+            compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()
+            unmetered.value = true
+            compose.waitForIdle()
+            compose.onNodeWithText("Getting the song…").assertExists()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aKeptPostcardSaysWhereItsFileIsFromTheProvidedGraphsSongFilesAndNetwork() {
+        // A postcard's file words come from the provider's song files and network, never the app's.
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        val file = SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000)
+        val waiting = IncomingFile("Zm9vYmFyYmF6cXV4MTIzNA", "f1", lantern, file, FileStage.WAITING, at = 6)
+        val files = object : SongFilesPort by NoSongFiles {
+            override val cards = MutableStateFlow(mapOf(waiting.fileId to waiting))
+        }
+        val unmetered = MutableStateFlow(false)
+        val kept = Received("m1", "f1", 5, Card(CardKind.SONG, listOf(lantern), file = file), opened = true)
+        val toasts = ToastState()
+        compose.setContent {
+            val app = rememberAndroidUiGraph(toasts)
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val settings = object : SettingsStore {
+                        override val settings = flowOf(Settings(huddle = HuddleSettings(wifiOnly = true)))
+
+                        override suspend fun update(change: (Settings) -> Settings): Boolean = true
+                    }
+                    override val songFiles = files
+                    override val unmetered = unmetered
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) {
+                LyrifyTheme { KeptPostcard(kept, "Wren", Color(0xFF884422), matcher = null, tilt = 0f, onOpen = {}, onPlay = {}) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("From Wren").assertExists()
+        compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()
+        unmetered.value = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Waiting for the song file").assertExists()
+    }
+
+    @Test
+    fun anInviteSharesAndCopiesItsLinkThroughTheProvidedGraphAndSaysCopiedOnlyWhenThePhoneDoesNot() {
+        // Share link and Copy link go to the graph's share sheet and clipboard: a phone that says it copied (Android 13 and
+        // later) gets no second word, one that does not gets Link copied, and only a share sheet that could not open is
+        // said, as :app's say(resources, Shared) says it. Each wait ends in an assertion; a message that must not come is
+        // watched for until the button is enabled again, which the sheet does only after its message has gone.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
+        val copied = mutableListOf<Pair<String, String>>()
+        val shared = mutableListOf<String>()
+        var saysItself = true
+        var opens = true
+        val toasts = ToastState()
+        val saved = SaveableStateRegistry(null) { true }
+        try {
+            compose.setContent {
+                val app = rememberAndroidUiGraph(toasts)
+                val graph = remember(app) {
+                    object : UiGraph by app {
+                        override val huddle = huddle
+                        override val shareSheet = object : ShareSheet {
+                            override fun shareText(text: String): Boolean = opens.also { shared += text }
+                        }
+
+                        override fun copyText(label: String, text: String): Boolean = saysItself.also { copied += label to text }
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts, LocalSaveableStateRegistry provides saved) {
+                    LyrifyTheme { InviteTicketSheet(null, onDismiss = {}) }
+                }
+            }
+            compose.onNodeWithText("Copy link").performClick()
+            runCatching { compose.waitUntil(5_000) { copied.isNotEmpty() } }
+            runCatching { compose.waitUntil(5_000) { toasts.current != null || compose.onAllNodes(hasText("Copy link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
+            assertEquals(listOf("Huddle"), copied.map { it.first })
+            assertEquals(null, toasts.current)
+            saysItself = false
+            compose.onNodeWithText("Copy link").performClick()
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            assertEquals("Link copied", toasts.current?.toast?.text)
+            // One ticket, one link: the second Copy hands over the link the first made.
+            val link = copied.first().second
+            assertEquals(listOf(link, link), copied.map { it.second })
+            // The message sits over the sheet's buttons until it goes.
+            toasts.current?.dismiss()
+            runCatching { compose.waitUntil(5_000) { toasts.current == null } }
+            val message = "Join me on KJB, so we can send each other songs. This link is for one person: $link"
+            compose.onNodeWithText("Share link").performClick()
+            runCatching { compose.waitUntil(5_000) { shared.isNotEmpty() } }
+            runCatching { compose.waitUntil(5_000) { toasts.current != null || compose.onAllNodes(hasText("Share link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
+            assertEquals(listOf(message), shared)
+            assertEquals(null, toasts.current)
+            opens = false
+            compose.onNodeWithText("Share link").performClick()
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            assertEquals(listOf(message, message), shared)
+            val resources = compose.activity.resources
+            assertEquals(Toast(resources.getQuantityString(R.plurals.share_failed, 1, 1), R.drawable.ic_error, Tone.ERROR), toasts.current?.toast)
+            // The ticket kept across a turn of the phone is a random UUID: 36 characters, version 4.
+            val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+            assertEquals(1, saved.performSave().values.flatten().filterIsInstance<String>().count(uuid::matches))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun theAppsGraphCopiesToTheClipboardSayingItselfOnAndroid13AndLaterAndSharesTextInTheShareSheet() {
+        val app = compose.activity
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
+        assertTrue(graph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
+        assertEquals("Huddle", clip?.description?.label)
+        assertEquals("https://kjb-huddle.up.railway.app/i/abc", clip?.getItemAt(0)?.text)
+        assertTrue(graph.shareSheet.shareText("Join me"))
+        val chooser = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        // From an Activity (MainActivity's graph): in its task, no new one.
+        assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
+        val send = chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+        assertEquals(Intent.ACTION_SEND, send?.action)
+        assertEquals("Join me", send?.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    @Test
+    fun aGraphOnAWrappedActivitySharesInTheActivitysTask() {
+        // A themed or localized context around the Activity (a dialog's, a sheet's) still starts the chooser in its task.
+        val app = compose.activity
+        assertTrue(AndroidUiGraph(ContextThemeWrapper(app, app.theme), app.resources, ToastState()).shareSheet.shareText("Join me"))
+        val chooser = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    @Test
+    fun theComposedGraphSharesInItsActivitysTask() {
+        lateinit var graph: UiGraph
+        compose.setContent { graph = rememberAndroidUiGraph(ToastState()) }
+        compose.waitForIdle()
+        assertTrue(graph.shareSheet.shareText("Join me"))
+        val chooser = Shadows.shadowOf(compose.activity).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals(0, (chooser?.flags ?: -1) and Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    @Test
+    fun theAppStartGraphSharesFromTheApplicationAndCopies() {
+        // The graph Lyrify.onCreate makes holds the Application, not an Activity: a screen with no graph provided shares
+        // through it, and Android 9+ refuses an Activity start from there without a new task.
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val graph = uiGraph
+        assertTrue(runCatching { graph.shareSheet.shareText("Join me") }.getOrElse { throw AssertionError("share threw $it") })
+        val chooser = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser?.action)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, (chooser?.flags ?: 0) and Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertEquals("Join me", chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.getStringExtra(Intent.EXTRA_TEXT))
+        assertTrue(graph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        assertEquals("Huddle", app.getSystemService(ClipboardManager::class.java)?.primaryClip?.description?.label)
+    }
+
+    // As PlayerViewTest's Android 11 test, so CI's one test JVM reuses that sandbox: each new SDK and graphics pair keeps
+    // another ~100 MB there (UpdatesTest ran out of memory).
+    @Test
+    @Config(sdk = [30])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun beforeAndroid13TheAppsGraphCopiesAndLeavesTheWordToTheScreen() {
+        val app = compose.activity
+        assertFalse(AndroidUiGraph(app, app.resources, ToastState()).copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
+        val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
+        assertEquals("Huddle", clip?.description?.label)
+        assertEquals("https://kjb-huddle.up.railway.app/i/abc", clip?.getItemAt(0)?.text)
+    }
+
+    @Test
+    fun aSentPostcardSaysFromYouAndNotDeliveredUntilItIs() {
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        var kept by mutableStateOf(Sent("m2", "f1", 5, Card(CardKind.SONG, listOf(lantern)), delivered = false))
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            CompositionLocalProvider(LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalToasts provides toasts) {
+                LyrifyTheme { KeptPostcard(kept, "Wren", Color(0xFF884422), matcher = null, tilt = 0f, onOpen = {}, onPlay = {}) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("From you").assertExists()
+        compose.onNodeWithText("From Wren").assertDoesNotExist()
+        compose.onNodeWithText("Not delivered").assertExists()
+        kept = kept.copy(delivered = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Not delivered").assertDoesNotExist()
+    }
+
+    @Test
+    fun theFirstRunTourFindsSearchToolsAndTheDocksCapsuleOnTheRealShell() {
+        // The marks are the shell's to pass (Dock has no defaults for them): without them the tour skips Search and Tools,
+        // and a song it points at may sit under the bar (Tour.kt dockStop, TourTargets.chrome).
+        val tour = Tour()
+        // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
+        Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            val scope = rememberCoroutineScope()
+            LyrifyTheme {
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalTour provides tour) {
+                    TourHost {
+                        AppShell(
+                            settings = Settings(nav = NavSettings(setupDone = true)),
+                            onSettings = {},
+                            ledger = LedgerState(),
+                            counts = emptyMap(),
+                            checks = 0,
+                            ledgerRead = true,
+                            track = null,
+                            connected = false,
+                            ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                            aiActions = AiActions({}, {}, {}, {}, { "" }),
+                            grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
+                            versionName = "4.6",
+                            checkActions = CheckActions({ _, _ -> error("not asked") }, { error("not asked") }, { error("not asked") }, { _, _ -> error("not asked") }),
+                            checkAnswers = remember(scope) { CheckAnswers(scope) },
+                            onRetryFailed = {},
+                            onRemove = { Removal.REMOVED },
+                            destination = null,
+                            onDestinationOpened = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, tour.targets.of(TourStop.SEARCH).size)
+        assertEquals(1, tour.targets.of(TourStop.TOOLS).size)
+        assertEquals(1, tour.targets.chrome().size)
     }
 
     @Test
@@ -211,7 +719,7 @@ class AppShellTest {
     @Test
     fun `a page's own Back button is the phone's Back`() {
         // Unit tests run in the module's folder.
-        val shell = File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
+        val shell = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/AppShell.kt").readText()
         // The shell's back for pages follows the finger (predictive back) and ends in nav.back().
         assertTrue(Regex("""PredictiveBack\(enabled = .*state\.pages\.isNotEmpty\(\).*\{ events ->[\s\S]{0,300}?val back = backFromPages\(nav""").containsMatchIn(shell))
         assertTrue(shell.substringAfter("private class PlainBack(").substringBefore("\n}\n").contains("nav.back()"))
@@ -219,7 +727,7 @@ class AppShellTest {
         val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
         assertTrue(Regex("""ic_arrow_back[^\n]*\{ nav\.back\(\) }""").containsMatchIn(collections))
         val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
-        assertTrue(Regex("""ic_arrow_back[^\n]*onBack\)""").containsMatchIn(library))
+        assertTrue(Regex("""glyph\(Glyph\.ARROW_BACK\)[^\n]*onBack\)""").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()))
         assertTrue("BackTopBar(title, under, backdrop) { nav.back() }" in library)
     }
 
@@ -280,5 +788,65 @@ class AppShellTest {
         assertFalse(discard, "AddonDownloads.start" in discard)
         val beforeForeground = worker.substringAfter("private suspend fun night(session: AddonSession)").substringBefore("if (!foreground(null))")
         assertTrue("AddonDownloads.startIfIdle" in beforeForeground)
+    }
+}
+
+/** Robolectric starts the app again for each test, in one JVM: each start's screens read its own graph. A default kept
+ * for the process (staticCompositionLocalOf) would give every start the first one's graph (u-plan.md D4). */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@Config(sdk = [35])
+class AppGraphStartsTest(@Suppress("unused") private val start: Int) {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun eachAppStartGivesTheScreensWithNoGraphProvidedItsOwnGraph() {
+        val graph = uiGraph
+        assertTrue("each start makes its own graph", started.none { it === graph })
+        started += graph
+        var read: UiGraph? = null
+        compose.setContent { read = LocalUiGraph.current }
+        compose.waitForIdle()
+        assertSame(graph, read)
+    }
+
+    companion object {
+        private val started = mutableListOf<UiGraph>()
+
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "start {0}")
+        fun starts() = listOf(1, 2)
+    }
+}
+
+/** MainActivity's own graph is remember(toasts, LocalResources.current), and LocalResources is LocalContext's Resources
+ * (Compose 1.13): a dark-mode switch made in place (configChanges uiMode) keeps the activity and that Resources, so the
+ * graph and the shared helpers' collects stay. Driven by its controller, not a compose rule, which waits for an idle app. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainActivityGraphTest {
+    @Test
+    fun aDarkModeSwitchKeepsTheActivityAndItsResourcesSoItsGraphStays() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        // As InstallDialogReturnTest: a shared storage to ask about, no update check from a test; the player's service
+        // binds to nothing (CampPlayerLayoutTest), else media3 gets a null name.
+        ShadowEnvironment.addExternalDir("music")
+        app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        val kjb = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = kjb.get()
+            val resources = activity.resources
+            assertFalse(resources.configuration.isNightModeActive)
+            RuntimeEnvironment.setQualifiers("+night")
+            // Android's change, as the manifest takes it: in place for uiMode, else the activity made again.
+            kjb.configurationChange()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(kjb.get().resources.configuration.isNightModeActive)
+            assertSame(activity, kjb.get())
+            assertSame(resources, kjb.get().resources)
+        } finally {
+            kjb.pause().stop().destroy()
+        }
     }
 }

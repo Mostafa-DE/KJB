@@ -35,7 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -43,15 +42,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -493,52 +489,6 @@ private fun LazyListScope.resultRows(
         }
     }
 }
-
-/**
- * Each time [opens] grows (each Search tap; 1 for a dialog's field), [onOpen] runs (Search selects its words) and the
- * field of [focus] takes the focus with the keyboard shown ([openAndFocus]). The count already handled is kept across a
- * turn of the phone, so the keyboard never pops up again then.
- */
-@Composable
-fun FocusOnOpen(focus: FocusRequester, opens: Int, onOpen: () -> Unit = {}) {
-    val keyboard = LocalSoftwareKeyboardController.current
-    val window = LocalWindowInfo.current
-    var handled by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(opens) {
-        if (!focusDue(opens, handled)) return@LaunchedEffect
-        handled = opens
-        onOpen()
-        // The keyboard comes up only in a window that has the focus: a dialog's gets it a few frames after it shows.
-        snapshotFlow { window.isWindowFocused }.first { it }
-        val taken = openAndFocus(frame = { withFrameNanos { } }) {
-            try {
-                focus.requestFocus(FocusDirection.Enter)
-            } catch (e: IllegalStateException) {
-                // Not attached yet: try on the next frame.
-                false
-            }
-        }
-        if (taken) keyboard?.show()
-    }
-}
-
-/**
- * What opening asks of the field: the focus, asked for on each [frame] until [request] takes it, for at most
- * [FOCUS_TRIES] frames, as the field attaches while the tab slides in. Whether it took.
- */
-suspend fun openAndFocus(frame: suspend () -> Unit, request: () -> Boolean): Boolean {
-    repeat(FOCUS_TRIES) {
-        frame()
-        if (request()) return true
-    }
-    return false
-}
-
-/** Whether the field takes the focus: the tab was opened or tapped again since the count last [handled]. */
-fun focusDue(opens: Int, handled: Int): Boolean = opens != handled
-
-/** Half a second of frames at 120 Hz. */
-private const val FOCUS_TRIES = 60
 
 /** The header, then the field in the same band: Clear while there is text; the keyboard's search key calls [onSearch]. */
 @Composable

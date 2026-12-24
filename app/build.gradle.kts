@@ -499,14 +499,20 @@ composeCompiler {
 }
 
 // Unit tests run in parallel JVMs, each test class whole in one of them: a quarter of the cores (4 on a 16-core
-// machine), so two or three builds on one machine still fit. Not a cache input, so cached results stay shared.
+// machine), so two builds on one machine, the most run at once, still fit. The number of forks is no cache input, so cached
+// results stay shared; the heap below is one.
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
+    // Not Gradle's default 512 MB: the UI tests leave 260 to 350 MB in a JVM, and LongHistoryBackupTest
+    // needs as much again when it runs after them. -PtestHeap sets another size.
+    maxHeapSize = (findProperty("testHeap") ?: "1g").toString()
     // ProfileKeysTest reads :baselineprofile's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir(rootProject.file("baselineprofile/src/main")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profileJourneys")
     // The tests that walk the source folders (LogPrivacyTest and more) read :shared's and :shared-ui's too: a change there runs them again.
     inputs.dir(rootProject.file("shared/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources")
     inputs.dir(rootProject.file("shared-ui/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedUiSources")
+    // ComposeStabilityTest reads it.
+    inputs.file(rootProject.file("compose-stability.conf")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("composeStability")
 }
 
 dependencies {

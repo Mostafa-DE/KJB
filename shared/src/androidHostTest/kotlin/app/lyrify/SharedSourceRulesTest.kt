@@ -17,8 +17,8 @@ import java.io.File
  * left out, as ProfileKeysTest reads the profile journeys. And no public name in their main sets that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
  * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
- * may not, and lifecycle-runtime-compose and navigationevent (the iPhone's back swipe), multiplatform too. The sets are
- * listed from the folders on disk, so a new one is read too.
+ * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite) and navigationevent (the
+ * iPhone's back swipe), multiplatform too. The sets are listed from the folders on disk, so a new one is read too.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -90,6 +90,9 @@ class SharedSourceRulesTest {
             |    val note = say("This object is gone")
             |    val drawn = listOf(1).map { val MAX = it }
             |    val painted = paint(Modifier.semantics { contentDescription = "a class" }) { val shadow = 1 }
+            |    val open = say("{")
+            |    val brace = '{'
+            |    val YES = 1
             |}
             |class Leading
             |    : Base() {
@@ -101,9 +104,9 @@ class SharedSourceRulesTest {
             |}
         """.trimMargin()
         // A local (a function's, a lambda's even after a ::class, a brace-less class or a string saying class, init's, a
-        // getter's, a local class's) reaches no header; a member, a companion's and the members of a class whose header
-        // wraps are still found.
-        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG", "LINE_MAX", "NULL", "nil"), macroNames(probe))
+        // getter's, a local class's) reaches no header; a member, a companion's, one after a brace in a string or a
+        // char, and the members of a class whose header wraps are still found.
+        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "NO", "outline", "BOOL", "DEBUG", "LINE_MAX", "YES", "NULL", "nil"), macroNames(probe))
     }
 
     @Test
@@ -132,6 +135,11 @@ class SharedSourceRulesTest {
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.compose.LifecycleResumeEffect", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.compose.LifecycleResumeEffect"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.ViewModel", UI_IMPORTS))
+        // Of lifecycle-runtime, lifecycleScope alone.
+        assertEquals(emptyList<String>(), broken("import androidx.lifecycle.lifecycleScope", UI_IMPORTS))
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScope"))
+        assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.LifecycleOwner", UI_IMPORTS))
+        assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScopeOf", UI_IMPORTS))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.activity.compose.BackHandler", UI_IMPORTS))
         assertEquals(emptyList<String>(), broken("import androidx.navigationevent.NavigationEventHandler", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.navigationevent.NavigationEventHandler"))
@@ -163,29 +171,32 @@ class SharedSourceRulesTest {
     /**
      * The names [text]'s public declarations export to Objective-C, by their `@ObjCName` when they have one, that are
      * macros. A declaration in a function's body, a lambda, an init block or a getter is local and reaches no header: a
-     * block is a type's body when the last of class, interface, object and fun in its head, strings left out, is one of
-     * the first three. The head reaches back to the brace, semicolon or line break before it, parentheses whole and past
-     * a break where the header wraps: after a comma or colon, or before a colon.
+     * block is a type's body when the last of class, interface, object and fun in its head is one of the first three;
+     * braces and keywords in string and char literals count for nothing. The head reaches back to the brace, semicolon
+     * or line break before it, parentheses whole and past a break where the header wraps: after a comma or colon, or
+     * before a colon. A header wrapped anywhere else (a where clause, a constructor or a brace on a line of its own, a
+     * leading comma, type arguments) reads as a function's and its members are missed; no source wraps so, and the
+     * iPhone build's header compile still catches a macro there.
      */
     private fun macroNames(text: String): List<String> {
         val code = codeOf(text)
         val walk = code.replace(STRING) { "\"" + " ".repeat(it.value.length - 2) + "\"" }
         val bodies = mutableListOf<IntRange>()
         val open = ArrayDeque<Pair<Int, Boolean>>()
-        code.forEachIndexed { at, char ->
+        walk.forEachIndexed { at, char ->
             when (char) {
                 '{' -> {
                     var from = at - 1
                     var depth = 0
                     while (from >= 0) {
-                        val char = walk[from]
-                        if (depth <= 0 && char in "{};\n") {
-                            val wraps = char == '\n' &&
+                        val c = walk[from]
+                        if (depth <= 0 && c in "{};\n") {
+                            val wraps = c == '\n' &&
                                 ((from - 1 downTo 0).firstOrNull { !walk[it].isWhitespace() }?.let { walk[it] in ",:" } == true ||
                                     (from + 1 until walk.length).firstOrNull { !walk[it].isWhitespace() }?.let { walk[it] == ':' } == true)
                             if (!wraps) break
                         }
-                        if (char == ')') depth++ else if (char == '(') depth--
+                        if (c == ')') depth++ else if (c == '(') depth--
                         from--
                     }
                     open.addLast(at to (KEYWORD.findAll(walk.substring(from + 1, at)).lastOrNull()?.value ?: "fun").let { it == "fun" })
@@ -204,7 +215,7 @@ class SharedSourceRulesTest {
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
-        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.navigationevent\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.lifecycleScope\b|\.navigationevent\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")
@@ -214,7 +225,7 @@ class SharedSourceRulesTest {
         val DECLARATION = Regex(
             """((?:@[\w.]+(?:\([^)]*\))?\s+|\b(?:private|internal|protected|public|const|override|lateinit|inline|data|enum|sealed|abstract|open|actual|expect|value|annotation|operator|infix|suspend|external)\s+)*)\b(?:val|var|fun|class|object|interface|typealias)\s+(?:<[^>]*>\s*)?(?:\w+\.)*(\w+)""",
         )
-        val STRING = Regex("""["](?:\\.|[^"\\\n])*["]""")
+        val STRING = Regex("""["](?:\\.|[^"\\\n])*["]|'(?:\\.|[^'\\\n])'""")
         val KEYWORD = Regex("""(?<!::)\b(?:class|interface|object|fun)\b""")
         val OBJC_NAME = Regex("""@(?:kotlin\.native\.)?ObjCName\(\s*(?:name\s*=\s*)?"(\w+)""")
         val HIDDEN = Regex("""\b(?:private|internal)\b|@(?:kotlin\.native\.)?HiddenFromObjC\b""")

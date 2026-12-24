@@ -105,6 +105,7 @@ import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toJavaLocalDate
 import kotlinx.datetime.toKotlinDayOfWeek
 
 // Suggestions' pages (SG1, the approved mockup suggest/preview-suggestions-v2.html): For you (the Library card, its page
@@ -204,7 +205,7 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val picks = rememberForYou(ui.library, settings).orEmpty()
     val weekly = rememberWeekly(ui.library, settings)
     val repeat = rememberOnRepeat(ui.library)
-    val today = rememberToday()
+    val today = rememberToday().toJavaLocalDate()
     val now = System.currentTimeMillis()
     val forYouSource = forYouSource()
     val weeklySource = weeklySource()
@@ -537,7 +538,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
                 modifier = Modifier.padding(horizontal = ScreenPadding + 4.dp, vertical = 4.dp),
             )
         }
-        item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+        item(key = "header", contentType = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) }
         if (listed != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), title, text = stringResource(R.string.suggest_for_you_empty)) }
         }
@@ -591,7 +592,7 @@ private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
                         modifier = Modifier.padding(horizontal = ScreenPadding + 4.dp, vertical = 4.dp),
                     )
                 }
-                item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+                item(key = "header", contentType = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) }
                 item(key = "note", contentType = "note") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 8.dp)) {
                         Icon(painterResource(R.drawable.ic_explore), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.padding(top = 1.dp).size(18.dp))
@@ -646,7 +647,7 @@ private fun OnRepeatPage(ui: LibraryUi, library: Library) {
                         modifier = Modifier.padding(horizontal = ScreenPadding + 4.dp, vertical = 4.dp),
                     )
                 }
-                item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+                item(key = "header", contentType = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) }
                 item(key = "note", contentType = "note") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 8.dp)) {
                         Icon(painterResource(R.drawable.ic_repeat), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.padding(top = 1.dp).size(18.dp))
@@ -749,7 +750,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
                 }
             }
         }
-        item(key = "header", contentType = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, onAddAll = list::addAll) }
+        item(key = "header", contentType = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, onAddAll = list::addAll) }
         if (found != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), stringResource(R.string.suggest_more_like), text = stringResource(R.string.suggest_more_like_empty)) }
         }
@@ -799,7 +800,7 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
         SwitchRow(SettingItem.WEEKLY_MIX, stringResource(R.string.set_weekly_detail), settings.weeklyMix) { on -> change { it.copy(weeklyMix = on) } }
         if (settings.weeklyMix) {
             var days by remember { mutableStateOf(false) }
-            val today = rememberToday()
+            val today = rememberToday().toJavaLocalDate()
             Box {
                 ValueRow(SettingItem.WEEKLY_DAY, weekdayText(today.with(TemporalAdjusters.nextOrSame(settings.weeklyDay.toJavaDayOfWeek())))) { days = true }
                 LyrifyMenu(expanded = days, onDismiss = { days = false }) {

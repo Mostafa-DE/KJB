@@ -816,13 +816,6 @@ class SongActionsTest {
     }
 
     @Test
-    fun `a rename starts with the whole name selected, so typing replaces it, and a new name starts empty`() {
-        assertEquals("Road trip", nameField("Road trip").text)
-        assertEquals(TextRange(0, "Road trip".length), nameField("Road trip").selection)
-        assertEquals(TextRange(0), nameField("").selection)
-    }
-
-    @Test
     fun `a change that could not be stored says so and offers no Undo`() = runBlocking {
         val store = MemoryPlaylists(PlaylistsState(listOf(roadTrip)), fail = true)
         val actions = SongActions(NoPlayback, store)
@@ -851,18 +844,5 @@ class SongActionsTest {
         assertEquals(Said.NotSaved, actions.arrange(roadTrip, listOf(lantern.ref, water.ref, bell.ref))?.said)
         assertEquals(Said.NotSaved, actions.arrangeFavourites(listOf(water.ref, bell.ref))?.said)
         assertEquals(listOf(water.ref, lantern.ref, bell.ref), store.now.playlist("p1")?.songs)
-    }
-
-    // The hearts
-
-    @Test
-    fun `every heart tells TalkBack what a tap does, Remove from Favourites while it is on`() {
-        assertEquals(R.string.lib_favourite_song, heartLabel(on = false))
-        assertEquals(R.string.lib_unfavourite, heartLabel(on = true))
-        assertEquals(R.string.lib_favourite_album, heartLabel(CollectionKind.ALBUM, on = false))
-        assertEquals(R.string.lib_favourite_artist, heartLabel(CollectionKind.ARTIST, on = false))
-        assertEquals(R.string.lib_favourite_folder, heartLabel(CollectionKind.FOLDER, on = false))
-        assertEquals(R.string.lib_favourite_playlist, heartLabel(CollectionKind.PLAYLIST, on = false))
-        CollectionKind.entries.forEach { assertEquals(R.string.lib_unfavourite, heartLabel(it, on = true)) }
     }
 }

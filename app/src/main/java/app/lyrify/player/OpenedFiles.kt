@@ -34,7 +34,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
-import kotlin.math.max
 
 // Audio files other apps open in KJB (features-2026-11-15, item 1): a file manager's View, or its Share of one or several
 // files. They play at once as one queue, "Opened file". Only `content:` addresses are taken, and each is read through the
@@ -298,15 +297,6 @@ private fun RandomAccessFile.mp4Bytes(): Long? {
         return most
     }
     return walk(0, length(), 0, items = false)
-}
-
-/** The largest halving of a [width] by [height] picture still at least [px] on its longer side; null for no size or no picture. */
-fun coverSample(width: Int, height: Int, px: Int): Int? {
-    val longest = max(width, height)
-    if (px <= 0 || longest <= 0) return null
-    var sample = 1
-    while (sample <= Int.MAX_VALUE / 2 && longest / (sample * 2) >= px) sample *= 2
-    return sample
 }
 
 /** An opened copy's title, artist or album as its tag has it: none when blank, at most [MAX_TAG_TEXT] characters. */

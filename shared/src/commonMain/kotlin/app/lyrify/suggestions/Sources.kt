@@ -1,6 +1,9 @@
 package app.lyrify.suggestions
 
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.lyrics.TrackNames
+import kotlin.math.abs
 
 // What Suggestions reads besides the play log and Favourites: small read interfaces, each owned by another part of KJB
 // (the interaction log, similar artists, Huddle's friends). Each has a "No..." object that gives nothing: a source that is
@@ -66,6 +69,18 @@ interface FriendsSource {
  * whether the song was a favourite on the friend's phone then ([favourite]; false when not sent).
  */
 data class FriendPlay(val friend: String, val title: String, val artist: String?, val album: String?, val durationMs: Long?, val at: Long, val favourite: Boolean = false)
+
+/** A song's title and artist as friends' plays are matched by (Insights' friends and a Camp's recap too). */
+fun nameKey(title: String, artist: String?): String = TrackNames.normalize(title) + "|" + TrackNames.normalize(artist.orEmpty())
+
+/**
+ * A friend's song in the library, from its songs by [nameKey] ([byName], each list in the library's order): the first
+ * titled [title] by [artist] whose length is within [LENGTH_SLACK_MS] of [durationMs] when that is known.
+ */
+fun friendSong(byName: Map<String, List<Song>>, title: String, artist: String?, durationMs: Long?): Song? =
+    byName[nameKey(title, artist)]?.firstOrNull { durationMs == null || abs(it.durationMs - durationMs) <= LENGTH_SLACK_MS }
+
+private const val LENGTH_SLACK_MS: Long = 2_000
 
 /** No friends share their plays. */
 object NoFriends : FriendsSource {

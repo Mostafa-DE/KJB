@@ -234,7 +234,7 @@ class ListeningScreenTest {
         // recap page, which plays the story from its top.
         assertTrue(card.contains("nav.open(Page.MonthRecap(month.toString()))"))
         // On its own bar item Insights has no back arrow.
-        assertTrue(source("AppShell.kt").contains("DockTab.INSIGHTS -> ListeningPage(Page.Listening, root = true)"))
+        assertTrue(source("AndroidShell.kt").contains("DockTab.INSIGHTS -> ListeningPage(Page.Listening, root = true)"))
     }
 
     private fun source(name: String): String = File("src/main/java/app/lyrify/ui", name).readText()

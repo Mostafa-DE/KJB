@@ -1,28 +1,44 @@
 package app.lyrify.ui
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.os.Looper
 import android.provider.Settings as SystemSettings
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.player.PlaybackService
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.uiSources
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.ExternalResource
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowEnvironment
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class AccessTest {
@@ -87,7 +103,7 @@ class AccessTest {
         val text = "Open Settings > Apps > KJB on your phone to turn this on."
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides toasts) {
-                OnboardingScreen(Access(notifications = false, allFiles = false), setupDone = false, {}, {}, {}, {})
+                OnboardingScreen(Access(notifications = false, allFiles = false), setupDone = false, grants = true, appName = "KJB", {}, {}, {}, onLeave = {}, {})
             }
         }
         compose.waitForIdle()
@@ -100,6 +116,22 @@ class AccessTest {
         compose.mainClock.advanceTimeByFrame()
 
         assertEquals(1, compose.onAllNodesWithText(text).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `the first run's Welcome shows the name its host passes, and Android passes its app_name, KJB dev in a debug build`() {
+        val name = ApplicationProvider.getApplicationContext<Context>().getString(R.string.app_name)
+        assertEquals("KJB dev", name)
+        compose.setContent {
+            CompositionLocalProvider(LocalToasts provides ToastState()) {
+                OnboardingScreen(Access(notifications = false, allFiles = false), setupDone = false, grants = true, appName = stringResource(R.string.app_name), {}, {}, {}, onLeave = {}, {})
+            }
+        }
+        compose.onNodeWithTag(SETUP_WELCOME_TAG).assertTextEquals(name)
+        // The two hosts: Android passes its own app_name, the iPhone its name.
+        val android = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("OnboardingScreen(").substringBefore("\n        )")
+        assertTrue(android, "appName = stringResource(R.string.app_name)," in android)
+        assertTrue("appName = \"KJB\"," in File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText())
     }
 
     @Test
@@ -130,5 +162,172 @@ class AccessTest {
         val done = Settings(nav = NavSettings(setupDone = true))
         assertEquals(done, SettingsJson.decode(SettingsJson.encode(done)))
         assertFalse(SettingsJson.decode("""{"version":1,"nav":{"lastTab":"TOOLS"}}""")!!.nav.setupDone)
+    }
+
+    // Asked in context, once the AI is switched on
+
+    @Test
+    fun `notifications are asked for on Android 13 and later only, until allowed or denied for good`() {
+        assertEquals(NotificationGrant.ON, notificationGrant(sdk = 32, granted = false, deniedForGood = false))
+        assertEquals(NotificationGrant.ASK, notificationGrant(sdk = 33, granted = false, deniedForGood = false))
+        assertEquals(NotificationGrant.ON, notificationGrant(sdk = 33, granted = true, deniedForGood = false))
+        assertEquals(NotificationGrant.OFF, notificationGrant(sdk = 36, granted = false, deniedForGood = true))
+        // Allowed later in the phone's settings: on, whatever was denied before.
+        assertEquals(NotificationGrant.ON, notificationGrant(sdk = 36, granted = true, deniedForGood = true))
+    }
+
+    @Test
+    fun `the second no is for good`() {
+        // The usual way: the first no makes Android explain, the second ends it.
+        assertFalse(deniedForGood(granted = false, rationaleBefore = false, rationaleAfter = true, denialsBefore = 0, answeredMs = 2_000))
+        assertTrue(deniedForGood(granted = false, rationaleBefore = true, rationaleAfter = false, denialsBefore = 1, answeredMs = 2_000))
+        // A no after the dialog was swiped away once: no explanation either time, still the second no.
+        assertTrue(deniedForGood(granted = false, rationaleBefore = false, rationaleAfter = false, denialsBefore = 1, answeredMs = 2_000))
+    }
+
+    @Test
+    fun `a request that comes back at once is for good, a first swipe away is not`() {
+        // No dialog at all (turned off in the phone's settings): Android answered for the user.
+        assertTrue(deniedForGood(granted = false, rationaleBefore = false, rationaleAfter = false, denialsBefore = 0, answeredMs = 40))
+        // The first dialog swiped away: Android may ask again.
+        assertFalse(deniedForGood(granted = false, rationaleBefore = false, rationaleAfter = false, denialsBefore = 0, answeredMs = 2_000))
+        assertFalse(deniedForGood(granted = true, rationaleBefore = true, rationaleAfter = false, denialsBefore = 3, answeredMs = 40))
+    }
+
+    @Test
+    fun `the nos are counted in settings, and older settings read none`() {
+        val counted = app.lyrify.settings.Settings(nav = app.lyrify.settings.NavSettings(notificationDenials = 1))
+        assertEquals(counted, app.lyrify.settings.SettingsJson.decode(app.lyrify.settings.SettingsJson.encode(counted)))
+        assertEquals(0, app.lyrify.settings.SettingsJson.decode("""{"nav":{"notificationDenials":-2}}""")!!.nav.notificationDenials)
+        assertEquals(0, app.lyrify.settings.SettingsJson.decode("""{"version":4,"nav":{}}""")!!.nav.notificationDenials)
+        // Once for good: no more Show progress, and the AI screen's row instead.
+        assertEquals(NotificationGrant.OFF, notificationGrant(sdk = 36, granted = false, deniedForGood = true))
+        assertEquals(emptyList<AiAsk>(), aiAsks(switchedOn = false, NotificationGrant.OFF, unrestricted = true, addonOffer = false))
+    }
+
+    @Test
+    fun `switching the AI on asks for progress then battery use, a download only for progress`() {
+        assertEquals(listOf(AiAsk.PROGRESS, AiAsk.BATTERY), aiAsks(switchedOn = true, NotificationGrant.ASK, unrestricted = false, addonOffer = false))
+        assertEquals(listOf(AiAsk.BATTERY), aiAsks(switchedOn = true, NotificationGrant.ON, unrestricted = false, addonOffer = false))
+        assertEquals(listOf(AiAsk.PROGRESS), aiAsks(switchedOn = true, NotificationGrant.ASK, unrestricted = true, addonOffer = false))
+        assertEquals(emptyList<AiAsk>(), aiAsks(switchedOn = true, NotificationGrant.OFF, unrestricted = true, addonOffer = false))
+        assertEquals(listOf(AiAsk.PROGRESS), aiAsks(switchedOn = false, NotificationGrant.ASK, unrestricted = false, addonOffer = false))
+        assertEquals(emptyList<AiAsk>(), aiAsks(switchedOn = false, NotificationGrant.OFF, unrestricted = false, addonOffer = false))
+    }
+
+    @Test
+    fun `switching the AI on offers the add-on's battery exemption last, a download never`() {
+        assertEquals(listOf(AiAsk.PROGRESS, AiAsk.BATTERY, AiAsk.ADDON), aiAsks(switchedOn = true, NotificationGrant.ASK, unrestricted = false, addonOffer = true))
+        assertEquals(listOf(AiAsk.BATTERY, AiAsk.ADDON), aiAsks(switchedOn = true, NotificationGrant.OFF, unrestricted = false, addonOffer = true))
+        assertEquals(listOf(AiAsk.ADDON), aiAsks(switchedOn = true, NotificationGrant.ON, unrestricted = true, addonOffer = true))
+        // A download alone is not the AI switched on.
+        assertEquals(listOf(AiAsk.PROGRESS), aiAsks(switchedOn = false, NotificationGrant.ASK, unrestricted = false, addonOffer = true))
+        assertEquals(emptyList<AiAsk>(), aiAsks(switchedOn = false, NotificationGrant.ON, unrestricted = true, addonOffer = true))
+    }
+
+    @Test
+    fun `the manifest declares notifications, for the AI only`() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertTrue("android.permission.POST_NOTIFICATIONS" in manifest)
+    }
+
+    // The copy as it ships, for the tour and the AI's asks that stay in :app
+
+    private val file = File("src/main/res/values/strings_onboarding.xml").readText()
+
+    private fun string(name: String, text: String = file): String =
+        checkNotNull(Regex("""<string name="$name">(.*?)</string>""").find(text)) { "no string $name" }.groupValues[1].replace("\\'", "'")
+
+    @Test
+    fun `tour and ask labels are three words or fewer`() {
+        val labels = listOf(
+            "tour_tabs_title", "tour_play_title", "tour_lyrics_title", "tour_search_title", "tour_tools_title",
+            "tour_skip", "tour_back", "tour_next", "tour_done", "tour_open_player", "tour_show", "tour_show_line",
+            "ask_progress_title", "ask_progress_off",
+        )
+        for (label in labels) {
+            val words = string(label).split(' ').filter { it.isNotBlank() }
+            assertTrue("$label: ${string(label)}", words.size <= 3)
+        }
+    }
+
+    @Test
+    fun `the tour and the asks have no em-dashes, and the phone is your phone`() {
+        assertFalse("an em-dash", '—' in file)
+        assertFalse("Android in the copy", Regex("""<string name="[^"]+">[^<]*Android""").containsMatchIn(file))
+        for (name in listOf("tour_tabs_body", "ask_battery_text")) {
+            assertTrue(name, "your phone" in string(name).lowercase())
+        }
+    }
+
+    /** Sense audit M-16: Edit tags and Covers & tags write nothing without notification access (plan decision 1). */
+    @Test
+    fun `notification access says Wren needs it for tag changes too, in the first run and in Settings`() {
+        val onboarding = File("../shared-ui/src/commonMain/composeResources/values/strings_onboarding.xml").readText()
+        assertTrue(string("ob_apps_text", onboarding), "tags" in string("ob_apps_text", onboarding))
+        val settings = File("src/main/res/values/strings_settings.xml").readText()
+        assertEquals("Other apps and tag changes", string("set_notifications_detail", settings))
+    }
+
+    @Test
+    fun `nothing in the tour or the asks mentions the AI add-on yet`() {
+        assertFalse("add-on" in file.lowercase())
+        assertFalse("add on" in file.lowercase())
+    }
+}
+
+/** Council U1f r1 (Opus B1): MainActivity's own setup call, so its grants and onLeave are what is tested. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainActivitySetupTest {
+    /**
+     * Before KJB opens: a shared storage to ask about, the update check done a moment ago (no GitHub from a test), the
+     * playback service binding to nothing (ReorderHandleTest), as a controller left by an earlier test binds at once, and
+     * a new install's settings and notification access. With All files access, which Robolectric reports as allowed, KJB
+     * skips Welcome when setup was finished or notification access is on, and both outlive a class: the settings' DataStore
+     * and androidx's cached listener set live as long as the JVM. They are put back after.
+     */
+    @get:Rule(order = 0)
+    val phone = object : ExternalResource() {
+        private lateinit var kept: Settings
+        private var listeners: String? = null
+
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            ShadowEnvironment.addExternalDir("music")
+            app.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putLong("lastCheck", System.currentTimeMillis()).commit()
+            shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+            val store = Lyrify.settings(app)
+            kept = runBlocking { store.settings.first() }
+            listeners = SystemSettings.Secure.getString(app.contentResolver, "enabled_notification_listeners")
+            assertTrue(runBlocking { store.update { Settings() } })
+            // "" rather than null: androidx keeps its cached listener set while the string is null.
+            SystemSettings.Secure.putString(app.contentResolver, "enabled_notification_listeners", "")
+            assertTrue("an earlier class left setup finished or notification access on", setupShows(accessOf(app), runBlocking { store.settings.first() }.nav.setupDone, was = null))
+        }
+
+        override fun after() {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            runBlocking { Lyrify.settings(app).update { kept } }
+            SystemSettings.Secure.putString(app.contentResolver, "enabled_notification_listeners", listeners)
+        }
+    }
+
+    @get:Rule(order = 1)
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun `a new install's Welcome names KJB dev and leaves with Back, and Get started reaches Find your music`() {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(SETUP_WELCOME_TAG).assertTextEquals("KJB dev")
+        compose.onNodeWithContentDescription("Back").assertExists()
+        compose.onNodeWithText("Get started").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Find your music").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        assertTrue(compose.activity.isFinishing)
     }
 }

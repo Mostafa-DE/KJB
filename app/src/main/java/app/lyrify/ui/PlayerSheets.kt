@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -39,7 +38,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -155,9 +153,6 @@ private const val CUSTOM_STEP: Int = 5
 
 /** Whether [part] is the song's at [path]: its chip and handles show. */
 fun partShown(part: AbPart?, path: String): Boolean = part != null && part.path == path
-
-/** The song playing as its extras know it: the library's file, else the queue's. */
-internal fun PlayerUi.path(): String = song?.path ?: item.song.path
 
 /** The song playing as the library knows it, its id hint too. */
 internal fun PlayerUi.ref(): SongRef = song?.ref ?: item.song
@@ -281,7 +276,7 @@ fun rememberPlayerExtras(): PlayerExtrasUi {
     val scope = rememberCoroutineScope()
     val songSheets = rememberSongSheets()
     return remember(context, toasts, resources, scope, songSheets) {
-        PlayerExtrasUi(PlayerExtras.of(context), songSheets, PlayerGraph.connection(context), context, toasts, resources, scope)
+        PlayerExtrasUi(PlayerGraph.extras(context), songSheets, PlayerGraph.connection(context), context, toasts, resources, scope)
     }
 }
 
@@ -563,36 +558,6 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
     }
 }
 
-@Composable
-internal fun sliderColors() = LocalBrandColors.current.let { brand ->
-    SliderDefaults.colors(thumbColor = brand.highlight, activeTrackColor = brand.highlight, inactiveTrackColor = brand.highlight.copy(alpha = 0.16f))
-}
-
-/** A switch row inside a sheet: one TalkBack stop with its name, its line and its state. */
-@Composable
-internal fun SheetSwitch(@DrawableRes icon: Int, title: String, detail: String, checked: Boolean, onSwitch: (Boolean) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .toggleable(checked, role = Role.Switch, onValueChange = onSwitch)
-            .heightIn(min = 64.dp)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(colors.surfaceContainerHighest)) {
-            Icon(painterResource(icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        }
-        LyrifySwitch(checked)
-    }
-}
-
 // Bookmarks
 
 /** "Bookmark at 1:02" with its note to write or change ([mark]'s own to start), the keyboard up at once. */
@@ -627,7 +592,7 @@ private fun BookmarkNoteDialog(mark: Bookmark, onDismiss: () -> Unit, onSave: (S
 @Composable
 internal fun rememberPlayingMarks(ui: PlayerUi): List<SongMark> {
     val context = LocalContext.current
-    val state by remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle()
+    val state by remember(context) { PlayerGraph.extras(context) }.state.collectAsStateWithLifecycle()
     val path = ui.path()
     return remember(state, path, ui.library) { state.marksOf(path, ui.library?.bookOf(path)) }
 }
@@ -655,7 +620,7 @@ private fun BookmarksSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
 @Composable
 fun SongBookmarks(song: SongRef, close: () -> Unit) {
     val context = LocalContext.current
-    val extras = remember(context) { PlayerExtras.of(context) }
+    val extras = remember(context) { PlayerGraph.extras(context) }
     val marks = extras.state.collectAsStateWithLifecycle().value.marksOf(song.path, null)
     if (marks.isEmpty()) return
     Column {
@@ -688,10 +653,10 @@ internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark)
                 onPlay = { onPlay(at) },
                 onEdit = { editing = at.mark.id },
                 onRemove = {
-                    PlayerExtras.of(context).change { it.withoutBookmark(at.song.path, at.mark.id) }
+                    PlayerGraph.extras(context).change { it.withoutBookmark(at.song.path, at.mark.id) }
                     scope.launch {
                         val undo = toasts.show(Toast(resources.getString(R.string.bookmark_removed), R.drawable.ic_bookmark, action = resources.getString(R.string.player_undo)))
-                        if (undo) PlayerExtras.of(context).change { state -> state.withBookmark(at.song, at.mark.positionMs, at.mark.note, at.mark.addedAt)?.first ?: state }
+                        if (undo) PlayerGraph.extras(context).change { state -> state.withBookmark(at.song, at.mark.positionMs, at.mark.note, at.mark.addedAt)?.first ?: state }
                     }
                 },
             )
@@ -700,7 +665,7 @@ internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark)
     marks.firstOrNull { it.mark.id == editing }?.let { at ->
         BookmarkNoteDialog(at.mark, onDismiss = { editing = null }) { note ->
             editing = null
-            PlayerExtras.of(context).change { it.withNote(at.song.path, at.mark.id, note) }
+            PlayerGraph.extras(context).change { it.withNote(at.song.path, at.mark.id, note) }
         }
     }
 }
@@ -753,7 +718,7 @@ internal fun jumpTo(context: Context, song: SongRef, positionMs: Long) {
     }
     val core = PlayerGraph.core(context)
     if (library?.bookOf(song.path) == null && campCopy(HuddleGraph.camp(context).view.value, core.book.value.current, playing = true)) return connection.markAlone(song, positionMs)
-    PlayerExtras.of(context).jumpingTo = song.path
+    PlayerGraph.extras(context).jumpingTo = song.path
     if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, pickedSource(""), core.now()) }) connection.play()
 }
 
@@ -765,7 +730,7 @@ internal fun ExtrasToasts() {
     val context = LocalContext.current
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val extras = remember(context) { PlayerExtras.of(context) }
+    val extras = remember(context) { PlayerGraph.extras(context) }
     LaunchedEffect(extras, toasts) {
         extras.said.collect { said ->
             launch {
@@ -785,7 +750,7 @@ internal fun ExtrasToasts() {
 private fun startOver(context: Context, path: String) {
     val connection = PlayerGraph.connection(context)
     if (connection.ui.value?.path() == path) connection.seekTo(0)
-    PlayerExtras.of(context).change { it.withPlace(SongRef(path, it.ids[path]), null) }
+    PlayerGraph.extras(context).change { it.withPlace(SongRef(path, it.ids[path]), null) }
 }
 
 /**

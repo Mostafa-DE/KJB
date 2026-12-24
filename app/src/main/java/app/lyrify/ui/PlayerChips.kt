@@ -64,7 +64,6 @@ import app.lyrify.R
 import app.lyrify.books.BookKind
 import app.lyrify.books.playingBook
 import app.lyrify.player.AbPart
-import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.SLEEP_FADE_MS
@@ -152,7 +151,7 @@ private fun SleepChip(ui: PlayerUi, timer: SleepTimer, onOpen: () -> Unit) {
 @Composable
 internal fun RowScope.SleepTile(ui: PlayerUi, onOpen: () -> Unit) {
     val context = LocalContext.current
-    val timer = remember(context) { PlayerExtras.of(context) }.sleep.collectAsStateWithLifecycle().value
+    val timer = remember(context) { PlayerGraph.extras(context) }.sleep.collectAsStateWithLifecycle().value
     val words = timer?.let { sleepWords(ui, it) }
     MenuTile(R.drawable.ic_snooze, stringResource(R.string.sleep_title), onOpen, supporting = words?.text, description = words?.spoken)
 }
@@ -366,7 +365,7 @@ internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float
 @Composable
 internal fun BarMarks(ui: PlayerUi, camp: Boolean) {
     val context = LocalContext.current
-    val extras = remember(context) { PlayerExtras.of(context) }
+    val extras = remember(context) { PlayerGraph.extras(context) }
     val state = extras.state.collectAsStateWithLifecycle().value
     val path = ui.path()
     val duration = ui.durationMs
@@ -393,6 +392,6 @@ internal fun BarMarks(ui: PlayerUi, camp: Boolean) {
 @Composable
 internal fun rememberPartOn(ui: PlayerUi): Boolean {
     val context = LocalContext.current
-    val extras = remember(context) { PlayerExtras.of(context) }
+    val extras = remember(context) { PlayerGraph.extras(context) }
     return partShown(extras.state.collectAsStateWithLifecycle().value.part, ui.path())
 }

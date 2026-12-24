@@ -37,9 +37,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -60,7 +61,6 @@ class DockDeviceTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private var bar by mutableStateOf(Bar(360.dp, items = 4, selected = 0))
     private var highlight = Color.Unspecified
     private var pxPerDp = 1f
@@ -97,7 +97,7 @@ class DockDeviceTest {
     @Test
     fun holdingASlimItemShowsItsNameAboveIt() {
         start(Bar(360.dp, items = 6, selected = 0))
-        val name = context.getString(DockTab.PLAYLISTS.label)
+        val name = runBlocking { getString(DockTab.PLAYLISTS.label) }
         val item = compose.onNodeWithContentDescription(name)
         compose.mainClock.autoAdvance = false
         item.performSemanticsAction(SemanticsActions.OnLongClick)
@@ -152,7 +152,7 @@ class DockDeviceTest {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                             key(shown) {
                                 Box(Modifier.fillMaxWidth().testTag(BAR)) {
-                                    Dock(tabs, tabs[shown.selected], shown.style, dot = false, onSelect = {})
+                                    Dock(tabs, tabs[shown.selected], shown.style, dot = false, onSelect = {}, capsule = Modifier, itemTarget = { Modifier })
                                 }
                             }
                         }
@@ -170,7 +170,7 @@ class DockDeviceTest {
     private fun assertLaidOut() {
         val shown = bar
         val tabs = tabsOf(shown.items)
-        val slots = tabs.map { placed(compose.onNodeWithContentDescription(context.getString(it.label))) }
+        val slots = tabs.map { placed(compose.onNodeWithContentDescription(runBlocking { getString(it.label) })) }
         val widths = slots.map { it.width }
         assertTrue("$shown: slots $widths wide", widths.max() - widths.min() <= 1.5f)
         val leftToRight = if (shown.rtl) slots.reversed() else slots
@@ -180,7 +180,7 @@ class DockDeviceTest {
         assertEquals("$shown: slots $widths wide", whole.width - 36 * pxPerDp, widths.sum(), 2f)
 
         tabs.forEachIndexed { index, tab ->
-            val name = context.getString(tab.label)
+            val name = runBlocking { getString(tab.label) }
             val icon = placed(compose.onNode(hasTestTag(DOCK_ICON_TAG) and hasAnyAncestor(hasContentDescription(name)), useUnmergedTree = true))
             assertEquals("$shown: $name's icon", 24 * pxPerDp, icon.width, 1f)
             assertEquals("$shown: $name's icon in its slot", slots[index].center.x, icon.center.x, 1f)

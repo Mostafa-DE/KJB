@@ -40,4 +40,33 @@
     <string name="status_unidentified_sentence">No artist name, so KJB can't look it up safely.</string>
     <string name="status_removed">Removed</string>
     <string name="status_removed_sentence">You removed these. KJB won't add them again.</string>
+
+    <string name="setup_intro">Synced lyrics for your music</string>
+    <string name="setup_files_detail">KJB needs to see the music on your phone to build your library. It also saves lyrics files next to your songs. KJB changes a song file only when you confirm, and only its tags and cover, never the music. You can undo every change.</string>
+    <string name="setup_not_now">Not now</string>
+    <string name="setup_continue">Continue</string>
+    <string name="setup_done">On</string>
+    <string name="setup_restricted_title">Greyed out?</string>
+    <string name="setup_restricted_detail">Your phone blocks this for apps from outside an app store. Open App info, tap the three dots, then Allow restricted settings. Then try again.</string>
+    <string name="setup_privacy">Only names and lengths leave your phone. Lyrics lookups send the title, artist, album and length to LRCLIB. Covers &amp; tags sends album titles, artists, song titles, track counts and lengths to MusicBrainz, and gets covers from the Cover Art Archive and archive.org. To find similar artists, KJB sends the names of artists you play to MusicBrainz and their ids to ListenBrainz. Huddle sends what you share with friends through its server, sealed so only their phones can read it. While you use KJB, it asks github.com every hour for a newer version.</string>
+    <string name="open_app_info">Open App info</string>
+    <string name="check_back">Back</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_playlists">Playlists</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_attention">Something needs you</string>
+    <plurals name="share_failed">
+        <item quantity="one">Couldn't share that song</item>
+        <item quantity="other">Couldn't share those songs</item>
+    </plurals>
+    <string name="edit_photo_failed">Couldn't use that photo</string>
+    <!-- The dedication note's length against its most: "12/60". -->
+    <string name="sweep_count">%1$s/%2$s</string>
+    <string name="retry_failed">Retry</string>
+    <string name="songs_no_match">No matches</string>
+    <!-- App shell -->
+    <string name="menu_more">More options</string>
+    <string name="header_today">Today</string>
+    <string name="header_yesterday">Yesterday</string>
 </resources>

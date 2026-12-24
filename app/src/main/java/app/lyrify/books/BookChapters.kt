@@ -375,12 +375,6 @@ private val SOUN = fourcc("soun")
 /** What makes a single file's kept chapters still its own: its size and change time ([BookEntry.chaptersStamp]). */
 fun chaptersStamp(song: Song): String = "${song.sizeBytes}:${song.modifiedAt ?: 0}"
 
-/** [book]'s chapters: a folder book's parts, or a single file's as read ([BookEntry.chapters]); none when not read yet. */
-fun bookChapters(book: Book, state: BookState): List<Chapter> = when (book.kind) {
-    BookKind.FOLDER -> partChapters(book)
-    BookKind.SINGLE -> state.entryOf(book)?.chapters.orEmpty()
-}
-
 /** Reads a file's chapters: Media3 in the app ([Media3Chapters]), made up in tests. */
 fun interface ChapterReader {
     /** The chapters of the file at [path], [durationMs] long; null when it could not be read. */

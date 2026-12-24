@@ -387,9 +387,6 @@ fun cardTop(room: CardRoom, target: Rect?, area: Rect, gap: Float, height: Float
 /** The card's share of the area at most. */
 const val MAX_CARD_SHARE: Float = 0.6f
 
-/** Large text: the phone's font scale over this. The hero drops its lines, the card goes full width, the halo stops. */
-const val LARGE_TEXT: Float = 1.3f
-
 /** The dock tab a stop points at, if any. */
 fun dockStop(tab: DockTab): TourStop? = when (tab) {
     DockTab.SEARCH -> TourStop.SEARCH

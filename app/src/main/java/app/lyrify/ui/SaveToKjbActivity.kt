@@ -4,10 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import app.lyrify.R
 import app.lyrify.downloads.ShareLinks
 
@@ -27,13 +24,8 @@ class SaveToKjbActivity : ComponentActivity() {
             finish()
             return
         }
-        setContent {
-            LyrifyTheme {
-                val a11y = LocalAccessibilityManager.current
-                CompositionLocalProvider(LocalToasts provides rememberToastState(a11y)) {
-                    SaveSheet(url, onDismiss = ::finish) { Toast.makeText(this, R.string.dl_started, Toast.LENGTH_SHORT).show() }
-                }
-            }
+        setKjbContent {
+            LyrifyTheme { SaveSheet(url, onDismiss = ::finish) { Toast.makeText(this, R.string.dl_started, Toast.LENGTH_SHORT).show() } }
         }
     }
 

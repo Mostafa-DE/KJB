@@ -33,6 +33,8 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -115,7 +117,10 @@ class PlayerRowDeviceTest {
                 SecondaryRow(ui, remember { PlayerGraph.connection(context) }, onQueue = {}, onLibrary = { library++ })
             }
         }
-        val names = listOf(R.string.player_shuffle_off, R.string.player_queue, heartLabel(false), R.string.nav_library, R.string.player_repeat_off).map(context::getString)
+        val names = listOf(
+            context.getString(R.string.player_shuffle_off), context.getString(R.string.player_queue), runBlocking { getString(heartLabel(false)) },
+            context.getString(R.string.nav_library), context.getString(R.string.player_repeat_off),
+        )
         val row = compose.onNodeWithTag(ROW_TAG).getUnclippedBoundsInRoot()
         val buttons = names.map { compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() }
         buttons.forEachIndexed { i, button ->

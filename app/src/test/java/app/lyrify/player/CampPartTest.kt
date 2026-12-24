@@ -523,8 +523,11 @@ class CampPartTest {
                     }
                 })
                 real.ready()
-                // Both songs read (the pause at the end on, the first song's end is read but not the next song's).
-                if (!lateRelease) real.buffered(4_000)
+                // The first song read whole, and 1 s of the next, before Play: Robolectric's AudioTrack counts what is written
+                // while playing as played, so a first song still being read would jump to its end, and pause there, before the
+                // pause is let go. Read is not written yet: a second more, paused, for the player to write it.
+                real.buffered(4_000)
+                real.step(1_000)
                 real.engine.setPlayWhenReady(true)
                 real.step(500)
                 if (lateRelease) real.engine.setPauseAtEndOfItems(false)
@@ -1706,7 +1709,7 @@ class CampPartTest {
         assertEquals("$shown 2", made.book.value.current!!.name)
         assertEquals(shown, made.book.value.queue(id)!!.name)
         // The tap's sheet splits before it moves on; the app names it as the Camp's copy read ("Wren's Camp · 21:30").
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
         assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) { connection.ownCopy() connection.next()"))
         val graph = File("src/main/java/app/lyrify/player/PlayerGraph.kt").readText()
         assertTrue(graph.contains("{ queueLabel(app, core?.book?.value ?: QueueBook(), it) } },"))

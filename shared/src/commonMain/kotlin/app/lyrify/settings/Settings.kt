@@ -6,6 +6,7 @@ import app.lyrify.huddle.CAMP_REACTION_EMOJIS
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
 import app.lyrify.library.SongRef
+import kotlinx.coroutines.flow.Flow
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.YearMonth
 import kotlinx.serialization.SerializationException
@@ -1047,4 +1048,13 @@ object SettingsJson {
             }
         },
     )
+}
+
+/** Where the settings are kept: a DataStore file, `SettingsRepository` in :app and [OkioSettingsFiles] on the iPhone, in memory in tests. */
+interface SettingsStore {
+    /** The settings now and after every change; the defaults while the file cannot be read. */
+    val settings: Flow<Settings>
+
+    /** Stores [change] applied to the settings; false when it could not be written, and the settings stay as they were. */
+    suspend fun update(change: (Settings) -> Settings): Boolean
 }

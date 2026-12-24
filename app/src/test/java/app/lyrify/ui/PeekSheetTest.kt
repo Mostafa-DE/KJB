@@ -1,39 +1,68 @@
 package app.lyrify.ui
 
+import android.os.Looper
+import android.text.format.DateFormat
+import android.text.format.DateUtils
+import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import app.lyrify.Lyrify
+import app.lyrify.data.LedgerEntry
+import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
+import app.lyrify.downloads.CardAnswer
+import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
+import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFilesPort
+import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import java.util.Calendar
+import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -41,6 +70,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -98,6 +128,18 @@ class PeekSheetTest {
     }
 
     @Test
+    fun aCopyAlreadyAskedForInTheGraphsSongFilesSaysSo() {
+        val asked = Want(wren.id, tideCard, at = System.currentTimeMillis())
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val songFiles = object : SongFilesPort by app.songFiles { override val wants = MutableStateFlow(listOf(asked)) } } }) {
+                PeekSheet(wren, state(), cardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {})
+            }
+        }
+        compose.onNodeWithText("Asked Wren").assertExists()
+        assertEquals(0, count("Get Wren's copy"))
+    }
+
+    @Test
     fun aFriendOnAKjbBefore42GetsAButtonThatSaysTheyNeedIt() {
         val older = wren.copy(level = 1)
         compose.setContent { Shell { PeekSheet(older, state(friend = older), cardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {}) } }
@@ -112,6 +154,23 @@ class PeekSheetTest {
         compose.onNodeWithText("Send Wren a song").assertExists()
         compose.onNodeWithText("Shared between you").assertExists()
         assertEquals(0, count("Find on YouTube"))
+    }
+
+    @Test
+    fun theFriendsMenuSaysSinceWhenAsTheAppDidBeforeTheMove() {
+        // The line before U2e: DateUtils' FORMAT_SHOW_DATE, which on a phone adds the year only for another year's day.
+        // Robolectric's DateUtils reads its own clock, not today, so this year's leaves the year out by asking for it.
+        val thisYear = Calendar.getInstance().apply { set(Calendar.MONTH, Calendar.JUNE); set(Calendar.DAY_OF_MONTH, 15) }.timeInMillis
+        val lastYear = Calendar.getInstance().apply { add(Calendar.YEAR, -1); set(Calendar.MONTH, Calendar.JUNE); set(Calendar.DAY_OF_MONTH, 15) }.timeInMillis
+        var friend by mutableStateOf(wren.copy(addedAt = thisYear, sharePlays = false))
+        compose.setContent { Shell { FriendMenuSheet(friend, onPage = {}, onCamp = null, onSheet = {}) } }
+        for (added in listOf(thisYear, lastYear)) {
+            friend = friend.copy(addedAt = added)
+            compose.waitForIdle()
+            val flags = DateUtils.FORMAT_SHOW_DATE or (if (added == thisYear) DateUtils.FORMAT_NO_YEAR else 0)
+            val line = "Friends since ${DateUtils.formatDateTime(compose.activity, added, flags)}"
+            assertEquals(line, 1, compose.onAllNodes(hasText(line)).fetchSemanticsNodes().size)
+        }
     }
 
     @Test
@@ -266,9 +325,144 @@ class PeekSheetTest {
         }
     }
 
+    @Test
+    fun playPlaysAlongInTheFriendsOneQueueThroughTheGraphsPlayer() {
+        // u-plan.md U2e: a friend's song plays on UiGraph's player, so the iPhone's sheet plays on its own.
+        val along = mutableListOf<Triple<SongRef, Long, QueueSource>>()
+        var shown = 0
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val player = object : PlayerUiPort by app.player { override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) { along += Triple(song, positionMs, source) } } } }) {
+                PeekSheet(wren, state(), cardMatcher(listOf(tide)), onPlayer = { shown += 1 }, onPage = {}, onSheet = {})
+            }
+        }
+        // Caught: Robolectric's own player cannot start its service, so a play that skips the graph fails by assertion.
+        runCatching {
+            compose.onNodeWithText("Play").performClick()
+            compose.waitForIdle()
+        }
+        assertEquals(listOf(Triple(tide.ref, 0L, QueueSource(SourceKind.HUDDLE, "friend:f-wren", "Wren"))), along)
+        assertEquals(1, shown)
+    }
+
+    @Test
+    fun isThisTheSongsYesAndNoAreKeptThroughTheGraph() {
+        // u-plan.md U2e: the answer is kept for good through UiGraph (Android's Downloads memory, item 142).
+        val other = song("Music/Made up/Made-up Tide (live).mp3", title = "Made-up Tide", artist = "Made-up Band", album = "Made-up Live", durationMs = 300_000)
+        val answers = mutableListOf<Triple<CardSong, String, Boolean>>()
+        var round by mutableStateOf(0)
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override fun answerDownload(song: CardSong, path: String, yes: Boolean) { answers += Triple(song, path, yes) } } }) {
+                key(round) { PeekSheet(wren, state(), cardMatcher(listOf(other)), onPlayer = {}, onPage = {}, onSheet = {}) }
+            }
+        }
+        compose.onNodeWithText("Is this the song?").assertExists()
+        compose.onNodeWithText("Yes").performClick()
+        compose.runOnIdle { round += 1 }
+        compose.onNodeWithText("No").performClick()
+        compose.runOnIdle { assertEquals(listOf(Triple(tideCard, other.path, true), Triple(tideCard, other.path, false)), answers) }
+    }
+
+    @Test
+    fun sendWrenASongPicksItInTheGraphsSongPicker() {
+        // u-plan.md U2e: the song picker is UiGraph's slot (Android's SongPickerScreen; the iPhone draws none till U4b).
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    @Composable
+                    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = LyrifyButton("The graph's picker", onClick = { onPick(tide.path) })
+                }
+            }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it }
+            }
+        }
+        // Bounded, so a picker of its own fails by the count below.
+        runCatching { compose.waitUntil(5_000) { count("The graph's picker") > 0 } }
+        assertEquals(1, count("The graph's picker"))
+        compose.onNodeWithText("The graph's picker").performClick()
+        compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet) }
+    }
+
+    @Test
+    fun aSongSentToWrenWithItsFileGoesThroughTheGraphsSongFilesOnceItsToastGoes() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        val sent = mutableListOf<Pair<String, List<String>>>()
+        val toasts = ToastState()
+        compose.setContent {
+            Shell(toasts = toasts, graph = { app ->
+                object : UiGraph by app {
+                    override val songFiles = object : SongFilesPort by app.songFiles {
+                        override suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer = SendAnswer.SENT.also { sent += song.path to friendIds }
+                    }
+                }
+            }) {
+                SendToFriendSheet(listOf(tide), CardKind.SONG, null, onDismiss = {})
+            }
+        }
+        // The row's description replaces its words for TalkBack.
+        val row = hasContentDescription(sharedWords("huddle_send_to", "Wren"))
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNode(row).performSemanticsAction(SemanticsActions.OnClick)
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals(sharedWords("huddle_sent", "Wren"), toasts.current?.toast?.text)
+        compose.runOnIdle { toasts.current?.dismiss() }
+        runCatching {
+            compose.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                sent.isNotEmpty()
+            }
+        }
+        assertEquals(listOf(tide.path to listOf(wren.id)), sent)
+        // The file's note was seen with it, so the switch's note shows no more.
+        assertTrue(runBlocking { Lyrify.settings(compose.activity).settings.first().huddle.sendNoteSeen })
+    }
+
+    @Test
+    fun sendToSaysTheFilesSizeAsTheAppDidBeforeTheMove() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        val big = tide.copy(sizeBytes = 5_400_000)
+        compose.setContent { Shell { SendToFriendSheet(listOf(big), CardKind.SONG, null, onDismiss = {}) } }
+        val row = "Send the song file too (${Formatter.formatShortFileSize(compose.activity, big.sizeBytes)})"
+        runCatching { compose.waitUntil(5_000) { count(row) > 0 } }
+        assertEquals(row, 1, count(row))
+    }
+
+    @Test
+    fun listenPrivatelySaysWhenAnHourEndsAsTheAppDidBeforeTheMove() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        fun until() = "Until ${DateFormat.getTimeFormat(compose.activity).format(Date(System.currentTimeMillis() + Huddle.HOUR_MS))}"
+        val before = until()
+        compose.setContent { Shell { HuddleSheetsHost(HuddleSheet.Privately, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) {} } }
+        runCatching { compose.waitUntil(5_000) { count("For an hour") > 0 } }
+        // A minute may turn while the sheet opens.
+        val words = setOf(before, until())
+        assertEquals(words.toString(), 1, words.sumOf { count(it) })
+    }
+
+    @Test
+    fun androidsSongPickerIsTodaysPickerAndGivesThePickedSongsPath() {
+        val picked = mutableListOf<String>()
+        val ledger = LedgerState(entries = mapOf(tide.path to LedgerEntry(tide.path, "Made-up Tide", "Made-up Band", durationMs = 300_000, status = LyricsStatus.SYNCED, updatedAt = 0)))
+        compose.setContent { Shell { LocalUiGraph.current.SongPicker(ledger, onDismiss = {}) { picked += it } } }
+        runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
+        compose.onNodeWithText("Made-up Tide").performClick()
+        compose.runOnIdle { assertEquals(listOf(tide.path), picked) }
+    }
+
+    @Test
+    fun androidsAnswerDownloadKeepsTheAnswerWithDownloads() {
+        val ember = CardSong("Made-up Ember", "Made-up Band", null, 200_000)
+        AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).answerDownload(ember, "Music/Made up/Made-up Ember.mp3", yes = true)
+        val kept = { Downloads.state.value.answers.filter { it.song == ember } }
+        runCatching { compose.waitUntil(5_000) { kept().isNotEmpty() } }
+        assertEquals(listOf(CardAnswer(ember, "Music/Made up/Made-up Ember.mp3", yes = true)), kept())
+    }
+
     @Composable
-    private fun Shell(content: @Composable () -> Unit) {
+    private fun Shell(graph: (UiGraph) -> UiGraph = { it }, toasts: ToastState = remember { ToastState() }, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+        val app = rememberAndroidUiGraph(toasts)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides toasts, LocalUiGraph provides remember(app) { graph(app) }) { LyrifyTheme(content = content) }
     }
 }

@@ -60,9 +60,6 @@ const val MAX_COVER_PX: Int = 384
 /** A bitmap's size in pixels. */
 data class PixelSize(val width: Int, val height: Int)
 
-/** A part of a bitmap, in pixels: its left and top edges and its size. */
-data class CropRect(val x: Int, val y: Int, val width: Int, val height: Int)
-
 /**
  * [layout]'s background, [GLOW_WIDTH_PX] wide, at the shape of its widget ([GlowLayout.shapeWidthDp] by
  * [GlowLayout.shapeHeightDp]). A widget of another shape stretches it a little, which the blur hides.

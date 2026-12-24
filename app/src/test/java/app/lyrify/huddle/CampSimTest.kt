@@ -37,6 +37,7 @@ import app.lyrify.player.campWakes
 import app.lyrify.player.parkAtEnd
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
+import app.lyrify.ui.picture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi

@@ -27,9 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
@@ -68,11 +71,14 @@ import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
@@ -99,6 +105,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * The index strip as a phone with gesture navigation lays it out and touches reach it (fx1 and fx2, the owner's 4.2 r1
@@ -132,7 +139,7 @@ class IndexStripLayoutTest {
                 val index = remember { listIndex(songs) { IndexKey.Name(it.title) } }
                 SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = index) { list ->
                     item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
-                    item(key = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = "Title") }
+                    item(key = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, sort = "Title") }
                     songRows(list)
                 }
             }
@@ -309,7 +316,7 @@ class IndexStripLayoutTest {
                 SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = index) { list ->
                     sheets = list.sheets
                     item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
-                    item(key = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = "Title") }
+                    item(key = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, sort = "Title") }
                     songRows(list)
                 }
             }
@@ -368,7 +375,7 @@ class IndexStripLayoutTest {
                 SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = index) { list ->
                     sheets = list.sheets
                     item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
-                    item(key = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = "Title") }
+                    item(key = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, sort = "Title") }
                     songRows(list)
                 }
             }
@@ -461,7 +468,7 @@ class IndexStripLayoutTest {
                 val index = remember { listIndex(songs) { IndexKey.Name(it.title) } }
                 SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = index) { list ->
                     item(key = "tiles") { Box(Modifier.fillMaxWidth().height(120.dp).testTag(TILES)) }
-                    item(key = "header") { ListHeader(songs.size, R.plurals.lib_noun_songs, list::shuffle, { list.play() }, sort = "Title") }
+                    item(key = "header") { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, sort = "Title") }
                     songRows(list)
                 }
             }
@@ -747,7 +754,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 001")
-        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        awaitThumb(cardMonth(1))
         assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
 
         compose.mainClock.autoAdvance = false
@@ -787,12 +794,12 @@ class IndexStripLayoutTest {
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
         awaitRow("Made-up note 001")
         val activity = compose.activity
-        val words = activity.getString(R.string.huddle_cards_from, activity.getString(R.string.camp_everyone))
+        val words = sharedWords("huddle_cards_from", sharedWords("camp_everyone"))
         // The header measures a chip of its own too, never placed.
         val chip = compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().single { it.layoutInfo.isPlaced }.boundsInRoot.center
         fun row(n: Int) = compose.onNode(hasText("Made-up note %03d".format(n), substring = true) and hasClickAction())
         assertNull("not picking: a button, no selected", row(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
-        val select = hasContentDescription(activity.getString(R.string.huddle_select_cards)) and isEnabled()
+        val select = hasContentDescription(sharedWords("huddle_select_cards")) and isEnabled()
         compose.waitUntil(10_000) { compose.onAllNodes(select).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(select).performClick()
         row(1).performClick()
@@ -810,6 +817,33 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun backWhilePickingSentToYouCardsEndsThePicking() {
+        history(cards = (1..3).map { card(it, juniper.id) })
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+        awaitRow("Made-up note 001")
+        fun row(n: Int) = compose.onNode(hasText("Made-up note %03d".format(n), substring = true) and hasClickAction())
+        val select = hasContentDescription(sharedWords("huddle_select_cards")) and isEnabled()
+        compose.waitUntil(10_000) { compose.onAllNodes(select).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(select).performClick()
+        row(1).performClick()
+        compose.waitForIdle()
+        assertEquals(true, row(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertNull(row(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+    }
+
+    @Test
+    fun sentToYousHeaderPlayNamesTheQueueAfterItsOneSender() {
+        assertEquals("Made-up Juniper", headerPlaysSource((1..2).map { card(it, juniper.id) }).name)
+    }
+
+    @Test
+    fun sentToYousHeaderPlayNamesTheQueueHuddleForSeveralSenders() {
+        assertEquals(sharedWords("huddle_title"), headerPlaysSource(listOf(card(1, juniper.id), card(2, rook.id))).name)
+    }
+
+    @Test
     fun sentToYouSaysALaterPageItCouldNotReadWhereTheListStopsWithItsRetry() {
         // The first page of 60 reads and the next fails (P-43): Couldn't read and Retry where the list stops too, the header
         // far above.
@@ -823,7 +857,8 @@ class IndexStripLayoutTest {
         try {
             compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
             awaitRow("Made-up note 001")
-            val notRead = compose.activity.getString(R.string.huddle_cards_not_read)
+            awaitThumb(cardMonth(1))
+            val notRead = sharedWords("huddle_cards_not_read")
             compose.waitUntil(5_000) {
                 jump(1f)
                 compose.onRoot().performTouchInput { swipeUp() }
@@ -860,7 +895,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
         awaitRow("Made-up note 001")
-        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        awaitThumb(cardMonth(1))
         assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
         listOf(0.5f, 0.3f, 0.9f, 1f).forEach { at ->
             jump(at)
@@ -885,7 +920,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
         awaitRow("Made-up play 001")
-        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        awaitThumb(monthOf(now - 6 * DAY_MS))
         assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
         // Its rows start at the top, under their headings: a finger on the list there shows it.
         compose.mainClock.autoAdvance = false
@@ -900,7 +935,7 @@ class IndexStripLayoutTest {
         compose.mainClock.autoAdvance = true
         listOf(0.5f, 0.25f, 0.75f, 1f).forEach { at ->
             jump(at)
-            assertSaysTheTopRow("Made-up play", at) { YearMonth.from(Instant.ofEpochMilli(now - it * 6 * DAY_MS).atZone(ZoneId.systemDefault())).format(MONTH) }
+            assertSaysTheTopRow("Made-up play", at) { monthOf(now - it * 6 * DAY_MS) }
         }
     }
 
@@ -912,6 +947,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
         awaitRow("Made-up play 001")
+        awaitThumb(monthOf(now - 2 * DAY_MS))
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(Offset(width * 0.4f, height * 0.6f))
@@ -936,7 +972,8 @@ class IndexStripLayoutTest {
         assertTrue("the thumb at ${thumbAt()}, before the next page at $before", thumbAt() < before * 0.7f)
         compose.onRoot().performTouchInput { moveBy(Offset(0f, 10.dp.toPx())) }
         compose.mainClock.advanceTimeBy(300)
-        // Still held through it: the bubble says where the list is.
+        // Still held through it: the bubble says where the list is, once the longer list's index is worked out.
+        assertSaysTheTopRow("Made-up play", thumbAt()) { monthOf(now - it * 2 * DAY_MS) }
         val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         assertEquals("the bubble", 1, compose.onAllNodesWithText(says).fetchSemanticsNodes().size)
         compose.onRoot().performTouchInput { up() }
@@ -951,6 +988,9 @@ class IndexStripLayoutTest {
         history(cards = (1..5).map { card(it, juniper.id, sent = it % 2 == 1) })
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 005")
+        // A short list says nothing of its index being ready: a second for one that would come late.
+        runCatching { compose.waitUntil(1_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() } }
+            .onFailure { if (it !is ComposeTimeoutException) throw it }
         assertEquals(0, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
     }
@@ -962,6 +1002,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 001")
+        awaitThumb(cardMonth(1))
         assertEquals(emptyList<Rect>(), exclusions())
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
@@ -990,6 +1031,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 001")
+        awaitThumb(cardMonth(1))
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(Offset(width * 0.4f, height * 0.6f))
@@ -1029,6 +1071,8 @@ class IndexStripLayoutTest {
 
     private fun cardMonth(n: Int): String = YearMonth.of(2026, 11).minusMonths(n - 1L).format(MONTH)
 
+    private fun monthOf(at: Long): String = YearMonth.from(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())).format(MONTH)
+
     private fun huddleField(name: String): Any = Huddle::class.java.getDeclaredField(name).apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity))
 
     /** [cards] and [plays] in Huddle's history, with you as Made-up Wren and the two friends. */
@@ -1053,10 +1097,51 @@ class IndexStripLayoutTest {
     private var listTop = 0f
 
     /** Waits for the page to read its rows, [row] the first of them. */
+    /** What Sent to you's header Play hands the player, with [cards] received and their song in the library. */
+    private fun headerPlaysSource(cards: List<KeptCard>): QueueSource {
+        history(cards = cards)
+        val here = song("Music/Made up/Made-up song.mp3", title = "Made-up song", artist = "Made-up artist", album = "Made up", durationMs = 200_000)
+        val sources = mutableListOf<QueueSource>()
+        compose.setContent {
+            val graph = remember {
+                object : UiGraph by uiGraph {
+                    override val cardMatcher = MutableStateFlow(cardMatcher(listOf(here)))
+                    override val player = object : PlayerUiPort by uiGraph.player {
+                        override fun play(songs: List<SongRef>, start: Int, source: QueueSource) { sources += source }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+        }
+        awaitRow("Made-up note 001")
+        val play = hasContentDescription(sharedWords("lib_play")) and hasClickAction() and isEnabled()
+        val placed = SemanticsMatcher("placed") { it.layoutInfo.isPlaced }
+        compose.waitUntil(10_000) { compose.onAllNodes(play and placed).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(play and placed).onFirst().performClick()
+        runCatching { compose.waitUntil(5_000) { sources.isNotEmpty() } }
+        assertEquals(1, sources.size)
+        return sources.single()
+    }
+
     private fun awaitRow(row: String) {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(row, substring = true) or hasContentDescription(row, substring = true)).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
         listTop = compose.onAllNodes(hasText(row, substring = true) or hasContentDescription(row, substring = true)).onFirst().getBoundsInRoot().top.value
+    }
+
+    /**
+     * Waits for the thumb to say [says]: its index is worked out off the main thread, after the rows show. The app has that
+     * lag too: right after a page is read the thumb may name another month for a moment, which these waits pass over.
+     */
+    private fun awaitThumb(says: String) {
+        var said = emptyList<String>()
+        runCatching {
+            compose.waitUntil(10_000) {
+                said = compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().map { it.config[SemanticsProperties.StateDescription] }
+                said == listOf(says)
+            }
+        }.onFailure { if (it !is ComposeTimeoutException) throw it }
+        assertEquals("what the thumb says (none: no thumb)", listOf(says), said)
     }
 
     /** The card whose note is [note] opened: its sheet says the note under the postcard's. */
@@ -1071,17 +1156,27 @@ class IndexStripLayoutTest {
     /**
      * The thumb says the month of the list's top row, as Library's does: the first row of [prefix] and a number that reaches
      * below the top of the rows (under the top bar, [listTop]), or the one before, while only its margin or heading is there
-     * (not when [exact]); [month] of that number.
+     * (not when [exact]); [month] of that number. Waits for it a while: a page read makes a new index, off the main thread.
      */
     private fun assertSaysTheTopRow(prefix: String, at: Float, exact: Boolean = false, month: (Int) -> String) {
-        val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         val number = Regex("$prefix (\\d+)")
-        val top = compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
-            .filter { it.boundsInRoot.bottom > listTop * compose.activity.resources.displayMetrics.density }
-            .minBy { it.boundsInRoot.top }
-            .let { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOf { number.find(it) } }
-            .groupValues[1].toInt()
-        assertTrue("at $at: says $says, row $top is ${month(top)}", says == month(top) || (!exact && says == month(top - 1)))
+        var says = ""
+        var top = 0
+        var right = false
+        runCatching {
+            compose.waitUntil(5_000) {
+                says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+                top = compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
+                    .filter { it.boundsInRoot.bottom > listTop * compose.activity.resources.displayMetrics.density }
+                    .minBy { it.boundsInRoot.top }
+                    .let { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOf { number.find(it) } }
+                    .groupValues[1].toInt()
+                right = says == month(top) || (!exact && says == month(top - 1))
+                if (!right) compose.mainClock.advanceTimeByFrame()
+                right
+            }
+        }.onFailure { if (it !is ComposeTimeoutException) throw it }
+        assertTrue("at $at: says $says, row $top is ${month(top)}", right)
     }
 
     /** How many pixels inside [bounds] (dp) differ from the list's plain background beside them: 0 when nothing is drawn there. */

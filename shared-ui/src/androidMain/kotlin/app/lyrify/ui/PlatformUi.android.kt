@@ -1,30 +1,77 @@
 package app.lyrify.ui
 
+import android.Manifest
 import android.animation.ValueAnimator
 import android.app.UiModeManager
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.systemGestureExclusion as excludeSystemGesture
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.scale
+import androidx.core.view.WindowCompat
+import app.lyrify.huddle.Messages
+import app.lyrify.huddle.NowCover
+import app.lyrify.player.coverSample
 import app.lyrify.sharedui.R
+import coil3.annotation.ExperimentalCoilApi
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImageModelEqualityDelegate
+import coil3.compose.LocalAsyncImageModelEqualityDelegate
+import coil3.compose.useExistingImageAsPlaceholder
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.onAnimationEnd
+import coil3.gif.repeatCount
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.WeakHashMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.BreakIterator
 
 internal actual fun font(file: FontFile, weight: FontWeight, settings: FontVariation.Settings): Font = Font(
     when (file) {
@@ -60,6 +107,11 @@ actual fun PredictiveBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>)
     }
 }
 
+@Composable
+actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
+    androidx.activity.compose.BackHandler(enabled, onBack)
+}
+
 internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.CHEVRON_RIGHT -> R.drawable.ic_chevron_right
     Glyph.PAUSE_FILL -> R.drawable.ic_pause_fill
@@ -81,10 +133,152 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.DIFFERENCE -> R.drawable.ic_difference
     Glyph.PERSON_OFF -> R.drawable.ic_person_off
     Glyph.DELETE -> R.drawable.ic_delete
+    Glyph.SEARCH -> R.drawable.ic_search
+    Glyph.CHECK -> R.drawable.ic_check
+    Glyph.BRAND_K -> R.drawable.ic_brand_k
+    Glyph.FOLDER_OPEN -> R.drawable.ic_folder_open
+    Glyph.LIBRARY_MUSIC -> R.drawable.ic_library_music
+    Glyph.HELP -> R.drawable.ic_help
+    Glyph.ARROW_BACK -> R.drawable.ic_arrow_back
+    Glyph.SMARTPHONE -> R.drawable.ic_smartphone
+    Glyph.LOCK -> R.drawable.ic_lock
+    Glyph.INFO -> R.drawable.ic_info
+    Glyph.QUEUE_MUSIC -> R.drawable.ic_queue_music
+    Glyph.QUEUES -> R.drawable.ic_queues
+    Glyph.FAVORITE -> R.drawable.ic_favorite
+    Glyph.DOWNLOAD -> R.drawable.ic_download
+    Glyph.AUTO_STORIES -> R.drawable.ic_auto_stories
+    Glyph.BAR_CHART -> R.drawable.ic_bar_chart
+    Glyph.GROUP -> R.drawable.ic_group
+    Glyph.HANDYMAN -> R.drawable.ic_handyman
+    Glyph.LIBRARY_MUSIC_FILL -> R.drawable.ic_library_music_fill
+    Glyph.HANDYMAN_FILL -> R.drawable.ic_handyman_fill
+    Glyph.SHUFFLE -> R.drawable.ic_shuffle
+    Glyph.PLAYLIST_ADD -> R.drawable.ic_playlist_add
+    Glyph.SORT -> R.drawable.ic_sort
+    Glyph.KEYBOARD_ARROW_DOWN -> R.drawable.ic_keyboard_arrow_down
+    Glyph.HUDDLE -> R.drawable.ic_huddle
+    Glyph.ADD -> R.drawable.ic_add
+    Glyph.CLOSE -> R.drawable.ic_close
+    Glyph.CONTENT_PASTE -> R.drawable.ic_content_paste
+    Glyph.ERROR -> R.drawable.ic_error
+    Glyph.MORE_HORIZ -> R.drawable.ic_more_horiz
+    Glyph.MUSIC_NOTE -> R.drawable.ic_music_note
+    Glyph.SEND -> R.drawable.ic_send
+    Glyph.CONTENT_COPY -> R.drawable.ic_content_copy
+    Glyph.NOTES -> R.drawable.ic_notes
+    Glyph.SHARE -> R.drawable.ic_share
+    Glyph.TUNE -> R.drawable.ic_tune
+    Glyph.VISIBILITY -> R.drawable.ic_visibility
+    Glyph.PHOTO_LIBRARY -> R.drawable.ic_photo_library
+    Glyph.HIDE_IMAGE -> R.drawable.ic_hide_image
+    Glyph.BLUETOOTH -> R.drawable.ic_bluetooth
+    Glyph.DRAG_INDICATOR -> R.drawable.ic_drag_indicator
+    Glyph.HEADPHONES -> R.drawable.ic_headphones
+    Glyph.LOCAL_FIRE_DEPARTMENT -> R.drawable.ic_local_fire_department
+    Glyph.LOGOUT -> R.drawable.ic_logout
+    Glyph.PERSON -> R.drawable.ic_person
+    Glyph.SKIP_NEXT_FILL -> R.drawable.ic_skip_next_fill
+    Glyph.STOP_CIRCLE -> R.drawable.ic_stop_circle
+    Glyph.ADD_REACTION -> R.drawable.ic_add_reaction
+    Glyph.EXPAND_LESS -> R.drawable.ic_expand_less
+    Glyph.EXPAND_MORE -> R.drawable.ic_expand_more
+    Glyph.MAIL -> R.drawable.ic_mail
+    Glyph.SETTINGS -> R.drawable.ic_settings
+    Glyph.ALBUM -> R.drawable.ic_album
+    Glyph.CHECK_CIRCLE -> R.drawable.ic_check_circle
+    Glyph.EDIT -> R.drawable.ic_edit
+    Glyph.HISTORY -> R.drawable.ic_history
+    Glyph.SWAP_HORIZ -> R.drawable.ic_swap_horiz
+    Glyph.VISIBILITY_OFF -> R.drawable.ic_visibility_off
+    Glyph.CHECKLIST -> R.drawable.ic_checklist
 }
 
 @Composable
 internal actual fun painterOf(icon: Int): Painter = painterResource(icon)
+
+@Composable
+internal actual fun vectorOf(icon: Int): ImageVector = ImageVector.vectorResource(icon)
+
+/** Each cover's [picture], decoded once; an entry goes with its cover ([NowCover] keeps no equals of its own). */
+private val pictures = WeakHashMap<NowCover, Lazy<ImageBitmap?>>()
+
+/**
+ * The cover to draw, decoded at its first read and then kept; null when it does not decode. At the largest halving
+ * still at least [Messages.COVER_PX] on its longer side ([coverSample]), whatever size its header claims. Read on IO and
+ * on main, so the cache takes a lock.
+ */
+actual val NowCover.picture: ImageBitmap?
+    get() {
+        // The decode holds the bytes, never the cover, so the weak key can go.
+        val jpeg = jpeg
+        return synchronized(pictures) {
+            pictures.getOrPut(this) {
+                lazy {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+                    val sample = coverSample(bounds.outWidth, bounds.outHeight, Messages.COVER_PX) ?: return@lazy null
+                    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                }
+            }
+        }.value
+    }
+
+actual fun clipText(): String? {
+    val context = application()
+    val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return null
+    return (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).coerceToText(context)?.toString()?.takeIf(String::isNotBlank) }
+}
+
+@Composable
+actual fun rememberNoticeAsk(): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    return { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed(context)) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+}
+
+/** True when KJB may post notifications: allowed on Android 13 and later, always on 11 and 12. */
+fun notificationsAllowed(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+@Composable
+internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                // Turned as the camera held it (ImageDecoder reads its orientation), at the largest halving still px across.
+                val picture = withContext(Dispatchers.IO) {
+                    try {
+                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                            coverSample(info.size.width, info.size.height, px)?.let(decoder::setTargetSampleSize)
+                        }
+                    } catch (_: IOException) {
+                        null
+                    } catch (_: SecurityException) {
+                        null
+                    }
+                }
+                onPicked(picture?.asImageBitmap())
+            }
+        }
+    }
+    return { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+}
+
+internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
+    val square = asAndroidBitmap()
+    val scaled = if (square.width > px) square.scale(px, px) else square
+    return ByteArrayOutputStream().also { out -> scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) }.toByteArray()
+}
+
+internal actual fun graphemeCut(text: String, max: Int): String {
+    if (text.length <= max) return text
+    val graphemes = BreakIterator.getCharacterInstance().apply { setText(text) }
+    return text.substring(0, graphemes.preceding(max + 1))
+}
 
 internal actual fun nameScript(letter: String): NameScript = when (Character.UnicodeScript.of(letter.codePointAt(0))) {
     Character.UnicodeScript.GREEK -> NameScript.GREEK
@@ -111,3 +305,75 @@ actual fun rememberTouchExploring(): Boolean {
 }
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = excludeSystemGesture()
+
+@Composable
+internal actual fun SheetWindowExit() {
+    val view = LocalView.current
+    SideEffect { (view.parent as? DialogWindowProvider)?.window?.setWindowAnimations(R.style.SheetWindow) }
+}
+
+@Composable
+actual fun PlainDialogWindow(platformDim: Boolean) {
+    val view = LocalView.current
+    val dark = LocalDarkTheme.current
+    SideEffect {
+        (view.parent as? DialogWindowProvider)?.window?.let { window ->
+            if (!platformDim) window.setDimAmount(0f)
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+}
+
+internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+
+@OptIn(ExperimentalCoilApi::class)
+@Composable
+internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> Unit) {
+    val context = LocalContext.current
+    // The last of [taps] whose play came to its end, the one before stopped as a newer took its place included.
+    var played by remember(art) { mutableIntStateOf(0) }
+    val playing = taps == null || taps > played
+    // Coil's default asks again only when the art or its size changes, never for a play or the still frame.
+    CompositionLocalProvider(LocalAsyncImageModelEqualityDelegate provides AsyncImageModelEqualityDelegate.AllProperties) {
+        AsyncImage(
+            remember(art, context, taps, playing) {
+                when {
+                    taps == null -> reactionArtRequest(context, art)
+                    // Until each is drawn the one before stays: the still frame into the play, which starts on it, and back.
+                    // A cut, not the loader's fade, which would blend the still frame into the play's first ones.
+                    playing -> reactionArtRequest(context, art).newBuilder().repeatCount(0).onAnimationEnd { played = maxOf(played, taps) }.useExistingImageAsPlaceholder(true).crossfade(false).build()
+                    // Not animated, the app's loader draws a WebP's first frame.
+                    else -> ImageRequest.Builder(context).data(art).useExistingImageAsPlaceholder(true).build()
+                }
+            },
+            contentDescription = null,
+            modifier = Modifier.size(size),
+            onError = { onError() },
+        )
+    }
+}
+
+@Composable
+internal actual fun reactionStill(art: Int): Painter? = painterResource(art)
+
+/**
+ * A Camp reaction's animated [art] (4.4, rx2): the one request the app's image loader plays an animated image for. Never
+ * from memory: an animation is never kept there, and a still copy of the same art kept by another request would show.
+ */
+fun reactionArtRequest(context: Context, art: Int): ImageRequest =
+    ImageRequest.Builder(context).data(art).decoderFactory(AnimatedImageDecoder.Factory()).memoryCachePolicy(CachePolicy.DISABLED).build()
+
+/**
+ * Each of [Messages.CAMP_REACTIONS] as Google's Noto Animated Emoji (CC BY 4.0, credited in NOTICE): its animated WebP
+ * from googlefonts.github.io/noto-emoji-animation, cut to 128 px (sharp at 32 dp on the densest screens) and 15 frames a
+ * second, so all together stay under 2.2 MB. Noto animates no pig face: it is Noto Emoji's still image (Apache 2.0, a
+ * 128 px PNG), which [ReactionEmoji] bounces.
+ */
+actual val REACTION_ART: List<Int> = listOf(
+    R.raw.reaction_love, R.raw.reaction_fire, R.raw.reaction_laugh, R.raw.reaction_wow, R.raw.reaction_clap, R.raw.reaction_rock,
+    R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_drum,
+    R.raw.reaction_mindblown, R.raw.reaction_hearthands, R.raw.reaction_sleepy, R.raw.reaction_cool,
+)

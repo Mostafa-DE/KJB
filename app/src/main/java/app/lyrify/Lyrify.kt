@@ -39,8 +39,13 @@ import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.StatsGraph
 import app.lyrify.suggestions.WeeklyMixWorker
 import app.lyrify.tags.TagsGraph
+import app.lyrify.ui.AndroidCovers
+import app.lyrify.ui.AndroidUiGraph
 import app.lyrify.ui.CheckAnswers
+import app.lyrify.ui.ToastState
+import app.lyrify.ui.coverPort
 import app.lyrify.ui.songImageLoader
+import app.lyrify.ui.uiGraph
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +92,9 @@ class LyrifyApplication : Application(), Configuration.Provider {
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build())
         }
         SingletonImageLoader.setSafe(::songImageLoader)
+        coverPort = AndroidCovers
+        // The screens' stores; MainActivity provides its own graph, which says a double tap's favourite in its messages.
+        uiGraph = AndroidUiGraph(this, resources, ToastState.Detached)
         // Tag writes the app's death interrupted are settled first, in the background, before any tag write.
         TagsGraph.startRecovery(this)
         // An import from another app the app's death cut short is taken back.
