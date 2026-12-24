@@ -47,6 +47,7 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
 
@@ -54,7 +55,9 @@ import kotlin.time.measureTimedValue
 class LibraryGraphIosTest {
     private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-library-${Random.nextLong().toULong()}").also { FileSystem.SYSTEM.createDirectories(it) }
     private val read = mutableListOf<String>()
-    private val graph = IosLibraryGraph(folder, { path, song, _ -> TagsRead.Read(song).also { read += path.name } }, flowOf(Settings()))
+    private val lock = SynchronizedObject()
+    private var nextLook = IosLibraryGraph.NEXT_LOOK
+    private val graph by lazy { IosLibraryGraph(folder, { path, song, _ -> TagsRead.Read(song).also { synchronized(lock) { read += path.name } } }, flowOf(Settings()), nextLook) }
     private val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags"
 
     @AfterTest
@@ -93,6 +96,8 @@ class LibraryGraphIosTest {
 
     @Test
     fun `a song added in the Files app is listed when KJB comes back to the front and only its tags are read`() = runBlocking {
+        // Without the graph's own looks, so only the front can find each song.
+        nextLook = Duration.INFINITE
         titles(0)
         write("Tide Bell.mp3")
         assertEquals(listOf("Tide Bell"), titlesInFront(1))
@@ -106,7 +111,8 @@ class LibraryGraphIosTest {
     fun `a song still being copied and the next one are listed whole while KJB stays in front`() = runBlocking {
         titles(0)
         write("Tide Bell.mp3", ByteArray(10))
-        assertEquals(listOf("Tide Bell"), titlesInFront(1))
+        graph.repository.look()
+        assertEquals(listOf("Tide Bell"), titles(1))
 
         // Told to nobody: only the graph's own next look can find them.
         write("Tide Bell.mp3", ByteArray(20))
@@ -116,11 +122,11 @@ class LibraryGraphIosTest {
     }
 
     @Test
-    fun `a song copied in long after the last one is listed at the next look`() = runBlocking {
+    fun `a song nothing tells of is listed once a look is asked for`() = runBlocking {
+        nextLook = Duration.INFINITE
         titles(0)
-        delay(IosLibraryGraph.NEXT_LOOK * 2)
         write("Tide Bell.mp3")
-        assertNull(withTimeoutOrNull(IosLibraryGraph.NEXT_LOOK * 2) { titles(1) })
+        assertNull(withTimeoutOrNull(1.seconds) { titles(1) })
 
         graph.repository.look()
         assertEquals(listOf("Tide Bell"), titles(1))

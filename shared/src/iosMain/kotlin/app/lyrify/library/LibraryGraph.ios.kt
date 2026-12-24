@@ -53,6 +53,7 @@ import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_time
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -61,7 +62,7 @@ import kotlin.time.Duration.Companion.seconds
  * :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
-class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>) {
+class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>, nextLook: Duration = NEXT_LOOK) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
@@ -80,7 +81,7 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
         // A copy from a computer may still be going on: another look after each change, until one finds nothing new.
         scope.launch {
             repository.state.collectLatest {
-                delay(NEXT_LOOK)
+                delay(nextLook)
                 repository.look()
             }
         }

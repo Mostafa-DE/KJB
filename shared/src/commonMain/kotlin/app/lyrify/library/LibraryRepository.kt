@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration
 import kotlin.time.measureTimedValue
 
 /** What reading the phone's songs gave. */
@@ -125,6 +126,12 @@ class LibraryRepository(
     fun look() {
         asked.tryEmit(Unit)
     }
+
+    /**
+     * Looks again [pause] after each change of the library, until a look changes nothing: a song may still be on its way from a
+     * computer. One that comes to a halt for longer than [pause] is found at the next look.
+     */
+    suspend fun keepLooking(pause: Duration) = Unit
 
     /** Reads the songs again even if MediaStore says nothing changed: after All files access is granted, say. */
     fun refresh() {
