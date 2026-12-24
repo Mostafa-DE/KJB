@@ -11,8 +11,6 @@ import okio.Path
 import platform.Foundation.NSCharacterSet
 import platform.Foundation.NSLog
 import platform.Foundation.NSString
-import platform.Foundation.controlCharacterSet
-import platform.Foundation.decimalDigitCharacterSet
 import platform.Foundation.decomposedStringWithCanonicalMapping
 import platform.Foundation.decomposedStringWithCompatibilityMapping
 import platform.Foundation.localizedCompare

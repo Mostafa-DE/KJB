@@ -51,18 +51,26 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.library.FolderSource
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import okio.FileSystem
+import okio.Path.Companion.toPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -371,6 +379,58 @@ class PeekSheetTest {
         runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
         compose.onNodeWithText("Made-up Tide").performClick()
         compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet) }
+    }
+
+    @Test
+    fun onAPhoneWithNoLedgerSendWrenASongPicksTheLibrarysFile() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        // The same title in another folder: the file's place says which one goes.
+        val other = song("Music/Other/Made-up Tide.mp3", title = "Made-up Tide", artist = "Auk", durationMs = 300_000)
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    override val features = app.features.copy(otherPlayers = false)
+                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide, other), Settings())))
+                }
+            }) { HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it } }
+        }
+        runCatching { compose.waitUntil(5_000) { count("Auk") > 0 } }
+        compose.onNodeWithText("Auk").performClick()
+        compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, other.path), sheet) }
+    }
+
+    @Test
+    fun aSongPickedOnTheIPhoneIsStillFoundOnceIosMovesKjbsFolder() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        val files = FileSystem.SYSTEM
+        val base = compose.activity.cacheDir.path.toPath()
+        val file = "Music/Made-up Tide.mp3"
+        files.createDirectories(base / "before" / "Music")
+        files.write(base / "before" / file) { write(ByteArray(3)) }
+        fun source(root: String) = FolderSource(files, base / root, { _, song -> song.copy(durationMs = 300_000) }, emptyFlow())
+        fun read(root: String) = LibraryState.Ready(Library.of((source(root).read() as SongsRead.Songs).songs, Settings()))
+        val folder = MutableStateFlow(read("before"))
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    override val features = app.features.copy(otherPlayers = false)
+                    override val library = folder
+                }
+            }) { HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it } }
+        }
+        runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
+        compose.onNodeWithText("Made-up Tide").performClick()
+        val picked = compose.runOnIdle { checkNotNull((sheet as HuddleSheet.SendTo).song) }
+        files.atomicMove(base / "before", base / "after")
+        folder.value = read("after")
+        val song = checkNotNull(folder.value.library.song(picked))
+        assertEquals(base / "after" / file, source("after").fileOf(song.ref))
+        // Send to stays on it; the picker would be back if the library had no such song.
+        compose.waitForIdle()
+        assertEquals(0, count("Search songs or artists"))
+        assertEquals(HuddleSheet.SendTo(wren.id, picked), sheet)
     }
 
     @Test
