@@ -304,7 +304,7 @@ class SongMenuSheetTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun withNoSongSheetsARowHasNoMoreAndAHoldPicksNothing() {
+    fun withNoSongSheetsARowHasNoMoreAHoldPicksNothingAndTheHeaderHasNoAddAll() {
         val app = uiGraph
         var sheets by mutableStateOf(true)
         compose.setContent {
@@ -314,16 +314,24 @@ class SongMenuSheetTest {
                 }
             }
             CompositionLocalProvider(LocalUiGraph provides graph) {
-                Shell { SongListFrame(ui, listOf(lantern, bell), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }) { list -> songRows(list) } }
+                Shell {
+                    SongListFrame(ui, listOf(lantern, bell), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }) { list ->
+                        item { ListHeader(2, "songs", list::shuffle, { list.play() }, onAddAll = list::addAll) }
+                        songRows(list)
+                    }
+                }
             }
         }
         fun holds() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes().size
         fun mores() = compose.onAllNodesWithContentDescription(sharedWords("lib_more_for", "Tide Bell")).fetchSemanticsNodes().size
+        fun addAlls() = compose.onAllNodesWithContentDescription("Add all 2 songs").fetchSemanticsNodes().size
         compose.waitForIdle()
         assertEquals(1 to 2, mores() to holds())
+        assertEquals(1, addAlls())
         sheets = false
         compose.waitForIdle()
         assertEquals(0 to 0, mores() to holds())
+        assertEquals(0, addAlls())
         compose.onNodeWithContentDescription("Tide Bell", substring = true).assertExists()
     }
 
