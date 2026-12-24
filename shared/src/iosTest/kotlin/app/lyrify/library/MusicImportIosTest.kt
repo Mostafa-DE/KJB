@@ -185,7 +185,7 @@ class MusicImportIosTest {
     }
 
     @Test
-    fun `an import tells how it ended until that is seen`() = runBlocking {
+    fun `an import tells how it ended until that is seen`() = runBlocking<Unit> {
         import().apply {
             addFiles(listOf(write("files/Tide Bell.mp3"), write("files/Kite.ogg")))
 
