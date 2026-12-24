@@ -59,6 +59,10 @@ interface CampHold {
     suspend fun callOutlived()
 }
 
+/** What became of the Camp's own Play ([PhoneStates.campPlay]). */
+@HiddenFromObjC
+enum class CampStart { STARTED, HELD, FAILED }
+
 /**
  * What the phone's notices do to the [engine]: calls, outputs that come and go, a media services reset, and leaving the
  * front (i-plan.md, I3e). [player] is the player's Play and Pause, [rebuild] its new graph, [refused] tells the person that
@@ -134,10 +138,11 @@ class PhoneStates(
     }
 
     /** The Camp's own Play, or its held start let go: false, and nothing told to the person, while a call holds the sound. */
-    fun campPlay(): Boolean {
-        if (untilPerson || !phone.activate()) return false
+    fun campPlay(release: () -> Unit = {}): CampStart {
+        if (untilPerson || !phone.activate()) return CampStart.HELD
         start()
-        return true
+        release()
+        return CampStart.STARTED
     }
 
     /** The Camp's own Pause (paused for everyone): in a call its end plays nothing then, but the Camp may. */
