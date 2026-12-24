@@ -975,7 +975,8 @@ class IndexStripLayoutTest {
         assertTrue("the thumb at ${thumbAt()}, before the next page at $before", thumbAt() < before * 0.7f)
         compose.onRoot().performTouchInput { moveBy(Offset(0f, 10.dp.toPx())) }
         compose.mainClock.advanceTimeBy(300)
-        // Still held through it: the bubble says where the list is.
+        // Still held through it: the bubble says where the list is, once the longer list's index is worked out.
+        assertSaysTheTopRow("Made-up play", thumbAt()) { monthOf(now - it * 2 * DAY_MS) }
         val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         assertEquals("the bubble", 1, compose.onAllNodesWithText(says).fetchSemanticsNodes().size)
         compose.onRoot().performTouchInput { up() }
@@ -990,6 +991,8 @@ class IndexStripLayoutTest {
         history(cards = (1..5).map { card(it, juniper.id, sent = it % 2 == 1) })
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 005")
+        // A short list says nothing of its index being ready: a second for one that would come late.
+        runCatching { compose.waitUntil(1_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() } }
         assertEquals(0, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
     }
@@ -1128,9 +1131,19 @@ class IndexStripLayoutTest {
         listTop = compose.onAllNodes(hasText(row, substring = true) or hasContentDescription(row, substring = true)).onFirst().getBoundsInRoot().top.value
     }
 
-    /** Waits for the thumb to say [says]: its index is worked out off the main thread, after the rows show. */
-    private fun awaitThumb(says: String) = compose.waitUntil(10_000) {
-        compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().any { it.config[SemanticsProperties.StateDescription] == says }
+    /**
+     * Waits for the thumb to say [says]: its index is worked out off the main thread, after the rows show. The app has that
+     * lag too: right after a page is read the thumb may name another month for a moment, which these waits pass over.
+     */
+    private fun awaitThumb(says: String) {
+        var said = emptyList<String>()
+        runCatching {
+            compose.waitUntil(10_000) {
+                said = compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().map { it.config[SemanticsProperties.StateDescription] }
+                said == listOf(says)
+            }
+        }.onFailure { if (it !is ComposeTimeoutException) throw it }
+        assertEquals("what the thumb says (none: no thumb)", listOf(says), said)
     }
 
     /** The card whose note is [note] opened: its sheet says the note under the postcard's. */
