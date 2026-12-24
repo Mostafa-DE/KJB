@@ -5,9 +5,6 @@
 
     <!-- The mark on a suggested song, and its reason in grey under it (suggestions/Picks.kt's Reason). -->
     <string name="suggest_mark">Suggested</string>
-    <string name="suggest_by_autoplay">Suggested by Autoplay</string>
-    <string name="suggest_by_smart">Suggested by Smart shuffle</string>
-    <string name="suggest_pill">%1$s · Why this?</string>
     <plurals name="suggest_reason_picked">
         <item quantity="one">You picked this once in %2$s</item>
         <item quantity="other">You picked this %1$d times in %2$s</item>
@@ -55,8 +52,6 @@
     <string name="suggest_ends_here">%1$s ends here</string>
     <string name="suggest_autoplay_card">Then songs like %1$s, picked from your listening</string>
     <string name="suggest_autoplay_card_off">The music stops after %1$s</string>
-    <string name="player_shuffle_smart">Smart shuffle, on</string>
-    <string name="suggest_smart_on">Smart shuffle: about 1 song in %1$d is a suggestion.</string>
     <string name="suggest_smart_card">Smart shuffle is on</string>
     <string name="suggest_smart_card_line">About 1 song in %1$d is a suggestion. None comes back within 50 songs or a day.</string>
 
@@ -74,7 +69,6 @@
     <string name="suggest_mood_changed">Trying a different feel</string>
     <string name="suggest_mood_first">More like the first song</string>
     <string name="suggest_mood_change">Change it up</string>
-    <string name="suggest_mood_lost">Not feeling it?</string>
     <string name="suggest_why">Why this?</string>
     <string name="suggest_why_line">The reasons, and your mix right now</string>
     <string name="suggest_snoozed">Not suggested until %1$s</string>

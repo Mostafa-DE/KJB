@@ -2,7 +2,10 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.BookStore
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -16,6 +19,8 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.SettingsStore
@@ -32,7 +37,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = false, photos = false,
+        insights = false, huddle = false, photos = false, suggestions = false,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -67,6 +72,12 @@ internal object IosUiGraph : UiGraph {
     override val player: PlayerUiPort
         get() = error("No player on the iPhone's screens yet: IosUiGraph gets I3's engine at U3h (u-plan.md D4).")
 
+    override val extras: PlayerExtras
+        get() = error("No player on the iPhone's screens yet: IosUiGraph gets its extras with I3's engine at U3h (u-plan.md D4).")
+
+    override val books: BookStore
+        get() = error("No player on the iPhone's screens yet: IosUiGraph gets the books with I3's engine at U3h (u-plan.md D4).")
+
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
 
     /** Never asked: no app trash on the iPhone (UiFeatures.trash off) till U4c, so it draws nothing. */
@@ -82,6 +93,17 @@ internal object IosUiGraph : UiGraph {
     /** None till U4b moves the song picker: Huddle is off on the iPhone. */
     @Composable
     override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = Unit
+
+    /** Never asked: another app's song shows only in Android's Companion mode. */
+    @Composable
+    override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = null
+
+    /** Never asked: the iPhone has no suggestions (UiFeatures.suggestions off). */
+    @Composable
+    override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
+    override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
 
     /** None till U2h: Huddle is off on the iPhone; U2h keeps the answer for the iPhone's matcher. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit

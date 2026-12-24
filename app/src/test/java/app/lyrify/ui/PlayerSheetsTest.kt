@@ -12,6 +12,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /** The player's extras as they read: the sleep chip, speeds and semitones, the Custom steppers, the part's chip. */
 class PlayerSheetsTest {
@@ -54,14 +56,14 @@ class PlayerSheetsTest {
         val sheets = File("src/main/java/app/lyrify/ui/PlayerSheets.kt").readText().replace(Regex("\\s+"), " ")
         assertTrue(sheets.contains("if (timer != null) SleepReadout(timer, ui, chapter = sleepToChapter(timer, folder))"))
         assertTrue(sheets.contains("stringResource(if (chapter) R.string.sleep_chapter_left else R.string.sleep_song_left)"))
-        val words = File("src/main/java/app/lyrify/ui/PlayerChips.kt").readText().substringAfter("private fun sleepWords(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
+        val words = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerChips.kt").readText().substringAfter("private fun sleepWords(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
         assertTrue(words.contains("val chapter = sleepToChapter(timer, folder)"))
-        assertTrue(words.contains("SleepShown.EndOfSong -> stringResource(if (chapter) R.string.sleep_end_of_chapter else R.string.sleep_end_of_song)"))
-        assertTrue(words.contains("is SleepShown.Clock -> if (timer is SleepTimer.BySongs) stringResource(if (chapter) R.string.sleep_chip_end_chapter else R.string.sleep_chip_end)"))
-        assertTrue(words.contains("SleepShown.EndOfSong -> stringResource(if (chapter) R.string.sleep_chip_end_chapter else R.string.sleep_chip_end)"))
+        assertTrue(words.contains("SleepShown.EndOfSong -> stringResource(if (chapter) Res.string.sleep_end_of_chapter else Res.string.sleep_end_of_song)"))
+        assertTrue(words.contains("is SleepShown.Clock -> if (timer is SleepTimer.BySongs) stringResource(if (chapter) Res.string.sleep_chip_end_chapter else Res.string.sleep_chip_end)"))
+        assertTrue(words.contains("SleepShown.EndOfSong -> stringResource(if (chapter) Res.string.sleep_chip_end_chapter else Res.string.sleep_chip_end)"))
         val strings = File("src/main/res/values/strings_player.xml").readText()
         assertTrue(">to the end of this chapter<" in strings)
-        assertTrue(">Sleep timer, at the end of this chapter<" in strings)
+        assertTrue(">Sleep timer, at the end of this chapter<" in File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText())
     }
 
     @Test
@@ -71,6 +73,16 @@ class PlayerSheetsTest {
         assertEquals("0.5", speedNumber(0.5f))
         assertEquals("2", speedNumber(2f))
         assertEquals("1.05", speedNumber(1.05f))
+        // Common code has no BigDecimal: every speed, the ones between the steps too, reads as it wrote them.
+        for (i in 0..4_000) {
+            val speed = i / 1_000f
+            assertEquals(BigDecimal(speed.toDouble()).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString(), speedNumber(speed))
+        }
+        // What the app keeps, whatever it was asked for (Speed.normalised): 0.5 to 2 by 0.05.
+        assertEquals(
+            (50..200 step 5).map { BigDecimal(it).movePointLeft(2).stripTrailingZeros().toPlainString() },
+            (-100..300).map { speedNumber(Speed(it / 100f).normalised().speed) }.distinct(),
+        )
         assertEquals("+2", semitonesText(2))
         assertEquals("−3", semitonesText(-3))
         assertEquals("0", semitonesText(0))

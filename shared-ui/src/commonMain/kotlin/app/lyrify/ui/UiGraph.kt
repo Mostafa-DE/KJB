@@ -4,7 +4,10 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.BookStore
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -16,6 +19,8 @@ import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.SettingsStore
@@ -65,6 +70,12 @@ interface UiGraph {
     /** KJB's player (the Camp's sheets, Huddle's sheets and Sent to you). */
     val player: PlayerUiPort
 
+    /** The player's extras: speeds, the part repeating, bookmarks and the sleep timer (PlayerChips.kt). */
+    val extras: PlayerExtras
+
+    /** The books, for the speed of the one playing ([rememberBookSpeed]). */
+    val books: BookStore
+
     /** The output music plays on, for its own "My speaker is late" (Camp settings). */
     val output: StateFlow<OutputKey>
 
@@ -83,6 +94,28 @@ interface UiGraph {
      */
     @Composable
     fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit)
+
+    /**
+     * The icon of the app [packageName] at [size], for its song on the Now bar; null until it is drawn, and when the phone
+     * does not show KJB that app. A slot (u-plan.md 8.1's Slots rule) asked only for another app's song: Android's is
+     * CompanionNowScreen.kt's `rememberAppIcon`; the iPhone has none.
+     */
+    @Composable
+    fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap?
+
+    /**
+     * Why this? of the song [ui] plays, with Keep this mood's drawer: placed where the player's chips are, asked only while
+     * [UiFeatures.suggestions] is on. A slot (u-plan.md 8.1's Slots rule): Android's is SuggestionSheets.kt's, which stays
+     * in :app with the suggestions.
+     */
+    @Composable
+    fun rememberWhyThis(ui: PlayerUi): WhyThis
+
+    /**
+     * About one song in how many Smart shuffle now makes a suggestion, for its message; asked only as Shuffle turns to it
+     * ([PlayerUiPort.cycleShuffle]).
+     */
+    suspend fun smartShuffleOneIn(): Int
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
@@ -121,6 +154,14 @@ interface TrashSheets {
     fun show(songs: List<SongRef>)
 }
 
+/** The sheet [UiGraph.rememberWhyThis] placed: [open] opens it, only while the song is known; [lost]: "Not feeling it?", after early skips. */
+@HiddenFromObjC
+interface WhyThis {
+    val lost: Boolean
+
+    fun open()
+}
+
 /**
  * The features one platform drops or leaves for later (handoff/ios/design.md section 7, u-plan.md D5 and 8.1), all on for
  * Android; no defaults, so each graph chooses every new one. A row of a feature that is off is not drawn, never greyed.
@@ -142,6 +183,7 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
+    val suggestions: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
