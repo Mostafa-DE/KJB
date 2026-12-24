@@ -1,6 +1,7 @@
 package app.lyrify.player
 
 import app.lyrify.library.SongRef
+import app.lyrify.syncFile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +50,7 @@ class OkioQueueFilesTest {
         files.deleteRecursively(folder)
     }
 
-    private fun queues(backupDir: Path = folder, fileSystem: FileSystem = files) = OkioQueueFiles(fileSystem, queuesFile, placeFile, backupDir, scope, Dispatchers.Default, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+    private fun queues(backupDir: Path = folder, fileSystem: FileSystem = files, sync: (Path) -> Unit = ::syncFile) = OkioQueueFiles(fileSystem, queuesFile, placeFile, backupDir, scope, Dispatchers.Default, clock = { 1_800_000_000_000L }, sync) { line -> log.update { it + line } }
 
     private fun write(path: Path, text: String) {
         files.createDirectories(checkNotNull(path.parent))
@@ -89,6 +90,30 @@ class OkioQueueFilesTest {
         assertEquals(PlaybackJson.encode(place.copy(positionMs = 12_000)), read(placeFile))
         assertEquals(setOf("datastore", "playback.json"), names())
         assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `each write of queues_json is on storage before it takes the old one's place`() = runBlocking {
+        val did = MutableStateFlow<List<String>>(emptyList())
+        val moves = object : ForwardingFileSystem(files) {
+            override fun atomicMove(source: Path, target: Path) {
+                did.update { it + "move ${source.name} ${target.name}" }
+                super.atomicMove(source, target)
+            }
+        }
+        val store = queues(fileSystem = moves, sync = { path -> did.update { it + "sync ${path.name} ${files.read(path) { readUtf8() }}" } })
+        assertTrue(store.saveBook(book()))
+        assertEquals(listOf("sync queues.json.tmp ${QueuesJson.encode(book())}", "move queues.json.tmp queues.json"), did.value)
+    }
+
+    @Test
+    fun `a write of queues_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+        write(queuesFile, ANDROID_QUEUES)
+        val store = queues(fileSystem = files, sync = { throw IOException("not synced") })
+        assertFalse(store.saveBook(QueueBook()))
+        assertEquals(4, logged.count { it == "queues not written: IOException" })
+        assertEquals(ANDROID_QUEUES, files.read(queuesFile) { readUtf8() })
+        assertEquals(listOf("queues.json"), files.list(checkNotNull(queuesFile.parent)).map { it.name })
     }
 
     @Test
