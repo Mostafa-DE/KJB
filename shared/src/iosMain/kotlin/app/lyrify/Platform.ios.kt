@@ -5,6 +5,7 @@ import dev.whyoleg.cryptography.random.CryptographyRandom
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.toKString
 import okio.Buffer
 import okio.EOFException
@@ -23,14 +24,17 @@ import platform.Foundation.precomposedStringWithCanonicalMapping
 import platform.Foundation.precomposedStringWithCompatibilityMapping
 import platform.Foundation.uppercaseString
 import platform.posix.CLOCK_MONOTONIC_RAW
+import platform.posix.EEXIST
 import platform.posix.F_FULLFSYNC
 import platform.posix.O_RDONLY
+import platform.posix.RENAME_EXCL
 import platform.posix.clock_gettime_nsec_np
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.fcntl
 import platform.posix.fsync
 import platform.posix.open
+import platform.posix.renamex_np
 import platform.posix.strerror
 
 // Foundation's four mappings are Unicode's NFC, NFD, NFKC and NFKD (design.md A-8); PlatformTest's table runs on the
@@ -116,6 +120,18 @@ private object LocalizedCollator : Collator() {
 
 private class LocalizedKey(private val name: String) : CollationKey() {
     override fun compareTo(other: CollationKey): Int = LocalizedCollator.compare(name, (other as LocalizedKey).name)
+}
+
+/**
+ * Moves the file [from] to [to] in one step, so it's never seen there in part or empty. False when something has that name;
+ * an [IOException] for anything else, such as another volume. Either way both files stay as they were.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun moveWithoutReplacing(from: Path, to: Path): Boolean {
+    if (renamex_np(from.toString(), to.toString(), RENAME_EXCL.convert()) == 0) return true
+    val error = errno
+    if (error == EEXIST) return false
+    throw IOException("$from not moved: ${strerror(error)?.toKString()}")
 }
 
 @OptIn(ExperimentalForeignApi::class)
