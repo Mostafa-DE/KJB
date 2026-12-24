@@ -38,7 +38,6 @@ import app.lyrify.library.LibraryRepository
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
-import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
@@ -97,8 +96,8 @@ class PlayerExtrasRowTest {
     @After
     fun putBackTheLibrary() {
         compose.runOnUiThread {
-            PlayerExtras.of(compose.activity).change { it.copy(usual = Speed(), part = null) }
-            PlayerExtras.of(compose.activity).sleep.value = null
+            PlayerGraph.extras(compose.activity).change { it.copy(usual = Speed(), part = null) }
+            PlayerGraph.extras(compose.activity).sleep.value = null
         }
         putBack()
         scope.cancel()
@@ -258,7 +257,7 @@ class PlayerExtrasRowTest {
     private fun everything(on: Boolean) {
         val queue = PlayerGraph.core(compose.activity).book.value.current!!
         compose.runOnUiThread {
-            val extras = PlayerExtras.of(compose.activity)
+            val extras = PlayerGraph.extras(compose.activity)
             extras.change { it.copy(usual = if (on) Speed(1.25f) else Speed(), part = AbPart(queue.items[queue.index].song.path, 10_000, 20_000)) }
             extras.sleep.value = sleepAfter(SONGS_LEFT).takeIf { on }
         }
@@ -289,7 +288,7 @@ class PlayerExtrasRowTest {
         val core = PlayerGraph.core(activity)
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()
-            core.ready.value && PlayerExtras.of(activity).ready.value
+            core.ready.value && PlayerGraph.extras(activity).ready.value
         }
         compose.runOnUiThread {
             core.change {

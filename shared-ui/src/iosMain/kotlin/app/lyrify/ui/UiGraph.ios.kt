@@ -3,6 +3,7 @@ package app.lyrify.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.BookNow
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -13,6 +14,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistsState
@@ -24,11 +26,16 @@ import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
+import app.lyrify.player.Repeat
+import app.lyrify.player.ShuffleStep
+import app.lyrify.player.Undo
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import platform.UIKit.UIActivityViewController
@@ -103,6 +110,58 @@ internal object IosUiGraph : UiGraph {
         override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) = Unit
 
         override fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) = done(null)
+
+        override val library: StateFlow<Library?> = MutableStateFlow(null)
+
+        override val toRecent: SharedFlow<Unit> = MutableSharedFlow()
+
+        override suspend fun awaitNothingLoaded() = Unit
+
+        override fun attach() = Unit
+
+        override fun detach() = Unit
+
+        override fun playPause() = Unit
+
+        override fun play() = Unit
+
+        override fun previous() = Unit
+
+        override fun seekTo(positionMs: Long) = Unit
+
+        override fun seekBy(deltaMs: Long) = Unit
+
+        override fun cycleRepeat(): Repeat = Repeat.OFF
+
+        override fun cycleShuffle(): ShuffleStep = ShuffleStep.OFF
+
+        override fun plainShuffle(): Boolean = false
+
+        override fun keepMood(on: Boolean): Boolean = false
+
+        override fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource) = Unit
+
+        override fun markAlone(song: SongRef, positionMs: Long) = Unit
+
+        override fun rename(queueId: String, name: String): Boolean = false
+
+        override fun delete(queueId: String): Undo? = null
+
+        override fun deleteAll(ids: Collection<String>): Undo? = null
+
+        override fun pin(queueId: String, on: Boolean): Boolean = false
+
+        override fun resume(queueId: String) = Unit
+
+        override fun playFromStart(queueId: String) = Unit
+
+        override fun jump(queueId: String, index: Int) = Unit
+
+        override fun toChapter(book: BookNow, index: Int) = Unit
+
+        override fun move(queueId: String, from: Int, to: Int): Boolean = false
+
+        override fun remove(queueId: String, uid: Long): Undo? = null
     }
 
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)

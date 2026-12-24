@@ -177,14 +177,6 @@ object SongStateJson {
     private const val END_KEY: String = "endMs"
 }
 
-/** Where the song state is kept: `song-state.json` in the app ([SongStateFiles]), memory in tests. */
-interface SongStateStorage {
-    suspend fun load(): SongState
-
-    /** False when it was not written. */
-    suspend fun save(state: SongState): Boolean
-}
-
 /** [SongStateStorage] on its DataStore, written on change. A file that cannot be read throws: [PlayerExtras] then writes nothing over it. */
 class SongStateFiles internal constructor(
     private val store: DataStore<SongState>,
