@@ -94,6 +94,9 @@ class FileChaptersTest {
         assertEquals(emptyList(), read(nero(0L to "Lantern One", count = 2)))
         assertEquals(emptyList(), read(nero(0L to "Lantern One", count = -1)))
         assertEquals(emptyList(), read(nero(count = 0)))
+        // Its title says it is longer than the list, 12 bytes from the end; then the longest title there is.
+        assertEquals(emptyList(), read(nero(0L to "Lantern One").also { it[it.size - 12] = 12 }))
+        assertEquals(255, read(nero(0L to "a".repeat(255)))?.single()?.title?.length)
         val many = Array(BookState.MAX_CHAPTERS + 50) { it.toLong() to "Part $it" }
         assertEquals(BookState.MAX_CHAPTERS, read(nero(*many))?.size)
     }
