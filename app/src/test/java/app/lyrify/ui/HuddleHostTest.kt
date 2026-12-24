@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -65,7 +66,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,11 +101,30 @@ class HuddleHostTest {
     private val tideCard = CardSong("Made-up Tide", "Made-up Band", "Made-up Album", 300_000)
 
     @After
-    fun forget() = runBlocking {
-        HuddleFiles.of(compose.activity).change { HuddleState() }
-        Lyrify.settings(compose.activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false), huddle = it.huddle.copy(wifiOnly = false)) }
-        history().forget(wren.id)
+    fun forget() {
+        // Off the screen first, which cancels its effects; a save one started then finishes while the main thread is pumped.
+        val activity = compose.activity
+        val history = history()
+        compose.mainClock.autoAdvance = true
+        compose.runOnUiThread { activity.setContent { } }
+        compose.waitForIdle()
+        inTime("forget()'s clean-up") {
+            HuddleFiles.of(activity).change { HuddleState() }
+            Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false), huddle = it.huddle.copy(wifiOnly = false)) }
+            history.forget(wren.id)
+        }
         nows().value = emptyMap()
+    }
+
+    /** [block] off the main thread for at most 10 s, the main thread pumped meanwhile: a screen's save runs its change there. */
+    private fun <T> inTime(what: String, block: suspend () -> T): T {
+        val done = CoroutineScope(Dispatchers.Default).async { block() }
+        runCatching { compose.waitUntil(10_000) { done.isCompleted } }
+        if (!done.isCompleted) {
+            done.cancel()
+            throw AssertionError("$what did not finish in 10 s")
+        }
+        return runBlocking { done.await() }
     }
 
     /** The Huddle's log of friends' plays, which "<name>'s recent plays" reads. */
@@ -336,10 +359,10 @@ class HuddleHostTest {
         compose.setContent { Shell { HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState()) } }
         compose.waitForIdle()
         assertNull(shadowOf(activity).lastRequestedPermission)
-        runBlocking { HuddleFiles.of(activity).change { it.copy(friends = listOf(wren)) } }
+        inTime("adding Wren") { HuddleFiles.of(activity).change { it.copy(friends = listOf(wren)) } }
         runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
-        compose.waitUntil(5_000) { runBlocking { Lyrify.settings(activity).settings.first().nav.huddleNotificationsAsked } }
+        inTime("the stored asked mark") { Lyrify.settings(activity).settings.first { it.nav.huddleNotificationsAsked } }
     }
 
     @Test
@@ -362,7 +385,7 @@ class HuddleHostTest {
         }
         runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
-        compose.waitUntil(5_000) { runBlocking { Lyrify.settings(activity).settings.first().nav.huddleNotificationsAsked } }
+        inTime("the stored asked mark") { Lyrify.settings(activity).settings.first { it.nav.huddleNotificationsAsked } }
     }
 
     @Test
