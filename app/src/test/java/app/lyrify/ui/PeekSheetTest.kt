@@ -555,7 +555,10 @@ class PeekSheetTest {
         runCatching { compose.waitUntil(5_000) { count("No past friends") > 0 } }
         assertEquals(1, count("No past friends"))
         runBlocking { assertTrue(files.change { it.copy(past = listOf(PastFriend("f-auk", "Auk", leftAt = 1))) }) }
-        waits("Auk")
+        // A row says its words as one (NavRow), not as text.
+        fun auks() = compose.onAllNodes(hasContentDescription("Auk", substring = true)).fetchSemanticsNodes().size
+        runCatching { compose.waitUntil(5_000) { auks() > 0 } }
+        assertEquals("Auk", 1, auks())
         assertEquals(0, count("No past friends"))
     }
 
