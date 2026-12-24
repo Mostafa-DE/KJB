@@ -179,6 +179,14 @@ internal fun rememberOnRepeat(library: Library?): OnRepeat? {
     }.value
 }
 
+/** Favourites' card in Built for you, at the top of Songs: how many favourite songs ("120 songs", or "None yet"), and the page it opens. */
+data class FavouritesRow(val line: ToolLine, val page: Page)
+
+fun favouritesRow(songs: Int): FavouritesRow = FavouritesRow(
+    if (songs > 0) ToolLine.Count(R.plurals.lib_songs, songs) else ToolLine.Text(R.string.lib_none_yet),
+    Page.BuiltIn(BuiltInList.FAVOURITES),
+)
+
 /** [day]'s weekday in the phone's language: "Monday". */
 @Composable
 internal fun weekdayText(day: LocalDate): String =

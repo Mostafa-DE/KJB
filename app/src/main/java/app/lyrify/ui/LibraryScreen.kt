@@ -568,13 +568,3 @@ fun SongsPage(page: Page.Songs) {
         songRows(list)
     }
 }
-
-// The lists, as pure functions
-
-/** Favourites' card in Built for you, at the top of Songs: how many favourite songs ("120 songs", or "None yet"), and the page it opens. */
-data class FavouritesRow(val line: ToolLine, val page: Page)
-
-fun favouritesRow(songs: Int): FavouritesRow = FavouritesRow(
-    if (songs > 0) ToolLine.Count(R.plurals.lib_songs, songs) else ToolLine.Text(R.string.lib_none_yet),
-    Page.BuiltIn(BuiltInList.FAVOURITES),
-)
