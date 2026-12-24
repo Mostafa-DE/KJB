@@ -1,6 +1,7 @@
 package app.lyrify.huddle
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Firebase Messaging on the iPhone, as KJBApp.swift holds it: Kotlin cannot reach the SDK, so Swift does each step on the
@@ -22,13 +23,28 @@ interface SwiftFirebase {
     fun deleteToken(answer: (Boolean) -> Unit)
 }
 
-/** The iPhone's [PushTokens], over [firebase]. */
+/**
+ * The iPhone's [PushTokens], over [firebase]. Each step is waited for only so long, as one that never answers would keep
+ * [PushAddress] from its next try; an answer that comes later is let go.
+ */
 class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
     override val started: Boolean get() = firebase.started
 
-    override suspend fun token(): String? = answered(firebase::token)
+    override suspend fun token(): String? =
+        if (start() && answered(REGISTER_MS, firebase::register) == true) answered(ANSWER_MS, firebase::token) else null
 
-    override suspend fun deleteToken(): Boolean = answered(firebase::deleteToken)
+    override suspend fun deleteToken(): Boolean = start() && answered(ANSWER_MS, firebase::deleteToken) == true
 
-    private suspend fun <T> answered(ask: ((T) -> Unit) -> Unit): T = CompletableDeferred<T>().also { answer -> ask { answer.complete(it) } }.await()
+    private suspend fun start(): Boolean = answered(ANSWER_MS, firebase::start) == true
+
+    private suspend fun <T> answered(withinMs: Long, ask: ((T) -> Unit) -> Unit): T? = withTimeoutOrNull(withinMs) {
+        CompletableDeferred<T>().also { answer -> ask { answer.complete(it) } }.await()
+    }
+
+    private companion object {
+        const val REGISTER_MS: Long = 10_000
+
+        /** Past Firebase's own minute for a request. */
+        const val ANSWER_MS: Long = 90_000
+    }
 }
