@@ -73,4 +73,6 @@
     <string name="sort_recent">Recent first</string>
     <string name="sort_title">Title A to Z</string>
     <string name="sort_artist">Artist A to Z</string>
+    <string name="tools_covers">Covers &amp; tags</string>
+    <string name="check_no_artist">No artist</string>
 </resources>

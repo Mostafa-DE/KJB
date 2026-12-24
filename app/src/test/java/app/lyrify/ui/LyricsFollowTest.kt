@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -75,6 +76,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 
 /**
@@ -249,6 +251,7 @@ class LyricsFollowTest {
         assertTrue("the song's place is looked at while the app is started", looks > 1)
         val anchor = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot.height * PanelFrame.anchor
         assertEquals(anchor, middleOf("Lantern line 10")!!, 2f)
+        val rest = middleOf("Lantern line 12")!!
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         later(100)
         looks = 0
@@ -256,10 +259,54 @@ class LyricsFollowTest {
         later(8_000)
         assertEquals("looks at the song's place while the app is stopped", 0, looks)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        // On its way within 10 frames, not at the clock's next tick (250 ms).
+        var frames = 0
+        while (abs(middleOf("Lantern line 12")!! - rest) < 1f && frames < 100) {
+            frame()
+            frames++
+        }
+        assertTrue("line 12 goes to its place $frames frames after KJB came back", frames <= 10)
         later(1_000)
         assertEquals(anchor, middleOf("Lantern line 12")!!, 2f)
         later(4_000)
         assertEquals("and goes on", anchor, middleOf("Lantern line 13")!!, 2f)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theWaitAfterAScrollRestsOnceTheAppIsStoppedAndTheLinesGlideBackAsItComesBack() {
+        // A plain `delay` before: Home within the wait, and it woke the app to scroll lines nobody sees (council on U3b-5).
+        compose.setContent {
+            LyrifyTheme {
+                Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
+                    SyncedLyrics(lines, { 40_500L }, playing = false, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        val viewport = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot.height
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, viewport * 2) }
+        compose.waitForIdle()
+        assertNull(middleOf("Lantern line 10"))
+        compose.mainClock.autoAdvance = false
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        repeat(5) { frame() }
+        val writes = CopyOnWriteArrayList<Any>()
+        val observer = Snapshot.registerGlobalWriteObserver { writes += it }
+        try {
+            repeat(((LEAVE_ALONE_MS + 1_000) / FRAME_MS).toInt()) { frame() }
+        } finally {
+            observer.dispose()
+        }
+        assertEquals("what the lines did while the app was stopped", emptyList<Any>(), writes.toList())
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        var frames = 0
+        while (middleOf("Lantern line 10") == null && frames < 100) {
+            frame()
+            frames++
+        }
+        assertTrue("line 10 not cut to its place", abs(middleOf("Lantern line 10")!! - viewport * PanelFrame.anchor) > viewport * 0.2f)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals(viewport * PanelFrame.anchor, middleOf("Lantern line 10")!!, 2f)
     }
 
     /**

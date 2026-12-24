@@ -435,4 +435,36 @@ class EmbeddedLyricsTest {
             inflate(flipped, 2L * body.size)?.let { assertContentEquals(body, it, "byte $at changed") }
         }
     }
+
+    @Test
+    fun `a FLAC's front cover is read whole and a broken one is none`() {
+        fun picture(image: ByteArray, size: Int = image.size, kind: Int = 3, type: String = "image/jpeg") =
+            Buffer().writeInt(kind).writeInt(type.length).writeUtf8(type).writeInt(5).writeUtf8("Cover").write(ByteArray(16)).writeInt(size).write(image).readByteArray()
+        fun read(name: String, bytes: ByteArray) = EmbeddedLyrics.flacPicture((folder / name).also { files.write(it) { write(bytes) } })
+        val image = Random(9).nextBytes(5_000_000)
+
+        assertContentEquals(image, read("a.flac", TagFixtures.flac(picture = picture(image))))
+        assertContentEquals(image, read("b.flac", TagFixtures.flac(picture = picture(image), id3Prefix = TagFixtures.id3v2(ByteArray(0), padding = 64))))
+        assertNull(read("c.flac", TagFixtures.flac()))
+        assertNull(read("d.flac", TagFixtures.flac(picture = picture(image, size = image.size + 1))))
+        assertNull(read("e.flac", TagFixtures.flac(picture = picture(image, size = -1))))
+        assertNull(read("f.flac", TagFixtures.flac(picture = ByteArray(6))))
+        assertNull(read("g.flac", TagFixtures.flac(picture = picture(image)).copyOf(9_000)))
+        assertNull(read("h.mp3", TagFixtures.mp3()))
+        assertNull(EmbeddedLyrics.flacPicture(folder / "missing.flac"))
+
+        /** A FLAC whose picture blocks are [pictures], in order. */
+        fun flac(vararg pictures: ByteArray) = pictures.fold(TagFixtures.flac().copyOf(4 + 4 + 34)) { all, data ->
+            all + byteArrayOf(6, (data.size shr 16).toByte(), (data.size shr 8).toByte(), data.size.toByte()) + data
+        } + byteArrayOf(0x81.toByte(), 0, 0, 0)
+        val back = byteArrayOf(4, 4)
+        val front = byteArrayOf(3, 3)
+        val unusable = listOf(picture(byteArrayOf(1), kind = 1), picture(byteArrayOf(2), kind = 2), picture("https://example.com/a.jpg".encodeToByteArray(), type = "-->"), picture(byteArrayOf(8), type = "text/plain"), picture(ByteArray(8 * 1024 * 1024)), picture(ByteArray(0)), picture(front, size = 90))
+        assertContentEquals(front, read("i.flac", flac(*unusable.toTypedArray(), picture(back, kind = 4), picture(front, type = "IMAGE/PNG"), picture(byteArrayOf(5)))))
+        assertContentEquals(back, read("j.flac", flac(*unusable.toTypedArray(), picture(back, kind = 4, type = ""), picture(byteArrayOf(6), kind = 6))))
+        assertNull(read("k.flac", flac(*unusable.toTypedArray())))
+        val cut = flac(picture(back, kind = 4), picture(front))
+        assertContentEquals(back, read("l.flac", cut.copyOf(cut.size - 5)), "a front cover cut off after it")
+        assertContentEquals(front, read("m.flac", cut.copyOf(cut.size - 4)), "a front cover that ends with the file")
+    }
 }

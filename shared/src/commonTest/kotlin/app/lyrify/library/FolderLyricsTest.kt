@@ -36,7 +36,7 @@ class FolderLyricsTest {
     @AfterTest
     fun deleteHome() = files.deleteRecursively(home)
 
-    private fun source(files: FileSystem = this.files) = FolderSource(files, root, { _, song -> song }, emptyFlow())
+    private fun source(files: FileSystem = this.files) = FolderSource(files, root, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
 
     private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
 

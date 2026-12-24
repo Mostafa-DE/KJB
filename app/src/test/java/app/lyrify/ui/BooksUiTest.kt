@@ -14,7 +14,7 @@ import java.io.File
 /** The Books tab's place in Library, and its words. Made-up names only. */
 class BooksUiTest {
     private val strings: Map<String, String> by lazy {
-        val text = File("src/main/res/values/strings_books.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText().substringAfter("<!-- Books:")
+        val text = File("src/main/res/values/strings_books.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_books.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText().substringAfter("<!-- Books:")
         Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(text).associate { it.groupValues[1] to it.groupValues[2] }
     }
 
