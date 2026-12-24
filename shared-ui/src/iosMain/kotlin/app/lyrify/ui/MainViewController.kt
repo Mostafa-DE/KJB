@@ -65,7 +65,7 @@ fun MainViewController(): UIViewController {
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
     LyrifyTheme {
-        val store = LocalUiGraph.current.settings
+        val store = IosSettings.store()
         // Neither Welcome nor the shell until settings.json is read: the defaults standing in while the phone is still
         // locked would show Welcome to someone who finished it.
         val done = remember { IosSettings.read().map { it.nav.setupDone }.distinctUntilChanged() }.collectAsState(null).value
