@@ -27,7 +27,7 @@ class AvNodeGraphIosTest {
 
     /** A song's path names its fixture; "broken" ones are in [folder]. */
     private val fileOf: (String) -> Path? = { path -> path.substringAfterLast('/').let { if (it.startsWith("broken")) folder / it else fixture(it) } }
-    private val graph = output.graph(fileOf)
+    private val graph = AvNodeGraph(fileOf, output.engine)
 
     /** Each start asked of the graph: its slot and the other's node sample. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
@@ -63,7 +63,7 @@ class AvNodeGraphIosTest {
     private fun playToEnd() {
         engine.setPlayWhenReady(true)
         val ended = mainUntil(each = { output.render(); engine.tick() }) { "ended" in told }
-        assertTrue(ended, "not ended: $told, last render ${graph.lastRender(0)} ${graph.lastRender(1)}")
+        assertTrue(ended, "not ended: $told, last render ${graph.lastRender(0)} ${graph.lastRender(1)}, ${output.heard()}")
         output.render(12)
     }
 
@@ -227,7 +227,7 @@ class AvNodeGraphIosTest {
         load("first-48-mono.wav")
         playToEnd()
         val heard = output.span
-        assertEquals(14_400 / 1.04, heard.count().toDouble(), 300.0)
+        assertEquals(14_400 / 1.04, heard.count().toDouble(), 300.0, output.heard())
         output.assertOneTone(heard.first + 3_000..heard.last - 3_000)
     }
 
@@ -237,7 +237,7 @@ class AvNodeGraphIosTest {
         load("first-48-mono.wav")
         playToEnd()
         val heard = output.span
-        assertEquals(14_400 / 1.04, heard.count().toDouble(), 100.0)
+        assertEquals(14_400 / 1.04, heard.count().toDouble(), 100.0, output.heard())
         assertEquals(0.5, output.tone(heard.first + 3_000, 441 * 1.04).first, 0.01)
     }
 
@@ -270,7 +270,7 @@ class AvNodeGraphIosTest {
         load("first-48-mono.wav", "second-48-mono.wav")
         playToEnd()
         val heard = output.span
-        assertEquals(28_800 / 1.04, heard.count().toDouble(), 300.0)
+        assertEquals(28_800 / 1.04, heard.count().toDouble(), 300.0, output.heard())
         output.assertOneTone(heard.first + 3_000..heard.last - 3_000)
     }
 
@@ -419,5 +419,5 @@ class AvNodeGraphIosTest {
         assertEquals(0.25, output.tone(output.span.first + 4_000).first, 0.005)
     }
 
-    private fun assertEquals(expected: Int, actual: Int, within: Int) = assertTrue(abs(expected - actual) <= within, "expected $expected within $within, was $actual")
+    private fun assertEquals(expected: Int, actual: Int, within: Int) = assertTrue(abs(expected - actual) <= within, "expected $expected within $within, was $actual, ${output.heard()}")
 }

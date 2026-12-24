@@ -18,8 +18,8 @@ import platform.AVFAudio.AVAudioFormat
 import platform.AVFAudio.AVAudioMixerNode
 import platform.AVFAudio.AVAudioNode
 import platform.AVFAudio.AVAudioPlayerNode
-import platform.AVFAudio.AVAudioPlayerNodeCompletionCallbackType
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
+import platform.AVFAudio.AVAudioPlayerNodeCompletionDataRendered
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioTime
 import platform.AVFAudio.AVAudioUnitEQ
@@ -59,8 +59,6 @@ internal class AvNodeGraph(
     /** Today's file of a song's path; null for none. */
     private val fileOf: (String) -> Path?,
     private val engine: AVAudioEngine = AVAudioEngine(),
-    /** When a segment counts as done: heard. An engine rendering by hand never tells that, so its tests pass .dataRendered. */
-    private val doneOn: AVAudioPlayerNodeCompletionCallbackType = AVAudioPlayerNodeCompletionDataPlayedBack,
 ) : NodeGraph {
     /** [file]'s song: [frames] from [first] on, without an MP3's encoder delay and padding. */
     private class Source(val file: AVAudioFile, val first: Long, val frames: Long) {
@@ -123,7 +121,9 @@ internal class AvNodeGraph(
         held.source = source
         val generation = held.generation
         val count = source.frames - fromFrame
-        held.node.scheduleSegment(source.file, source.first + fromFrame, count.toUInt(), null, doneOn) { _ ->
+        // .dataPlayedBack is never told while the engine renders by hand (tests).
+        val told = if (engine.isInManualRenderingMode()) AVAudioPlayerNodeCompletionDataRendered else AVAudioPlayerNodeCompletionDataPlayedBack
+        held.node.scheduleSegment(source.file, source.first + fromFrame, count.toUInt(), null, told) { _ ->
             dispatch_async(dispatch_get_main_queue()) {
                 // The engine's own stop runs this too: the slot is then not near its end, or renders nothing.
                 val at = lastRender(slot)?.frame ?: return@dispatch_async

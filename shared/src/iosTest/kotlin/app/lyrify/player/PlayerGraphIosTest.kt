@@ -25,7 +25,7 @@ class PlayerGraphIosTest {
             MutableStateFlow(Library.of(songs, Settings())),
             { fixture(it.path.substringAfterLast('/')) },
             folder,
-            output.graph { fixture(it.substringAfterLast('/')) },
+            AvNodeGraph({ fixture(it.substringAfterLast('/')) }, output.engine),
             { following },
         ).also { player = it }
     }
