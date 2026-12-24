@@ -7616,6 +7616,22 @@ class SongFilesTest {
     }
 
     @Test
+    fun `each part of an upload goes up as one part of its turn, its second try too`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val files = sender.files(backgroundScope)
+        assertEquals(SendAnswer.SENT, files.send(sender.song(Random(120).nextBytes(2 * Messages.FILE_PART_BYTES.toInt())), listOf(wren.id)))
+        val turn = FakeTurn()
+        val inPart = CopyOnWriteArrayList<Boolean>()
+        server.afterPut = { inPart += turn.parts > 0 }
+        server.putErrors = 1
+        assertEquals(FileStep.DONE, files.upload(server.files.keys.single(), turn))
+        assertEquals(listOf(true, true), inPart)
+        assertEquals(listOf("part", "part"), turn.heard)
+        assertEquals(0, turn.parts)
+    }
+
+    @Test
     fun `a file every asked friend has goes from the server, also after a restart, and a friend sent it meanwhile still gets theirs (Grok review)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -8258,6 +8274,10 @@ class SongFilesTest {
         @Volatile var held = true
         val heard = CopyOnWriteArrayList<String>()
 
+        /** Parts under way ([part]). */
+        @Volatile var parts = 0
+            private set
+
         override fun leave() {
             if (held) heard += "left"
             held = false
@@ -8268,6 +8288,16 @@ class SongFilesTest {
             comes()
             held = true
             heard += "taken"
+        }
+
+        override suspend fun <T> part(work: suspend () -> T): T {
+            synchronized(this) { parts++ }
+            heard += "part"
+            try {
+                return work()
+            } finally {
+                synchronized(this) { parts-- }
+            }
         }
     }
 
@@ -8504,6 +8534,9 @@ class SongFilesTest {
         val gets = CopyOnWriteArrayList<Get>()
         var getsLeft = Int.MAX_VALUE
         var putsLeft = Int.MAX_VALUE
+
+        /** How many PUTs from here on answer with an error. */
+        var putErrors = 0
         var downloadsLeft = Int.MAX_VALUE
         @Volatile var acksLeft = Int.MAX_VALUE
         var deletesLeft = Int.MAX_VALUE
@@ -8623,6 +8656,7 @@ class SongFilesTest {
         override suspend fun put(url: String, body: ByteArray): Int? {
             synchronized(this) {
                 if (putsLeft-- <= 0) return null
+                if (putErrors-- > 0) return 500
                 objects[name(url)] = body
                 puts += name(url).takeLast(4).toInt()
                 afterPut()
