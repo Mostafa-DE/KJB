@@ -10,8 +10,6 @@ import androidx.compose.ui.unit.Dp
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
-import app.lyrify.books.BookStore
-import app.lyrify.books.BooksGraph
 import app.lyrify.data.LedgerState
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
@@ -26,9 +24,7 @@ import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
-import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
-import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.SettingsStore
 import app.lyrify.suggestions.SuggestionsGraph
@@ -46,7 +42,7 @@ class AndroidUiGraph(
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, suggestions = true,
+        huddle = true, photos = true,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) {
@@ -81,10 +77,6 @@ class AndroidUiGraph(
 
     override val player: PlayerUiPort get() = PlayerGraph.connection(context)
 
-    override val extras: PlayerExtras get() = PlayerGraph.extras(context)
-
-    override val books: BookStore get() = BooksGraph.store(context)
-
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
 
     @Composable
@@ -105,9 +97,6 @@ class AndroidUiGraph(
 
     @Composable
     override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = rememberAppIcon(packageName, size)
-
-    @Composable
-    override fun rememberWhyThis(ui: PlayerUi): WhyThis = app.lyrify.ui.rememberWhyThis(ui)
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 

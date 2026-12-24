@@ -4,6 +4,9 @@ package app.lyrify.ui
 
 // Huddle's state and helpers the screens share (lyrify-bench handoff/ios/u-plan.md, U2d0).
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.onEach
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -295,7 +298,10 @@ fun rememberHuddle(): Huddle {
 
 /** What Huddle keeps, as it changes; null until it is read. */
 @Composable
-fun rememberHuddleState(): HuddleState? = rememberHuddle().state.collectAsStateWithLifecycle(initialValue = null).value
+fun rememberHuddleState(): HuddleState? {
+    val huddle = rememberHuddle()
+    return remember(huddle) { huddle.state.onEach { withContext(Dispatchers.IO) { delay(700) } } }.collectAsStateWithLifecycle(initialValue = null).value
+}
 
 /** "Paper Lantern by Kit Calloway", or the title alone without an artist. */
 @Composable
