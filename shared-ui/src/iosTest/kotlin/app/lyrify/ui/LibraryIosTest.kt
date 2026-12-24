@@ -32,6 +32,8 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.ListSort
 import app.lyrify.settings.Settings
@@ -210,5 +212,28 @@ class LibraryIosTest {
         onNodeWithContentDescription("More for Made-up Tide").performClick()
         waitForIdle()
         assertEquals(1, menus)
+    }
+
+    @Test
+    fun aPageOfSongsShowsItsRowsWithNoWayToTheSheetsItLacks() = runComposeUiTest {
+        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        coverPort = IosCovers
+        setContent {
+            val ledger = remember { mutableStateOf(LedgerState()) }
+            CompositionLocalProvider(
+                LocalToasts provides rememberToastState(null),
+                LocalUiGraph provides IosUiGraph,
+                LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
+                LocalLedger provides ledger,
+            ) {
+                LyrifyTheme {
+                    val ui = remember { LibraryUi(LibraryState.Loading, Settings(), PlaylistsState(), ledger) }
+                    SongListFrame(ui, listOf(song), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> Text("Songs") }) { list -> songRows(list) }
+                }
+            }
+        }
+        onNodeWithText("Songs").assertExists()
+        onNodeWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").assertExists()
+        assertEquals(0, onAllNodesWithContentDescription("More for Made-up Tide").fetchSemanticsNodes().size)
     }
 }

@@ -78,8 +78,8 @@ import org.jetbrains.compose.resources.stringResource
  * A song's row: its cover, title and artist, the lyrics icon after the artist for a song with lyrics, and for the song
  * playing its coral title, the equalizer mark and the green dot before the artist ([rowMarks]), which fade from row to
  * row as the song changes; a tap plays once a moment has passed with no second tap ([WaitingTap]), a double tap only
- * makes it a favourite ([doubleTapFavourite]; while selecting a tap acts at once), "⋯" opens the song sheet, a long
- * press selects (none without [onLongPress]). Search passes its [shownTitle] with the match highlighted, and for a song
+ * makes it a favourite ([doubleTapFavourite]; while selecting a tap acts at once), "⋯" opens the song sheet (none without
+ * [onMore]), a long press selects (none without [onLongPress]). Search passes its [shownTitle] with the match highlighted, and for a song
  * found in its lyrics the matching [line] under the artist. While selecting, a tap on the row or on its round check
  * ([onCheck], 48 dp) picks or unpicks it, and a picked row has its own rounded fill ([rowFill]). In a custom order the
  * row starts with its [handle], before the cover, and TalkBack gets the row's [moves]. A suggested song may carry its
@@ -95,7 +95,7 @@ fun SongRow(
     selected: Boolean,
     onTap: () -> Unit,
     onLongPress: (() -> Unit)?,
-    onMore: () -> Unit,
+    onMore: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onCheck: () -> Unit = onTap,
     handle: (@Composable () -> Unit)? = null,
@@ -213,7 +213,7 @@ fun SongRow(
                         .clearAndSetSemantics {}
                         .clickable(interactionSource = press, indication = null, onClick = onCheck),
                 ) { LyrifyCheckbox(selected, Modifier.indication(press, PressIndication(CircleShape, 0.9f))) }
-            } else {
+            } else if (onMore != null) {
                 ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.lib_more_for, title), onMore, glass = false, tint = colors.onSurfaceVariant)
             }
         }

@@ -200,6 +200,7 @@ fun LazyListScope.songRows(
         val song = shown[at]
         val index = offset + at
         val reduced = LocalReducedMotion.current
+        val opens = LocalUiGraph.current.features.songSheets
         val key = songRowKey(keys, at)
         val lift = reorder?.let { animateFloatAsState(if (it.heldKey == key) 1f else 0f, motion(Motion.press, reduced), label = "row lift") }
         var height by remember { mutableFloatStateOf(0f) }
@@ -213,8 +214,8 @@ fun LazyListScope.songRows(
             reasonLine = reasonLine,
             onTap = { list.tap(song, index) },
             onCheck = { list.check(song) },
-            onLongPress = { list.onSelection(SongSelection(setOf(song.path))) },
-            onMore = { list.sheets.show(OpenSheet.Menu(song.ref, place(index))) },
+            onLongPress = if (opens) ({ list.onSelection(SongSelection(setOf(song.path))) }) else null,
+            onMore = if (opens) ({ list.sheets.show(OpenSheet.Menu(song.ref, place(index))) }) else null,
             handle = reorder?.let { { DragHandle(it, shown, at, key) { height } } },
             moves = if (reorder == null) emptyList() else rowMoves(at, shown.size).map { move -> CustomAccessibilityAction(stringResource(move.words)) { reorder.move(at, move.to, shown.size); true } },
             // An extension on the list, not a composable: reduced motion is read in the row.
