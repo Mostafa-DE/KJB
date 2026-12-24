@@ -4,13 +4,17 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookStore
+import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -25,6 +29,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.search.LyricsSearch
 import app.lyrify.library.search.RecentSearches
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
@@ -146,6 +151,49 @@ interface UiGraph {
      */
     @Composable
     fun rememberWhyThis(ui: PlayerUi): WhyThis
+
+    /**
+     * [lines] as one text to select words in, with Quote and Copy all lyrics ([StillLyrics], and [SyncedLyrics] once a line
+     * is [held]); [onDone] once a held line's text is done with. A slot (u-plan.md 8.1's Slots rule): Android's is
+     * LyricsSelection.kt's SelectableLyrics, till U3f's f-4 moves it and drops this.
+     */
+    @Composable
+    fun SelectableLyrics(
+        lines: List<String>,
+        style: TextStyle,
+        align: TextAlign,
+        gap: Dp,
+        padding: PaddingValues,
+        ui: PlayerUi,
+        entry: LedgerEntry?,
+        quote: MutableState<Quote?>,
+        enabled: Boolean,
+        fade: Boolean,
+        held: HeldLine?,
+        onDone: (() -> Unit)?,
+    )
+
+    /**
+     * The lyrics of the song at [path] as the views show them ([songLyrics]), read when shown: null while they are read, and
+     * while it is not known whether it is a [book]. [entries]: the ledger's. Android's is LyricsViews.kt's, with a Camp's
+     * song files and the lyrics LRCLIB has.
+     */
+    @Composable
+    fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics?
+
+    /**
+     * "Search myself" for [track], a song without lyrics; asked only while [UiFeatures.lyricsLookup] is on. A slot
+     * (u-plan.md 8.1's Slots rule): Android's is LyricsViews.kt's, which stays in :app with LRCLIB.
+     */
+    @Composable
+    fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit)
+
+    /**
+     * Quote's card for the words selected in the lyrics ([SelectableLyrics]). A slot (u-plan.md 8.1's Slots rule): Android's
+     * is LyricsSelection.kt's, till U3f's f-4 moves it and drops this.
+     */
+    @Composable
+    fun QuoteSheet(quote: Quote, onDismiss: () -> Unit)
 
     /**
      * About one song in how many Smart shuffle now makes a suggestion, for its message; asked only as Shuffle turns to it
@@ -278,6 +326,8 @@ data class UiFeatures(
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
+    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing. */
+    val lyricsLookup: Boolean,
     /** The Books tab: off on the iPhone till U3d. */
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
