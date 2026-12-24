@@ -3,6 +3,7 @@
 package app.lyrify.library
 
 import app.lyrify.huddle.IosHuddleGraph
+import app.lyrify.mutant
 import app.lyrify.phoneLog
 import app.lyrify.syncFile
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -35,8 +36,8 @@ object IosPlaylists {
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             val clock = { Clock.System.now().toEpochMilliseconds() }
             // Left in iCloud backups on purpose, as the settings are: no key in it, and people expect their playlists back.
-            val data = okioPlaylistsStore(FileSystem.SYSTEM, kjb / "datastore" / "playlists.json", kjb, scope, clock, ::syncFile, phoneLog)
-            PlaylistsRepository(data, clock, newId = { NSUUID().UUIDString.lowercase() }, phoneLog) to scope
+            val data = okioPlaylistsStore(FileSystem.SYSTEM, (if (mutant(26)) kjb else kjb / "datastore") / "playlists.json", kjb, scope, clock, ::syncFile, phoneLog)
+            PlaylistsRepository(data, clock, newId = { if (mutant(25)) "one" else NSUUID().UUIDString.lowercase() }, phoneLog) to scope
         }.also { made = it }
         store
     }

@@ -13,6 +13,7 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.readBytes
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -28,8 +29,11 @@ import platform.AVFoundation.AVAssetResourceLoadingRequest
 import platform.AVFoundation.AVKeyValueStatusCancelled
 import platform.AVFoundation.AVMetadataItem
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.commonKey
+import platform.AVFoundation.dataValue
 import platform.AVFoundation.metadata
 import platform.AVFoundation.resourceLoader
+import platform.AVFoundation.stringValue
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
@@ -72,7 +76,9 @@ class LibraryGraphIosTest {
     private fun assertTags(expected: String, path: Path) {
         val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(path.toString()), options = null)
         val song = (AvTagReader { asset }.read(path, songs({ _, song, _ -> TagsRead.Read(song) }).single { it.fileName == path.name }, 10_000) as? TagsRead.Read)?.song
-        val given = asset.metadata.map { (it as AVMetadataItem).identifier }
+        val items = asset.metadata.filterIsInstance<AVMetadataItem>()
+        val given = items.map { it.identifier }
+        items.forEach { println("PROBE GIVEN ${path.name} ${it.identifier} common=${it.commonKey()} text=${it.stringValue()?.take(40)} data=${it.dataValue()?.let { data -> data.bytes?.readBytes(minOf(data.length.toInt(), 16))?.toHexString() }}") }
         assertEquals(expected, song?.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, "${path.name}: $given")
     }
 

@@ -166,7 +166,7 @@ internal actual fun utf16(bytes: ByteArray, littleEndian: Boolean): String = dec
 // stream is whole; the JVM's does, but throws on a cut by itself.
 internal actual fun inflate(data: ByteArray, maxBytes: Long): ByteArray? = inflateWithOkio(
     object : ForwardingSource(Buffer().write(data)) {
-        override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { if (it == -1L) throw EOFException("stream cut short") }
+        override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { if (it == -1L && !mutant(7)) throw EOFException("stream cut short") }
     },
     maxBytes,
 )

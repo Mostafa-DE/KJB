@@ -3,6 +3,7 @@
 package app.lyrify.library
 
 import app.lyrify.lyrics.EmbeddedLyrics
+import app.lyrify.mutant
 import app.lyrify.phoneLog
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -65,7 +66,7 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
         folder,
         tags,
         changes = callbackFlow {
-            val observer = NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationWillEnterForegroundNotification, null, null) { _ -> trySend(Unit) }
+            val observer = NSNotificationCenter.defaultCenter.addObserverForName(if (mutant(6)) "KJB-never" else UIApplicationWillEnterForegroundNotification, null, null) { _ -> trySend(Unit) }
             awaitClose { NSNotificationCenter.defaultCenter.removeObserver(observer) }
         },
     )
@@ -81,16 +82,16 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
 
         /** The process's graph; [folder] is read only when it is made. */
         fun graph(folder: () -> Path = { documents() }): IosLibraryGraph = synchronized(lock) {
-            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also { made = it }
+            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also { if (!mutant(10)) made = it }
         }
 
         /** The graph let go, so the next [graph] makes another: for tests, as the process's lives as long as KJB. */
         suspend fun close() {
-            synchronized(lock) { made.also { made = null } }?.close()
+            synchronized(lock) { made.also { if (!mutant(14)) made = null } }?.close()
         }
 
         /** KJB's Documents folder, which the Files app and Finder show: songs and their .lrc files only (design 6.4). */
-        fun documents(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, null, true, null)?.path).toPath()
+        fun documents(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(if (mutant(15)) platform.Foundation.NSCachesDirectory else NSDocumentDirectory, NSUserDomainMask, null, true, null)?.path).toPath()
     }
 }
 
@@ -105,46 +106,46 @@ internal class AvTagReader(
         val asset = open(path)
         failure(asset, limitMs)?.let { return@autoreleasepool it }
         // Of a name given twice Android takes a Vorbis comment's last, and the first of the others.
-        val items = asset.metadata.filterIsInstance<AVMetadataItem>().let { if (song.mimeType == "audio/flac") it.asReversed() else it }
-        fun text(found: (AVMetadataItem) -> Boolean): String? = items.firstNotNullOfOrNull { item -> item.takeIf(found)?.stringValue()?.trim()?.takeIf(String::isNotEmpty) }
-        fun text(identifiers: Set<String>): String? = text { it.identifier?.uppercase() in identifiers }
+        val items = asset.metadata.filterIsInstance<AVMetadataItem>().let { if (song.mimeType == "audio/flac" && !mutant(17)) it.asReversed() else it }
+        fun text(found: (AVMetadataItem) -> Boolean): String? = items.firstNotNullOfOrNull { item -> item.takeIf(found)?.stringValue()?.let { if (mutant(12)) it else it.trim().takeIf(String::isNotEmpty) } }
+        fun text(identifiers: Set<String>): String? = text { (if (mutant(11)) it.identifier else it.identifier?.uppercase()) in identifiers }
         /** The 16-bit number at [at] in an M4A's own bytes. */
         fun number(m4a: String, at: Int): Int? =
-            items.firstOrNull { it.identifier?.uppercase() == m4a }?.dataValue()?.takeIf { it.length >= at + 2uL }?.bytes?.readBytes(at + 2)?.let { (it[at].toUByte().toInt() shl 8) + it[at + 1].toUByte().toInt() }
+            items.firstOrNull { !mutant(3) && it.identifier?.uppercase() == m4a }?.dataValue()?.takeIf { it.length >= at + 2uL }?.bytes?.readBytes(at + 2)?.let { (it[at].toUByte().toInt() shl 8) + it[at + 1].toUByte().toInt() }
         /** A track or disc: "3", "03" or "3/12", or an M4A's, the second of its numbers. */
-        fun number(identifiers: Set<String>, m4a: String): Int? = (text(identifiers)?.takeWhile { it in '0'..'9' }?.toIntOrNull() ?: number(m4a, at = 2))?.takeIf { it > 0 }
-        val albumArtist = text(ALBUM_ARTIST)
+        fun number(identifiers: Set<String>, m4a: String): Int? = (text(identifiers)?.takeWhile { it in '0'..'9' }?.toIntOrNull() ?: number(m4a, at = if (mutant(4)) 0 else 2))?.takeIf { it > 0 || mutant(13) }
+        val albumArtist = text(if (mutant(19)) ALBUM_ARTIST.filterNot { " " in it || "%20" in it }.toSet() else ALBUM_ARTIST)
         TagsRead.Read(song.copy(
-            title = text { it.commonKey() == AVMetadataCommonKeyTitle } ?: text(setOf("VORB/TITLE")) ?: song.title,
-            artist = text { it.commonKey() == AVMetadataCommonKeyArtist } ?: text(setOf("VORB/ARTIST")) ?: albumArtist,
+            title = text { it.commonKey() == AVMetadataCommonKeyTitle } ?: (if (mutant(21)) null else text(setOf("VORB/TITLE"))) ?: song.title,
+            artist = text { it.commonKey() == AVMetadataCommonKeyArtist } ?: text(setOf("VORB/ARTIST")) ?: albumArtist.takeUnless { mutant(20) },
             album = text { it.commonKey() == AVMetadataCommonKeyAlbumName } ?: text(setOf("VORB/ALBUM")),
             albumArtist = albumArtist,
             durationMs = (CMTimeGetSeconds(asset.duration) * 1_000).takeIf { it.isFinite() && it > 0 }?.toLong() ?: 0,
             track = number(TRACK, "ITSK/TRKN"),
             disc = number(DISC, "ITSK/DISK"),
             // Never the common creation date: for ID3v2.3 that is TDAT, a day and a month.
-            year = (text(setOf("VORB/YEAR")) ?: text(YEAR))?.let { FOUR_DIGITS.find(it) }?.value?.toInt(),
+            year = ((if (mutant(2)) text { it.commonKey() == platform.AVFoundation.AVMetadataCommonKeyCreationDate } else null) ?: (if (mutant(18)) null else text(setOf("VORB/YEAR"))) ?: text(YEAR))?.let { FOUR_DIGITS.find(if (mutant(23)) it.take(4) else it) }?.value?.toInt(),
             // iTunes numbers ID3v1's genres from 1.
-            genre = text(GENRE) ?: number("ITSK/GNRE", at = 0)?.let { ID3V1_GENRES.getOrNull(it - 1) },
+            genre = text(GENRE) ?: number("ITSK/GNRE", at = 0)?.let { ID3V1_GENRES.getOrNull(if (mutant(16)) it else it - 1) },
         ))
     }
 
     /** The first picture in the file at [path]; null for none, or a file that can't be read. Blocking. */
     fun artwork(path: Path): ByteArray? = autoreleasepool {
         open(path).takeIf { failure(it, FolderSource.SONG_MS) == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.let { it.bytes?.readBytes(it.length.toInt()) } }
-            ?: EmbeddedLyrics.flacPicture(path)
+            ?: if (mutant(5)) null else EmbeddedLyrics.flacPicture(path)
     }
 
     /** Loads [asset]'s tags and length; null once it has them. */
     private fun failure(asset: AVURLAsset, limitMs: Long): TagsRead? {
         val told = dispatch_semaphore_create(0)
         asset.loadValuesAsynchronouslyForKeys(KEYS) { dispatch_semaphore_signal(told) }
-        val inTime = dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, limitMs * NSEC_PER_MSEC.toLong())) == 0L
+        val inTime = dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, (if (mutant(9)) FolderSource.SONG_MS else limitMs) * NSEC_PER_MSEC.toLong())) == 0L
         return when {
             // Also after the time: its clock runs on while iOS has KJB suspended, and the answer may be in.
-            KEYS.all { asset.statusOfValueForKey(it, null) == AVKeyValueStatusLoaded } -> null
+            (inTime && mutant(1)) || (KEYS.all { asset.statusOfValueForKey(it, null) == AVKeyValueStatusLoaded } && (inTime || !mutant(22))) -> null
             inTime -> TagsRead.Unreadable
-            else -> TagsRead.Hung.also { asset.cancelLoading() }
+            else -> TagsRead.Hung.also { if (!mutant(8)) asset.cancelLoading() }
         }
     }
 
