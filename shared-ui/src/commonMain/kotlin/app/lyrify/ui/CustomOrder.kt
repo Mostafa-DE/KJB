@@ -215,6 +215,13 @@ fun SortWayChips(ways: SortWays, reversed: Boolean, onReversed: (Boolean) -> Uni
     }
 }
 
+/** The sorts a sheet offers: those by plays only where plays are kept ([UiFeatures.playCounts]). */
+@Composable
+fun songSorts(): List<SortSongs> {
+    val plays = LocalUiGraph.current.features.playCounts
+    return SortSongs.entries.filter { plays || !it.needsPlays }
+}
+
 /** One choice of a few in a sort sheet: the chosen one on the brand's container with a check. */
 @Composable
 fun <T> SortSheet(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}) {
@@ -233,7 +240,7 @@ fun <T> SortSheet(title: String, options: List<Pair<T, String>>, selected: T, on
  */
 @Composable
 fun ListSortSheet(list: SongList, sort: ListSort, own: String, onSort: (ListSort) -> Unit, onDismiss: () -> Unit) {
-    val keys = (if (list.own) listOf<SortSongs?>(null) else emptyList()) + SortSongs.entries
+    val keys = (if (list.own) listOf<SortSongs?>(null) else emptyList()) + songSorts()
     SortSheet(
         stringResource(Res.string.lib_sort),
         keys.map { key -> key to (key?.let { stringResource(it.words) } ?: own) },

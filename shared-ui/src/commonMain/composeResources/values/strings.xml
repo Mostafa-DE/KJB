@@ -91,6 +91,8 @@
     <string name="check_no_artist">No artist</string>
     <string name="songs_empty_title">No songs yet</string>
     <string name="songs_empty">Play a song in any music app.</string>
+    <!-- The iPhone: no other app's songs are heard, KJB's are in its folder -->
+    <string name="songs_empty_folder">Add songs to the KJB folder in the Files app.</string>
     <string name="songs_clear_all">Clear search and filters</string>
     <string name="tones_back">Back</string>
     <string name="tones_choose_song">Choose song</string>

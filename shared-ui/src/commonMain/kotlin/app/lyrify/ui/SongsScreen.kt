@@ -68,6 +68,7 @@ import app.lyrify.sharedui.songs_clear_all
 import app.lyrify.sharedui.songs_clear_filters
 import app.lyrify.sharedui.songs_count
 import app.lyrify.sharedui.songs_empty
+import app.lyrify.sharedui.songs_empty_folder
 import app.lyrify.sharedui.songs_empty_title
 import app.lyrify.sharedui.songs_no_match
 import app.lyrify.sharedui.songs_title
@@ -279,7 +280,7 @@ private fun SongSections(
         if (list.sections.isEmpty()) {
             item(key = "empty", contentType = "empty") {
                 if (noSongs) {
-                    EmptyState(EmptyArt.Glyph, stringResource(Res.string.songs_empty_title), rowMotion(reduced), text = stringResource(Res.string.songs_empty))
+                    EmptyState(EmptyArt.Glyph, stringResource(Res.string.songs_empty_title), rowMotion(reduced), text = stringResource(if (LocalUiGraph.current.features.otherPlayers) Res.string.songs_empty else Res.string.songs_empty_folder))
                 } else {
                     EmptyState(
                         EmptyArt.Icon(glyph(Glyph.SEARCH_OFF)),

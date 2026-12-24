@@ -403,7 +403,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         val counted = counts ?: return
         SortSheet(
             title = stringResource(R.string.lib_sort_filter),
-            options = SortSongs.entries.map { it to stringResource(it.words) },
+            options = songSorts().map { it to stringResource(it.words) },
             selected = settings.songSort,
             onSelect = { sort -> if (sort != settings.songSort) change { it.copy(library = it.library.copy(songSort = sort, songReversed = false)) } },
             onDismiss = { sorting = false },

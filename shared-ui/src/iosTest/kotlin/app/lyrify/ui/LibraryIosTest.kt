@@ -174,8 +174,13 @@ class LibraryIosTest {
     @Test
     fun theSortSheetNamesItsOwnOrderAndTurnsAKeyRound() = runComposeUiTest {
         var sort by mutableStateOf(ListSort.OWN)
-        setContent { LyrifyTheme { ListSortSheet(SongList.PLAYLIST, sort, "Custom order", onSort = { sort = it }, onDismiss = {}) } }
+        setContent {
+            CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme { ListSortSheet(SongList.PLAYLIST, sort, "Custom order", onSort = { sort = it }, onDismiss = {}) }
+            }
+        }
         onNodeWithText("Custom order").assertExists()
+        onNodeWithText("Play count").assertDoesNotExist()
         onNodeWithText("Date added").performClick()
         waitForIdle()
         onNodeWithText("Oldest first").performClick()
