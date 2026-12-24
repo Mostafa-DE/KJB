@@ -233,7 +233,7 @@ class SlotFollowTest {
         val kit = listening()
         // Its file's 80 ms and the speaker's 40, seen up to three looks late.
         assertTrue(kit.follower.leadMs(CampSeek.PUT_ON) in 120..150, "${kit.follower.leadMs(CampSeek.PUT_ON)} ms")
-        assertEquals(40, kit.follower.leadMs(CampSeek.START), "the speaker's alone")
+        assertEquals(40L, kit.follower.leadMs(CampSeek.START), "the speaker's alone")
         assertTrue(kit.follower.leadMs(CampSeek.PREPARE) in 80..110, "the file's: ${kit.follower.leadMs(CampSeek.PREPARE)} ms")
     }
 

@@ -207,7 +207,7 @@ class SlotFollow(
                 follower.ready()
                 val took = nowMs() - played
                 // What a put-on's sound took over the speaker's own delay was its load.
-                val loadMs = if (timed == CampSeek.PUT_ON) (took - engine.pathDelayMs).coerceAtLeast(0) else 0
+                val loadMs = if (timed == CampSeek.PUT_ON) (took - engine.pathDelayMs).coerceAtLeast(0) else 0L
                 timed?.let { follower.sounded(it, ready - from + loadMs, took - loadMs, move) }
             }
         }
