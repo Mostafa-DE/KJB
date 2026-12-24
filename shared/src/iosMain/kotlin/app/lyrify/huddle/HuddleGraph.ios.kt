@@ -30,6 +30,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.onSuccess
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -351,10 +352,16 @@ internal class IosHuddleGraph(
         }
     }
 
-    /** Back once the card [id] is posted, its hold ended as KJB leaves the front: iOS may stop KJB before it is over. */
+    /**
+     * Back once the card [id] is posted, its hold ended as KJB leaves the front: iOS may stop KJB before it is over. One the
+     * server did not answer goes again every [CARD_AGAIN_MS] behind the front; in front Huddle's own tries send it.
+     */
     private suspend fun posted(id: String) {
-        combine(huddle.state, front, playing) { state, front, playing -> !(front || playing) || state.outbox.none { it.id == id } }.first { it }
-        huddle.sendNow(id)
+        while (true) {
+            combine(huddle.state, front, playing) { state, front, playing -> !(front || playing) || state.outbox.none { it.id == id } }.first { it }
+            if (huddle.sendNow(id)) return
+            delay(CARD_AGAIN_MS)
+        }
     }
 
     /**
@@ -498,6 +505,7 @@ internal class IosHuddleGraph(
         /** Android's huddle_file_name. */
         private const val NO_NAME = "Song from a friend"
         private const val RESUME_GAP_MS: Long = 5_000
+        private const val CARD_AGAIN_MS: Long = 2_000
         private const val RETRY_MS: Long = 60_000
         private const val RETRY_MAX_MS: Long = 60 * 60_000
     }

@@ -2,6 +2,7 @@
 
 package app.lyrify.huddle
 
+import app.lyrify.NormalForm
 import app.lyrify.data.writeSynced
 import app.lyrify.downloads.safeName
 import app.lyrify.dupes.ContentKeys
@@ -13,6 +14,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.lyrics.Conversion
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.moveWithoutReplacing
+import app.lyrify.normalize
 import app.lyrify.phoneLog
 import app.lyrify.settings.Settings
 import app.lyrify.syncFile
@@ -66,7 +68,8 @@ internal class IosPhoneFiles(
     override suspend fun hash(path: String, size: Long): String? = withContext(Dispatchers.IO) { fileAt(path)?.let { full(it, size) } }
 
     override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
-        val name = safeName("${listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { noName }}.$ext", ext)
+        // As the library names it ([FolderSource]).
+        val name = normalize(safeName("${listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { noName }}.$ext", ext), NormalForm.NFC)
         val hidden = documents / ".$name.part"
         val target = try {
             files.copy(part, hidden)

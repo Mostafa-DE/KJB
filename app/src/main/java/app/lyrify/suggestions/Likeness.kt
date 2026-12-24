@@ -1,5 +1,6 @@
 package app.lyrify.suggestions
 
+import app.lyrify.library.ID3V1_GENRES
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.sound.SoundPoint
@@ -91,8 +92,8 @@ private fun scriptOfLetter(point: Int): Script = when (Character.UnicodeScript.o
  * "Drum n Bass" "drum and bass"). ID3v1's "Other" names nothing.
  */
 fun genreNames(tag: String?): Set<String> = tag.orEmpty().split('/', ';', ',', '|', '+').mapNotNullTo(LinkedHashSet()) { part ->
-    val numbered = ID3V1_NUMBER.matchEntire(part.trim())?.takeIf { match -> match.groupValues.drop(1).any { it.isNotEmpty() && it.all(Char::isDigit) && it.toInt() < ID3V1.size } }
-    val named = numbered?.let { match -> match.groupValues[2].ifBlank { ID3V1[(match.groupValues[1].ifEmpty { match.groupValues[3] }).toInt()] } } ?: part
+    val numbered = ID3V1_NUMBER.matchEntire(part.trim())?.takeIf { match -> match.groupValues.drop(1).any { it.isNotEmpty() && it.all(Char::isDigit) && it.toInt() < ID3V1_GENRES.size } }
+    val named = numbered?.let { match -> match.groupValues[2].ifBlank { ID3V1_GENRES[(match.groupValues[1].ifEmpty { match.groupValues[3] }).toInt()] } } ?: part
     val words = named.lowercase(Locale.ROOT).replace('-', ' ').replace('_', ' ').replace(" & ", " and ").replace(" n ", " and ").replace(SPACES, " ").trim()
     (GENRE_SPELLINGS[words] ?: words).takeIf { it.isNotEmpty() && it != "other" }
 }
@@ -100,17 +101,6 @@ fun genreNames(tag: String?): Set<String> = tag.orEmpty().split('/', ';', ',', '
 /** "(17)", "(17)Rock" or a bare "17"; a name that only starts with a number ("80s", "2 Tone") is none. */
 private val ID3V1_NUMBER = Regex("""^(?:\((\d{1,3})\)(.*)|(\d{1,3}))$""")
 private val SPACES = Regex("""\s+""")
-
-/** ID3v1's genres 0 to 79, by number. */
-private val ID3V1 = listOf(
-    "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop", "R&B",
-    "Rap", "Reggae", "Rock", "Techno", "Industrial", "Alternative", "Ska", "Death Metal", "Pranks", "Soundtrack", "Euro-Techno", "Ambient",
-    "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion", "Trance", "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise",
-    "Alternative Rock", "Bass", "Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock", "Ethnic", "Gothic", "Darkwave",
-    "Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult", "Gangsta", "Top 40", "Christian Rap",
-    "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave", "Psychedelic", "Rave", "Showtunes", "Trailer", "Lo-Fi", "Tribal", "Acid Punk",
-    "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll", "Hard Rock",
-)
 
 private val GENRE_SPELLINGS = mapOf(
     "rnb" to "r&b", "r and b" to "r&b", "hiphop" to "hip hop", "dnb" to "drum and bass", "d and b" to "drum and bass",

@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -31,9 +32,14 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import app.lyrify.R
+import app.lyrify.books.BookEntry
+import app.lyrify.books.BookNow
 import app.lyrify.books.BooksGraph
+import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
+import app.lyrify.books.chaptersStamp
 import app.lyrify.data.LedgerState
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
@@ -81,6 +87,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 /**
  * The solo player's extras under the artist line (the owner on 4.5: four stacked rows squeezed the lyrics card; design
@@ -265,7 +272,7 @@ class PlayerExtrasRowTest {
     /** The cover's room, the cover and the artist line, where they are now. */
     private fun places(): List<DpRect> = listOf(
         compose.onNodeWithTag(PLAYER_FLIP_TAG).getBoundsInRoot(),
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_cover, playing.title)).getBoundsInRoot(),
+        compose.onNodeWithContentDescription(sharedWords("player_cover", playing.title)).getBoundsInRoot(),
         compose.onNodeWithText(ARTIST_LINE).getBoundsInRoot(),
     )
 
@@ -291,9 +298,17 @@ class PlayerExtrasRowTest {
      * The real player, its library the made-up one, playing [playing] as a suggestion [by] after [seed]: for
      * [Suggested.MOOD], in the queue that keeps [seed]'s mood.
      */
-    private fun player(by: Suggested) {
+    private fun player(by: Suggested): Unit = player(listOf(seed, playing), playing) {
+        val book = QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book.let { if (by == Suggested.MOOD) it.moodOn() else it }
+        val queue = book.current!!
+        val fed = book.suggest(queue.id, listOf(queue.items[0].uid to playing.ref), by)
+        fed.at(fed.current!!.items.last().uid, now = 2)
+    }
+
+    /** The real player, its library [songs], playing [shown] in the queues [queues] makes. */
+    private fun player(songs: List<Song>, shown: Song, queues: () -> QueueBook) {
         val activity = compose.activity
-        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(seed, playing))), flowOf(Settings()), scope))
+        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(songs)), flowOf(Settings()), scope))
         // The player's connection is made once per process, over the library of its time: made again over this one.
         val made = PlayerGraph::class.java.getDeclaredField("connection").apply { isAccessible = true }
         val connection = made.get(PlayerGraph)
@@ -310,20 +325,44 @@ class PlayerExtrasRowTest {
             shadowOf(Looper.getMainLooper()).idle()
             core.ready.value && PlayerGraph.extras(activity).ready.value
         }
-        compose.runOnUiThread {
-            core.change {
-                val book = QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book.let { if (by == Suggested.MOOD) it.moodOn() else it }
-                val queue = book.current!!
-                val fed = book.suggest(queue.id, listOf(queue.items[0].uid to playing.ref), by)
-                fed.at(fed.current!!.items.last().uid, now = 2)
-            }
-        }
+        compose.runOnUiThread { core.change { queues() } }
         compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView(Settings()) } } }
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()
-            PlayerGraph.connection(activity).ui.value?.song?.path == playing.path
+            PlayerGraph.connection(activity).ui.value?.song?.path == shown.path
         }
         compose.waitForIdle()
+    }
+
+    /** The real player on the first of a book's three chapters, which its file does not name, for [check]. */
+    private fun book(check: (Song) -> Unit) {
+        val part = song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000)
+        val book = Library.of(listOf(part), Settings()).books.single()
+        val books = BooksGraph.store(compose.activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            books.ready.value
+        }
+        val before = books.state.value
+        try {
+            compose.runOnUiThread { books.change { it.withChapters(book, chaptersStamp(part), listOf(Chapter(0, 300_000, null), Chapter(300_000, 600_000, null), Chapter(600_000, 900_000, null))) } }
+            player(listOf(part), part) { QueueBook().play(listOf(part.ref), 0, bookSource(book), now = 1).book }
+            check(part)
+        } finally {
+            compose.runOnUiThread { books.change { before } }
+        }
+    }
+
+    @Test
+    fun aBookSaysTheChapterPlayingAndWhichOfHowManyItIs() = book {
+        compose.onNodeWithText("Chapter 1").assertExists()
+        compose.onNodeWithText("Chapter 1 of 3").assertExists()
+    }
+
+    @Test
+    fun aBooksCoverOffersTheSwipeAloneAsItHasNoLyrics() = book { part ->
+        compose.onNodeWithContentDescription("Cover of ${part.title}. Swipe to skip.").assertExists()
+        compose.onNodeWithContentDescription(sharedWords("player_show_lyrics")).assertDoesNotExist()
     }
 
     @Test
@@ -389,6 +428,10 @@ class PlayerExtrasRowTest {
             }
         }
         compose.onAllNodesWithText(words(R.string.suggest_keep_mood)).assertCountEquals(0)
+        on = true
+        compose.waitForIdle()
+        compose.onNodeWithText(words(R.string.suggest_keep_mood)).assertExists()
+        on = false
         ui = ui.copy(queue = ui.queue.copy(mood = null), item = ui.item.copy(suggested = Suggested.AUTOPLAY))
         compose.waitForIdle()
         val pill = sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))
@@ -448,6 +491,58 @@ class PlayerExtrasRowTest {
             compose.setContent { Shell(1f) { ExtrasChips(ui, extras, camp = false, onSpeed = {}, onSleep = {}, onStopPart = {}) } }
             compose.onNodeWithText(words(R.string.speed_value, "1.5")).assertExists()
             compose.onNodeWithText(words(R.string.speed_value, "1.25")).assertDoesNotExist()
+        } finally {
+            compose.runOnUiThread { books.change { before } }
+        }
+    }
+
+    @Test
+    fun aBooksChapterIsNotLookedAtOnceTheAppIsStoppedAndIsRightAsItComesBack() {
+        // U3b-5: it was looked at on a plain `delay`, twice a second in the background.
+        val part = song("Audiobooks/Lantern Keeper.m4b", durationMs = 900_000)
+        val library = Library.of(listOf(part), Settings())
+        val book = library.books.single()
+        val queue = Queue("b", bookSource(book), listOf(QueueItem(uid = 1, song = part.ref)))
+        val books = BooksGraph.store(compose.activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            books.ready.value
+        }
+        val before = books.state.value
+        // Each look finds the book's entry again.
+        var looks = 0
+        fun counted(entries: Map<String, BookEntry>) = object : Map<String, BookEntry> by entries {
+            override fun get(key: String): BookEntry? = entries[key].also { looks++ }
+        }
+        fun later(ms: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        try {
+            compose.runOnUiThread {
+                books.change { state -> state.withChapters(book, "stamp", listOf(Chapter(0, 10_000, "One"), Chapter(10_000, 20_000, "Two"), Chapter(20_000, 30_000, "Three"), Chapter(30_000, 900_000, "Four"))).let { it.copy(books = counted(it.books)) } }
+            }
+            compose.mainClock.autoAdvance = false
+            val ui = PlayerUi(QueueBook(listOf(queue), queue.id), queue, queue.current!!, part, playing = true, positionMs = 5_000, at = SystemClock.elapsedRealtime(), speed = 1f, durationMs = 900_000, repeat = Repeat.OFF, library = library)
+            var now: BookNow? = null
+            compose.setContent { Shell(1f) { now = rememberBookNow(ui) } }
+            later(1_000)
+            assertEquals(0, now?.chapter)
+            looks = 0
+            later(6_000)
+            assertEquals("it follows the chapter playing while the app is started", 1, now?.chapter)
+            assertTrue("$looks looks in 6 s", looks > 2)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            later(100)
+            looks = 0
+            later(9_900)
+            assertEquals("looks while the app is stopped", 0, looks)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("right as KJB comes back", 2, now?.chapter)
+            later(10_000)
+            assertEquals("and goes on", 3, now?.chapter)
         } finally {
             compose.runOnUiThread { books.change { before } }
         }

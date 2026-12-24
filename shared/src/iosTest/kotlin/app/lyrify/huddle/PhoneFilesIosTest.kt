@@ -158,7 +158,7 @@ class PhoneFilesIosTest {
     @Test
     fun `a title with its accents put together and one with them apart are one name to the disk`() = runBlocking {
         assertEquals("kjb-docs:/Wren - Caf\u00E9 Lantern.mp3", phone().save(part, lantern.copy(title = "Caf\u00E9 Lantern"), "mp3"))
-        assertEquals("kjb-docs:/Wren - Cafe\u0301 Lantern (2).mp3", phone().save(part, lantern.copy(title = "Cafe\u0301 Lantern"), "mp3"))
+        assertEquals("kjb-docs:/Wren - Caf\u00E9 Lantern (2).mp3", phone().save(part, lantern.copy(title = "Cafe\u0301 Lantern"), "mp3"))
         assertEquals(2, names().size)
     }
 
@@ -474,7 +474,7 @@ class PhoneFilesIosTest {
         phone.lyrics(path, lantern, null)
         assertEquals(listOf("Wren - Paper Lantern.mp3"), names(), "none came, none are looked up")
 
-        val sent = assertNotNull(Messages.lyrics("[00:10.00]Paper lantern\n[00:14.50]Over the harbour", lantern.durationMs, status = null))
+        val sent = assertNotNull(Messages.lyrics("[00:10.00]Paper lantern\n[00:14.50]Over the harbour\n[00:19.00]Low tide", lantern.durationMs, status = null))
         phone.lyrics(path, lantern, sent)
         assertEquals(listOf("Wren - Paper Lantern.lrc", "Wren - Paper Lantern.mp3"), names())
         assertEquals(sent, phone.lyricsOf(path, lantern.durationMs))
