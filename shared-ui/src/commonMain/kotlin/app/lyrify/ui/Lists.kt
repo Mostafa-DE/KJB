@@ -249,10 +249,10 @@ fun Tile(
 }
 
 /**
- * Every list's header: the count, Shuffle and Play, then Add all on collection pages ([onAddAll], on a phone with song sheets) and the sort chip
- * ([sort], the order shown), with [besideSort] before it (Most played's Insights button). On a narrow screen the chip
- * drops its word first, then Shuffle, then Play, then the chip goes ([headerFit]), so nothing overlaps or scrolls
- * sideways; [besideSort] always stays.
+ * Every list's header: the count, Shuffle and Play, then Add all on collection pages ([onAddAll], on a phone with song
+ * sheets) and the sort chip ([sort], the order shown), with [besideSort] before it (Most played's Insights button). On a
+ * narrow screen the chip drops its word first, then Shuffle, then Play, then the chip goes ([headerFit]), so nothing
+ * overlaps or scrolls sideways; [besideSort] always stays.
  */
 @Composable
 fun ListHeader(
