@@ -1,8 +1,13 @@
 package app.lyrify.ui
 
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Intent
+import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Looper
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -63,6 +68,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -429,6 +435,38 @@ class SongMenuSheetTest {
         } finally {
             folder.deleteRecursively()
         }
+    }
+
+    /** MediaStore with [ids]' songs, by path. */
+    class Media : ContentProvider() {
+        var ids: Map<String, Int> = emptyMap()
+
+        override fun onCreate(): Boolean = true
+
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
+            MatrixCursor(projection).also { rows -> selectionArgs.orEmpty().forEach { path -> ids[path]?.let { rows.addRow(arrayOf(it, path, "audio/mpeg")) } } }
+
+        override fun getType(uri: Uri): String? = null
+
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theAppsGraphSharesSongsAsTheirFilesInMediaStoreAndNoneWhenOneIsGone() = runBlocking {
+        val media = Robolectric.setupContentProvider(Media::class.java, MediaStore.AUTHORITY)
+        media.ids = mapOf(lantern.path to 11, bell.path to 12)
+        val sheet = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).shareSheet
+        assertEquals(Shared.Opened, sheet.shareSongs(listOf(bell, lantern), Song::title))
+        val send = shadowOf(compose.activity).nextStartedActivity?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+        assertEquals(Intent.ACTION_SEND_MULTIPLE, send?.action)
+        assertEquals(listOf(12, 11).map { "content://media/external/audio/media/$it" }, send?.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.map(Uri::toString))
+        media.ids = mapOf(lantern.path to 11)
+        assertEquals(Shared.NotFound(1), sheet.shareSongs(listOf(bell, lantern), Song::title))
+        assertEquals(null, shadowOf(compose.activity).nextStartedActivity)
     }
 
     @Test(timeout = TIMEOUT_MS)

@@ -80,6 +80,7 @@ import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.lyrics.Removal
@@ -558,6 +559,8 @@ class AppShellTest {
                         override val huddle = huddle
                         override val shareSheet = object : ShareSheet {
                             override fun shareText(text: String): Boolean = opens.also { shared += text }
+
+                            override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = error("Share link shares no song")
                         }
 
                         override fun copyText(label: String, text: String): Boolean = saysItself.also { copied += label to text }

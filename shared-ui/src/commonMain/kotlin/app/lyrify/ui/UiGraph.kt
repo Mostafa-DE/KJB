@@ -211,6 +211,12 @@ data class RecapDue(val month: YearMonth?)
 interface ShareSheet {
     /** Opens the sheet with [text] for any chat app; false when it could not open. */
     fun shareText(text: String): Boolean
+
+    /**
+     * Opens the sheet with [songs]' files, each found again now; [title]: a song's name, where the phone's sheet shows one
+     * beside the file's. How it went is the caller's to say ([say]).
+     */
+    suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared
 }
 
 /** The trash sheets [UiGraph.rememberTrashSheets] placed: [open] while one shows; [show] asks to move [songs] to the trash. */

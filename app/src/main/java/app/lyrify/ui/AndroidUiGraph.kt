@@ -161,6 +161,8 @@ class AndroidUiGraph(
 
     override val shareSheet: ShareSheet = object : ShareSheet {
         override fun shareText(text: String): Boolean = shareMessage(context, text) == Shared.Opened
+
+        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = shareSongs(context, songs, title)
     }
 
     override fun copyText(label: String, text: String): Boolean {
