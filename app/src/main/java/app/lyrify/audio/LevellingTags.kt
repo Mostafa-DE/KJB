@@ -54,14 +54,12 @@ data class ReplayGainTags(
         val NONE: ReplayGainTags = ReplayGainTags()
 
         /**
-         * The tags in a track's [metadata] (`Format.metadata`): ID3 TXXX frames, Vorbis comments (FLAC, Ogg Vorbis,
-         * Opus) and MP4 freeform atoms of the com.apple.iTunes domain, keys in any case. Of several tags with one key,
+         * The tags in a song's [fields]: ID3 TXXX frames, Vorbis comments (FLAC, Ogg Vorbis, Opus) and MP4 freeform
+         * atoms of the com.apple.iTunes domain, keys in any case. Of several tags with one key,
          * the first readable one counts. R128 gains count in Vorbis comments only, where RFC 7845 defines them, and
          * win over REPLAYGAIN gains. ReplayGain gains tagged against another reference loudness come back to -18 LUFS.
          */
-        fun from(metadata: Metadata?): ReplayGainTags {
-            if (metadata == null) return NONE
-            val fields = (0 until metadata.length()).mapNotNull { fieldOf(metadata.get(it)) }
+        fun from(fields: List<TagField>): ReplayGainTags {
             if (fields.isEmpty()) return NONE
             fun first(key: String, vorbisOnly: Boolean = false, read: (String) -> Float?): Float? =
                 fields.firstNotNullOfOrNull { if ((it.vorbis || !vorbisOnly) && it.key.equals(key, ignoreCase = true)) read(it.value) else null }
@@ -73,17 +71,6 @@ data class ReplayGainTags(
                 albumGainDb = first(R128_ALBUM_GAIN, vorbisOnly = true, read = ::r128Db) ?: first(ALBUM_GAIN, read = ::decibels)?.plus(shift),
                 albumPeak = first(ALBUM_PEAK, read = ::peak),
             )
-        }
-
-        private fun fieldOf(entry: Metadata.Entry): TagField? = when (entry) {
-            is TextInformationFrame -> {
-                val description = entry.description
-                val value = entry.values.firstOrNull()
-                if (entry.id == TXXX && description != null && value != null) TagField(description, value, vorbis = false) else null
-            }
-            is VorbisComment -> TagField(entry.key, entry.value, vorbis = true)
-            is InternalFrame -> if (entry.domain == ITUNES_DOMAIN) TagField(entry.description, entry.text, vorbis = false) else null
-            else -> null
         }
 
         /** A gain, "[-]a.bb dB": with a leading + or -, any number of digits, leading zeros or spaces, dB in any case or none. */
@@ -107,8 +94,6 @@ data class ReplayGainTags(
             return q78 / Q78_ONE_DB + (REFERENCE_LUFS - R128_REFERENCE_LUFS)
         }
 
-        private const val TXXX: String = "TXXX"
-        private const val ITUNES_DOMAIN: String = "com.apple.iTunes"
         private const val TRACK_GAIN: String = "REPLAYGAIN_TRACK_GAIN"
         private const val TRACK_PEAK: String = "REPLAYGAIN_TRACK_PEAK"
         private const val ALBUM_GAIN: String = "REPLAYGAIN_ALBUM_GAIN"
@@ -135,7 +120,25 @@ data class ReplayGainTags(
 }
 
 /** One key and value from a song's metadata; [vorbis] for a Vorbis comment, the only place R128 gains count. */
-private class TagField(val key: String, val value: String, val vorbis: Boolean)
+class TagField(val key: String, val value: String, val vorbis: Boolean)
+
+/** The tags in a track's [metadata] (`Format.metadata`), by [ReplayGainTags]' rules. */
+fun ReplayGainTags.Companion.from(metadata: Metadata?): ReplayGainTags =
+    if (metadata == null) NONE else from((0 until metadata.length()).mapNotNull { fieldOf(metadata.get(it)) })
+
+private fun fieldOf(entry: Metadata.Entry): TagField? = when (entry) {
+    is TextInformationFrame -> {
+        val description = entry.description
+        val value = entry.values.firstOrNull()
+        if (entry.id == TXXX && description != null && value != null) TagField(description, value, vorbis = false) else null
+    }
+    is VorbisComment -> TagField(entry.key, entry.value, vorbis = true)
+    is InternalFrame -> if (entry.domain == ITUNES_DOMAIN) TagField(entry.description, entry.text, vorbis = false) else null
+    else -> null
+}
+
+private const val TXXX: String = "TXXX"
+private const val ITUNES_DOMAIN: String = "com.apple.iTunes"
 
 /** What levelling knows about the stream playing: its [tags], and whether its queue plays its album in track order. */
 data class SongLevels(val tags: ReplayGainTags, val albumInOrder: Boolean) {
