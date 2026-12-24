@@ -295,6 +295,7 @@ class SongMenuSheetTest {
             val sheets = SongSheets(OpenSheet.Menu(tale.ref, SheetPlace.List))
             compose.setContent { Shell { SongSheetsHost(sheets, books) } }
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
+            // The second song's chapters are read on Dispatchers.IO too: filesRead returns only once that read is over.
             compose.runOnIdle { sheets.show(OpenSheet.Menu(plain.ref, SheetPlace.List)) }
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Plain Lantern").fetchSemanticsNodes().isNotEmpty() }
             filesRead()
@@ -303,6 +304,24 @@ class SongMenuSheetTest {
         } finally {
             folder.deleteRecursively()
         }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aReaderOfChaptersThatComesAfterTheSheetIsAsked() {
+        val tale = bell.copy(ref = SongRef("/storage/emulated/0/Music/KJB test/Road Trip/Lantern Tale.m4a"), title = "Lantern Tale")
+        val books = LibraryUi(LibraryState.Ready(Library.of(listOf(tale), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        var reader by mutableStateOf<(suspend (Song) -> Boolean)?>(null)
+        compose.setContent {
+            Shell {
+                SongMenuSheet(tale, tale.title, emptyList(), sheetRows(SheetPlace.List, album = false, artist = false, coversTags = false), onArtist = {}, onAlbum = null, onShareLyrics = null, onDismiss = {}, ui = books, hasChapters = reader) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("book_mark")).assertExists()
+        compose.onAllNodesWithText(sharedWords("book_looks_like")).assertCountEquals(0)
+        reader = { true }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("book_looks_like")).assertExists()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -492,7 +511,8 @@ class SongMenuSheetTest {
 
     /**
      * Returns once every file read begun on [Dispatchers.IO] is over, and what it read is drawn: the song sheet shows
-     * nothing when it knows the song's `.lrc`. IO runs this many at once, so with all of them here no other is running.
+     * nothing when it knows the song's `.lrc`, or that it has no chapters. IO runs this many at once, so with all of them
+     * here no other is running.
      */
     private fun filesRead() {
         compose.waitForIdle()
