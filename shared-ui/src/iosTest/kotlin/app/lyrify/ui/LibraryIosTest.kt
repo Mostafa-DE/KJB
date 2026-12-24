@@ -17,9 +17,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.data.LedgerState
+import app.lyrify.library.Playlist
+import app.lyrify.library.SongRef
+import app.lyrify.player.NoPlayback
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -74,7 +79,8 @@ class LibraryIosTest {
 
     @Test
     fun aSongActionSaysWhatItDidAndItsUndoTakesItBack() = runComposeUiTest {
-        var undone = 0
+        val actions = SongActions(NoPlayback, IosUiGraph.playlists)
+        val songs = List(3) { SongRef("Music/Night Ferry/Song $it.mp3") }
         lateinit var toasts: ToastState
         lateinit var scope: CoroutineScope
         setContent {
@@ -82,10 +88,14 @@ class LibraryIosTest {
             scope = rememberCoroutineScope()
             CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) { LyrifyTheme { ToastSlot() } }
         }
-        runOnIdle { scope.launch { toasts.say(Outcome(Said.AddedTo("Kit's list", 3, already = 1)) { undone++; true }) } }
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Added 3 songs to Kit's list, 1 already there").fetchSemanticsNodes().size == 1 }
+        // No playlist is kept here yet, and an add says so.
+        runOnIdle { scope.launch { toasts.say(actions.addToPlaylist(Playlist("p1", "Kit's list", emptyList(), createdAt = 1), songs)) } }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Couldn't save. Try again.").fetchSemanticsNodes().size == 1 }
+        runOnIdle { scope.launch { toasts.say(actions.hide(songs, IosUiGraph.settings)) } }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("3 songs hidden").fetchSemanticsNodes().size == 1 }
+        assertEquals(songs, stored().hiddenSongs)
         onNodeWithText("Undo").performClick()
-        waitUntil(timeoutMillis = 10_000) { undone == 1 }
+        waitUntil(timeoutMillis = 10_000) { stored().hiddenSongs.isEmpty() }
     }
 
     @Test
@@ -106,6 +116,9 @@ class LibraryIosTest {
             onNodeWithText("0 songs").assertExists()
             onNodeWithText("Music/Night Ferry").performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Music/Night Ferry").fetchSemanticsNodes().isEmpty() }
+            assertEquals(emptyList(), stored().foldersToSkip)
         }
     }
+
+    private fun stored() = runBlocking { IosUiGraph.settings.settings.first().library }
 }
