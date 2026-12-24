@@ -188,14 +188,22 @@ class SlotCampTest {
         it.assertInStep()
     }
 
-    /** Listening in the background, then paused for everyone for a minute. */
-    private suspend fun TestScope.pausedInBackground(): IPhone = listening().also {
+    /** On to the Camp's last song and past its end: silent for everyone, till it is played again (Previous). */
+    private suspend fun TestScope.runsOut(kit: IPhone) {
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        wait(bell.durationMs + 15_000)
+        assertTrue(kit.sim["wren"].camp.ranOutAt())
+        assertEquals(refs[1].path, kit.playing)
+        assertFalse(kit.engine.isHeard)
+    }
+
+    /** Listening in the background, then in a Camp out of songs for a minute. */
+    private suspend fun TestScope.silentInBackground(): IPhone = listening().also {
         it.states.inFront(false)
         wait(5_000)
         it.assertInStep()
-        it.sim["wren"].camp.control(CampAction.PAUSE)
-        wait(60_000)
-        assertFalse(it.engine.playWhenReady)
+        runsOut(it)
+        wait(45_000)
         assertEquals(CampPhase.LISTENING, it.camp.view.value.phase)
     }
 
@@ -235,17 +243,16 @@ class SlotCampTest {
         kit.states.play()
         wait(15_000)
         kit.assertInStep()
-        kit.sim["wren"].camp.control(CampAction.PAUSE)
-        wait(5_000)
+        runsOut(kit)
         kit.others = true
-        kit.sim["wren"].camp.control(CampAction.PLAY)
+        kit.sim["wren"].camp.control(CampAction.PREVIOUS)
         wait(15_000)
         assertTrue(kit.others)
         assertFalse(kit.engine.playWhenReady)
     }
 
     @Test
-    fun `a Camp started here hosts the song playing and its Resume plays over another app's sound`() = runTest {
+    fun `a Camp started here hosts the song playing and a Rejoin after its own Pause plays over another app's sound`() = runTest {
         val kit = IPhone(this, sim())
         kit.playsOwn()
         kit.leftAndBack()
@@ -254,13 +261,15 @@ class SlotCampTest {
         kit.assertInStep()
         assertEquals(CampPhase.HOSTING, kit.camp.view.value.phase)
         assertEquals(refs[0].path, kit.playing)
-        kit.camp.control(CampAction.PAUSE)
+        kit.states.pause()
         wait(3_000)
-        assertFalse(kit.engine.playWhenReady)
+        assertEquals(StepOut.PAUSED, kit.camp.view.value.away)
+        kit.leftAndBack()
         kit.others = true
-        kit.camp.control(CampAction.PLAY)
+        kit.camp.rejoin()
         wait(10_000)
         kit.assertInStep()
+        assertEquals(CampPhase.HOSTING, kit.camp.view.value.phase)
     }
 
     @Test
@@ -327,22 +336,21 @@ class SlotCampTest {
     }
 
     @Test
-    fun `paused for everyone in the background KJB runs on in silence and the Resume is heard in step`() = runTest {
-        val kit = pausedInBackground()
+    fun `in a Camp out of songs in the background KJB runs on in silence and the last one played again is heard in step`() = runTest {
+        val kit = silentInBackground()
         assertTrue(kit.graph.running)
         assertEquals(0, kit.given)
         assertFalse(kit.tasked)
-        kit.sim["wren"].camp.control(CampAction.PLAY)
+        kit.sim["wren"].camp.control(CampAction.PREVIOUS)
         wait(15_000)
         kit.assertInStep()
     }
 
     @Test
-    fun `a Resume in the background onto a song this iPhone cannot read keeps KJB in the Camp`() = runTest {
-        val kit = pausedInBackground()
+    fun `a Camp's song in the background that this iPhone cannot read keeps KJB in the Camp`() = runTest {
+        val kit = silentInBackground()
         kit.graph.formats.clear()
-        kit.sim["wren"].camp.control(CampAction.NEXT)
-        kit.sim["wren"].camp.control(CampAction.PLAY)
+        kit.sim["wren"].camp.control(CampAction.PREVIOUS)
         wait(60_000)
         assertFalse(kit.engine.isHeard)
         assertTrue(kit.graph.running)
@@ -360,18 +368,17 @@ class SlotCampTest {
         kit.states.inFront(false)
         val told = mutableListOf<Boolean>()
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { kit.engine.rendering.collect { told += it } }
-        // Into the Camp's next song, paused for everyone, and on.
+        // Into the Camp's next song, past its end, and on.
         wait(150_000)
         assertEquals(refs[1].path, kit.playing)
-        kit.sim["wren"].camp.control(CampAction.PAUSE)
-        wait(60_000)
-        assertFalse(kit.engine.playWhenReady)
-        kit.sim["wren"].camp.control(CampAction.PLAY)
+        wait(bell.durationMs)
+        assertFalse(kit.engine.isHeard)
+        kit.sim["wren"].camp.control(CampAction.PREVIOUS)
         wait(15_000)
         kit.assertInStep()
         assertEquals(listOf(true), told)
-        kit.sim["wren"].camp.control(CampAction.PAUSE)
-        wait(5_000)
+        wait(bell.durationMs)
+        assertFalse(kit.engine.isHeard)
         kit.sim["wren"].camp.end()
         wait(5_000)
         assertEquals(listOf(true, false), told)
@@ -379,7 +386,7 @@ class SlotCampTest {
 
     @Test
     fun `a call in the Camp's silence tells at once that KJB is not kept going whether iOS stopped the graph before its notice or not`() = runTest {
-        val kit = pausedInBackground()
+        val kit = silentInBackground()
         assertTrue(kit.engine.rendering.value)
         for (stopped in listOf(true, false)) {
             if (stopped) kit.graph.running = false
@@ -395,7 +402,7 @@ class SlotCampTest {
 
     @Test
     fun `a Camp that ends while held in the background lets KJB rest and gives the session back`() = runTest {
-        val kit = pausedInBackground()
+        val kit = silentInBackground()
         kit.sim["wren"].camp.end()
         wait(5_000)
         assertFalse(kit.graph.running)
@@ -405,7 +412,7 @@ class SlotCampTest {
 
     @Test
     fun `back in front a held Camp needs no silence and no new line`() = runTest {
-        val kit = pausedInBackground()
+        val kit = silentInBackground()
         assertTrue(kit.graph.running)
         kit.states.inFront(true)
         assertFalse(kit.graph.running)
@@ -416,8 +423,7 @@ class SlotCampTest {
     @Test
     fun `back in front after another app's sound let KJB sleep the Camp's line is made anew`() = runTest {
         val kit = listening()
-        kit.sim["wren"].camp.control(CampAction.PAUSE)
-        wait(5_000)
+        runsOut(kit)
         kit.others = true
         kit.states.inFront(false)
         wait(5_000)
