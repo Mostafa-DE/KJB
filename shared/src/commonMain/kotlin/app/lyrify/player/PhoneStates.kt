@@ -251,6 +251,7 @@ class PhoneStates(
         /** At most [MAX_STARTS] starts in this long after such waits. */
         const val STARTS_IN_MS: Long = 5_000
         const val MAX_STARTS: Int = 3
+        const val PLAYED_MS: Long = 1_500
 
         /** What a background task keeps for its last jobs. */
         const val TASK_SPARE_MS: Long = 5_000
