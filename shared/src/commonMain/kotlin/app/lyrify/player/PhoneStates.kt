@@ -42,7 +42,7 @@ interface Phone {
  */
 @HiddenFromObjC
 interface CampHold {
-    /** The Camp is live here and the player silent: true as soon as a pause is made, false once a hold reached its cap. */
+    /** The Camp is live here and the player silent: true as soon as a pause is made, in the wait at a song's end too, false once a hold reached its cap. */
     val holds: Boolean
 
     fun front(on: Boolean)
@@ -94,7 +94,10 @@ class PhoneStates(
     /** A call stopped what played: its end, told with leave to resume, plays on, also once KJB paused for it. */
     private var resumes = false
 
-    /** After a media services reset nothing sounds by itself, the Camp's silence included, till a Play or the front. */
+    /**
+     * After a media services reset, or a call's end with no leave to resume, nothing sounds by itself, the Camp's silence
+     * included, till a Play or the front.
+     */
     private var untilPerson = false
 
     /** Held by the phone (a call), still asked to play. */
@@ -137,18 +140,20 @@ class PhoneStates(
         pause(PausedBy.USER)
     }
 
-    /** The Camp's own Play, or its held start let go: false, and nothing told to the person, while a call holds the sound. */
+    /**
+     * The Camp's own Play, [release] letting its held start go. HELD: the phone keeps the sound, or KJB waits for the person;
+     * nothing changed, and nothing is told. The Camp asks again and again, so in a call or in the background it takes no other
+     * app's sound. FAILED: the engine did not start, and KJB is paused for the phone.
+     */
     fun campPlay(release: () -> Unit = {}): CampStart {
-        if (untilPerson || !phone.activate()) return CampStart.HELD
-        start()
-        release()
-        return CampStart.STARTED
+        if (untilPerson || (held || !front) && phone.othersSound || !phone.activate()) return CampStart.HELD
+        return if (start(release)) CampStart.STARTED else CampStart.FAILED
     }
 
     /** The Camp's own Pause (paused for everyone): in a call its end plays nothing then, but the Camp may. */
     fun campPause() {
-        if (!held) return pause(PausedBy.CAMP)
         resumes = false
+        if (!held) return pause(PausedBy.CAMP)
         pausedFor = PausedBy.CAMP
         player(false)
     }
@@ -198,9 +203,17 @@ class PhoneStates(
 
     fun interruptionEnded(mayResume: Boolean) {
         if (!held && !resumes) return
-        if (resumes && mayResume && phone.activate()) return start()
+        if (resumes && mayResume && phone.activate()) {
+            start()
+            return
+        }
         held = false
-        if (resumes) return pause(PausedBy.PHONE)
+        // Nor does the Camp start anything then.
+        if (!mayResume) untilPerson = true
+        if (resumes) {
+            resumes = false
+            return pause(PausedBy.PHONE)
+        }
         stopWaiting()
         if (!front) silent()
     }
@@ -238,9 +251,10 @@ class PhoneStates(
         }
         if (starts.size < MAX_STARTS && phone.activate()) {
             starts += nowMs()
-            return start()
+            start()
+        } else {
+            giveUp()
         }
-        giveUp()
     }
 
     private fun giveUp() {
@@ -284,8 +298,8 @@ class PhoneStates(
         endTask()
     }
 
-    /** Playing on from its place, the session KJB's. */
-    private fun start() {
+    /** Playing on from its place, the session KJB's; [release] lets a held start go. False when the engine did not start. */
+    private fun start(release: () -> Unit = {}): Boolean {
         stopWaiting()
         held = false
         resumes = false
@@ -293,9 +307,14 @@ class PhoneStates(
         camp?.stop()
         output = phone.output
         player(true)
-        if (engine.stalled) return giveUp()
+        release()
+        if (engine.stalled) {
+            giveUp()
+            return false
+        }
         // Paused again in there (the queue's end), the task lasts till the session is back.
         if (leaving?.isActive != true) endTask()
+        return true
     }
 
     private fun pause(by: PausedBy) {
@@ -325,7 +344,8 @@ class PhoneStates(
     private fun silent() = if (holds && !held) hold() else leave()
 
     private fun hold() {
-        if (untilPerson || !phone.activate() || camp?.start() != true) return leave()
+        // Another app's music goes before the Camp's silence, also where iOS then suspends KJB.
+        if (untilPerson || phone.othersSound || !phone.activate() || camp?.start() != true) return leave()
         endTask()
     }
 
