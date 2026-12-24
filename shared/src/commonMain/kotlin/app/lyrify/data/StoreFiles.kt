@@ -17,7 +17,7 @@ import okio.Path
 
 /**
  * [fileSystem] for a DataStore over Okio, whose storage only flushes a file before it moves it over the one before: here
- * [sync] puts what was written on storage as it is closed, so a power cut leaves the old file or the new one, never an
+ * [sync] puts a file written whole on storage as it is closed, so a power cut leaves the old file or the new one, never an
  * empty one. Not at the move: DataStore's memory has the change by then, and would show one whose sync failed.
  */
 internal class SyncedMoves(fileSystem: FileSystem, private val sync: (Path) -> Unit) : ForwardingFileSystem(fileSystem) {
@@ -26,28 +26,32 @@ internal class SyncedMoves(fileSystem: FileSystem, private val sync: (Path) -> U
 
     /** The file at [path], open as [handle]. DataStore's flush comes before its last bytes do, so only the close syncs. */
     private inner class Synced(private val path: Path, private val handle: FileHandle) : FileHandle(handle.readWrite) {
-        /** Not all of it could be written: DataStore deletes it, so it needs no sync. */
+        /** A write to it failed: DataStore deletes it, so it needs no sync. */
         private var short = false
 
         override fun protectedRead(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int): Int =
             handle.read(fileOffset, array, arrayOffset, byteCount)
 
-        override fun protectedWrite(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) = try {
-            handle.write(fileOffset, array, arrayOffset, byteCount)
-        } catch (e: IOException) {
-            short = true
-            throw e
-        }
+        override fun protectedWrite(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) =
+            whole { handle.write(fileOffset, array, arrayOffset, byteCount) }
 
-        override fun protectedFlush() = handle.flush()
+        override fun protectedFlush() = whole { handle.flush() }
 
-        override fun protectedResize(size: Long) = handle.resize(size)
+        override fun protectedResize(size: Long) = whole { handle.resize(size) }
 
         override fun protectedSize(): Long = handle.size()
 
+        /** A close that throws is not followed by a sync either. */
         override fun protectedClose() {
             handle.close()
             if (!short) sync(path)
+        }
+
+        private inline fun whole(change: () -> Unit) = try {
+            change()
+        } catch (e: IOException) {
+            short = true
+            throw e
         }
     }
 }
