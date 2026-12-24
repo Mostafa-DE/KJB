@@ -74,6 +74,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.ListPeriod
 import app.lyrify.settings.ListSort
 import app.lyrify.settings.LyricsFilter
@@ -293,6 +294,39 @@ class LibrarySmoothnessTest {
         compose.runOnIdle { kept = false }
         compose.waitForIdle()
         assertEquals(listOf("Custom order", "Date added"), offered())
+    }
+
+    @Test
+    fun theAlbumsAndArtistsTabsOfferTheSortsByPlaysOnlyWherePlaysAreKept() {
+        val app = uiGraph
+        var kept by mutableStateOf(true)
+        var artists by mutableStateOf(false)
+        tabShown({ app.features.copy(playCounts = kept) }, Library.of(songs, Settings())) { ui, library, head ->
+            if (artists) ArtistsTab(ui, library, head, PaddingValues(0.dp), reselect = 0) else AlbumsTab(ui, library, head, PaddingValues(0.dp), reselect = 0)
+        }
+        fun offered() = listOf("Date added", "Play count", "Last played").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        listOf(false to "Sort by Title", true to "Sort by Name").forEach { (tab, chip) ->
+            compose.runOnIdle { kept = true; artists = tab }
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(chip).performClick()
+            compose.waitUntil(5_000) { offered().size == 3 }
+            compose.runOnIdle { kept = false }
+            compose.waitForIdle()
+            assertEquals(chip, listOf("Date added"), offered())
+        }
+    }
+
+    @Test
+    fun namesThatMayBeTheSameAreAskedAboutOnlyWhereKjbEditsTags() {
+        val app = uiGraph
+        var edits by mutableStateOf(true)
+        val alike = listOf(made("Kit made-up song 1").copy(artist = "Made-up Lamps"), made("Kit made-up song 2").copy(artist = "The Made-up Lamps"))
+        tabShown({ app.features.copy(tagEditing = edits) }, Library.of(alike, Settings())) { ui, library, head -> ArtistsTab(ui, library, head, PaddingValues(0.dp), reselect = 0) }
+        fun asked() = compose.onAllNodesWithText("2 may be the same").fetchSemanticsNodes().size
+        compose.waitUntil(5_000) { asked() == 1 }
+        compose.runOnIdle { edits = false }
+        compose.waitForIdle()
+        assertEquals(0, asked())
     }
 
     @Test
@@ -1057,6 +1091,29 @@ class LibrarySmoothnessTest {
             onOpenNotificationAccess = {},
         )
         CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides ledger, LocalToasts provides toasts, content = content)
+    }
+
+    /** One of Library's tabs over [library], with nothing leading it, on a phone with [features]. */
+    private fun tabShown(features: () -> UiFeatures, library: Library, tab: @Composable (LibraryUi, Library, LibraryHead) -> Unit) {
+        val app = uiGraph
+        compose.setContent {
+            val ledger = remember { mutableStateOf(LedgerState()) }
+            Shell(ledger) {
+                val now = features()
+                val graph = remember(now) {
+                    object : UiGraph by app {
+                        override val features = now
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph) {
+                    tab(
+                        remember { LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(), ledgerState = ledger) },
+                        library,
+                        remember { LibraryHead(LibraryTab.SONGS, recap = null, friends = false, huddle = mutableStateOf(null), inbox = mutableStateOf(null)) },
+                    )
+                }
+            }
+        }
     }
 
     /** Five made-up songs. */
