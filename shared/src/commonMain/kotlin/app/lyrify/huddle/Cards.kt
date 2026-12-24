@@ -10,11 +10,13 @@ import app.lyrify.backup.JsonFields.long
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.SongMatcher
 import app.lyrify.cut.CutFormats
+import app.lyrify.cutMatches
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Song
 import app.lyrify.lyrics.Conversion
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.TrackNames
+import app.lyrify.regexText
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -1365,8 +1367,8 @@ class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), 
             val clean = TrackNames.cleanTitle(title)
             val split = TrackNames.splitArtistTitle(clean)
             return listOfNotNull(artist to clean, split, split?.let { (first, second) -> second to first }).mapNotNull { (by, name) ->
-                key(TrackNames.withoutVersionTags(name).replace(BARE_REMASTER, "")).takeIf(String::isNotEmpty)
-                    ?.let { TrackNames.cleanArtist(by)?.let(::key)?.takeIf(String::isNotEmpty) to it + if (LIVE.containsMatchIn(name)) LIVE_KEY else "" }
+                key(TrackNames.withoutVersionTags(name).cutMatches(BARE_REMASTER)).takeIf(String::isNotEmpty)
+                    ?.let { TrackNames.cleanArtist(by)?.let(::key)?.takeIf(String::isNotEmpty) to it + if (LIVE.containsMatchIn(regexText(name))) LIVE_KEY else "" }
             }
         }
 
@@ -1376,7 +1378,7 @@ class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), 
          * nothing is left of it.
          */
         fun edition(title: String): String? =
-            key(TrackNames.cleanTitle(title).replace(EDITION, "").replace(BARE_REMASTER, "")).takeIf(String::isNotEmpty)?.plus(if (LIVE.containsMatchIn(title)) LIVE_KEY else "")
+            key(TrackNames.cleanTitle(title).cutMatches(EDITION).cutMatches(BARE_REMASTER)).takeIf(String::isNotEmpty)?.plus(if (LIVE.containsMatchIn(regexText(title))) LIVE_KEY else "")
 
         fun key(text: String): String = TrackNames.normalize(TrackNames.withoutFeat(text))
 

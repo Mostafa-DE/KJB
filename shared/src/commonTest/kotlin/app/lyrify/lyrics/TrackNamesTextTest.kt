@@ -1,5 +1,6 @@
 package app.lyrify.lyrics
 
+import app.lyrify.cutMatches
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -53,6 +54,9 @@ class TrackNamesTextTest {
             "Paper Lantern @home\uD83E\uDD0D" to "Paper Lantern \uD83E\uDD0D",
             "Paper Lantern \uD83E\uDDE1 @kit" to "Paper Lantern \uD83E\uDDE1",
             "Paper Lantern @\uD840\uDC0B" to "Paper Lantern",
+            "Paper Lantern (@\uD840\uDC0B)" to "Paper Lantern",
+            "Paper Lantern - @\uD840\uDC0B" to "Paper Lantern",
+            "05-\uD840\uDC0B" to "\uD840\uDC0B",
             "\uD840\uDC0B\uD83E\uDD0D" to "\uD840\uDC0B\uD83E\uDD0D",
             // England's flag: its letters are format characters.
             "Paper Lantern \uD83C\uDFF4\uDB40\uDC67\uDB40\uDC62\uDB40\uDC65\uDB40\uDC6E\uDB40\uDC67\uDB40\uDC7F" to "Paper Lantern \uD83C\uDFF4",
@@ -73,6 +77,13 @@ class TrackNamesTextTest {
         assertEquals(listOf("Paper Lantern"), TrackNames.looseQueries("Paper \uD83E\uDDE1 Lantern", null))
         // The same patterns in a lyrics line: the kanji stays, a hidden tag character goes.
         assertEquals(listOf(LrcLine(1_000, "\uD840\uDC0B \uD83E\uDD0D")), LrcFormat.parseLrclib("[00:01.00]\uD840\uDC0B \uD83E\uDD0D\uDB40\uDC67"))
+    }
+
+    @Test
+    fun `what takes a match's place is put in as it is written`() {
+        val digit = Regex("""\p{Nd}""")
+        assertEquals("Lantern \$0", "Lantern 5".cutMatches(digit, "\$0"))
+        assertEquals("Lantern \$0 \uD83E\uDD0D", "Lantern 5 \uD83E\uDD0D".cutMatches(digit, "\$0"))
     }
 
     @Test

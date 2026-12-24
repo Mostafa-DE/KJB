@@ -1328,5 +1328,8 @@ class CardsTest {
         assertEquals(Match.Found(plain), asRemaster)
         val (live, asLive) = match("Paper Lantern - Live", "Paper Lantern\u3000-\u3000Live\u3000- Remastered 2015")
         assertEquals(Match.Found(live), asLive)
+        // Four rare kanji after it are no year, though their low bits are those of digits.
+        val (_, asRare) = match("Paper Lantern Remastered \uD840\uDC30\uD840\uDC31\uD840\uDC32\uD840\uDC33", "Paper Lantern")
+        assertEquals(Match.Missing, asRare)
     }
 }

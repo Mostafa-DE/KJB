@@ -154,12 +154,14 @@ class SharedSourceRulesTest {
     @Test
     fun `a pattern that names letters or symbols is asked through regexText`() {
         val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main")).filter { namesLetters(it.readText()) }
-            .map { "${it.name}: ask its \\p{..} pattern through regexText or String.cut (Platform.kt)" }
+            .map { "${it.name}: ask its \\p{..} pattern through regexText or String.cutMatches (Platform.kt)" }
         assertEquals(emptyList<String>(), found)
         assertTrue(namesLetters("val WORD = Regex(\"[^\\\\p{L}]\")\nval a = WORD.find(text)"))
         assertTrue(namesLetters("val HIDDEN = Regex(\"\\\\P{Cf}\")"))
-        assertEquals(false, namesLetters("val WORD = Regex(\"\\\\p{L}\")\nval a = text.cut(WORD)"))
-        assertEquals(false, namesLetters("val YEAR = Regex(\"\\\\p{Nd}{4}[\\\\p{Z}]\") // \\\\p{L}"))
+        assertEquals(false, namesLetters("val WORD = Regex(\"\\\\p{L}\")\nval a = text.cutMatches(WORD)"))
+        assertTrue("another cut is none", namesLetters("val WORD = Regex(\"\\\\p{L}\")\nval a = card.cut(3)"))
+        assertTrue("a rare kanji is a digit to the iPhone", namesLetters("val YEAR = Regex(\"\\\\p{Nd}{4}\")"))
+        assertEquals(false, namesLetters("val GAP = Regex(\"[\\\\s\\\\p{Z}]\") // \\\\p{L}"))
     }
 
     @Test
@@ -178,8 +180,9 @@ class SharedSourceRulesTest {
     }
 
     /**
-     * Whether [text] has a pattern by a kind of character (but digits and spaces) and never asks one through regexText or
-     * cut: the iPhone's Regex takes an emoji for a letter (Platform.kt). By file, so a second pattern in it is not seen.
+     * Whether [text] has a pattern by a kind of character (but spaces, none above U+FFFF) and never asks one
+     * through regexText or cutMatches: the iPhone's Regex takes an emoji for a letter (Platform.kt). By file, so a second
+     * pattern in it is not seen.
      */
     private fun namesLetters(text: String): Boolean = codeOf(text).let { CATEGORY.containsMatchIn(it) && !REGEX_TEXT.containsMatchIn(it) }
 
@@ -243,8 +246,8 @@ class SharedSourceRulesTest {
         val BARE_VOLATILE = Regex("""@Volatile\b""")
         val COMMON_VOLATILE = Regex("""(?m)^\s*import\s+kotlin\.concurrent\.Volatile\b""")
 
-        val CATEGORY = Regex("""\\[pP]\{(?!Nd}|Z})""")
-        val REGEX_TEXT = Regex("""\bregexText\(|\.cut\(""")
+        val CATEGORY = Regex("""\\[pP]\{(?!Z})""")
+        val REGEX_TEXT = Regex("""\bregexText\(|\.cutMatches\(""")
 
         /** A declaration with the annotations and modifiers before it, and its name. */
         val DECLARATION = Regex(

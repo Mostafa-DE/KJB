@@ -9,8 +9,8 @@ import app.lyrify.books.autoBook
 import app.lyrify.books.booksOf
 import app.lyrify.books.oldFolderBookId
 import app.lyrify.books.userMark
+import app.lyrify.cutMatches
 import app.lyrify.isLatin
-import app.lyrify.cut
 import app.lyrify.isLetterCodePoint
 import app.lyrify.newCollator
 import app.lyrify.normalize
@@ -560,6 +560,6 @@ private fun headingRank(letter: String): Int = when {
 }
 
 /** [name] from its first letter or digit. */
-private fun fromFirstLetter(name: String): String = name.cut(LEADING_NON_ALPHANUMERIC)
+private fun fromFirstLetter(name: String): String = name.cutMatches(LEADING_NON_ALPHANUMERIC)
 
 private val LEADING_NON_ALPHANUMERIC = Regex("""^[^\p{L}\p{N}]+""")

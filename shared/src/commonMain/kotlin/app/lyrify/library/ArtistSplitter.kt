@@ -1,5 +1,6 @@
 package app.lyrify.library
 
+import app.lyrify.reading.Utf16
 import app.lyrify.regexText
 import app.lyrify.settings.ArtistSplit
 
@@ -121,7 +122,7 @@ class ArtistSplitter(rules: ArtistSplit) {
     }
 
     /** Where [text] holds a never-split name, in order and apart. */
-    private fun exceptions(text: String): List<IntRange> = exception?.findAll(regexText(text))?.map { it.range }?.toList().orEmpty()
+    private fun exceptions(text: String): List<IntRange> = exception?.findAll(regexText(text))?.map { it.range }?.filterNot { halvesPair(text, it) }?.toList().orEmpty()
 
     /** Text cut out of a tag at [range]: a separator, which [splits] it, or a bracketed credit's closing bracket, dropped. */
     private class Cut(val range: IntRange, val splits: Boolean)
@@ -135,7 +136,7 @@ class ArtistSplitter(rules: ArtistSplit) {
         val kept = exceptions(text)
         val cuts = ArrayList<Cut>()
         for (match in separator.findAll(regexText(text))) {
-            if (kept.any { it.first <= match.range.last && match.range.first <= it.last }) continue
+            if (halvesPair(text, match.range) || kept.any { it.first <= match.range.last && match.range.first <= it.last }) continue
             cuts += Cut(match.range, splits = true)
             // Marks alone make a pattern with no bracket group to ask for.
             val bracket = match.groups.takeIf { it.size > BRACKET }?.get(BRACKET)?.value?.single() ?: continue
@@ -202,3 +203,10 @@ class ArtistSplitter(rules: ArtistSplit) {
             ?.let { Regex(it.joinToString("|"), RegexOption.IGNORE_CASE) }
     }
 }
+
+/**
+ * Whether [range] begins or ends inside a surrogate pair of [text]: what matched there is half of what stands for it in
+ * [regexText], no character of [text].
+ */
+internal fun halvesPair(text: String, range: IntRange): Boolean =
+    (range.first > 0 && Utf16.charCount(text, range.first - 1) == 2) || Utf16.charCount(text, range.last) == 2

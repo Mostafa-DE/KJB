@@ -22,4 +22,21 @@ class ArtistSplitterTextTest {
         assertEquals(listOf("\uD840\uDC0B/Kit", "Rook"), splitter.names("\uD840\uDC0B/Kit/Rook"))
         assertEquals(listOf("\uD840\uDC0C", "Kit"), splitter.names("\uD840\uDC0C/Kit"))
     }
+
+    @Test
+    fun `a rule never takes a rare character for others or cuts it in half`() {
+        fun names(separator: String, tag: String, exceptions: List<String> = emptyList()) = ArtistSplitter(ArtistSplit(separators = listOf(separator), exceptions = exceptions)).names(tag)
+        assertEquals(listOf("Wren\uD840\uDC00Auk"), names("\u4E00", "Wren\uD840\uDC00Auk"))
+        assertEquals(listOf("Wren \uD840\uDC00 Auk"), names("\u4E80\u4E00", "Wren \uD840\uDC00 Auk"))
+        // The iPhone's halves for this heart are private characters: U+E07E and U+E10D.
+        assertEquals(listOf("Wren\uD83E\uDD0DAuk"), names("\uE10D", "Wren\uD83E\uDD0DAuk"))
+        assertEquals(listOf("Wren\uD83E\uDD0D", "Auk"), names(";", "Wren\uD83E\uDD0D;Auk", exceptions = listOf("\uE10D;")))
+    }
+
+    @Test
+    fun `a match from or to the middle of a pair halves it`() {
+        val tag = "Wren\uD840\uDC00Auk\uD840"
+        assertEquals(listOf(true, true, true, true), listOf(4..4, 5..5, 3..4, 5..6).map { halvesPair(tag, it) })
+        assertEquals(listOf(false, false, false, false, false), listOf(0..0, 4..5, 3..6, 6..7, 9..9).map { halvesPair(tag, it) })
+    }
 }

@@ -159,8 +159,8 @@ internal actual fun regexText(text: String): String = if (text.none(Char::isSurr
         val kind = when {
             NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt()) -> "\u0301\u0301"
             NSCharacterSet.controlCharacterSet.longCharacterIsMember(codePoint.toUInt()) -> "\u2060\u2060"
-            // Its two halves among the Chinese letters, or in the private use area, so each keeps a pair of its own.
-            else -> (if (NSCharacterSet.alphanumericCharacterSet.longCharacterIsMember(codePoint.toUInt())) '\u4E00' else '\uE000')
+            // Its two halves among the Yi syllables, letters hardly any tag has, or in the private use area: a pair of its own.
+            else -> (if (NSCharacterSet.alphanumericCharacterSet.longCharacterIsMember(codePoint.toUInt())) '\uA000' else '\uE000')
                 .let { "${it + codePoint / 0x400}${it + codePoint % 0x400}" }
         }
         append(kind)
