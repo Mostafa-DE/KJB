@@ -484,7 +484,8 @@ object PayloadHash {
 
 /**
  * One open song file, read by position for [PayloadHash]: Okio's FileHandle on the iPhone, a FileChannel on Android, whose
- * file names may hold a `\` that an okio.Path reads as a separator (A6b council r1).
+ * file names may hold a `\` that an okio.Path reads as a separator (A6b council r1). Okio 3.18.2's JVM FileHandle also
+ * writes over what it read after a short read, so Android never opens one (AndroidFileHandleTest).
  */
 internal interface PayloadFile : Closeable {
     fun size(): Long
