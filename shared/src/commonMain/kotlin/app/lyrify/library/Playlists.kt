@@ -161,8 +161,8 @@ interface PlaylistStore : FavouritesPort {
     suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean
 
     /**
-     * The state as stored, for a backup (backup/), a heart's Undo and a double tap; null while the file cannot be read.
-     * After a start over it is the empty state: the backup leaves it out while the store's started-over note is there
+     * The state as stored, for a backup (backup/) and for a heart's Undo; null while the file cannot be read. After a
+     * start over it is the empty state: the backup leaves it out while the store's started-over note is there
      * (AppBackupStores.playlists), which its writes keep.
      */
     suspend fun stored(): PlaylistsState?

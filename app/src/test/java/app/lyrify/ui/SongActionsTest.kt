@@ -755,17 +755,25 @@ class SongActionsTest {
     }
 
     @Test
-    fun `a double tap while playlists_json can't be read saves nothing and says so`() = runBlocking {
+    fun `a double tap while playlists_json can't be read saves the heart, with no Undo that could take an old one off`() = runBlocking {
         val album = FavouriteCollection(CollectionKind.ALBUM, """["Kit Calloway","Harbour Glass"]""")
-        val kept = PlaylistsState(favouriteSongs = listOf(lantern.ref), favouriteCollections = listOf(album))
-        val store = MemoryPlaylists(kept, unread = true)
+        // A heart kept on a whole tag of two artists stands for each of them, which nobody can know here.
+        val duet = FavouriteCollection(CollectionKind.ARTIST, "Kit Calloway, Mira Solen")
+        val library = Library.of(listOf(song("Music/a/Tin Roof.mp3", artist = "Kit Calloway, Mira Solen")), Settings())
+        val store = MemoryPlaylists(PlaylistsState(favouriteSongs = listOf(lantern.ref), favouriteCollections = listOf(album, duet)), unread = true)
         val actions = SongActions(NoPlayback, store)
-        listOf(FavouriteTarget.Song(lantern.ref), FavouriteTarget.Song(bell.ref), FavouriteTarget.album(album.key)).forEach {
-            val outcome = actions.addFavourite(it, now = null, library = null)
-            assertEquals(Said.NotSaved, outcome.said)
-            assertNull(outcome.undo)
+        listOf(FavouriteTarget.Song(lantern.ref), FavouriteTarget.Song(bell.ref), FavouriteTarget.album(album.key), FavouriteTarget.artist("Mira Solen")).forEach {
+            val outcome = actions.addFavourite(it, PlaylistsState.UNREADABLE, library)
+            assertEquals("$it", Said.Favourites(added = true), outcome.said)
+            assertNull("$it", outcome.undo)
         }
-        assertEquals(kept, store.now)
+        assertEquals(listOf(lantern.path, bell.path), store.now.favouriteSongs.map { it.path }.sorted())
+        assertEquals(setOf(album, duet, FavouriteCollection(CollectionKind.ARTIST, "Mira Solen")), store.now.favouriteCollections.toSet())
+
+        store.fail = true
+        val unsaved = actions.addFavourite(FavouriteTarget.Song(water.ref), PlaylistsState.UNREADABLE, library)
+        assertEquals(Said.NotSaved, unsaved.said)
+        assertNull(unsaved.undo)
     }
 
     @Test
