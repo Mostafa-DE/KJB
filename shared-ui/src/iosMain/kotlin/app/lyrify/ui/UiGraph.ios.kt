@@ -108,6 +108,8 @@ internal object IosUiGraph : UiGraph {
 
         override val campPick: StateFlow<CampPicked?> = MutableStateFlow(null)
 
+        override val liveCamp: StateFlow<String?> = MutableStateFlow(null)
+
         override fun picked(play: Boolean): CampPicked? = null
 
         override fun campPickAhead(note: String?, ahead: suspend (List<SongRef>) -> Unit) = Unit
