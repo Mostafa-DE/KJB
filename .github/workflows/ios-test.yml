@@ -39,10 +39,9 @@ jobs:
           echo "$home/bin" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # The open-source cache on GitHub's cache service (the default provider is a commercial one).
-          cache-provider: basic
-          # By default only the default branch writes; this job runs on ios/* pushes only (setup-gradle's docs).
-          cache-read-only: false
+          # Off: it saved 770 MB for each branch, which only a second push to that branch could read, out of the
+          # repository's 10 GB that the Android gate's caches need.
+          cache-disabled: true
       - name: Gradle heap (design.md 10.3)
         # The value the i0 spike's jobs ran green with on this runner, set here so the repo's gradle.properties never
         # changes CI; the build job's memory log (A-45) decides whether it can go lower.
@@ -65,7 +64,11 @@ jobs:
           udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in d.items() if r.endswith("iOS-26-5") for x in l if x["name"]=="iPhone 17"))')
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: Simulator tests
-        run: ./gradlew :shared:iosSimulatorArm64Test --device "$SIMULATOR" :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR"
+        # Downloads as android-gate.yml's: 5 tries each, 2 s backoff doubling.
+        run: >-
+          ./gradlew --continue
+          -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000
+          :shared:iosSimulatorArm64Test --device "$SIMULATOR" :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR"
       - name: Simulator test cases
         # Each Kotlin test by name, result and time, from the XML of every part (shared/build.gradle.kts splits :shared's
         # tests), then the check that the parts together ran each test of the binary once.
