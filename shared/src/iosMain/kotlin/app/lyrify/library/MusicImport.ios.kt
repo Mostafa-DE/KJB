@@ -42,6 +42,7 @@ import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.UniformTypeIdentifiers.UTTypeSourceCode
 import platform.UniformTypeIdentifiers.UTTypeText
+import platform.UniformTypeIdentifiers.conformsToType
 import kotlin.coroutines.resume
 
 /** A song of the Music app. */
