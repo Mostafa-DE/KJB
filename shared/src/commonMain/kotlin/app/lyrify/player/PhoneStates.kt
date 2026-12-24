@@ -59,7 +59,10 @@ interface CampHold {
     /** What the Camp's last jobs here need of the background task ([callOutlived]). */
     val spareMs: Long
 
-    /** A call outlives the background task: a host's Camp ends or goes to a member before KJB is suspended. Asked with no Camp too. */
+    /**
+     * A call outlives the background task: a host's Camp ends or goes to a member before KJB is suspended. Asked with no Camp
+     * too. Cancelled by the call's end, the front, a Play or a Pause: what must be sent all the same needs its own scope and task.
+     */
     suspend fun callOutlived()
 }
 
@@ -128,7 +131,7 @@ class PhoneStates(
     /** In the background: a call's wait for its end, or the session's for the last sound. */
     private var leaving: Job? = null
 
-    /** When a start last made the engine run, or the Camp's silence. */
+    /** When a start last made the engine run or wait for the Camp's next song, or the Camp's silence run. */
     private var startedMs = 0L
 
     /** The stops in a row, each before the engine had run for [PLAYED_MS]; past [MAX_RETRIES] KJB gives up. A longer run counts anew. */
@@ -168,7 +171,8 @@ class PhoneStates(
     /**
      * The Camp's own Play, [release] letting its held start go or beginning the hold. False: the phone keeps the sound, or
      * KJB waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
-     * app's sound the person did not ask KJB for ([yields]). An engine that starts in none of its tries ends paused for the phone.
+     * app's sound the person did not ask KJB for ([yields]), and [stops] stays, or an engine iOS keeps stopping would go on
+     * for ever. An engine that starts in none of its tries ends paused for the phone.
      */
     fun campPlay(release: () -> Unit = {}): Boolean {
         if (untilPerson || yields && phone.othersSound || !phone.activate()) return false
@@ -206,6 +210,7 @@ class PhoneStates(
     /** iOS ends the background task before its time. */
     fun taskExpired() {
         if (!tasked) return
+        // The Camp's silence is off: it ends the task as it starts (hold), and is stopped before one begins.
         stopWaiting()
         if (engine.playWhenReady && !engine.running) {
             pausedFor = PausedBy.PHONE
@@ -266,7 +271,8 @@ class PhoneStates(
         if (held || engine.running || settling?.isActive == true || !holds && !engine.playWhenReady) return
         // The Camp's silence stopped with the engine.
         camp?.stop()
-        stops = if (nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
+        // A player that waits for the Camp's next song had nothing to stop.
+        stops = if ((holds || engine.stalled) && nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
         settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
 
