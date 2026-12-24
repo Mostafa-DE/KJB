@@ -200,21 +200,51 @@ class ExtrasDriverTest {
     }
 
     @Test
-    fun `song state that can be read only after the start is left out for the run, as it was, and only what was set meanwhile shows`() = runTest {
-        val kept = SongState(usual = Speed(1.25f), places = mapOf(long.path to 60_000L))
+    fun `song state that can be read only after the start is read by itself then, with what was set meanwhile over it`() = runTest {
+        val mark = Bookmark(1, 61_000, "Bridge", 5)
+        val kept = SongState(
+            usual = Speed(1.25f), speeds = mapOf(short.path to Speed(0.75f), long.path to Speed(1.1f)), places = mapOf(long.path to 60_000L, other.path to 10_000L),
+            bookmarks = mapOf(short.path to listOf(mark)), part = AbPart(long.path, 0, 9_000), nextBookmarkId = 2, ids = mapOf(short.path to 102L),
+        )
         val disk = FailingRead(kept)
         val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
         runCurrent()
-        extras.change { it.withPlace(other.song, 30_000) }
+        extras.change { it.withPlace(other.song, 30_000).copy(speeds = mapOf(long.path to Speed(1.5f))) }
+        extras.edit { it.withBookmark(short.song, 90_000, "Outro", 6) }
 
         disk.fails = false
-        advanceTimeBy(600_000)
+        advanceTimeBy(2_000)
 
-        assertEquals(mapOf(other.path to 30_000L), extras.state.value.places)
-        assertEquals(Speed(), extras.state.value.usual)
-        assertFalse(extras.readable)
-        assertEquals(0, disk.writes)
-        assertEquals(kept, disk.stored)
+        val state = extras.state.value
+        assertEquals(mapOf(long.path to 60_000L, other.path to 30_000L), state.places)
+        assertEquals(mapOf(short.path to Speed(0.75f), long.path to Speed(1.5f)), state.speeds)
+        assertEquals(listOf(mark, Bookmark(2, 90_000, "Outro", 6)), state.bookmarksOf(short.path))
+        assertEquals(kept.usual to kept.part, state.usual to state.part)
+        assertEquals(103L, state.ids[other.path])
+        assertTrue(extras.readable)
+        assertEquals(state, disk.stored)
+
+        extras.change { it.withPlace(long.song, 90_000) }
+        runCurrent()
+        assertEquals(90_000L, disk.stored.places[long.path])
+    }
+
+    @Test
+    fun `song state read only later is back as it was kept when nothing was set meanwhile, and a speed set meanwhile stays`() = runTest {
+        val kept = SongState(usual = Speed(1.25f), places = mapOf(long.path to 60_000L), part = AbPart(long.path, 0, 9_000))
+        listOf<Pair<SongState, (SongState) -> SongState>>(
+            kept to { it },
+            kept.copy(usual = Speed(1.5f), part = AbPart(short.path, 1_000, 5_000)) to { it.copy(usual = Speed(1.5f), part = AbPart(short.path, 1_000, 5_000)) },
+        ).forEach { (expected, change) ->
+            val disk = FailingRead(kept)
+            val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+            advanceTimeBy(100_000)
+            extras.change(change)
+            disk.fails = false
+            advanceTimeBy(31_000)
+            assertEquals(expected, extras.state.value)
+            assertEquals(expected, disk.stored)
+        }
     }
 
     // Books (books/BookPlayback.kt)

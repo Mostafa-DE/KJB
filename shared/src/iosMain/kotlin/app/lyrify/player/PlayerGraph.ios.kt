@@ -37,6 +37,7 @@ internal class IosPlayerGraph(
     /** Today's file of a song (FolderSource.fileOf). */
     fileOf: (SongRef) -> Path?,
     folder: Path = IosHuddleGraph.kjbFolder(),
+    files: FileSystem = FileSystem.SYSTEM,
     nodes: NodeGraph = AvNodeGraph({ fileOf(SongRef(it)) }),
     /** A live Camp's follower drives the player (CampPart.following on Android). */
     private val following: () -> Boolean = { false },
@@ -46,7 +47,7 @@ internal class IosPlayerGraph(
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
 
-    val core = PlayerCore(OkioQueueFiles(FileSystem.SYSTEM, folder / "queues.json", folder / "playback.json", folder, scope + Dispatchers.IO, Dispatchers.IO, ::now, ::syncFile, log), scope, ::now, log = log)
+    val core = PlayerCore(OkioQueueFiles(files, folder / "queues.json", folder / "playback.json", folder, scope + Dispatchers.IO, Dispatchers.IO, ::now, ::syncFile, log), scope, ::now, log = log)
 
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing.asStateFlow()
