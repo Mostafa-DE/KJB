@@ -114,6 +114,7 @@ import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.huddle_not_found
 import app.lyrify.sharedui.huddle_note
 import app.lyrify.sharedui.huddle_note_quoted
+import app.lyrify.sharedui.huddle_not_read
 import app.lyrify.sharedui.huddle_nothing_yet
 import app.lyrify.sharedui.huddle_paused
 import app.lyrify.sharedui.huddle_play
@@ -202,8 +203,15 @@ fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?, to: Stri
     val files = graph.songFiles
     val settings = rememberSettings()
     val change = rememberSettingsChange()
-    // Waits, not drawn, while huddle.json can't be read: nobody is asked their name again.
-    val state = rememberHuddleState()?.takeUnless { it.standIn } ?: return
+    val state = rememberHuddleState() ?: return
+    if (state.standIn) {
+        // huddle.json can't be read: said, and nobody is asked their name again.
+        LaunchedEffect(Unit) {
+            lifecycle.launch { toasts.say(Res.string.huddle_not_read) }
+            onDismiss()
+        }
+        return
+    }
     if (songs.isEmpty()) {
         // Nothing to send: the songs left the library meanwhile, or the playlist is empty.
         LaunchedEffect(Unit) { onDismiss() }

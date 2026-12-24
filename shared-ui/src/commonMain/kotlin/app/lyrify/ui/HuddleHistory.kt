@@ -287,7 +287,8 @@ private fun CardsPage(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
             ) {
-                if (sent.headed(shown.size, pages, list)) {
+                // Nothing to count while huddle.json can't be read.
+                if (state?.standIn == false && sent.headed(shown.size, pages, list)) {
                     item(key = SENT_HEADER_KEY, contentType = "sent header") { SentToYouHeader(sent, shown.size, names, sent.notRead(pages)) }
                 }
                 if (filter != null && state?.past.orEmpty().any { it.id == filter } && sent.headed(shown.size, pages, list)) {

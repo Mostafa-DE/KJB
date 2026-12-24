@@ -642,6 +642,7 @@
     <string name="huddle_cards_from_title">Show cards from</string>
     <string name="huddle_cards_from">Show cards from: %1$s</string>
     <string name="huddle_find_friend">Find a friend</string>
+    <string name="huddle_not_read">Couldn't read Huddle</string>
     <string name="huddle_cards_not_read">Couldn't read your cards</string>
     <plurals name="huddle_cards_skipped">
         <item quantity="one">1 song isn't in your library, so it was skipped.</item>
