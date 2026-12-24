@@ -105,6 +105,7 @@ import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toJavaLocalDate
 import kotlinx.datetime.toKotlinDayOfWeek
 
 // Suggestions' pages (SG1, the approved mockup suggest/preview-suggestions-v2.html): For you (the Library card, its page
@@ -204,7 +205,7 @@ internal fun BuiltForYouShelf(ui: LibraryUi) {
     val picks = rememberForYou(ui.library, settings).orEmpty()
     val weekly = rememberWeekly(ui.library, settings)
     val repeat = rememberOnRepeat(ui.library)
-    val today = rememberToday()
+    val today = rememberToday().toJavaLocalDate()
     val now = System.currentTimeMillis()
     val forYouSource = forYouSource()
     val weeklySource = weeklySource()
@@ -799,7 +800,7 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
         SwitchRow(SettingItem.WEEKLY_MIX, stringResource(R.string.set_weekly_detail), settings.weeklyMix) { on -> change { it.copy(weeklyMix = on) } }
         if (settings.weeklyMix) {
             var days by remember { mutableStateOf(false) }
-            val today = rememberToday()
+            val today = rememberToday().toJavaLocalDate()
             Box {
                 ValueRow(SettingItem.WEEKLY_DAY, weekdayText(today.with(TemporalAdjusters.nextOrSame(settings.weeklyDay.toJavaDayOfWeek())))) { days = true }
                 LyrifyMenu(expanded = days, onDismiss = { days = false }) {

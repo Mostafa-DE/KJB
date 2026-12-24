@@ -2,7 +2,6 @@ package app.lyrify.ui
 
 import android.content.Context
 import android.text.format.DateFormat
-import android.text.format.DateUtils
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -88,7 +87,6 @@ import app.lyrify.stats.phoneCalendar
 import app.lyrify.stats.whenPlayed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
-import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Date
@@ -641,11 +639,6 @@ fun lastPlayedText(at: Long?): String = when (val played = whenPlayed(at, System
     is WhenPlayed.OnDate -> dateText(played.at)
 }
 
-/** A day as Song info shows it, in the phone's language ("4 Nov 2026"): the last play's, and the date added. */
-@Composable
-fun dateText(at: Long): String =
-    DateUtils.formatDateTime(LocalContext.current, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_YEAR)
-
 // The data behind them
 
 /**
@@ -681,19 +674,6 @@ internal fun <T> rememberStats(key: Any, read: suspend (Context) -> T): T? {
         }
     }
     return value
-}
-
-/** The phone's date, turning just after its midnight ([dayOf]): Insights' figures and the recap card's month. */
-@Composable
-internal fun rememberToday(): LocalDate {
-    val today by produceState(dayOf(System.currentTimeMillis(), ZoneId.systemDefault()).date) {
-        while (true) {
-            val now = System.currentTimeMillis()
-            delay((dayOf(now, ZoneId.systemDefault()).nextStart - now).coerceAtLeast(0) + MIDNIGHT_MARGIN_MS)
-            value = dayOf(System.currentTimeMillis(), ZoneId.systemDefault()).date
-        }
-    }
-    return today
 }
 
 private fun topsOf(cards: InsightsCards, kind: TopKind): List<Top<*>> = when (kind) {
@@ -736,6 +716,3 @@ const val TOP_SHOWN: Int = 5
 
 /** A top list's first [TOP_SHOWN] rows, and whether it has more ("View all"). */
 fun <T> topPreview(list: List<T>): Pair<List<T>, Boolean> = list.take(TOP_SHOWN) to (list.size > TOP_SHOWN)
-
-/** A moment past midnight, so the new day is surely there. */
-private const val MIDNIGHT_MARGIN_MS: Long = 1_000

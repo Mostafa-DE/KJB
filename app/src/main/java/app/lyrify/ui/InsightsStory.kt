@@ -82,6 +82,7 @@ import java.time.YearMonth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.datetime.toJavaLocalDate
 import kotlinx.datetime.toJavaYearMonth
 import kotlinx.datetime.toKotlinYearMonth
 
@@ -355,7 +356,7 @@ internal fun StoriesRow(page: app.lyrify.stats.InsightsPage, modifier: Modifier 
     val recaps = page.cards.recaps
     val latest = recaps.firstOrNull()?.month
     val due = latest != null && settings.nav.recapSeen?.let { it.toJavaYearMonth() >= latest } != true
-    val today = rememberToday()
+    val today = rememberToday().toJavaLocalDate()
     val month = java.time.YearMonth.from(today)
     LazyRow(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         if (page.cards.monthSoFar != null) {

@@ -15,7 +15,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.atStartOfDayIn
 
 /** The running app. The Android calls take a Context, and the shared functions do not. */
-private fun application(): Context {
+internal fun application(): Context {
     val current = Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null)
     check(current is Context) { "KJB is not running" }
     return current
