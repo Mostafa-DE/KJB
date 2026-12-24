@@ -18,6 +18,8 @@ import app.lyrify.huddle.CampSim.Companion.wait
 import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campPlace
+import app.lyrify.huddle.friendOf
+import app.lyrify.huddle.rebased
 import app.lyrify.library.Song
 import app.lyrify.library.song
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -296,15 +298,31 @@ class SlotFollowTest {
     }
 
     @Test
-    fun `a pause for everyone is no pause of the listener's and the Resume is back in step`() = runTest {
+    fun `a Camp out of songs is no pause of the listener's and its last song played again is in step`() = runTest {
         val kit = listening()
-        kit.sim["wren"].camp.control(CampAction.PAUSE)
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        wait(bell.durationMs + 15_000)
+        assertTrue(kit.sim["wren"].camp.ranOutAt())
+        assertFalse(kit.engine.isHeard)
+        assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+        kit.sim["wren"].camp.control(CampAction.PREVIOUS)
+        wait(15_000)
+        assertEquals(refs[1].path, kit.playing)
+        kit.assertInStep()
+    }
+
+    /** A host on its Timeline always plays on (18.14); one on an older KJB may still pause for everyone. */
+    @Test
+    fun `an older host's pause for everyone is no pause of the listener's and its Resume is back in step`() = runTest {
+        val kit = listening()
+        val pausedAt = kit.camp.serverNow()!!
+        val paused = kit.camp.view.value.state!!.rebased(pausedAt).copy(seq = 1_000, at = pausedAt, playing = false)
+        kit.camp.received(friendOf("wren"), paused)
         wait(5_000)
-        assertFalse(kit.follow.playing)
         assertFalse(kit.engine.playWhenReady)
         assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
-        assertFalse(CampCall.PAUSED in kit.called)
-        kit.sim["wren"].camp.control(CampAction.PLAY)
+        val resumedAt = kit.camp.serverNow()!!
+        kit.camp.received(friendOf("wren"), paused.copy(seq = 1_001, at = resumedAt, serverMs = resumedAt, playing = true))
         wait(15_000)
         kit.assertInStep()
     }
