@@ -185,8 +185,8 @@ class IosHuddleGraph(
         /**
          * The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its
          * front rule; [folder] and [http] are read only when it is made. A debug build launched with [OFFLINE] in its
-         * [arguments] (the UI tests) sends nothing and has no live link, over a new empty folder each launch; a release
-         * build ignores it, and nothing changes the host.
+         * [arguments] (the UI tests) sends nothing and has no live link, over the test's own folder ([launchFolder]); a
+         * release build ignores it, and nothing changes the host.
          */
         @OptIn(ExperimentalNativeApi::class)
         fun graph(
@@ -198,14 +198,14 @@ class IosHuddleGraph(
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
             made ?: run {
-                val offline = debug && OFFLINE in arguments()
+                val offline = offlineFolder(arguments(), debug)
                 IosHuddleGraph(
-                    if (offline) FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-offline-${Random.nextLong().toULong()}" else folder(),
+                    offline ?: folder(),
                     info(plist, "KJBHuddleHost", HUDDLE_HOST),
                     info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN),
                     info(plist, "CFBundleShortVersionString", ""),
-                    if (offline) NoNetwork else http(),
-                    if (offline) null else KtorSockets(),
+                    if (offline != null) NoNetwork else http(),
+                    if (offline != null) null else KtorSockets(),
                 )
             }.also { graph ->
                 made = graph
@@ -248,6 +248,31 @@ class IosHuddleGraph(
             }
         }
 
+        /**
+         * KJB's folder for this launch, its settings' and its Huddle's: Application Support's ([kjbFolder]), or the UI
+         * tests' own ([offlineFolder]).
+         */
+        @OptIn(ExperimentalNativeApi::class)
+        fun launchFolder(
+            arguments: List<String> = NSProcessInfo.processInfo.arguments.filterIsInstance<String>(),
+            debug: Boolean = kotlin.native.Platform.isDebugBinary,
+        ): Path = offlineFolder(arguments, debug) ?: kjbFolder()
+
+        /**
+         * A debug build launched with [OFFLINE] (the UI tests): a folder under the temporary one named by the argument after
+         * it, so a test's launches share it and the next test starts clean; without a name, one for the process. Null for
+         * any other launch.
+         */
+        private fun offlineFolder(arguments: List<String>, debug: Boolean): Path? {
+            val at = arguments.indexOf(OFFLINE).takeIf { debug && it >= 0 } ?: return null
+            val name = arguments.getOrNull(at + 1)?.takeIf { it.matches(FOLDER_NAME) } ?: unnamed
+            return FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-offline-$name"
+        }
+
+        private val unnamed by lazy { Random.nextLong().toULong().toString() }
+
+        private val FOLDER_NAME = Regex("[A-Za-z0-9-]{1,64}")
+
         /** Application Support's KJB folder, where the iPhone keeps what Android keeps in its app files (I2c-D3). */
         fun kjbFolder(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSApplicationSupportDirectory, NSUserDomainMask, null, true, null)?.path).toPath() / "KJB"
 
@@ -260,7 +285,7 @@ class IosHuddleGraph(
         /** Android's (app/build.gradle.kts huddleHost, huddleDomain and kjbRepo in the root build). */
         private const val HUDDLE_HOST = "kjb-huddle.up.railway.app"
 
-        /** The UI tests' launch argument (iosApp/UITests): Huddle offline, in a debug build only. */
+        /** The UI tests' launch argument (iosApp/UITests), with their folder's name after it: offline, in a debug build only. */
         const val OFFLINE = "-KJBHuddleOffline"
         private const val HUDDLE_DOMAIN = "huddle.kjb.mostafade.com"
         private const val REPOSITORY = "https://github.com/Mostafa-DE/KJB"

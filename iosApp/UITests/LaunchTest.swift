@@ -3,14 +3,13 @@ import XCTest
 // T-I1-1 (lyrify-bench handoff/ios/design.md 13): the app starts and shows onboarding's Welcome from :shared-ui's
 // framework, Get started reaches You're ready, and Skip tour the shell, whose bar's tabs each open (U2b), and whose
 // header opens Huddle on its name step (U2h-a). Compose Multiplatform gives a testTag to iOS as the accessibility
-// identifier, and a contentDescription as its label. Launched with -KJBHuddleOffline, which a debug build honours:
-// Huddle sends nothing and keeps its files in a new empty folder at each launch, so a second launch, here or in a run
-// after, starts unnamed again. Setup done is not kept yet (IosApp's setUp is saved state only), so each launch opens
-// on Welcome.
+// identifier, and a contentDescription as its label. Launched with -KJBHuddleOffline and a folder name of its own, which
+// a debug build honours: Huddle sends nothing, and the settings and Huddle's files go in that folder, so the second
+// launch here finds them (setup done, Rook) and the next run starts clean (U1g).
 final class LaunchTest: XCTestCase {
     func testTheAppOpensOnWelcomeAndGetStartedReachesReady() {
         let app = XCUIApplication()
-        app.launchArguments = ["-KJBHuddleOffline"]
+        app.launchArguments = ["-KJBHuddleOffline", UUID().uuidString]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         let welcome = app.descendants(matching: .any)["setup welcome"]
@@ -77,13 +76,15 @@ final class LaunchTest: XCTestCase {
         atHuddle.name = "U2h-a empty Huddle"
         atHuddle.lifetime = .keepAlways
         add(atHuddle)
-        // The next launch: Welcome again, and a Huddle with no name, as its folder is new.
+        // U1g: the next launch opens on the shell, setup kept, and Huddle has Rook's name.
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["setup welcome"].waitForExistence(timeout: 60))
-        app.buttons["Get started"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["setup ready"].waitForExistence(timeout: 60))
-        app.buttons["Skip tour"].tap()
-        XCTAssertTrue(app.buttons["Huddle, not joined yet"].waitForExistence(timeout: 60), "the second launch's Huddle has no name")
+        XCTAssertTrue(app.buttons["Library"].waitForExistence(timeout: 60), "the shell, not Welcome")
+        XCTAssertFalse(app.descendants(matching: .any)["setup welcome"].exists)
+        XCTAssertTrue(app.buttons["Huddle"].waitForExistence(timeout: 60), "Huddle kept its name")
+        let atSecond = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        atSecond.name = "U1g second launch"
+        atSecond.lifetime = .keepAlways
+        add(atSecond)
     }
 }

@@ -2,11 +2,13 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -37,12 +39,14 @@ import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okio.FileSystem
+import platform.posix.chmod
 import platform.UIKit.UIViewController
 import platform.UserNotifications.UNAuthorizationStatusAuthorized
 import platform.UserNotifications.UNAuthorizationStatusDenied
@@ -72,6 +76,17 @@ class IosShellTest {
     fun close() {
         offline.close()
         own.close()
+    }
+
+    private fun kept() = if (FileSystem.SYSTEM.exists(own.file)) SettingsJson.decode(FileSystem.SYSTEM.read(own.file) { readUtf8() }) else null
+
+    /** Onboarding's Welcome, once the settings are read, then Get started and Skip tour. */
+    private fun ComposeUiTest.skipSetup() {
+        runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() } }
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        waitForIdle()
     }
 
     @Test
@@ -116,11 +131,7 @@ class IosShellTest {
                 IosApp(DisplaySettings.DEFAULT_DOCK)
             }
         }
-        waitForIdle()
-        onNodeWithText("Get started").performClick()
-        waitForIdle()
-        onNodeWithText("Skip tour").performClick()
-        waitForIdle()
+        skipSetup()
         onNode(hasContentDescription("Library") and isSelectable()).assertIsSelected()
         for (tab in listOf("Playlists", "Search", "Tools", "Library")) {
             onNode(hasContentDescription(tab) and isSelectable()).performClick()
@@ -128,6 +139,62 @@ class IosShellTest {
             onNode(hasContentDescription(tab) and isSelectable()).assertIsSelected()
         }
         onNodeWithContentDescription("Downloads").assertDoesNotExist()
+    }
+
+    @Test
+    fun finishedSetupIsKeptSoTheNextLaunchOpensOnTheShell() = runComposeUiTest {
+        // U1g: Welcome once, as Android's shell keeps setupDone.
+        var launch by mutableStateOf(0)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                if (launch >= 0) key(launch) { IosApp(DisplaySettings.DEFAULT_DOCK) }
+            }
+        }
+        skipSetup()
+        runCatching { waitUntil(timeoutMillis = 5_000) { kept()?.nav?.setupDone == true } }
+        assertEquals(true, kept()?.nav?.setupDone)
+
+        // KJB quit (its screens gone, then its store), then started again.
+        runOnUiThread { launch = -1 }
+        waitForIdle()
+        own.start()
+        runOnUiThread { launch = 1 }
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasContentDescription("Library") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Get started").assertDoesNotExist()
+    }
+
+    @Test
+    fun settingsJsonRestoredWithSetupDoneOpensOnTheShell() = runComposeUiTest {
+        // U1g: an iCloud restore brings setupDone; the iPhone's onboarding asks nothing, so nothing is left to ask.
+        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true)) }))
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasContentDescription("Library") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Get started").assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun settingsJsonTheIphoneCannotReadYetShowsNeitherWelcomeNorTheShellUntilItCan() = runComposeUiTest {
+        // U1g: as before the first unlock, where the store's defaults stand in and would say setup was never done.
+        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true)) }))
+        chmod(own.file.toString(), 0u)
+        own.start()
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        runCatching { waitUntil(timeoutMillis = 2_500) { onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() } }
+        onNodeWithText("Get started").assertDoesNotExist()
+        onNode(hasContentDescription("Library") and isSelectable()).assertDoesNotExist()
+
+        chmod(own.file.toString(), 0x180u) // 0600
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("Library") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Get started").assertDoesNotExist()
     }
 
     @Test
@@ -140,11 +207,7 @@ class IosShellTest {
                 IosApp(dock)
             }
         }
-        waitForIdle()
-        onNodeWithText("Get started").performClick()
-        waitForIdle()
-        onNodeWithText("Skip tour").performClick()
-        waitForIdle()
+        skipSetup()
         onNode(hasContentDescription("Queues") and isSelectable()).assertExists()
         onNodeWithContentDescription("Downloads").assertDoesNotExist()
         onNodeWithContentDescription("Insights").assertDoesNotExist()
@@ -171,7 +234,6 @@ class IosShellTest {
         }
         waitForIdle()
         runOnUiThread { checkNotNull(change).invoke { it.copy(nav = it.nav.copy(setupDone = true)) } }
-        fun kept() = if (FileSystem.SYSTEM.exists(own.file)) SettingsJson.decode(FileSystem.SYSTEM.read(own.file) { readUtf8() }) else null
         runCatching { waitUntil(timeoutMillis = 5_000) { shown?.nav?.setupDone == true && kept() == shown || toasts.current != null } }
             .onFailure { if (it !is ComposeTimeoutException) throw it }
         assertNull(toasts.current?.toast)
@@ -210,11 +272,7 @@ class IosShellTest {
                 IosApp(DisplaySettings.DEFAULT_DOCK)
             }
         }
-        waitForIdle()
-        onNodeWithText("Get started").performClick()
-        waitForIdle()
-        onNodeWithText("Skip tour").performClick()
-        waitForIdle()
+        skipSetup()
         // Not on the default bar: Library's header has it at its end.
         onNode(hasContentDescription("Huddle") and isSelectable()).assertDoesNotExist()
         // Read off the main thread: until it is, the header says nothing of a name. The copy measured only for its width
@@ -244,11 +302,7 @@ class IosShellTest {
                 IosApp(DisplaySettings.DEFAULT_DOCK)
             }
         }
-        waitForIdle()
-        onNodeWithText("Get started").performClick()
-        waitForIdle()
-        onNodeWithText("Skip tour").performClick()
-        waitForIdle()
+        skipSetup()
         onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
         runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Your Huddle has room for friends").fetchSemanticsNodes().isNotEmpty() } }
         // The empty Huddle's own Paste invite, as the menu's does.
@@ -280,11 +334,7 @@ class IosShellTest {
                     IosApp(DisplaySettings.DEFAULT_DOCK)
                 }
             }
-            waitForIdle()
-            onNodeWithText("Get started").performClick()
-            waitForIdle()
-            onNodeWithText("Skip tour").performClick()
-            waitForIdle()
+            skipSetup()
             onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
             runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Invite a friend").fetchSemanticsNodes().isNotEmpty() } }
             onNodeWithText("Invite a friend").performClick()

@@ -6,9 +6,15 @@ import android.content.Context
 import android.os.Looper
 import android.provider.Settings as SystemSettings
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -132,6 +138,28 @@ class AccessTest {
         val android = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("OnboardingScreen(").substringBefore("\n        )")
         assertTrue(android, "appName = stringResource(R.string.app_name)," in android)
         assertTrue("appName = \"KJB\"," in File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText())
+    }
+
+    @Test
+    fun `the iPhone's Welcome says what leaves it without Android's update check or Huddle, and Ready where its music goes`() {
+        // U1g (u-plan.md U2b carry): design.md S-4 on Ready; Welcome's privacy line without github.com or Huddle.
+        var grants by mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalToasts provides ToastState()) {
+                key(grants) { OnboardingScreen(Access(notifications = false, allFiles = true), setupDone = false, grants = grants, appName = "KJB", {}, {}, {}, onLeave = {}, {}) }
+            }
+        }
+        val privacy = compose.onNode(hasText("Only names and lengths leave your phone.", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        for (part in listOf("LRCLIB", "MusicBrainz", "Cover Art Archive", "ListenBrainz")) assertTrue("$part: $privacy", part in privacy)
+        for (part in listOf("github.com", "Huddle")) assertFalse("$part: $privacy", part in privacy)
+        compose.onNodeWithText("Get started").performClick()
+        compose.onNodeWithText("Put your music in KJB's folder: in the Files app it is On My iPhone > KJB. Or add songs from Files or your Music app.").assertExists()
+        compose.onNodeWithText("KJB is scanning your music now. Take a short tour, or start listening.").assertDoesNotExist()
+
+        // Android's own stay as they were.
+        grants = true
+        compose.waitForIdle()
+        compose.onNode(hasText("github.com every hour", substring = true)).assertExists()
     }
 
     @Test

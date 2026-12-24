@@ -26,6 +26,8 @@
     <!-- First run: You're ready. -->
     <string name="ob_ready_title">You're ready</string>
     <string name="ob_ready_text">KJB is scanning your music now. Take a short tour, or start listening.</string>
+    <!-- The iPhone's: where its music comes from (design.md S-4). -->
+    <string name="ob_ready_text_iphone">Put your music in KJB's folder: in the Files app it is On My iPhone &gt; KJB. Or add songs from Files or your Music app.</string>
     <string name="ob_ready_more">You can turn on more in Settings. Lock screen lyrics, headphones and the AI each ask when you use them.</string>
     <string name="ob_take_tour">Take the tour</string>
     <string name="ob_skip_tour">Skip tour</string>

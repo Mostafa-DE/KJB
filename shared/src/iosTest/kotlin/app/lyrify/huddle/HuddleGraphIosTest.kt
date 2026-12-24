@@ -310,6 +310,7 @@ class HuddleGraphIosTest {
         val arguments = { listOf("KJB", IosHuddleGraph.OFFLINE) }
         val tested = IosHuddleGraph.graph({ folder }, plist::get, { offline }, arguments, debug = true) { false }
         assertTrue(tested.folder != folder && tested.folder.toString().startsWith(FileSystem.SYSTEM_TEMPORARY_DIRECTORY.toString()), tested.folder.toString())
+        assertEquals(IosHuddleGraph.launchFolder(arguments(), debug = true), tested.folder, "the settings' folder too")
         assertNull(tested.huddle.state.first().name, "a new empty folder: no name from a launch before")
         assertNull(tested.socket)
         assertNull(tested.huddle.serverClock())
@@ -323,6 +324,19 @@ class HuddleGraphIosTest {
         assertNotNull(release.socket)
         assertNull(release.huddle.serverClock())
         assertEquals(listOf("https://kjb-huddle.test/api/v1/clock"), asked)
+    }
+
+    @Test
+    fun `a UI test's launches share the folder it names and any other launch keeps KJB's`() {
+        // U1g: LaunchTest's second launch reads the settings its first one kept; its next run starts clean.
+        val named = listOf("KJB", IosHuddleGraph.OFFLINE, "launch-1")
+        assertEquals(FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-offline-launch-1", IosHuddleGraph.launchFolder(named, debug = true))
+        assertEquals(IosHuddleGraph.kjbFolder(), IosHuddleGraph.launchFolder(named, debug = false))
+        assertEquals(IosHuddleGraph.kjbFolder(), IosHuddleGraph.launchFolder(listOf("KJB"), debug = true))
+        // A name that could leave the temporary folder is not taken: the process's own one instead.
+        val unnamed = IosHuddleGraph.launchFolder(listOf("KJB", IosHuddleGraph.OFFLINE), debug = true)
+        assertEquals(unnamed, IosHuddleGraph.launchFolder(listOf("KJB", IosHuddleGraph.OFFLINE, "../KJB"), debug = true))
+        assertEquals(FileSystem.SYSTEM_TEMPORARY_DIRECTORY, unnamed.parent)
     }
 
     @Test

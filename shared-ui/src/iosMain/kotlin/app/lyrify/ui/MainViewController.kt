@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,9 @@ import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.IosSettings
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import platform.UIKit.UIViewController
 
 /**
@@ -54,15 +58,24 @@ fun MainViewController(): UIViewController {
 }
 
 /**
- * Onboarding, then the shell: the bottom bar holding the tabs [dock] switches on that the graph's features offer, over
- * their pages as Android's shell draws them. Huddle has its screens (U2h-a); every other tab shows its header until its
- * screens come (u-plan.md U2b), Huddle at its end.
+ * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell: the bottom bar holding
+ * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Huddle has
+ * its screens (U2h-a); every other tab shows its header until its screens come (u-plan.md U2b), Huddle at its end.
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
     LyrifyTheme {
-        var setUp by rememberSaveable { mutableStateOf(false) }
-        if (!setUp) {
+        val store = LocalUiGraph.current.settings
+        // Neither Welcome nor the shell until settings.json is read: the defaults standing in while the phone is still
+        // locked would show Welcome to someone who finished it.
+        val done = remember { IosSettings.read().map { it.nav.setupDone }.distinctUntilChanged() }.collectAsState(null).value
+        var finished by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(finished) {
+            if (finished) store.update { it.copy(nav = it.nav.copy(setupDone = true)) }
+        }
+        if (done == null) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        } else if (!done && !finished) {
             OnboardingScreen(
                 access = Access(notifications = false, allFiles = true),
                 setupDone = false,
@@ -72,7 +85,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 onOpenNotificationAccess = {},
                 onOpenAppInfo = {},
                 onLeave = null,
-                onFinish = { setUp = true },
+                onFinish = { finished = true },
             )
         } else {
             val nav = rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) }
