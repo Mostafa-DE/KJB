@@ -178,6 +178,12 @@ class LibraryGraphIosTest {
     }
 
     @Test
+    fun `a folder that cannot be listed gets no file and stops nothing`() {
+        assertNull(runCatching { IosLibraryGraph.putHint(folder / "gone") }.exceptionOrNull())
+        assertEquals(emptyList(), FileSystem.SYSTEM.list(folder))
+    }
+
+    @Test
     fun `KJB has one library over the folder it was first given until it is let go`() = runBlocking {
         IosSettings.close()
         IosSettings.store { folder / "KJB" }

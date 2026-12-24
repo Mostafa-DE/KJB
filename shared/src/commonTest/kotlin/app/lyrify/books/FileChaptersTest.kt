@@ -142,10 +142,11 @@ class FileChaptersTest {
 
     @Test
     fun `ID3 chapters with huge ids still come as the root table lists them`() = runTest {
-        val (one, two) = listOf("a", "b").map { it.repeat(2_000) }
-        val tag = LyricsTagFixtures.mp3(frame("CHAP", chap(one, 0, 4_000, title("Lantern One"))), frame("CHAP", chap(two, 0, 6_000, title("Lantern Two"))), frame("CTOC", ctoc(two, one)))
+        suspend fun titles(one: String, two: String) = read(LyricsTagFixtures.mp3(frame("CHAP", chap(one, 0, 4_000, title("Lantern One"))), frame("CHAP", chap(two, 0, 6_000, title("Lantern Two"))), frame("CTOC", ctoc(two, one))))?.map { it.title }
 
-        assertEquals(listOf("Lantern Two", "Lantern One"), read(tag)?.map { it.title })
+        assertEquals(listOf("Lantern Two", "Lantern One"), titles("a".repeat(2_000), "b".repeat(2_000)))
+        // Only 1,024 characters of an id are kept, so two alike that far are one and stay as the file has them.
+        assertEquals(listOf("Lantern One", "Lantern Two"), titles("c".repeat(1_024) + "a", "c".repeat(1_024) + "b"))
     }
 
     @Test

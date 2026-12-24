@@ -48,9 +48,11 @@ import platform.Foundation.NSFileType
 import platform.Foundation.NSFileTypeDirectory
 import platform.Foundation.NSFileTypeRegular
 import platform.Foundation.NSFileWriteOutOfSpaceError
+import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSPOSIXErrorDomain
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsDirectoryKey
 import platform.Foundation.NSUnderlyingErrorKey
 import platform.Foundation.URLByResolvingSymlinksInPath
 import platform.Foundation.lastPathComponent
@@ -61,6 +63,9 @@ import platform.MediaPlayer.MPMediaQuery
 import platform.UIKit.UIApplication
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UniformTypeIdentifiers.UTType
+import platform.UniformTypeIdentifiers.UTTypeImage
+import platform.UniformTypeIdentifiers.UTTypeSourceCode
+import platform.UniformTypeIdentifiers.UTTypeText
 import platform.posix.ENOSPC
 import kotlin.coroutines.resume
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -193,8 +198,10 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                 when {
                     // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
                     child.startsWith('.') && child.endsWith(".icloud") -> file(path, child.removeSurrounding(".", ".icloud"), folders + name).let { file ->
-                        // With a type iOS doesn't know it may be a folder, whose songs can't be seen from here.
-                        if (file.type in FolderSource.READ || UTType.typeWithFilenameExtension(file.type)?.isDynamic() == false) listOf(file) else emptyList<Picked>().also { unread += file.name }
+                        // The songs of a folder can't be seen from here. Where iOS doesn't say, what isn't plainly a picture or a text may be one: R.E.M has source code's type.
+                        val folder = (NSURL.fileURLWithPath("$path/${file.name}").promisedItemResourceValuesForKeys(listOf(NSURLIsDirectoryKey), null)?.get(NSURLIsDirectoryKey) as? NSNumber)?.boolValue
+                            ?: (file.type !in FolderSource.READ && UTType.typeWithFilenameExtension(file.type)?.run { conformsToType(UTTypeImage) || conformsToType(UTTypeText) && !conformsToType(UTTypeSourceCode) } != true)
+                        if (folder) emptyList<Picked>().also { unread += file.name } else listOf(file)
                     }
                     child.startsWith('.') -> emptyList()
                     else -> list("$path/$child", folders + name, unread)
@@ -205,12 +212,14 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }
     }
 
+    /** Asks iOS for the file before the copy, which would hold its thread, deaf to Stop, while a file listed by its own name came from iCloud. */
     private fun file(parent: String, name: String, folders: List<String>) = Picked(parent, name, folders) { to ->
         fetch(NSURL.fileURLWithPath("$parent/$name"))
         copy("$parent/$name", to)
     }
 
     private fun copy(from: String, to: Path) {
+        if (manager.attributesOfItemAtPath(from, null)?.get(NSFileType) != NSFileTypeRegular) throw IOException("no file") // a folder from iCloud named as a song is
         memScoped {
             val error = alloc<ObjCObjectVar<NSError?>>()
             if (!manager.copyItemAtPath(from, to.toString(), error.ptr)) throw failure("not copied", error.value)
