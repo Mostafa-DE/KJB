@@ -46,6 +46,7 @@ import app.lyrify.settings.AdvancedSettings
 import app.lyrify.settings.AudioSettings
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.Levelling
+import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NotificationButtons
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
@@ -162,7 +163,8 @@ private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSS
  * in [settings] through [onChange]. A row this phone's KJB doesn't have ([settingShown]) or can't offer now ([missing]) is
  * neither drawn nor found, and a section without rows isn't drawn. The phone draws the sections and rows only it has
  * ([phoneSection], [phoneRow]). A link into a [section] opens it and starts there. The search box under the top bar
- * (item 90) lists the rows its words find ([findSettings]); a tap goes to one, its section or Advanced opened, and lights it up ([foundMark]), or opens the page of Settings it is on.
+ * (item 90) lists the rows its words find ([findSettings]); a tap goes to one, its section or Advanced opened, and lights
+ * it up ([foundMark]), or opens the page of Settings it is on.
  */
 @Composable
 fun SettingsScreen(
@@ -264,15 +266,17 @@ fun SettingsScreen(
             }
             phone(SettingsSection.SUGGESTIONS)
             section(SettingsSection.LIBRARY, sections) {
-                val tabs = library.tabs.count { it.shown }
+                val tabs = library.tabs.count { it.shown && features.offers(it.tab) }
                 ValueRow(SettingItem.TABS, pluralStringResource(Res.plurals.set_tabs_value, tabs, plainNumber(tabs.toLong())), first = true) { onOpen(Page.LibraryTabs) }
                 val skipped = library.foldersToSkip.size
                 ValueRow(SettingItem.SKIP_FOLDERS, if (skipped > 0) pluralStringResource(Res.plurals.set_skip_value, skipped, plainNumber(skipped.toLong())) else stringResource(Res.string.set_skip_none)) {
                     onOpen(Page.FoldersToSkip)
                 }
-                val hidden = library.hiddenSongs.size
-                ValueRow(SettingItem.HIDDEN, if (hidden > 0) pluralStringResource(Res.plurals.set_hidden_value, hidden, plainNumber(hidden.toLong())) else stringResource(Res.string.set_hidden_none)) {
-                    onOpen(Page.HiddenSongs)
+                if (SettingItem.HIDDEN in shown) {
+                    val hidden = library.hiddenSongs.size
+                    ValueRow(SettingItem.HIDDEN, if (hidden > 0) pluralStringResource(Res.plurals.set_hidden_value, hidden, plainNumber(hidden.toLong())) else stringResource(Res.string.set_hidden_none)) {
+                        onOpen(Page.HiddenSongs)
+                    }
                 }
                 ValueRow(SettingItem.SPLIT_ARTISTS, splitArtistsValue(library.artistSplit)) { onOpen(Page.SplitArtists) }
                 SwitchRow(SettingItem.FILE_NAMES, stringResource(Res.string.set_filenames_detail), library.showFileNames) { on ->
@@ -422,7 +426,7 @@ fun SettingsScreen(
  * with Volume levelling off sets nothing. Every row is named, so a new one chooses.
  */
 private fun settingShown(item: SettingItem, features: UiFeatures, settings: Settings): Boolean = when (item) {
-    SettingItem.CLIPS, SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.HIDDEN, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
+    SettingItem.CLIPS, SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
     SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR, SettingItem.BAR_HIDE,
     SettingItem.TOUR, SettingItem.WHATS_NEW, SettingItem.LICENCES,
     -> true
@@ -431,6 +435,8 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.HEADSET, SettingItem.OFFLOAD, SettingItem.NOTIFICATION_BUTTONS -> features.mediaService
     SettingItem.AUTOSTART -> features.startWhenConnected
     SettingItem.PLAY_SHARE -> features.playCounts
+    // A song is hidden from its sheet.
+    SettingItem.HIDDEN -> features.songSheets
     SettingItem.CROSSFADE -> features.crossfade
     SettingItem.ALBUMS_GAPLESS -> features.crossfade && settings.audio.crossfadeSeconds > 0
     SettingItem.AUTOPLAY, SettingItem.SMART_SHUFFLE, SettingItem.ADVENTURE, SettingItem.REASONS, SettingItem.WEEKLY_MIX,
@@ -453,19 +459,20 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
 
 /**
  * Settings > Library tabs: the tab Library opens on (KJB 3.1: the first in the order, or the one chosen by holding it in
- * Library, with a way back to the first), then every tab once, in its order, each with a switch and arrows to move it.
- * The last tab shown can't be switched off.
+ * Library, with a way back to the first), then every tab this phone's KJB has ([UiFeatures.offers]) once, in its order,
+ * each with a switch and arrows to move it among them. The last tab shown can't be switched off.
  */
 @Composable
 fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    val tabs = settings.library.tabs
-    val shown = shownLibraryTabs(settings.library, rememberLibraryUi()?.library, LocalUiGraph.current.features.books)
+    val features = LocalUiGraph.current.features
+    val tabs = settings.library.tabs.filter { features.offers(it.tab) }
+    val shown = shownLibraryTabs(settings.library, rememberLibraryUi()?.library, features.books)
     val opensOn = libraryOpensOn(shown, settings.library.opensOn)
     val chosen = settings.library.opensOn in shown
-    fun move(from: Int, to: Int) = onChange { current ->
-        val list = current.library.tabs.toMutableList().apply { add(to, removeAt(from)) }
-        current.copy(library = current.library.copy(tabs = list))
+    fun move(tab: LibraryTab, up: Boolean) = onChange { current ->
+        val all = current.library.tabs
+        current.copy(library = current.library.copy(tabs = all.moved(all.indexOfFirst { it.tab == tab }, up) { features.offers(it.tab) }))
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -524,8 +531,8 @@ fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> 
                             },
                             trailing = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    ChromeIconButton(glyph(Glyph.ARROW_UPWARD), stringResource(Res.string.set_tab_up, name), { move(index, index - 1) }, enabled = index > 0, glass = false, size = 36.dp)
-                                    ChromeIconButton(glyph(Glyph.ARROW_DOWNWARD), stringResource(Res.string.set_tab_down, name), { move(index, index + 1) }, enabled = index < tabs.lastIndex, glass = false, size = 36.dp)
+                                    ChromeIconButton(glyph(Glyph.ARROW_UPWARD), stringResource(Res.string.set_tab_up, name), { move(setting.tab, up = true) }, enabled = index > 0, glass = false, size = 36.dp)
+                                    ChromeIconButton(glyph(Glyph.ARROW_DOWNWARD), stringResource(Res.string.set_tab_down, name), { move(setting.tab, up = false) }, enabled = index < tabs.lastIndex, glass = false, size = 36.dp)
                                     LyrifySwitch(setting.shown, Modifier.padding(start = 4.dp), enabled = !last)
                                 }
                             },

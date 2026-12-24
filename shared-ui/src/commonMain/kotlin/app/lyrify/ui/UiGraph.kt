@@ -289,12 +289,16 @@ data class UiFeatures(
     /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
     val crashReports: Boolean,
 ) {
-    /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
+    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
         DockTab.DOWNLOADS -> downloads
         DockTab.INSIGHTS -> insights
+        DockTab.BOOKS -> books
         else -> true
     }
+
+    /** Whether Library may have [tab] at all: Books only where its feature is. */
+    fun offers(tab: LibraryTab): Boolean = tab != LibraryTab.BOOKS || books
 }
 
 /**
