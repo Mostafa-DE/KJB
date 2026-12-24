@@ -103,6 +103,10 @@ abstract class OwnPlayerPort(
         book.listed.map { queue -> QueueTarget(queue.id, names.getValue(queue.id), queue.items.size, playing = queue.id == book.currentId, camp = queue.source.key.takeIf { queue.source.kind == SourceKind.CAMP }) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
+    init {
+        if (!suggests) scope.launch { core.book.collect { if (it.current?.shuffleStep == ShuffleStep.SMART) core.upkeep(QueueBook::plainShuffle) } }
+    }
+
     // Called only once built, never by the flows above, which start before the class below this one is.
 
     protected abstract fun pause()
@@ -134,7 +138,7 @@ abstract class OwnPlayerPort(
     }
 
     override fun cycleShuffle(): ShuffleStep {
-        core.change { it.cycleShuffle(core.shuffleRandom(), liveCamp.value) }
+        core.change { if (suggests) it.cycleShuffle(core.shuffleRandom(), liveCamp.value) else it.toggleShuffle(core.shuffleRandom(), liveCamp.value) }
         return core.book.value.current?.shuffleStep ?: ShuffleStep.OFF
     }
 
