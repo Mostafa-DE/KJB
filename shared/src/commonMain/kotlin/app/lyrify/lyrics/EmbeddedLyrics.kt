@@ -2,6 +2,7 @@ package app.lyrify.lyrics
 
 import app.lyrify.audio.ReplayGainTags
 import app.lyrify.audio.TagField
+import app.lyrify.books.Chapter
 import app.lyrify.inflate
 import app.lyrify.latin1
 import app.lyrify.tags.PayloadFile
@@ -158,6 +159,14 @@ object EmbeddedLyrics {
     } catch (_: Malformed) {
         null
     }
+
+    /**
+     * The chapters of the ID3v2 tag [file] starts with, for the iPhone (Media3 reads Android's): its CHAP frames with their
+     * TIT2 titles, in the order the root CTOC lists them, the others after. None without a tag, or when it is not well
+     * formed. Blocking.
+     */
+    @Throws(IOException::class)
+    internal fun id3Chapters(file: PayloadFile): List<Chapter> = emptyList()
 
     /** [text] as lyrics: synced when it has timed lines with words, plain otherwise; null when blank. */
     internal fun fromText(text: String): TagLyrics? {

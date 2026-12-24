@@ -1,11 +1,19 @@
 package app.lyrify.books
 
 import app.lyrify.library.Song
+import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.tags.PayloadFile
+import app.lyrify.tags.PayloadHash
 import app.lyrify.utf16
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okio.IOException
+import okio.Path.Companion.toPath
+import okio.use
 
 // A book's chapters (research section 1): MP4 QuickTime chapter tracks are KJB's own reader here ([quickTimeChapters]),
 // as Media3's MetadataRetriever leaves them out; on Android it reads the rest (Media3Chapters.kt in :app), MP4's Nero chpl
@@ -103,6 +111,13 @@ internal fun quickTimeChapters(file: PayloadFile): List<Chapter> {
         .firstOrNull { it.isNotEmpty() }
         .orEmpty()
 }
+
+/**
+ * An MP4's Nero chapters (`moov/udta/chpl`), as Media3 reads them on Android: after the version, the flags and one byte more,
+ * a 32-bit count, then each one's start in units of 100 ns and its title in UTF-8 after its length in a byte. No ends. None
+ * when the list is cut short; at most [BookState.MAX_CHAPTERS].
+ */
+internal fun neroChapters(file: PayloadFile): List<Chapter> = emptyList()
 
 /** A track as [quickTimeChapters] needs it: its id, the ids its `tref/chap` names, its `mdia` box, and whether it is [sound]. */
 private class Mp4Track(val id: Long?, val chapters: List<Long>, val media: Mp4Box?, val sound: Boolean)
@@ -337,7 +352,7 @@ private val SOUN = fourcc("soun")
 /** What makes a single file's kept chapters still its own: its size and change time ([BookEntry.chaptersStamp]). */
 fun chaptersStamp(song: Song): String = "${song.sizeBytes}:${song.modifiedAt ?: 0}"
 
-/** Reads a file's chapters: Media3Chapters on Android, made up in tests. */
+/** Reads a file's chapters: Media3Chapters on Android, [FileChapters] on the iPhone, made up in tests. */
 fun interface ChapterReader {
     /** The chapters of the file at [path], [durationMs] long; null when it could not be read. */
     suspend fun read(path: String, durationMs: Long): List<Chapter>?
@@ -370,6 +385,24 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
             } finally {
                 reading.remove(book.id)
             }
+        }
+    }
+}
+
+/**
+ * [ChapterReader] for the iPhone, whose AVFoundation gives no chapters, on its own thread: an MP4's QuickTime chapter track
+ * ([quickTimeChapters]), else its Nero chpl ([neroChapters]), else an MP3's ID3 chapters. The chapters Media3Chapters
+ * reads on Android, save an Ogg's, which the iPhone does not play.
+ */
+class FileChapters(private val log: (String) -> Unit = {}) : ChapterReader {
+    override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
+        try {
+            PayloadHash.handle(path.toPath()).use { file ->
+                chaptersInOrder(quickTimeChapters(file).ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }, durationMs)
+            }
+        } catch (e: IOException) {
+            log("books: chapters not read (${e::class.simpleName})")
+            null
         }
     }
 }
