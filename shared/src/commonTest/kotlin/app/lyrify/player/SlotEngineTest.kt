@@ -412,6 +412,24 @@ class SlotEngineTest {
     }
 
     @Test
+    fun `three songs none of whose dones comes all play and the queue parks`() {
+        playing(items.take(3))
+        for ((at, slot) in listOf(0, 1, 0).withIndex()) {
+            graph.render(slot, frames(176), atNs = graph.nowNs + 1)
+            engine.tick()
+            assertEquals(at, engine.index)
+            graph.render(slot, frames(180) + 4_801, atNs = graph.nowNs + 1)
+            // The next song started on the sample after this one's last.
+            if (at < 2) graph.render(1 - slot, 4_801, atNs = graph.nowNs)
+            engine.tick()
+        }
+        assertEquals(listOf("started 2 lap false natural true", "started 3 lap false natural true", "playing false", "ended", "started 1 lap false natural false"), heard.drop(2))
+        assertEquals(0 to 0L, engine.index to engine.positionMs)
+        assertFalse(engine.playWhenReady)
+        assertFalse(engine.isPlaying)
+    }
+
+    @Test
     fun `a last song ends once whichever of its done and the tick comes first`() {
         following = true
         lastSongPast(16_800)
