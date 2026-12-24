@@ -178,6 +178,31 @@ class EmbeddedLyricsTest {
     }
 
     @Test
+    fun `a TXXX frame of ID3v2_3 gives its gain and UTF-16 without a byte order mark is big-endian as Media3 reads it`() {
+        for (encoding in listOf(LATIN1, UTF16)) {
+            val frames = fields.map { (name, value) -> frame("TXXX", txxx(name, value, encoding = encoding), version = 3) }
+            assertEquals(gains, replayGain("a$encoding.mp3", LyricsTagFixtures.mp3(*frames.toTypedArray(), version = 3)), "encoding $encoding")
+        }
+        // LevellingTagsTest has Media3's answer for the same three.
+        fun gain(description: ByteArray, value: ByteArray): Float? =
+            replayGain("b.mp3", LyricsTagFixtures.mp3(frame("TXXX", byteArrayOf(UTF16.toByte()) + description + value, version = 3), version = 3)).trackGainDb
+        val name = LyricsTagFixtures.string("REPLAYGAIN_TRACK_GAIN", UTF16BE, terminated = true)
+        val value = LyricsTagFixtures.string("-6.00 dB", UTF16BE, terminated = false)
+        assertEquals(-6f, gain(name, value))
+        assertEquals(-6f, gain(LyricsTagFixtures.string("REPLAYGAIN_TRACK_GAIN", UTF16, terminated = true), value))
+        assertNull(gain(name, LyricsTagFixtures.string("-6.00 dB", UTF16, terminated = false).drop(2).toByteArray()))
+    }
+
+    @Test
+    fun `a reference loudness and FLAC's R128 gains count`() {
+        val reference = arrayOf("REPLAYGAIN_REFERENCE_LOUDNESS" to "-14.00 LUFS", "REPLAYGAIN_TRACK_GAIN" to "-2.00 dB")
+        assertEquals(ReplayGainTags(trackGainDb = -6f), replayGain("a.mp3", LyricsTagFixtures.mp3(*reference.map { (name, value) -> frame("TXXX", txxx(name, value)) }.toTypedArray())))
+        assertEquals(ReplayGainTags(trackGainDb = -6f), replayGain("b.flac", LyricsTagFixtures.flac(*reference)))
+        assertEquals(ReplayGainTags(trackGainDb = -6f), replayGain("c.m4a", LyricsTagFixtures.m4a(plain, *reference.map { (name, value) -> freeform("com.apple.iTunes", name, value) }.toTypedArray())))
+        assertEquals(ReplayGainTags(trackGainDb = -4f, albumGainDb = 6f), replayGain("d.flac", LyricsTagFixtures.flac("REPLAYGAIN_ALBUM_GAIN" to "-3.00 dB", "R128_TRACK_GAIN" to "-2304", "R128_ALBUM_GAIN" to "256")))
+    }
+
+    @Test
     fun `a gain that cannot be read is skipped for the next one with its key and the other tags still count`() {
         val broken = arrayOf("REPLAYGAIN_TRACK_GAIN" to "3,5 dB", "REPLAYGAIN_TRACK_PEAK" to "loud", "REPLAYGAIN_TRACK_GAIN" to "-1.50 dB", "REPLAYGAIN_ALBUM_GAIN" to "")
         val read = ReplayGainTags(trackGainDb = -1.5f)
@@ -211,9 +236,23 @@ class EmbeddedLyricsTest {
         assertEquals(ReplayGainTags.NONE, replayGain("a.mp3", TagFixtures.mp3()))
         assertEquals(ReplayGainTags.NONE, replayGain("b.mp3", LyricsTagFixtures.mp3(frame("TXXX", ByteArray(0)), frame("TXXX", byteArrayOf(3)))))
         assertEquals(ReplayGainTags.NONE, replayGain("c.m4a", LyricsTagFixtures.m4a(plain, freeform("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN"))))
-        assertEquals(ReplayGainTags.NONE, replayGain("d.m4a", LyricsTagFixtures.m4a(plain, freeform("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "-9.00 dB")).dropLast(1).toByteArray()))
-        assertEquals(ReplayGainTags.NONE, replayGain("e.wav", LyricsTagFixtures.mp3(frame("TXXX", txxx("REPLAYGAIN_TRACK_GAIN", "-9.00 dB")))))
+        val m4a = LyricsTagFixtures.m4a(plain, freeform("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "-9.00 dB"))
+        assertEquals(ReplayGainTags(trackGainDb = -9f), replayGain("d.m4a", m4a))
+        assertEquals(ReplayGainTags.NONE, replayGain("d.m4a", m4a.dropLast(1).toByteArray()))
+        val mp3 = LyricsTagFixtures.mp3(frame("TXXX", txxx("REPLAYGAIN_TRACK_GAIN", "-9.00 dB")))
+        assertEquals(ReplayGainTags(trackGainDb = -9f), replayGain("e.mp3", mp3))
+        assertEquals(ReplayGainTags.NONE, replayGain("e.wav", mp3))
         assertEquals(ReplayGainTags.NONE, EmbeddedLyrics.replayGain(folder / "missing.mp3"))
+    }
+
+    @Test
+    fun `only so many gain fields are looked at and other names do not count among them`() {
+        fun fields(name: String, count: Int) = (List(count) { name to "loud" } + ("REPLAYGAIN_TRACK_GAIN" to "-1.50 dB")).toTypedArray()
+        assertEquals(ReplayGainTags(trackGainDb = -1.5f), replayGain("a.flac", LyricsTagFixtures.flac(*fields("REPLAYGAIN_TRACK_GAIN", 99))))
+        assertEquals(ReplayGainTags.NONE, replayGain("b.flac", LyricsTagFixtures.flac(*fields("REPLAYGAIN_TRACK_GAIN", 100))))
+        assertEquals(ReplayGainTags(trackGainDb = -1.5f), replayGain("c.flac", LyricsTagFixtures.flac(*fields("COMMENT", 1_000))))
+        assertEquals(ReplayGainTags(trackGainDb = -1.5f), replayGain("d.mp3", LyricsTagFixtures.mp3(*fields("COMMENT", 1_000).map { (name, value) -> frame("TXXX", txxx(name, value)) }.toTypedArray())))
+        assertEquals(ReplayGainTags(trackGainDb = -1.5f), replayGain("e.m4a", LyricsTagFixtures.m4a(plain, *fields("COMMENT", 1_000).map { (name, value) -> freeform("com.apple.iTunes", name, value) }.toTypedArray())))
     }
 
     // Nothing to read

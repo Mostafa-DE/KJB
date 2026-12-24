@@ -33,7 +33,7 @@ sealed interface TagLyrics {
  * frame timed in milliseconds, or any of the others holding timed LRC lines), then plain ones, each in the order the
  * tag has them. Only the formats KJB knows, by the file's extension, as [app.lyrify.tags.PayloadHash] reads them.
  *
- * The file is opened read-only and never changed; only the tag's headers and the lyrics themselves are read, never a
+ * The file is opened read-only and never changed; only the tag's headers and the texts asked for are read, never a
  * cover. Null for no lyrics, a file that cannot be read, or one not well formed. Blocking. Android reads by java.io.File
  * (EmbeddedLyrics.android.kt), the iPhone by [Path].
  */
@@ -73,12 +73,20 @@ object EmbeddedLyrics {
     fun replayGain(path: Path): ReplayGainTags = try {
         PayloadHash.handle(path).use { handle ->
             val reader = Reader(handle)
+            var kept = 0
+            /** A field [ReplayGainTags] reads; the others and those past [MAX_GAIN_FIELDS] aren't held in memory. */
+            fun field(name: String, vorbis: Boolean, value: () -> String?): TagField? {
+                if (kept == MAX_GAIN_FIELDS || !ReplayGainTags.reads(name)) return null
+                return value()?.takeIf { it.length <= ReplayGainTags.MAX_VALUE_CHARS }?.let { TagField(name, it, vorbis) }?.also { kept++ }
+            }
+            fun frame(id: String, data: () -> ByteArray?): TagField? = userText(id, data, ::field)
+            fun comment(name: String, value: String): TagField? = field(name, vorbis = true) { value }
             ReplayGainTags.from(
                 when (path.name.substringAfterLast('.', "").lowercase()) {
-                    "mp3" -> id3(reader, 0, ::userText)
-                    "flac" -> flac(reader, ::vorbisField) + id3(reader, 0, ::userText)
-                    "m4a", "m4b" -> freeform(reader)
-                    "ogg", "opus" -> ogg(reader, ::vorbisField)
+                    "mp3" -> id3(reader, 0, ::frame)
+                    "flac" -> flac(reader, ::comment) + id3(reader, 0, ::frame)
+                    "m4a", "m4b" -> freeform(reader, ::field)
+                    "ogg", "opus" -> ogg(reader, ::comment)
                     else -> emptyList()
                 },
             )
@@ -187,12 +195,12 @@ object EmbeddedLyrics {
     }
 
     /** TXXX (2.2's TXX): encoding, a description, then the values, of which the first counts. */
-    private fun userText(id: String, data: () -> ByteArray?): TagField? {
+    private fun userText(id: String, data: () -> ByteArray?, field: (name: String, vorbis: Boolean, value: () -> String?) -> TagField?): TagField? {
         if (id != "TXXX" && id != "TXX") return null
         val body = data()?.takeIf { it.isNotEmpty() } ?: return null
-        val strings = Strings(body[0].toInt(), body)
+        val strings = Strings(body[0].toInt(), body, bigEndianUnmarked = true)
         strings.at = 1
-        return TagField(strings.next() ?: return null, strings.next() ?: return null, vorbis = false)
+        return field(strings.next() ?: return null, false) { strings.next() }
     }
 
     /** USLT: encoding, language, a description, the text. */
@@ -238,11 +246,14 @@ object EmbeddedLyrics {
         return TagLyrics.Synced(LrcFormat.render(lines.sortedBy { it.timeMs }))
     }
 
-    /** ID3v2 strings of one [encoding] read from [data] in turn: [next] up to its terminator, [rest] to the end. */
-    private class Strings(private val encoding: Int, private val data: ByteArray) {
+    /**
+     * ID3v2 strings of one [encoding] read from [data] in turn: [next] up to its terminator, [rest] to the end. UTF-16 without
+     * a byte order mark takes the last one seen, little-endian before any; or, [bigEndianUnmarked], is big-endian whatever
+     * came before, as Media3's Id3Decoder reads each string for Android's gains.
+     */
+    private class Strings(private val encoding: Int, private val data: ByteArray, private val bigEndianUnmarked: Boolean = false) {
         var at: Int = 0
 
-        /** UTF-16 without a byte order mark takes the last one seen. */
         private var littleEndian = true
 
         private val wide: Boolean get() = encoding == UTF16 || encoding == UTF16BE
@@ -274,7 +285,7 @@ object EmbeddedLyrics {
             LATIN1 -> latin1(bytes)
             UTF16 -> {
                 val bom = bytes.size >= 2 && ((bytes[0] == FF && bytes[1] == FE) || (bytes[0] == FE && bytes[1] == FF))
-                if (bom) littleEndian = bytes[0] == FF
+                if (bom || bigEndianUnmarked) littleEndian = bom && bytes[0] == FF
                 utf16(if (bom) bytes.copyOfRange(2, bytes.size) else bytes, littleEndian)
             }
             UTF16BE -> utf16(bytes, littleEndian = false)
@@ -330,8 +341,6 @@ object EmbeddedLyrics {
     }
 
     private fun lyricsField(name: String, value: String): TagLyrics? = if (name.uppercase() in LYRICS_FIELDS) fromText(value) else null
-
-    private fun vorbisField(name: String, value: String): TagField = TagField(name, value, vorbis = true)
 
     // Ogg
 
@@ -400,10 +409,10 @@ object EmbeddedLyrics {
     }
 
     /** iTunes' freeform items: a `mean` (the domain), a `name` and a `data`, the last of each as Media3 takes them. */
-    private fun freeform(file: Reader): List<TagField> {
+    private fun freeform(file: Reader, field: (name: String, vorbis: Boolean, value: () -> String?) -> TagField?): List<TagField> {
         val ilst = ilst(file) ?: return emptyList()
         return boxes(file, ilst.bodyStart, ilst.end).filter { it.type == "----" }.mapNotNull { item ->
-            val parts = boxes(file, item.bodyStart, item.end).associateBy { it.type }
+            val parts = boxes(file, item.bodyStart, item.end).filter { it.type in FREEFORM_PARTS }.associateBy { it.type }
             /** The text of [type]'s box after its [skip] bytes of version, flags and locale, up to a NUL. */
             fun text(type: String, skip: Int): String? {
                 val box = parts[type] ?: return null
@@ -412,7 +421,7 @@ object EmbeddedLyrics {
                 return file.read(box.bodyStart + skip, length.toInt()).decodeToString().substringBefore('\u0000')
             }
             if (text("mean", 4) != ITUNES_DOMAIN) return@mapNotNull null
-            TagField(text("name", 4) ?: return@mapNotNull null, text("data", 8) ?: return@mapNotNull null, vorbis = false)
+            field(text("name", 4) ?: return@mapNotNull null, false) { text("data", 8) }
         }.toList()
     }
 
@@ -512,10 +521,14 @@ object EmbeddedLyrics {
     private const val MP4_UTF8: Long = 1
     private const val MP4_UTF16: Long = 2
     private const val LYRICS_ITEM: String = "©lyr"
+    private val FREEFORM_PARTS: Set<String> = setOf("mean", "name", "data")
     private const val ITUNES_DOMAIN: String = "com.apple.iTunes"
 
-    /** Larger than any lyrics: a frame or item this big is skipped. */
+    /** Larger than any lyrics or gain: a frame (USLT, SYLT, TXXX) or an M4A item's text this big is skipped. */
     private const val MAX_FRAME_BYTES: Long = 512 * 1024
+
+    /** Far more than a song has, broken and repeated ones too. */
+    private const val MAX_GAIN_FIELDS: Int = 100
 
     /** A comment block or packet this big holds pictures as text: skipped. */
     private const val MAX_COMMENT_BYTES: Long = 4L * 1024 * 1024
