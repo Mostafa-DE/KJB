@@ -15,6 +15,7 @@ import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.Confidence
 import app.lyrify.dupes.DuplicateGrouping
 import app.lyrify.huddle.CardSong
+import app.lyrify.library.FileNames
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -273,11 +274,8 @@ object DownloadFolders {
      */
     private val AUDIO_TOPS = setOf("Music", "Download", "Podcasts")
     private val VIDEO_TOPS = setOf("Movies", "Download", "DCIM")
-    private val NOT_IN_NAMES = Regex("""[\\/:*?"<>|\p{Cntrl}]""")
     private const val MAX_DEPTH = 4
     private const val MAX_NAME = 64
-    private const val MAX_FILE_NAME = 120
-    private const val MAX_FILE_NAME_BYTES = 200
     private const val FALLBACK = "download"
 
     /** A folder ("Music/KJB Downloads") for [kind]: a top folder it may use, then plain names, at most 4 deep. */
@@ -285,7 +283,7 @@ object DownloadFolders {
         val names = folder.split('/')
         val tops = if (kind == DlKind.AUDIO) AUDIO_TOPS else VIDEO_TOPS
         return names.size in 2..MAX_DEPTH && names.first() in tops && !(kind == DlKind.AUDIO && inAudiobooksFolder(folder)) &&
-            names.all { it.isNotBlank() && it == it.trim() && it.length <= MAX_NAME && it != "." && it != ".." && !NOT_IN_NAMES.containsMatchIn(it) }
+            names.all { it.isNotBlank() && it == it.trim() && it.length <= MAX_NAME && it != "." && it != ".." && !FileNames.NOT_IN_NAMES.containsMatchIn(it) }
     }
 
     /**
@@ -299,15 +297,11 @@ object DownloadFolders {
 
     /**
      * [name] (yt-dlp's) as a file name with the extension [ext] ([extension]): its own extension-like ending taken off,
-     * then no path or reserved signs, no leading dot, not too long.
+     * then safe on both phones ([FileNames.safe]).
      */
     fun safeName(name: String, ext: String): String {
         val stem = name.substringAfterLast('.', "").takeIf(EXTENSION_LIKE::matches)?.let { name.substringBeforeLast('.') } ?: name
-        val base = stem.replace(NOT_IN_NAMES, "_").replace(Regex("\\s+"), " ").trim { it == ' ' || it == '.' }.take(MAX_FILE_NAME)
-            // Counted as the disk counts a name too, in UTF-8 bytes, with room for " (2)" and a hidden ".part" (c5); never half a character.
-            .let { name -> generateSequence(name) { it.dropLast(1) }.first { it.toByteArray().size <= MAX_FILE_NAME_BYTES && it.lastOrNull()?.isHighSurrogate() != true } }
-            .trim()
-        return "${base.ifEmpty { FALLBACK }}.$ext"
+        return "${FileNames.safe(stem, FALLBACK)}.$ext"
     }
 
     /** [name] in [folder], or "Name (2).ext" and so on when a file already has it. */
