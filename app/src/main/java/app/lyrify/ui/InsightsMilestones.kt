@@ -25,9 +25,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,7 +74,6 @@ import app.lyrify.library.Album
 import app.lyrify.library.Song
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
-import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.LibraryCard
 import app.lyrify.stats.ListeningPeriod
@@ -92,7 +88,6 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.flow.first
-import kotlinx.datetime.toJavaYearMonth
 import kotlinx.datetime.toKotlinYearMonth
 
 // Insights' cards of what you keep and reach (the approved mockup, handoff/insights/preview-insights-v1.html): books and
@@ -545,7 +540,7 @@ internal fun monthText(month: YearMonth, today: YearMonth = YearMonth.now(), sho
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RecapStartCard(month: YearMonth, modifier: Modifier) {
+internal fun RecapStartCard(month: YearMonth, modifier: Modifier) {
     val nav = LocalNavigator.current
     val change = rememberSettingsChange()
     val done = { change { it.copy(nav = it.nav.copy(recapSeen = month.toKotlinYearMonth())) } }
@@ -573,22 +568,6 @@ private fun RecapStartCard(month: YearMonth, modifier: Modifier) {
                 ChromeIconButton(R.drawable.ic_close, close, { done() })
             }
         }
-    }
-}
-
-/** The recap card ([RecapStartCard]) as the first row of Library's [tab] list while [head] has it there. */
-fun LazyListScope.recapCard(tab: LibraryTab, head: LibraryHead) {
-    val month = head.recap?.takeIf { tab == head.opensOn } ?: return
-    item(key = "recap", contentType = "recap") {
-        RecapStartCard(month.toJavaYearMonth(), rowMotion(LocalReducedMotion.current).padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp, bottom = 4.dp))
-    }
-}
-
-/** The recap card as the first row of Library's [tab] grid (Albums, Books), whose sides are the grid's. */
-fun LazyGridScope.recapCard(tab: LibraryTab, head: LibraryHead) {
-    val month = head.recap?.takeIf { tab == head.opensOn } ?: return
-    item(key = "recap", span = { GridItemSpan(maxLineSpan) }, contentType = "recap") {
-        RecapStartCard(month.toJavaYearMonth(), rowMotion(LocalReducedMotion.current).padding(top = 8.dp, bottom = 4.dp))
     }
 }
 

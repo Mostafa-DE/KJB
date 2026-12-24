@@ -356,7 +356,7 @@ class HuddleScreenTest {
         assertEquals(2, Regex(Regex.escape("if (tab == head.opensOn && head.friends) item(key = \"huddle\"")).findAll(everywhere).count())
         assertTrue(File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap?.toKotlinYearMonth(), state.value?.friends.orEmpty().isNotEmpty(), state, inbox)"))
         // Each tab's list has it at its top, right under the month's recap card when that shows (in1's first row).
-        val lines = (File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText() + File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()).lines()
+        val lines = uiSources().filter { it.name in setOf("LibraryScreen.kt", "LibraryTabs.kt", "BooksScreen.kt") }.flatMap { it.readLines() }
         LibraryTab.entries.forEach { tab ->
             val row = lines.indexOfFirst { "huddleFriends(LibraryTab.$tab, head)" in it }
             assertTrue("$tab has the row", row > 0)

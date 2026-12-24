@@ -196,7 +196,7 @@ class ListeningScreenTest {
 
     @Test
     fun `the recap card sits first on every Library tab, only in Library itself, and opens the month's recap page`() {
-        val library = source("LibraryScreen.kt") + source("BooksScreen.kt")
+        val library = source("LibraryScreen.kt") + uiSources().single { it.name == "LibraryTabs.kt" }.readText() + source("BooksScreen.kt")
         val lines = library.lines()
         LibraryTab.entries.forEach { tab ->
             val at = lines.indexOfFirst { "recapCard(LibraryTab.$tab, head)" in it }
