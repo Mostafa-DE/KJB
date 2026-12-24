@@ -650,6 +650,26 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `the Camp's Play in the background of a song that cannot be read goes on in the Camp's silence`() {
+        playing()
+        following = true
+        camp.holds = true
+        states.inFront(false)
+        states.campPause()
+        after(1_000)
+        graph.formats.clear()
+        engine.seek(1, 0)
+        forget()
+        assertTrue(states.campPlay())
+        after(60_000)
+        assertTrue(engine.playWhenReady)
+        assertEquals(listOf("activate true", "silence stops", "activate true", "silence starts true"), asked)
+        songCame()
+        assertTrue(engine.running)
+        assertEquals(listOf("schedule 0 02 from 0"), starts)
+    }
+
+    @Test
     fun `a wait at a song's end with no silent sound to hold it keeps the session till it is over or the task is`() {
         camp.starts = false
         engine.setPauseAtEndOfItems(true)

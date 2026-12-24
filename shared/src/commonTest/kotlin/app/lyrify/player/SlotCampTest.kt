@@ -24,6 +24,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.song
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +72,21 @@ class SlotCampTest {
             override fun onEnded() = slot.stir()
         }) { slot.following }
 
+        val slot = SlotCamp(
+            camp,
+            engine,
+            core,
+            { states },
+            library,
+            flowOf(listOf(refs[1])),
+            hashOf = { song -> HASHES[refs.indexOf(song.ref)] },
+            preferred = { false },
+            lateMs = { 0 },
+            scope.backgroundScope,
+            sim["kit"].bootMs,
+            awakeNs = { scope.testScheduler.currentTime * 1_000_000 },
+        )
+
         /** Another app's sound plays: a session made KJB's stops it. */
         var others = false
 
@@ -109,22 +125,6 @@ class SlotCampTest {
             log = {},
             camp = slot,
         )
-        val slot: SlotCamp by lazy {
-            SlotCamp(
-                camp,
-                engine,
-                core,
-                { states },
-                library,
-                flowOf(listOf(refs[1])),
-                hashOf = { song -> HASHES[refs.indexOf(song.ref)] },
-                preferred = { false },
-                lateMs = { 0 },
-                scope.backgroundScope,
-                sim["kit"].bootMs,
-                awakeNs = { scope.testScheduler.currentTime * 1_000_000 },
-            )
-        }
 
         init {
             slot.connect()
@@ -338,6 +338,62 @@ class SlotCampTest {
     }
 
     @Test
+    fun `a Resume in the background onto a song this iPhone cannot read keeps KJB in the Camp`() = runTest {
+        val kit = pausedInBackground()
+        kit.graph.formats.clear()
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        kit.sim["wren"].camp.control(CampAction.PLAY)
+        wait(60_000)
+        assertFalse(kit.engine.isHeard)
+        assertTrue(kit.graph.running)
+        assertEquals(0, kit.given)
+        assertFalse(kit.tasked)
+        assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+        kit.states.inFront(true)
+        wait(1_000)
+        assertFalse("drop" in kit.link.thawCalls)
+    }
+
+    @Test
+    fun `in the background KJB is told as kept going from a song into the Camp's silence and back with no gap and no more once it ends`() = runTest {
+        val kit = listening()
+        kit.states.inFront(false)
+        val told = mutableListOf<Boolean>()
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { kit.engine.rendering.collect { told += it } }
+        // Into the Camp's next song, paused for everyone, and on.
+        wait(150_000)
+        assertEquals(refs[1].path, kit.playing)
+        kit.sim["wren"].camp.control(CampAction.PAUSE)
+        wait(60_000)
+        assertFalse(kit.engine.playWhenReady)
+        kit.sim["wren"].camp.control(CampAction.PLAY)
+        wait(15_000)
+        kit.assertInStep()
+        assertEquals(listOf(true), told)
+        kit.sim["wren"].camp.control(CampAction.PAUSE)
+        wait(5_000)
+        kit.sim["wren"].camp.end()
+        wait(5_000)
+        assertEquals(listOf(true, false), told)
+    }
+
+    @Test
+    fun `a call in the Camp's silence tells at once that KJB is not kept going whether iOS stopped the graph before its notice or not`() = runTest {
+        val kit = pausedInBackground()
+        assertTrue(kit.engine.rendering.value)
+        for (stopped in listOf(true, false)) {
+            if (stopped) kit.graph.running = false
+            kit.states.interruptionBegan(outputLost = false)
+            assertFalse(kit.engine.rendering.value, "in the call, stopped before: $stopped")
+            wait(5_000)
+            assertFalse(kit.engine.rendering.value, "later in the call, stopped before: $stopped")
+            kit.states.interruptionEnded(mayResume = true)
+            wait(1_000)
+            assertTrue(kit.engine.rendering.value, "after the call, stopped before: $stopped")
+        }
+    }
+
+    @Test
     fun `a Camp that ends while held in the background lets KJB rest and gives the session back`() = runTest {
         val kit = pausedInBackground()
         kit.sim["wren"].camp.end()
@@ -374,7 +430,7 @@ class SlotCampTest {
     }
 
     @Test
-    fun `a member's own Pause in the background is held to the cap and then leaves the Camp`() = runTest {
+    fun `a member's own Pause in the background is held to the cap and then leaves the Camp and a Play after it is heard`() = runTest {
         val kit = listening()
         kit.states.inFront(false)
         kit.states.pause()
@@ -385,6 +441,11 @@ class SlotCampTest {
         assertEquals(CampPhase.LEFT, kit.camp.view.value.phase)
         assertFalse(kit.graph.running)
         assertEquals(1, kit.given)
+        val at = kit.engine.positionMs
+        kit.states.play()
+        wait(1_000)
+        assertTrue(kit.engine.isHeard)
+        assertTrue(kit.engine.positionMs - at in 1..1_000, "from its place")
     }
 
     @Test

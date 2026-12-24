@@ -4,6 +4,8 @@ package app.lyrify.player
 
 import app.lyrify.huddle.CampFollower
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -326,6 +328,8 @@ class SlotEngine(
 
     /** Whether the graph renders ([NodeGraph.running]). */
     val running: Boolean get() = graph.running
+
+    val rendering: StateFlow<Boolean> = MutableStateFlow(false)
 
     /** Just after a start: asked to play a song it opened, and the graph did not start. A held start's let-go starts it. */
     val stalled: Boolean get() = sounds && !graph.running
