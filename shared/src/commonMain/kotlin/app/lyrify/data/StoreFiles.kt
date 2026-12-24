@@ -25,12 +25,19 @@ internal class SyncedMoves(fileSystem: FileSystem, private val sync: (Path) -> U
         Synced(file, super.openReadWrite(file, mustCreate, mustExist))
 
     /** The file at [path], open as [handle]. DataStore's flush comes before its last bytes do, so only the close syncs. */
-    private inner class Synced(private val path: Path, private val handle: FileHandle) : FileHandle(true) {
+    private inner class Synced(private val path: Path, private val handle: FileHandle) : FileHandle(handle.readWrite) {
+        /** Not all of it could be written: DataStore deletes it, so it needs no sync. */
+        private var short = false
+
         override fun protectedRead(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int): Int =
             handle.read(fileOffset, array, arrayOffset, byteCount)
 
-        override fun protectedWrite(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) =
+        override fun protectedWrite(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) = try {
             handle.write(fileOffset, array, arrayOffset, byteCount)
+        } catch (e: IOException) {
+            short = true
+            throw e
+        }
 
         override fun protectedFlush() = handle.flush()
 
@@ -40,7 +47,7 @@ internal class SyncedMoves(fileSystem: FileSystem, private val sync: (Path) -> U
 
         override fun protectedClose() {
             handle.close()
-            sync(path)
+            if (!short) sync(path)
         }
     }
 }
