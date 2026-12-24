@@ -93,20 +93,13 @@ fun lrcLines(text: String): List<LyricLine> {
 }
 
 private fun lrcLine(line: String): LyricLine? {
-    var rest = line
-    var time: Long? = null
-    while (true) {
-        val stamp = LINE_STAMP.find(rest) ?: break
-        LrcFormat.timeMs(stamp)?.let { at -> time = minOf(time ?: at, at) }
-        rest = rest.substring(stamp.range.last + 1)
-    }
-    val shown = rest.replace(WORD_STAMP, " ").replace(BRACKETS, " ").replace(CONTROL, " ").replace(SPACES, " ").trim()
+    // Its timestamps as the player reads them; they leave the text with the other brackets.
+    val time = LrcFormat.parseLrclib(line).minOfOrNull { it.timeMs }
+    val shown = line.replace(WORD_STAMP, " ").replace(BRACKETS, " ").replace(CONTROL, " ").replace(SPACES, " ").trim()
     val folded = fold(shown)
     return if (folded.isEmpty()) null else LyricLine(time, shown, folded)
 }
 
-/** A line's timestamp at its start: `[mm:ss]`, `[mm:ss.x]` to `[mm:ss.xxx]`, also with `:` before the fraction. */
-private val LINE_STAMP = Regex("""^\s*\[(\p{Nd}{1,4}):(\p{Nd}{1,2})(?:[.:](\p{Nd}{1,3}))?]""")
 private val WORD_STAMP = Regex("""<\d{1,4}:\d{1,2}(?:[.:]\d{1,3})?>""")
 private val BRACKETS = Regex("""\[[^\[\]]*]""")
 private val CONTROL = Regex("""\p{Cc}""")
@@ -412,10 +405,11 @@ class SqliteLyricsIndexStore(
         const val NAME: String = "search.db"
 
         /**
-         * Bump on any change to the tables or to [fold]: the index is then read again from the `.lrc` files. 2: the
-         * unicode61 tokenizer in place of simple.
+         * Bump on any change to the tables, to [fold] or to what [lrcLines] reads: the index is then read again from the
+         * `.lrc` files. 2: the unicode61 tokenizer in place of simple. 3: times as the player reads them, past hidden
+         * characters.
          */
-        const val SCHEMA: Int = 2
+        const val SCHEMA: Int = 3
 
         /** Lines a song may have in the index: its place takes the docid's low 16 bits. */
         const val MAX_LINES: Int = 2_000

@@ -57,17 +57,13 @@ object LrcFormat {
     }
 
     /**
-     * Timed lines of LRCLIB synced lyrics, sorted by time (stable). A line with several
-     * timestamps becomes one line per timestamp; header tags, untimed text and timestamps whose
-     * digits make no number ([timeMs]) are dropped.
+     * Timed lines of LRCLIB synced lyrics, sorted by time (stable). Invisible characters go first, in the timestamps as in
+     * the words, so what KJB writes reads back the same. A line with several timestamps becomes one line per timestamp;
+     * header tags, untimed text and timestamps whose digits make no number ([timeMs]) are dropped. [stampOf] reads the
+     * timestamp a piece of a line starts with: a regex on Android copies all it is handed, so it never gets the line, as
+     * one with 800,000 times would take an hour.
      */
-    fun parseLrclib(synced: String): List<LrcLine> = parseLrclib(synced, ::stamp)
-
-    /**
-     * [parseLrclib] with [stampOf] reading the timestamp a piece of a line starts with. A regex on Android copies all it is
-     * handed, so it never gets the line: one with 800,000 times would take an hour.
-     */
-    internal fun parseLrclib(synced: String, stampOf: (piece: String) -> MatchResult?): List<LrcLine> =
+    fun parseLrclib(synced: String, stampOf: (piece: String) -> MatchResult? = ::stamp): List<LrcLine> =
         synced.removePrefix("\uFEFF").lineSequence().flatMap { parseLrclibLine(it.replace(UNPRINTABLE, ""), stampOf) }.sortedBy { it.timeMs }.toList()
 
     internal fun stamp(piece: String): MatchResult? = LRCLIB_STAMP.matchAt(piece, 0)
@@ -99,7 +95,8 @@ object LrcFormat {
 
     /**
      * The time of an LRCLIB [stamp] by its minutes, seconds and fraction, where `.5` is half a second: tenths, hundredths
-     * or thousandths by digit count. Null for digits that make no number: those of two characters each, as a mathematical 0.
+     * or thousandths by how many digits it has. Null for digits that make no number: those of two characters each, as a
+     * mathematical 0.
      */
     fun timeMs(stamp: MatchResult): Long? {
         val (minutes, seconds, fraction) = stamp.destructured

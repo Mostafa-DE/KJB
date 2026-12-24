@@ -98,7 +98,9 @@ class ShareTest {
         assertEquals(LyricsShare.SYNCED, lyricsShare(synced, null))
         assertEquals(LyricsShare.PLAIN, lyricsShare("First made-up line\nSecond made-up line\n", entry(LyricsStatus.EXISTING_PLAIN)))
         // A time that makes no number, on its own line and beside one that does.
-        assertEquals(LyricsShare.SYNCED, lyricsShare("[0:\uD835\uDFCE]First made-up line\n[00:04.00][0:\uD835\uDFCE]Second made-up line\n", null))
+        val untold = "[0:\uD835\uDFCE]First made-up line\n[00:04.00][0:\uD835\uDFCE]Second made-up line\n"
+        assertEquals(LyricsShare.SYNCED, lyricsShare(untold, null))
+        assertEquals("Paper Lantern\n\nSecond made-up line", lyricsText("Paper Lantern", null, untold))
         // LRCLIB's plain lyrics, which the player shows without a file.
         assertEquals(LyricsShare.PLAIN, lyricsShare(null, entry(LyricsStatus.PLAIN_ONLY, lrclibId = 42)))
     }

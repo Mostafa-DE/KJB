@@ -259,7 +259,7 @@ class EmbeddedLyricsTest {
         assertEquals("Made-up [0:04] dawn", lines.first().text)
     }
 
-    // The test above holds the work; the minute is a guard against a line that never ends, on the JVM and the iPhone.
+    // The test above holds the work; the minute only catches a line that never ends, on the JVM and the iPhone.
     @Test
     fun `a line of lyrics with a great many times is read`() {
         val (read, took) = measureTimedValue { EmbeddedLyrics.fromText("[0:0]".repeat(100_000) + "dawn") }

@@ -3,6 +3,7 @@ package app.lyrify.huddle
 import app.lyrify.SecureRandom
 import app.lyrify.data.LyricsStatus
 import app.lyrify.lyrics.LrcFormat
+import app.lyrify.lyrics.LrcLine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -1197,8 +1198,12 @@ class CardsTest {
         val share = Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file), CardLyrics(untold, LyricsStatus.SYNCED))
         val read = listOf((Messages.decode(Messages.encode(share)) as Message.Share).lyrics) +
             listOf("", "\u200B").map { between -> Messages.lyrics(untold.replace("[0:", "$between[0:"), lantern.durationMs, null) }
-        // Only the times: the iPhone's patterns know no such digit, so there it stays in the words.
-        for (lyrics in read) assertEquals(listOf(1_000L, 2_000L, 3_000L), LrcFormat.parseLrclib(lyrics!!.lrc).map { it.timeMs })
+        // The iPhone's patterns know no such digit, so there it stays in the words.
+        val dawn = if (Regex("""\p{Nd}""").containsMatchIn("\uD835\uDFCE")) "Made-up dawn" else "[0:\uD835\uDFCE]Made-up dawn"
+        val lines = listOf(LrcLine(1_000, dawn), LrcLine(2_000, "Made-up noon"), LrcLine(3_000, "Made-up dusk"))
+        for (lyrics in read) assertEquals(lines, LrcFormat.parseLrclib(lyrics!!.lrc))
+        val hidden = Messages.lyrics(untold.replace("[0:\uD835\uDFCE]", "\u200B[00:04.000]"), lantern.durationMs, null)
+        assertEquals(lines.map { it.copy(text = it.text.substringAfter(']')) } + LrcLine(4_000, "Made-up dawn"), LrcFormat.parseLrclib(hidden!!.lrc))
     }
 
     @Test

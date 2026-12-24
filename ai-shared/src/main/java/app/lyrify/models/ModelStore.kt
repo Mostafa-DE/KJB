@@ -174,8 +174,9 @@ object RangeResume {
         val match = header?.trim()?.let(CONTENT_RANGE::matchEntire) ?: return null
         val (first, last, total) = match.destructured
         if (first.isEmpty()) return ContentRange(null, null, total.toLongOrNull())
-        val range = ContentRange(first.toLong(), last.toLong(), total.toLongOrNull())
-        return range.takeIf { last.toLong() >= first.toLong() }
+        val from = first.toLongOrNull() ?: return null
+        val to = last.toLongOrNull() ?: return null
+        return ContentRange(from, to, total.toLongOrNull()).takeIf { to >= from }
     }
 
     /** The response ([code], its `Content-Range` and length) to a request from [offset] for a file of [expected] bytes. */

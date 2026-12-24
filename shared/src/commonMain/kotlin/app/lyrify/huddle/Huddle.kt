@@ -95,7 +95,7 @@ class Huddle(
     private val photos: HuddlePhotos,
     /** Whether a photo opens as a picture on this phone: one that does not is kept as none. */
     private val opens: (NowCover) -> Boolean,
-    /** The message an opened box holds; one it throws on counts as one that does not open. */
+    /** The message an opened box holds; one it throws an [IllegalArgumentException] on counts as one that does not open. */
     private val decode: (ByteArray) -> Message? = Messages::decode,
 ) {
     /** Friends' newest nows, by friend id: in memory only. */
