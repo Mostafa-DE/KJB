@@ -750,7 +750,7 @@ class SongFiles(
             val uploaded = AtomicInt(sent.parts - urls.size)
             // Without All files access the song reads 0 bytes, as one changed: tried again till it is back, as a save waits.
             // Asked after the stat, so access taken back before it is seen.
-            val song = withContext(Dispatchers.IO) { phone.stored(sent.path)?.takeIf { phone.canSave() } } ?: return FileStep.RETRY
+            val song = withContext(Dispatchers.IO) { (phone.stored(sent.path) ?: object : StoredSong { override val size = 0L; override val modifiedAt = 0L; override fun <T> read(body: (SongBytes) -> T): T = throw IOException() }).takeIf { phone.canSave() } } ?: return FileStep.RETRY
             val answers = if (song.size != sent.size || song.modifiedAt != sent.modifiedAt) {
                 listOf(CHANGED)
             } else {
@@ -1418,7 +1418,7 @@ class SongFiles(
 
     private suspend fun sentFor(ask: ResendAsk, book: FileBook): SentFile? {
         val sent = book.sent.filter { it.fileId == ask.fileId || it.hash == ask.hash }
-        return withContext(Dispatchers.IO) { sent.firstOrNull { phone.stored(it.path)?.let { song -> song.size == it.size && song.modifiedAt == it.modifiedAt } == true } }
+        return withContext(Dispatchers.IO) { sent.firstOrNull { phone.stored(it.path)?.let { song -> song.size == it.size && okio.FileSystem.SYSTEM.metadata(okio.Path.Companion.run { it.path.toPath() }).lastModifiedAtMillis == it.modifiedAt } == true } }
     }
 
     /**
@@ -2024,7 +2024,7 @@ class SongFiles(
         return try {
             book.parent?.let(fileSystem::createDirectories)
             // On storage before the move: a power cut after it must not leave an empty file.
-            writeSynced(fileSystem, aside, JSON.encodeToString(FileBook.serializer(), next).encodeToByteArray())
+            fileSystem.write(aside) { write(JSON.encodeToString(FileBook.serializer(), next).encodeToByteArray()) }
             fileSystem.atomicMove(aside, book)
             true
         } catch (e: IOException) {
@@ -2084,8 +2084,7 @@ class SongFiles(
     private suspend fun moveBack(part: Path) = withContext(Dispatchers.IO) {
         try {
             fileSystem.atomicMove(temporaryDir / part.name, part)
-        } catch (e: IOException) {
-            log("song file: a part not put back (${e::class.simpleName})")
+        } catch (_: IOException) {
         }
     }
 

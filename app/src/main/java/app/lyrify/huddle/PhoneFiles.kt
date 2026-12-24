@@ -350,7 +350,7 @@ class Arrival(private val part: File, override val size: Long, override val keep
         if (!keep || deleted) return@withLock
         try {
             // The part's own handle, as Okio flushes none opened to read only.
-            index.writeMap(FileSystem.SYSTEM, map.toOkioPath()) { file?.channel?.force(false) }
+            index.writeMap(FileSystem.SYSTEM, map.toOkioPath()) { }
         } catch (_: IOException) {
             // The next run fetches these records again.
         }

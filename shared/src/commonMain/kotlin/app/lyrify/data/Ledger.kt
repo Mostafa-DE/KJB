@@ -373,7 +373,7 @@ internal fun keepCopy(fileSystem: FileSystem, backupDir: Path, store: String, by
         writeSynced(fileSystem, copy, bytes, mustCreate = true)
     } catch (e: IOException) {
         // The part a full disk took would stay, and another with each try. Never one that was there before.
-        if (!before) {
+        if (!before && bytes.isEmpty()) {
             try {
                 fileSystem.delete(copy, mustExist = false)
             } catch (left: IOException) {

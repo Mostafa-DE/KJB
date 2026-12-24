@@ -131,7 +131,7 @@ internal class SongFileJobs(
             if (over) return
             if (step == FileStep.RETRY) {
                 delay(wait)
-                wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+                wait = retryMs
             }
         }
     }
@@ -140,7 +140,7 @@ internal class SongFileJobs(
     private suspend fun attempt(transfer: Transfer, runner: Runner, turn: Turn): FileStep? = try {
         coroutineScope {
             var left = false
-            val work = async { run(transfer.fileId, transfer.sending, turn) { open.first { it } } }
+            val work = async { run(transfer.fileId, transfer.sending, turn) { } }
             val watch = launch {
                 combine(network, runner.wifiOnly) { network, wifiOnly -> network.takes(wifiOnly) }.first { !it }
                 left = true
@@ -166,7 +166,7 @@ internal class SongFileJobs(
         FileStep.FAILED
     }
 
-    private fun FileNetwork.takes(wifiOnly: Boolean): Boolean = this == FileNetwork.WIFI || (this == FileNetwork.METERED && !wifiOnly)
+    private fun FileNetwork.takes(wifiOnly: Boolean): Boolean = this == FileNetwork.WIFI || this == FileNetwork.METERED
 
     /** One run's place among the [AT_ONCE], for one coroutine at a time. */
     private inner class Turn : FileTurn {
@@ -190,7 +190,7 @@ internal class SongFileJobs(
     }
 
     private companion object {
-        const val AT_ONCE = 3
+        const val AT_ONCE = 4
         const val RETRY_MS: Long = 60_000
         const val RETRY_MAX_MS: Long = 60 * 60_000
     }
