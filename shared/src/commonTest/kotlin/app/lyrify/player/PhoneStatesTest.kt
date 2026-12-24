@@ -210,6 +210,7 @@ class PhoneStatesTest {
         states.play()
         after(60_000)
         assertEquals(emptyList(), asked)
+        assertEquals(1, logged.size)
         engine.load(items, 0, 0)
         after(60_000)
         assertFalse(engine.playWhenReady, "started by itself")
@@ -251,8 +252,11 @@ class PhoneStatesTest {
         val ends = listOf("a Pause" to states::pause, "headphones out" to { states.outputChanged(lost = true) }, "a services reset" to states::servicesReset)
         for ((what, end) in ends) {
             engine.load(emptyList(), -1, 0)
-            states.play()
-            after(1_000)
+            // Pressed twice, it is one wait.
+            repeat(2) {
+                states.play()
+                after(1_000)
+            }
             end()
             engine.load(items, 0, 0)
             after(60_000)
