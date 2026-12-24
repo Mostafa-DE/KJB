@@ -47,7 +47,10 @@ interface NodeGraph {
     /** Speed [rate] and [pitch] (1: as recorded); with [keepPitch] off both change together (varispeed). */
     fun setRate(rate: Float, pitch: Float, keepPitch: Boolean)
 
-    /** [slot]'s last render; null while it does not play. Before a start [play] set in the future, its frame is negative. */
+    /**
+     * [slot]'s last render; null while it does not play. Before a start [play] set in the future, its frame is negative; past
+     * its segment's end it goes on counting till [stop], as [SlotEngine.tick] ends a song by it.
+     */
     fun lastRender(slot: Int): Render?
 
     /** From a render to the speaker: the output's latency, its IO buffer and the speed unit's own, in microseconds. */
@@ -116,6 +119,7 @@ private const val END_MARGIN_US: Long = 100_000
 class SlotEngine(
     private val graph: NodeGraph,
     private val listener: SlotListener,
+    private val log: (String) -> Unit = {},
     private val following: () -> Boolean = { false },
 ) : PlayerPort {
     /** What a slot holds of song [uid]: from its [fromFrame] on, from the slot's player time 0. */
@@ -272,7 +276,11 @@ class SlotEngine(
         val segment = current ?: return@entry
         val render = rendered(segment) ?: return@entry
         failedInARow = 0
-        if (!(mutant == 45) && heard(segment, render, (if ((mutant == 46)) -300_000L else graph.pathDelayUs + END_MARGIN_US)) > segment.format.frames) return@entry probeEnd(segment)
+        if (heard(segment, render, graph.pathDelayUs + END_MARGIN_US) > segment.format.frames) {
+            log("no done for song ${segment.uid}, ended by the tick")
+            // The stop cuts nothing: it ends the slot alone, and what the slot rendered plays out.
+            return@entry ended(segment)
+        }
         lookAhead()
     }
 

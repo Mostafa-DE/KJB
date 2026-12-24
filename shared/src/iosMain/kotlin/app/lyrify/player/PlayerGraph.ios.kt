@@ -50,7 +50,7 @@ internal class IosPlayerGraph(
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing.asStateFlow()
 
-    val engine = SlotEngine(nodes, Follower(), following)
+    val engine = SlotEngine(nodes, Follower(), log, following)
 
     private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) { engine.setPlayWhenReady(false) }
 

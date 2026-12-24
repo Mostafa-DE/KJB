@@ -25,7 +25,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * AVAudioEngine's graph as [SlotEngine] drives it, rendered by hand and measured sample by sample (I3-D8). Each fixture
@@ -299,15 +301,27 @@ class AvNodeGraphIosTest {
         output.assertOneTone(heard.first + 3_000..heard.last - 3_000)
     }
 
+    /** [play] till a segment's done came: AVAudioPlayerNode was seen to leave one out, so it is played again, 5 times at most. */
+    private fun playedUntilDone(done: () -> Boolean, play: () -> Unit) {
+        repeat(5) {
+            graph.stop(0)
+            play()
+            if (mainUntil(within = 3.seconds, turns = 300, done = done)) return
+            println("no done in try ${it + 1}")
+        }
+        fail("never done")
+    }
+
     @Test
     fun `the completion handler runs on the main thread`() {
         val onMain = mutableListOf<Boolean>()
-        assertNotNull(graph.open(path("first-48-mono.wav")), "not opened")
-        graph.schedule(0, path("first-48-mono.wav"), 0) { onMain += NSThread.isMainThread }
-        graph.play(0, null)
-        output.render(40)
-        assertEquals(emptyList(), onMain, "run before the main queue was")
-        assertTrue(mainUntil { onMain.isNotEmpty() }, "never done")
+        playedUntilDone(onMain::isNotEmpty) {
+            assertNotNull(graph.open(path("first-48-mono.wav")), "not opened")
+            graph.schedule(0, path("first-48-mono.wav"), 0) { onMain += NSThread.isMainThread }
+            graph.play(0, null)
+            output.render(40)
+            assertEquals(emptyList(), onMain, "run before the main queue was")
+        }
         assertEquals(listOf(true), onMain)
     }
 
@@ -323,8 +337,7 @@ class AvNodeGraphIosTest {
         graph.stop(0)
         start("stopped at its end", 40)
         graph.stop(0)
-        start("played", 40)
-        assertTrue(mainUntil { done.isNotEmpty() }, "never done")
+        playedUntilDone(done::isNotEmpty) { start("played", 40) }
         graph.stop(0)
         start("the engine stopped", 10)
         output.engine.stop()
@@ -351,9 +364,13 @@ class AvNodeGraphIosTest {
 
     @Test
     fun `a read right after a stop and a play sees no render`() {
+        load("first-48-mono.wav")
+        engine.setPlayWhenReady(true)
+        assertNull(graph.lastRender(0), "the render before the first play")
+        engine.setPlayWhenReady(false)
+
         load("first-48-mono.wav", "second-48-mono.wav")
         engine.setPlayWhenReady(true)
-        assertNull(graph.lastRender(0))
         output.render(3)
         val first = assertNotNull(graph.lastRender(0), "nothing rendered")
         assertTrue(first.frame > 0, "$first")
@@ -602,6 +619,55 @@ class AvNodeGraphIosTest {
         assertTrue(abs(on - 94 * 512 * 44_100L / 48_000) <= 512, "$on frames on")
     }
 
+    /**
+     * What came out of first-48-mono.wav from its first sample on, played at [rate] and at [last] from 2,048 frames before its
+     * end, then [after] its last frame was rendered.
+     */
+    private fun heardPastItsEnd(rate: Float, last: Float, keepPitch: Boolean, after: () -> Unit = {}): List<Float> {
+        renderedBy(512)
+        graph.setRate(rate, 1f, keepPitch)
+        val frames = assertNotNull(graph.open(path("first-48-mono.wav"))).frames
+        graph.schedule(0, path("first-48-mono.wav"), 0) {}
+        graph.play(0, null)
+        output.render()
+        fun past(): Long = assertNotNull(graph.lastRender(0)).frame - frames
+        fun renderTo(left: Long) = assertTrue((0..100).any { (past() >= -left).also { there -> if (!there) output.render() } }, "never $left from its end")
+        renderTo(2_048)
+        graph.setRate(last, 1f, keepPitch)
+        renderTo(0)
+        // The speed unit's own part of the path, less what was rendered past the end.
+        val held = (graph.pathDelayUs - graph.ioBufferUs - AVAudioSession.sharedInstance().outputLatency * 1e6) * 48_000 / 1e6 - past() / last
+        val end = output.span.last
+        after()
+        output.render(64)
+        val heard = output.left.drop(output.span.first)
+        assertTrue(output.span.last - end > held - 600, "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, not some $held")
+        return heard
+    }
+
+    @Test
+    fun `a slot stopped right after its song's last frame is heard to its end all the same`() {
+        for (keepPitch in listOf(true, false)) for ((rate, last) in listOf(1f to 1f, 1.04f to 1.04f, 2f to 1f)) {
+            val whole = heardPastItsEnd(rate, last, keepPitch)
+            val stopped = heardPastItsEnd(rate, last, keepPitch) { graph.stop(0) }
+            assertEquals(whole.size, stopped.size, "at $rate then $last, pitch kept $keepPitch")
+            assertEquals(-1, whole.zip(stopped).indexOfFirst { (a, b) -> abs(a - b) > 1e-3f }, "at $rate then $last, pitch kept $keepPitch")
+        }
+    }
+
+    @Test
+    fun `a song of another rate started right after a stop leaves the end of the one before whole`() {
+        val whole = heardPastItsEnd(1f, 1f, keepPitch = true).dropLastWhile { abs(it) <= OfflineOutput.HEARD }
+        val both = heardPastItsEnd(1f, 1f, keepPitch = true) {
+            graph.stop(0)
+            assertNotNull(graph.open(path("first-44-stereo.wav")))
+            graph.schedule(0, path("first-44-stereo.wav"), 0) {}
+            graph.play(0, null)
+        }
+        assertEquals(-1, whole.zip(both).indexOfFirst { (a, b) -> abs(a - b) > 1e-3f }, "of ${whole.size} samples")
+        assertTrue(both.drop(whole.size).count { abs(it) > OfflineOutput.HEARD } > 10_000, "the next song was not heard")
+    }
+
     @Test
     fun `a song shorter than a render plays and the next one after it`() {
         FileSystem.SYSTEM.createDirectories(folder)
@@ -745,12 +811,15 @@ class AvNodeGraphIosTest {
         assertEquals(512, apart(5_120, listOf(5_632)))
         assertEquals(-512, apart(5_120, listOf(4_608)))
         assertEquals(0, apart(5_120, listOf(4_608, 5_120)), "a render inside the first read")
+        assertEquals(0, apart(5_120, listOf(4_608, 5_120, 4_608, 5_120)), "a render inside the first two reads")
         // The other slot has rendered its part, this one has not yet.
         var renders = 0
         assertEquals(0, clocksApart({ 5_120L + renders * 512 }, { 5_120L + maxOf(renders, 1) * 512 }, { renders++ }), "read inside a render")
-        // Each read of the one slot finds one more render: no read can be taken.
+        renders = 0
+        assertEquals(512, clocksApart({ 5_632L + renders * 512 }, { 5_120L + maxOf(renders, 1) * 512 }, { renders++ }), "0 only inside a render")
+        // Each read of the one slot finds one more render: the last one is taken as it is.
         var held = 4_608L
-        assertEquals(0, clocksApart({ held.also { held += 512 } }, { held - 1_024 }, {}), "a render inside every read")
+        assertEquals(512, clocksApart({ held.also { held += 512 } }, { held - 1_024 }, {}), "a render inside every read")
     }
 
     private fun assertEquals(expected: Int, actual: Int, within: Int) = assertTrue(abs(expected - actual) <= within, "expected $expected within $within, was $actual, ${output.heard()}")

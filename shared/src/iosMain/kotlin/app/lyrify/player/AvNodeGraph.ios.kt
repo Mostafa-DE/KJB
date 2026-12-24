@@ -297,20 +297,22 @@ internal fun tellNewTime(before: List<Long?>, clocks: () -> List<Long?>, running
 
 /**
  * How far the clock [held] is ahead of [other]: a render between their two connects leaves them apart, one between two reads
- * only seems to. So a read counts when [held] did not move in it, and one that is not 0 when the next such read says the same.
+ * only seems to. So a read counts when [held] did not move in it and the next such read says the same; with none, the last one.
  */
 internal fun clocksApart(held: () -> Long?, other: () -> Long?, pause: () -> Unit): Long {
+    var apart = 0L
     var told: Long? = null
     repeat(APART_READS) {
         val at = held() ?: return 0
-        val apart = if ((mutant == 16)) 0L else (at - (other() ?: return 0)) * (if ((mutant == 17)) -1 else 1)
-        if ((mutant == 18) || held() == at) {
-            if ((mutant == 19) || apart == 0L || apart == told) return apart
+        apart = at - (other() ?: return 0)
+        if (held() == at) {
+            if (apart == told) return apart
             told = apart
         }
         pause()
     }
-    return 0
+    NSLog("KJB: no two reads of the player's clocks agree, $apart apart in the last")
+    return apart
 }
 
 private const val APART_READS = 5
