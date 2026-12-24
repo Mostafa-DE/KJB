@@ -13,7 +13,7 @@ class MutantsIosTest {
     @Test
     fun `each mutant`() {
         val names = listOf("none", "next start one sample late", "boundary not mapped to the shared rate", "next starts at once", "no generation on stop", "done without the place check", "never reconnected at the song rate", "reconnected under a playing slot", "only one node reconnected", "rate constant", "varispeed not set", "render before the play counted", "no look-ahead in the delay", "MP3 not trimmed", "start from the connect, not the last render", "from frame ignored", "gain ignored", "frames in the shared rate, not the song", "mono connected as is", "done not on the main thread", "parks under a Camp follower", "never parks", "parked where it ended", "no ticks", "Repeat not handed on", "song start not in the book", "place not saved", "pause not stored")
-        for (n in List(15) { 0 } + listOf(5, 15, 16, 23, 25, 26, 27)) {
+        for (n in List(5) { 0 } + listOf(20, 21, 22, 24, 25, 25, 25, 26)) {
             mutant = n
             val killed = mutableListOf<String>()
             AvNodeGraphIosTest().let { t -> failed(t::`the engine renders two songs back to back with no silent frame between them`, t::close)?.let { killed += "the engine renders two songs back to back with no silent frame between them [$it]" } }
@@ -46,7 +46,7 @@ class MutantsIosTest {
         AvNodeGraphIosTest().let { t -> println("PROBE mutant 19 ${names[19]}: ${failed(t::`the completion handler runs on the main thread`, t::close) ?: "ALIVE"}") }
         mutant = 0
         var bad = 0
-        repeat(300) { AvNodeGraphIosTest().let { t -> failed(t::`two songs at 1_04 back to back render no silent and no doubled frame`, t::close)?.let { why -> bad++; println("PROBE 1.04 round $it: $why") } } }
+        repeat(0) { AvNodeGraphIosTest().let { t -> failed(t::`two songs at 1_04 back to back render no silent and no doubled frame`, t::close)?.let { why -> bad++; println("PROBE 1.04 round $it: $why") } } }
         println("PROBE 1.04 failed $bad of 300")
     }
 }

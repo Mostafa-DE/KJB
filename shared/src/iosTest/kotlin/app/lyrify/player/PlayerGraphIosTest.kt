@@ -104,9 +104,10 @@ class PlayerGraphIosTest {
         val first = player()
         first.playBoth()
         until("in the second song") { first.engine.index == 1 && first.engine.positionMs > 50 }
+        assertEquals(1, first.core.book.value.current?.index, "the book is not on the song playing")
         first.setPlayWhenReady(false)
         val at = first.engine.positionMs
-        until("the place stored") { storedMs() == at }
+        until("the queue and the place stored") { FileSystem.SYSTEM.exists(folder / "queues.json") && storedMs() == at }
         closed()
 
         val second = player()
