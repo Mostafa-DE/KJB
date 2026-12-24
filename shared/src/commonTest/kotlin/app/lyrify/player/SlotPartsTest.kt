@@ -1,0 +1,229 @@
+package app.lyrify.player
+
+import app.lyrify.books.BookPlace
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStorage
+import app.lyrify.books.BookStore
+import app.lyrify.books.bookSource
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.library.song
+import app.lyrify.settings.RememberPlace
+import app.lyrify.settings.Settings
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The sleep timer, a song's own speed and place, the part repeating and a book, on the iPhone's [SlotEngine] over a fake
+ * graph, wired as IosPlayerGraph wires them. Made-up names only.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SlotPartsTest {
+    private val songs = (1..3).map { song("Music/Harbour Glass/0$it Paper Lantern $it.flac", album = "Harbour Glass", track = it, durationMs = 180_000) }
+
+    private class Rig(private val test: TestScope, songs: List<Song>, private val state: SongState = SongState(), private val marks: (Library) -> BookState = { BookState() }) {
+        val library = Library.of(songs, Settings())
+        val graph = SlotEngineTest.FakeNodeGraph().apply { songs.forEach { formats[it.path] = SongFormat(48_000, it.durationMs * 48) } }
+        val core = PlayerCore(
+            object : QueueStorage {
+                override suspend fun load() = QueueBook() to Repeat.OFF
+
+                override suspend fun saveBook(book: QueueBook) = true
+
+                override suspend fun savePlace(place: PlaybackPlace) = Unit
+            },
+            test.backgroundScope,
+            { test.currentTime },
+        )
+        val extras = PlayerExtras(
+            object : SongStateStorage {
+                override suspend fun load() = state
+
+                override suspend fun save(state: SongState) = true
+            },
+            test.backgroundScope,
+        )
+        val books = BookStore(
+            object : BookStorage {
+                override suspend fun load() = marks(library)
+
+                override suspend fun save(state: BookState) = true
+            },
+            test.backgroundScope,
+        )
+        val speeds = mutableListOf<Float>()
+        val said = mutableListOf<ExtrasSaid>()
+        val engine: SlotEngine = SlotEngine(
+            graph,
+            object : SlotListener {
+                override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                    if (!lap) core.change { it.at(uid, core.now()) }
+                    parts.songStarted(uid, lap, natural)
+                }
+
+                override fun onSeeked(fromMs: Long, toMs: Long) = parts.seeked(toMs)
+
+                override fun onPlayingChanged(playing: Boolean) = parts.playingChanged(playing)
+
+                override fun onEnded() {
+                    engine.setPlayWhenReady(false)
+                    engine.seek(0, 0)
+                    parts.ended()
+                }
+            },
+        )
+        private val parts: SlotParts = SlotParts(
+            engine, core, MutableStateFlow(LibraryState.Ready(library)), extras, books,
+            campSpeed = MutableStateFlow(null),
+            mode = { RememberPlace.ALL_SONGS },
+            play = engine::setPlayWhenReady,
+            speedChanged = { speeds += engine.speed },
+            ticks = { test.currentTime },
+        )
+        private val bridge = QueueBridge(engine) {
+            engine.setPlayWhenReady(false)
+            parts.queueStopped()
+        }
+
+        fun play(source: QueueSource, index: Int = 0) {
+            test.backgroundScope.launch { parts.run() }
+            test.backgroundScope.launch { extras.said.collect { said += it } }
+            test.runCurrent()
+            core.change { it.play(library.all.map(Song::ref), index, source, now = 1).book }
+            bridge.sync(core.book.value, library.resolver::find)
+            engine.setPlayWhenReady(true)
+            test.runCurrent()
+        }
+
+        /** The song playing taken out of the queue. */
+        fun remove() {
+            core.change { book -> book.removeUids(book.currentId!!, listOf(engine.loaded[engine.index])) }
+            bridge.sync(core.book.value, library.resolver::find)
+            test.runCurrent()
+        }
+
+        /** Slot [slot] rendered [ms] of what it was given, and the player's tick after it. */
+        fun rendered(ms: Long, slot: Int = 0) {
+            graph.render(slot, ms * 48, atNs = graph.nowNs + 1_000)
+            engine.tick()
+            test.runCurrent()
+        }
+
+        /** The song on slot 0 played to its end. */
+        fun toTheEnd() {
+            graph.finish(0)
+            graph.deliver()
+            test.runCurrent()
+        }
+    }
+
+    private val album = QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass")
+
+    @Test
+    fun eachSongPlaysAtItsOwnSpeedAndTheScreensHearOfIt() = runTest {
+        val rig = Rig(this, songs, SongState(speeds = mapOf(songs[1].path to Speed(1.5f), songs[2].path to Speed(0.5f, keepPitch = false))))
+        rig.play(album)
+        rig.engine.seek(1, 0)
+        runCurrent()
+        assertEquals(1.5f, rig.engine.speed)
+        assertEquals("rate 1.5 1.0 true", rig.graph.calls.last { it.startsWith("rate") })
+        rig.engine.seek(2, 0)
+        runCurrent()
+        // Its pitch goes with its speed: the graph's varispeed.
+        assertEquals("rate 0.5 0.5 false", rig.graph.calls.last { it.startsWith("rate") })
+        assertEquals(listOf(1f, 1.5f, 0.5f), rig.speeds)
+    }
+
+    @Test
+    fun aSongGoesOnFromItsKeptPlaceAndAPauseKeepsTheNewOne() = runTest {
+        val rig = Rig(this, songs, SongState(places = mapOf(songs[1].path to 60_000L)))
+        rig.play(album)
+        rig.engine.seek(1, 0)
+        assertEquals(60_000L, rig.engine.positionMs)
+        runCurrent()
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Resumed(songs[1].path, 60_000)), rig.said)
+        rig.rendered(10_000)
+        rig.engine.setPlayWhenReady(false)
+        assertEquals(70_000L, rig.extras.state.value.places[songs[1].path])
+    }
+
+    @Test
+    fun thePartRepeatingGoesBackToItsStart() = runTest {
+        val rig = Rig(this, songs, SongState(part = AbPart(songs[0].path, 10_000, 20_000)))
+        rig.play(album)
+        rig.rendered(19_000)
+        assertEquals(19_000L, rig.engine.positionMs)
+        rig.rendered(20_000)
+        advanceTimeBy(1_001)
+        assertEquals(10_000L, rig.engine.positionMs)
+    }
+
+    @Test
+    fun theSleepTimersLastSongFadesOutAndPausesAtTheNextOnesStart() = runTest {
+        // The next one has a kept place too: it waits at its start all the same.
+        val rig = Rig(this, songs, SongState(places = mapOf(songs[1].path to 60_000L)))
+        rig.play(album)
+        rig.extras.sleep.value = sleepAfter(1)
+        rig.rendered(176_000)
+        advanceTimeBy(1_001)
+        assertTrue(rig.engine.volume < 0.05f, "4 s from the end the volume is ${rig.engine.volume}")
+        rig.toTheEnd()
+        assertFalse(rig.engine.playWhenReady)
+        assertEquals(1 to 0L, rig.engine.index to rig.engine.positionMs)
+        assertEquals(1f, rig.engine.volume)
+        assertNull(rig.extras.sleep.value)
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.SleepEnded), rig.said)
+    }
+
+    @Test
+    fun theQueuesEndWaitsAtTheFirstSongsStartAndEndsATimerBySongs() = runTest {
+        val rig = Rig(this, songs, SongState(places = mapOf(songs[0].path to 60_000L)))
+        rig.play(album, index = 2)
+        rig.extras.sleep.value = sleepAfter(5)
+        rig.rendered(176_000)
+        rig.toTheEnd()
+        assertEquals(0 to 0L, rig.engine.index to rig.engine.positionMs)
+        assertNull(rig.extras.sleep.value)
+    }
+
+    @Test
+    fun aTimerBySongsEndsWhenTheSongPlayingLeavesTheQueueWithNoneAfterIt() = runTest {
+        val rig = Rig(this, songs)
+        rig.play(album, index = 2)
+        rig.extras.sleep.value = sleepAfter(5)
+        runCurrent()
+        rig.remove()
+        assertFalse(rig.engine.playWhenReady)
+        assertNull(rig.extras.sleep.value)
+    }
+
+    @Test
+    fun aBookPlaysAtItsSpeedKeepsItsPlaceAndIsFinishedAtItsEnd() = runTest {
+        val parts = (1..2).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        val rig = Rig(this, parts) { BookState().withSpeed(it.books.single(), Speed(1.25f)) }
+        val book = rig.library.books.single()
+        rig.play(bookSource(book))
+        assertEquals(1.25f, rig.engine.speed)
+        rig.rendered(30_000)
+        rig.engine.setPlayWhenReady(false)
+        assertEquals(BookPlace(0, 30_000), rig.books.state.value.placeOf(book))
+        assertEquals(emptyMap(), rig.extras.state.value.places, "a book's place kept as a song's")
+        rig.engine.seek(1, 0)
+        rig.engine.setPlayWhenReady(true)
+        rig.rendered(599_000)
+        rig.toTheEnd()
+        assertEquals(true, rig.books.state.value.entryOf(book)?.finished)
+    }
+}

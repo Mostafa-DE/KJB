@@ -6,16 +6,13 @@ import androidx.media3.session.MediaLibraryService
 import app.lyrify.Lyrify
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.bookSpeeds
-import app.lyrify.books.playsAsBook
 import app.lyrify.library.LibraryGraph
-import app.lyrify.library.LibraryState
 import app.lyrify.logFailures
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -51,17 +48,6 @@ class EngineExtras(private val engine: PlaybackEngine) : ExtrasPort, PlayerPort 
 /** A part's own scope on the main thread, cancelled when the service stops. */
 internal fun partScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
 
-/** The song [uid] of the queue playing, as the library has it now (a moved file's new path, its length). */
-internal fun playingOf(uid: Long, core: PlayerCore, library: StateFlow<LibraryState>, engine: PlaybackEngine): Playing? {
-    val queue = core.book.value.current
-    val ref = queue?.items?.firstOrNull { it.uid == uid }?.song ?: return null
-    val read = (library.value as? LibraryState.Ready)?.library
-    val song = read?.resolver?.find(ref)
-    val decoded = engine.durationMs.takeIf { it != C.TIME_UNSET && engine.loaded.getOrNull(engine.index) == uid } ?: 0
-    // A book's queue is a book from its source, before the library is read too ([playsAsBook]).
-    return Playing(uid, song?.ref ?: ref, song?.durationMs?.takeIf { it > 0 } ?: decoded, inBook = playsAsBook(queue, read, uid))
-}
-
 /** Speeds, the part repeating and Remember my place in the service ([ExtrasDriver] on the engine). */
 class ExtrasPart : ServicePart {
     private var scope: CoroutineScope? = null
@@ -74,7 +60,8 @@ class ExtrasPart : ServicePart {
         val library = LibraryGraph.repository(service).state
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val books = bookSpeeds(core, library, BooksGraph.store(service))
-        val made = ExtrasDriver(EngineExtras(engine), PlayerGraph.extras(service), { uid -> playingOf(uid, core, library, engine) }, books, CampPart.speed) { settings.value.playback.rememberPlace }
+        val port = EngineExtras(engine)
+        val made = ExtrasDriver(port, PlayerGraph.extras(service), { uid -> playingOf(uid, core, library, port) }, books, CampPart.speed) { settings.value.playback.rememberPlace }
         driver = made
         engine.addListener(object : EngineListener {
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) = made.songStarted(uid, lap, natural)
