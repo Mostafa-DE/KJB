@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
 import app.lyrify.player.CampPart
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Queue
@@ -394,6 +396,8 @@ class PlayerExtrasRowTest {
     @Test
     fun aBookmarkInTheSongSheetPlaysItsSongFromThereInsideTheQueuePlaying() {
         var closed = 0
+        // Its play asks the session's controller: here the service binds to nothing (ReorderHandleTest), else media3 gets a null name.
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         player(Suggested.AUTOPLAY) { Column { SongBookmarks(seed.ref) { closed++ } } }
         val core = PlayerGraph.core(compose.activity)
         val extras = PlayerGraph.extras(compose.activity)
