@@ -226,14 +226,15 @@ fun PlayPauseButton(playing: Boolean, onClick: () -> Unit, size: Dp = 52.dp) {
 
 // The panel's routes
 
-/** The lyrics panel's routes ([PlayerRoute.SEARCH_LYRICS], [PlayerRoute.LYRICS_TEXT]): Search myself for the song, or "Aa". */
+/** The lyrics panel's routes ([PlayerRoute.SEARCH_LYRICS], [PlayerRoute.LYRICS_TEXT]): Search myself for the song (where lyrics are looked up), or "Aa". */
 @Composable
 @HiddenFromObjC
 fun PlayerLyricsSheet(route: PlayerRoute, ui: PlayerUi, onDismiss: () -> Unit) {
     val song = ui.song
+    val graph = LocalUiGraph.current
     when {
         route == PlayerRoute.LYRICS_TEXT -> LyricsTextSheet(onDismiss)
-        route == PlayerRoute.SEARCH_LYRICS && song != null -> LocalUiGraph.current.LyricsSearchSheet(LocalTrack(song.path, song.title, song.artist, song.album, song.durationMs), onDismiss)
+        route == PlayerRoute.SEARCH_LYRICS && song != null && graph.features.lyricsLookup -> graph.LyricsSearchSheet(LocalTrack(song.path, song.title, song.artist, song.album, song.durationMs), onDismiss)
         else -> LaunchedEffect(route) { onDismiss() }
     }
 }

@@ -23,7 +23,7 @@ sealed interface PanelLyrics {
     /** No lyrics yet, and a lookup is under way or due. */
     data object Finding : PanelLyrics
 
-    /** "No lyrics yet", with Search. */
+    /** "No lyrics yet", with Search where lyrics are looked up ([UiFeatures.lyricsLookup]). */
     data object None : PanelLyrics
 
     /** A book's part: books never have lyrics, so nothing is read or looked up for one, and nothing offered. */
@@ -79,10 +79,12 @@ suspend fun songLyrics(
 /**
  * [songLyrics] where no lookup is made and no ledger kept, as on the iPhone (u-plan.md A9): the song's `.lrc` ([lrc]
  * reads it), else what its own tags hold ([tags] reads them), timed or plain; without either none, never [PanelLyrics.Finding].
+ * A `.lrc` of time stamps with no words holds no lyrics.
  */
 @HiddenFromObjC
 suspend fun fileLyrics(path: String, book: Boolean?, lrc: suspend (String) -> String?, tags: suspend (String) -> TagLyrics?): PanelLyrics? {
     val read = songLyrics(path, entry = null, book, lrc, plain = { null }, tags = { null }, looked = false)
+        .let { if (it is PanelLyrics.Plain && it.lines.all { line -> LrcFormat.parseLrclib(line).isNotEmpty() }) PanelLyrics.None else it }
     if (read != PanelLyrics.None) return read
     return tags(path)?.let { panelLyrics(if (it is TagLyrics.Synced) it.lrc else it.words, status = null) } ?: read
 }
