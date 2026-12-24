@@ -85,6 +85,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -481,7 +482,7 @@ class PlayerViewTest {
     @Test
     fun theRingOfAnotherAppsSongStopsWakingTheAppOnceItIsStoppedAndGoesOnWhenItComesBack() {
         // U3b-4: its clock was a plain `delay`, which went on twice a second in the background.
-        val ticks = mutableListOf<State<*>>()
+        val ticks = CopyOnWriteArrayList<State<*>>()
         val writes = Snapshot.registerGlobalWriteObserver { if (it is State<*> && it.value is Long) ticks += it }
         fun later(ms: Long) {
             // Now, not by Compose's own message on the main thread, which can come after these frames.
@@ -526,7 +527,7 @@ class PlayerViewTest {
     }
 
     @Test
-    fun theRingOfAnotherAppsSongKeepsItsSpeedRestsAsItPausesAndStartsOverWithTheNextSong() {
+    fun theRingOfAnotherAppsSongGoesAtItsSpeedStandsStillAsItPausesAndStartsOverWithTheNextSong() {
         fun later(ms: Long) {
             // Now, not by Compose's own message on the main thread, which can come after these frames.
             Snapshot.sendApplyNotifications()
@@ -561,7 +562,7 @@ class PlayerViewTest {
     @Test
     fun theWallClockAboveTheNowBarStopsWakingTheAppOnceItIsStoppedAndIsRightAsItComesBack() {
         // U3b-5: a plain `delay` too, every 30 s in the background with no Camp at all (council on U3b-4).
-        val ticks = mutableListOf<State<*>>()
+        val ticks = CopyOnWriteArrayList<State<*>>()
         val writes = Snapshot.registerGlobalWriteObserver { if (it is State<*> && (it.value as? Long ?: 0) > WALL_CLOCK_MS) ticks += it }
         fun later(ms: Long) {
             // The wall clock is the computer's own: without a real moment a tick would write the same time, which is no write.
