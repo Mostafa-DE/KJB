@@ -262,6 +262,12 @@ internal class DriverSql(
         }
     }
 
+    /** Its connection closed, so SQLite checkpoints the WAL into the file and deletes it; a later call opens a new one. */
+    fun close(): Unit = synchronized(lock) {
+        opened?.close()
+        opened = null
+    }
+
     private fun <T> nested(work: () -> T): T {
         depth++
         try {

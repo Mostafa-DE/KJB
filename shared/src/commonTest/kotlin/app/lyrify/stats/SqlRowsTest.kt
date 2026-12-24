@@ -37,6 +37,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -257,6 +258,21 @@ class SqlRowsTest {
         val newer = DriverSql(driver, file.toString())
         assertEquals(listOf("wal", PlaysSchema.VERSION.toString(), "2500", "524288", "100"), pragmas(newer))
         assertEquals(1, buildList { newer.query("SELECT later FROM interactions", emptyArray()) { add(it.text(0)) } }.size)
+    }
+
+    @Test
+    fun `closed plays db lets its WAL go and the next call opens it again`() {
+        // U2h-a council r2: the iPhone's Huddle graph closes it, so a test's next graph over the folder opens it alone.
+        val file = folder / "plays.db"
+        val wal = folder / "plays.db-wal"
+        val kept = DriverSql(driver, file.toString())
+        kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
+        assertTrue(FileSystem.SYSTEM.exists(wal), "open, its WAL is there")
+
+        kept.close()
+
+        assertFalse(FileSystem.SYSTEM.exists(wal), "closed, SQLite took the WAL back into the file")
+        assertEquals(1, buildList { kept.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
     }
 
     // An unreadable plays.db (design row I2, I2c-a): kept aside as Android's PlaysDb keeps one (app stats/PlayLog.kt keepAside).

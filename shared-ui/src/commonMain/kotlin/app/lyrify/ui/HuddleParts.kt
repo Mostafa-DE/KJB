@@ -556,13 +556,15 @@ fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: Stri
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, end = 6.dp)) {
-                    if (offer is PeekOffer.Ask && LocalUiGraph.current.features.player) {
+                // Without the player and Send, only a song not here has a button: no empty row then.
+                val features = LocalUiGraph.current.features
+                if (features.player || features.sendSongs || offer == PeekOffer.Missing) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, end = 6.dp)) {
+                    if (offer is PeekOffer.Ask && features.player) {
                         LyrifyButton(stringResource(Res.string.huddle_maybe_title), onClick = onOpen, modifier = Modifier.weight(1f), icon = glyph(Glyph.HELP), compact = true)
                     } else {
                         FriendSongButton(friend.friend, play.song, offer, copy, Modifier.weight(1f), compact = true, onPlay = onPlay)
                     }
-                    if (LocalUiGraph.current.features.sendSongs) ChromeIconButton(glyph(Glyph.SEND), stringResource(Res.string.huddle_send_song_to, name), onSend, tint = BrandLilac)
+                    if (features.sendSongs) ChromeIconButton(glyph(Glyph.SEND), stringResource(Res.string.huddle_send_song_to, name), onSend, tint = BrandLilac)
                 }
             }
         }
