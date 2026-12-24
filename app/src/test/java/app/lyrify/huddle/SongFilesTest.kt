@@ -6921,6 +6921,55 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a job in line for its turn goes on without one once the player reads its song, its Camp over`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(60_000) {
+                val server = FakeFiles { 1_000L }
+                val file = campFiles(server, scope, 125).single()
+                val upload = notUploaded(file, server)
+                val files = Side("receiver", server, listOf(juniper)).files(scope)
+                files.putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
+                val inLine = CompletableDeferred<Unit>()
+                val run = async(Dispatchers.Default) {
+                    files.receive(file.fileId, FakeTurn {
+                        inLine.complete(Unit)
+                        awaitCancellation()
+                    })
+                }
+                inLine.await()
+                upload()
+                assertNotNull(files.source(file.fileId))
+                assertEquals(FileStep.DONE, withTimeoutOrNull(20_000) { run.await() })
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp's song goes up past the line, one a friend was sent before too, and not once it is up`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper))
+        val files = sender.files(backgroundScope)
+        val camp = "k".repeat(22)
+        val (first, second) = listOf(126, 127).map { sender.song(Random(it).nextBytes(200_000), at = "Music/$it.mp3").also(sender.phone.library::add) }
+        assertTrue(files.send(first.ref, listOf(wren.id), campId = camp))
+        assertEquals(sender.phone.uploads.toList(), sender.phone.firsts.toList())
+
+        assertEquals(SendAnswer.SENT, files.send(second, listOf(wren.id)))
+        assertEquals("a friend's stands in line", 1, sender.phone.firsts.size)
+        val fileId = sender.phone.uploads.last()
+        assertTrue(files.send(second.ref, listOf(juniper.id), campId = camp))
+        assertEquals("the same file", 2, sender.phone.uploads.size)
+        assertEquals(fileId, sender.phone.firsts.last())
+
+        assertEquals(FileStep.DONE, files.upload(fileId))
+        assertTrue(files.send(second.ref, listOf(wren.id), campId = camp))
+        assertEquals(2, sender.phone.firsts.size)
+    }
+
+    @Test
     fun `a job whose song a Camp is fetching waits for that without its turn`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -8546,6 +8595,9 @@ class SongFilesTest {
         /** Each song whose audio was hashed to be compared with a friend's ([sameAudio], u6). */
         val hashed = CopyOnWriteArrayList<String>()
         val uploads = CopyOnWriteArrayList<String>()
+
+        /** Each upload a Camp asked for past the line ([FilePhone.sendFirst]). */
+        val firsts = CopyOnWriteArrayList<String>()
         val receives = CopyOnWriteArrayList<Pair<String, Boolean>>()
 
         /** Each job queued after the one running for its file ([FilePhone.receiveLater]'s follow). */
@@ -8618,6 +8670,10 @@ class SongFilesTest {
 
         override fun sendLater(fileId: String) {
             uploads += fileId
+        }
+
+        override fun sendFirst(fileId: String) {
+            firsts += fileId
         }
 
         override suspend fun wifiOnly(): Boolean = wifiOnly

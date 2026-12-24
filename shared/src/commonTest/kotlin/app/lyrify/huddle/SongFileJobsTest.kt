@@ -232,6 +232,43 @@ class SongFileJobsTest {
     }
 
     @Test
+    fun `an upload a Camp needs goes past the three and past the line and takes no place`() = runTest {
+        val ends = HashMap<String, CompletableDeferred<FileStep>>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        for (file in 1..6) jobs.send("F$file")
+        assertEquals(listOf("F1", "F2", "F3"), heardSoFar())
+        jobs.send("F5", first = true)
+        assertEquals(listOf("F5"), heardSoFar(), "one in line already")
+        jobs.send("F7", first = true)
+        assertEquals(listOf("F7"), heardSoFar(), "one new")
+        ends.getValue("F5").complete(FileStep.DONE)
+        ends.getValue("F7").complete(FileStep.DONE)
+        assertEquals(emptyList(), heardSoFar(), "they had no place to give")
+        ends.getValue("F1").complete(FileStep.DONE)
+        assertEquals(listOf("F4"), heardSoFar())
+        ends.getValue("F2").complete(FileStep.DONE)
+        assertEquals(listOf("F6"), heardSoFar())
+    }
+
+    @Test
+    fun `an upload a Camp needs stays past the line as it is tried again and as KJB asks for all of them`() = runTest {
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            if (fileId == "camp") FileStep.RETRY else awaitCancellation()
+        }
+        jobs.send("camp", first = true)
+        for (file in 1..4) jobs.send("F$file")
+        assertEquals(listOf("camp", "F1", "F2", "F3"), heardSoFar())
+        advanceTimeBy(60_001)
+        assertEquals(listOf("camp"), heardSoFar())
+        jobs.send("camp")
+        assertEquals(listOf("camp"), heardSoFar())
+    }
+
+    @Test
     fun `songs whose upload never began hold up neither a song that is ready nor a send`() = runTest {
         // As SongFiles.receive asks for a part not uploaded yet: every 2 s, for 2 min.
         val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
