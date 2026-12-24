@@ -21,6 +21,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
@@ -66,7 +67,7 @@ import platform.UserNotifications.UNUserNotificationCenter
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, and its settings kept ([IosSettings]); the rest idle until U2h-b, U3h, U4m. */
+/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, the songs in KJB's folder ([IosLibraryGraph.graph]), and its settings kept ([IosSettings]); the rest idle until U2h-b, U3h, U4m. */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
@@ -81,7 +82,7 @@ internal object IosUiGraph : UiGraph {
     override val settings: SettingsStore
         get() = IosSettings.store()
 
-    override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
+    override val library: StateFlow<LibraryState> get() = IosLibraryGraph.graph().repository.state
 
     override val playlists: PlaylistStore = NoPlaylists
 
