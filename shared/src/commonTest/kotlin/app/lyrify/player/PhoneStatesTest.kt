@@ -84,7 +84,7 @@ class PhoneStatesTest {
     private val items = (1..2).map { Projected(it.toLong(), song("Music/Harbour Glass/0$it Paper Lantern $it.flac", album = "Harbour Glass", track = it, durationMs = 180_000)) }
     private val graph = SlotEngineTest.FakeNodeGraph().apply { items.forEach { formats[it.song.path] = SongFormat(48_000, 180 * 48_000L) } }
     private val engine: SlotEngine = SlotEngine(graph, object : SlotListener {
-        /** As IosPlayerGraph's is to tell each pause the player makes itself (I3f). */
+        /** Each pause the player makes itself is told. IosPlayerGraph's listener does so once it has a PhoneStates (I3f). */
         override fun onEnded() = states.pause()
 
         override fun onError(error: SlotError, next: Int) {
@@ -298,8 +298,9 @@ class PhoneStatesTest {
         graph.refuses = true
         callEnds()
         graph.refuses = false
+        after(100)
         states.configurationChanged()
-        after(1_000)
+        after(PhoneStates.SETTLE_MS - 100)
         assertTrue(engine.playWhenReady && engine.running)
         assertEquals(listOf(startAt(100_000), startAt(100_000)), starts)
         assertEquals(emptyList(), logged)
@@ -313,9 +314,10 @@ class PhoneStatesTest {
         graph.refuses = true
         states.play()
         graph.refuses = false
+        after(100)
         states.configurationChanged()
         assertTrue(engine.playWhenReady)
-        after(PhoneStates.SETTLE_MS - 1)
+        after(PhoneStates.SETTLE_MS - 101)
         assertEquals(1, starts.size)
         after(1)
         assertTrue(engine.playWhenReady && engine.running)
@@ -341,8 +343,9 @@ class PhoneStatesTest {
         after(PhoneStates.SETTLE_MS)
         assertEquals(1, starts.size)
         graph.refuses = false
+        after(100)
         states.configurationChanged()
-        after(1_000)
+        after(PhoneStates.SETTLE_MS - 100)
         assertTrue(engine.playWhenReady && engine.running)
         assertEquals(listOf(startAt(100_000), startAt(100_000)), starts)
         assertEquals(emptyList(), logged)
@@ -382,7 +385,7 @@ class PhoneStatesTest {
         callEnds()
         after(60_000)
         assertPaused(PausedBy.PHONE)
-        assertEquals(1 + PhoneStates.MAX_STARTS, starts.size)
+        assertEquals(1 + PhoneStates.MAX_RETRIES, starts.size)
         assertEquals(1, logged.size)
 
         states.inFront(false)
@@ -391,7 +394,7 @@ class PhoneStatesTest {
         states.play()
         after(60_000)
         assertPaused(PausedBy.PHONE)
-        assertEquals(1 + PhoneStates.MAX_STARTS, starts.size)
+        assertEquals(1 + PhoneStates.MAX_RETRIES, starts.size)
         assertEquals(2, logged.size)
         assertEquals(0, refusals)
         assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked.filter { !it.startsWith("activate") })
@@ -409,7 +412,7 @@ class PhoneStatesTest {
             graph.refuses = false
             after(PhoneStates.SETTLE_MS)
             assertTrue(engine.running)
-            assertEquals(1 + PhoneStates.MAX_STARTS, starts.size)
+            assertEquals(1 + PhoneStates.MAX_RETRIES, starts.size)
 
             graph.refuses = true
             configurationChanges()
@@ -417,18 +420,18 @@ class PhoneStatesTest {
             graph.refuses = false
             after(PhoneStates.SETTLE_MS)
             assertTrue(engine.playWhenReady && engine.running)
-            assertEquals(1 + 2 * PhoneStates.MAX_STARTS, starts.size)
+            assertEquals(1 + 2 * PhoneStates.MAX_RETRIES, starts.size)
             assertEquals(emptyList(), logged)
         }
     }
 
     @Test
     fun `starts that iOS stops as soon as they play end too however long each takes and however many fail between them`() {
-        for (tookMs in listOf(5_000L, 0L)) for (failed in 0 until PhoneStates.MAX_STARTS) {
+        for (tookMs in listOf(5_000L, 0L)) for (failed in 0 until PhoneStates.MAX_RETRIES) {
             phone.startsInMs = tookMs
             logged.clear()
             playing()
-            repeat(PhoneStates.MAX_STARTS + 1) {
+            repeat(PhoneStates.MAX_RETRIES + 1) {
                 graph.refuses = failed > 0
                 configurationChanges()
                 after(failed * PhoneStates.SETTLE_MS)
@@ -436,7 +439,7 @@ class PhoneStatesTest {
                 after(PhoneStates.SETTLE_MS)
             }
             assertPaused(PausedBy.PHONE)
-            assertEquals(PhoneStates.MAX_STARTS * (failed + 1), starts.size)
+            assertEquals(PhoneStates.MAX_RETRIES * (failed + 1), starts.size)
             assertEquals(1, logged.size)
         }
     }
@@ -459,6 +462,34 @@ class PhoneStatesTest {
         assertEquals(emptyList(), starts)
         assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
         assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a player that a seek started in the wait and that then paused itself gives the session back in the background`() {
+        for (told in listOf(false, true)) {
+            states.inFront(true)
+            playing()
+            states.inFront(false)
+            configurationChanges()
+            after(100)
+            engine.seek(0, 30_000)
+            engine.setPlayWhenReady(false)
+            if (told) states.pause()
+            assertTrue(engine.running)
+            after(1_000)
+            assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked, "told $told")
+        }
+    }
+
+    @Test
+    fun `the front lost in the wait after the player paused itself gives the session back once`() {
+        playing()
+        configurationChanges()
+        engine.setPlayWhenReady(false)
+        after(100)
+        states.inFront(false)
+        after(1_000)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
     }
 
     @Test
@@ -515,7 +546,7 @@ class PhoneStatesTest {
         configurationChanges()
         after(60_000)
         assertPaused(PausedBy.PHONE)
-        assertEquals(PhoneStates.MAX_STARTS, starts.size)
+        assertEquals(PhoneStates.MAX_RETRIES, starts.size)
         assertEquals(1, logged.size)
     }
 
@@ -523,7 +554,7 @@ class PhoneStatesTest {
     fun `a call's end and a Play have their own tries whatever new outputs took before them`() {
         for (start in listOf({ callEnds() }, { states.play() })) {
             playing()
-            repeat(PhoneStates.MAX_STARTS) {
+            repeat(PhoneStates.MAX_RETRIES) {
                 configurationChanges()
                 after(1_000)
             }
@@ -841,7 +872,7 @@ class PhoneStatesTest {
         after(1_000)
         assertPaused(PausedBy.PHONE)
         assertEquals(3, starts.size)
-        assertEquals(1, logged.size)
+        assertEquals(listOf("iOS stopped the player 4 times in a row, paused at its place"), logged)
         assertEquals(0, refusals)
 
         // Once each played a while, KJB plays on.
@@ -855,14 +886,30 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a stop after a while of play is none of the four in a row that pause`() {
+        playing()
+        after(PhoneStates.PLAYED_MS)
+        repeat(4) {
+            configurationChanges()
+            after(PhoneStates.SETTLE_MS)
+        }
+        assertEquals(4, starts.size)
+        assertTrue(engine.playWhenReady && engine.running)
+        configurationChanges()
+        after(1_000)
+        assertPaused(PausedBy.PHONE)
+        assertEquals(4, starts.size)
+    }
+
+    @Test
     fun `starts after a configuration change that all fail pause at the place and one the session refuses does at once`() {
         playing()
         graph.refuses = true
         configurationChanges()
         after(60_000)
         assertPaused(PausedBy.PHONE)
-        assertEquals(PhoneStates.MAX_STARTS, starts.size)
-        assertEquals(1, logged.size)
+        assertEquals(PhoneStates.MAX_RETRIES, starts.size)
+        assertEquals(listOf("the player did not start, paused at its place"), logged)
 
         graph.refuses = false
         playing()
@@ -1239,7 +1286,7 @@ class PhoneStatesTest {
     @Test
     fun `the Camp's Play has its own tries whatever new outputs took before it and plays on after the wait`() {
         playing()
-        repeat(PhoneStates.MAX_STARTS) {
+        repeat(PhoneStates.MAX_RETRIES) {
             configurationChanges()
             after(1_000)
         }
@@ -1482,14 +1529,29 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `the Camp's silence that did not start as the front was lost in the wait is tried again at its end`() {
+        playing()
+        states.campPause()
+        camp.holds = true
+        configurationChanges()
+        after(100)
+        camp.starts = false
+        states.inFront(false)
+        assertEquals("silence starts false", asked.last { it.startsWith("silence") })
+        camp.starts = true
+        after(1_000)
+        assertEquals("silence starts true", asked.last())
+    }
+
+    @Test
     fun `the Camp's silence comes back after every new output once it ran a while`() {
         held()
-        repeat(PhoneStates.MAX_STARTS + 2) {
+        repeat(PhoneStates.MAX_RETRIES + 2) {
             camp.stop()
             configurationChanges()
             after(PhoneStates.SETTLE_MS + PhoneStates.PLAYED_MS)
         }
-        assertEquals(PhoneStates.MAX_STARTS + 2, asked.count { it == "silence starts true" })
+        assertEquals(PhoneStates.MAX_RETRIES + 2, asked.count { it == "silence starts true" })
         assertEquals(0, asked.count { it.startsWith("deactivate") })
     }
 

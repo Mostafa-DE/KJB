@@ -123,7 +123,7 @@ class PhoneStates(
     /** When a start last made the engine run, or the Camp's silence. */
     private var startedMs = 0L
 
-    /** The stops in a row, each before the engine had run for [PLAYED_MS]; past [MAX_STARTS] KJB gives up. A longer run counts anew. */
+    /** The stops in a row, each before the engine had run for [PLAYED_MS]; past [MAX_RETRIES] KJB gives up. A longer run counts anew. */
     private var stops = 0
 
     fun play() {
@@ -241,7 +241,7 @@ class PhoneStates(
     fun configurationChanged() {
         if (held || engine.running || settling?.isActive == true || !holds && !engine.playWhenReady) return
         stops = if (nowMs() - startedMs < PLAYED_MS) stops + 1 else 1
-        settle(if (stops > MAX_STARTS) 0 else MAX_STARTS)
+        settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
 
     /** The wait, then a start with [tries] left. */
@@ -309,7 +309,7 @@ class PhoneStates(
      * Playing on from its place, the session KJB's; [release] lets a held start go. An engine that doesn't run is tried again
      * [tries] times.
      */
-    private fun start(tries: Int = MAX_STARTS, release: () -> Unit = {}) {
+    private fun start(tries: Int = MAX_RETRIES, release: () -> Unit = {}) {
         stopWaiting()
         held = false
         resumes = false
@@ -393,8 +393,8 @@ class PhoneStates(
         /** After a configuration change or a failed start, how long KJB waits for what else the phone tells of it. A guess (I6). */
         const val SETTLE_MS: Long = 250
 
-        /** The most tries after one stop, and the most stops in a row ([PLAYED_MS]). */
-        const val MAX_STARTS: Int = 3
+        /** How often KJB tries again a start that failed, and an engine stopped each time before it had run for [PLAYED_MS]. */
+        const val MAX_RETRIES: Int = 3
 
         /** An engine that ran this long after its start plays. A guess (I6). */
         const val PLAYED_MS: Long = 1_500
