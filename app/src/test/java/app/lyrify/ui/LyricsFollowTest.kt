@@ -29,7 +29,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -48,6 +51,7 @@ import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.LrcLine
 import app.lyrify.player.PlayerUi
@@ -59,8 +63,11 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LyricsSize
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -290,8 +297,9 @@ class LyricsFollowTest {
         compose.mainClock.autoAdvance = false
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         repeat(5) { frame() }
+        // Written by the lines' own code: any other write in the process is not theirs.
         val writes = CopyOnWriteArrayList<Any>()
-        val observer = Snapshot.registerGlobalWriteObserver { writes += it }
+        val observer = Snapshot.registerGlobalWriteObserver { state -> if (Throwable().stackTrace.any { it.className.startsWith("app.lyrify.ui.LyricsLinesKt") }) writes += state }
         try {
             repeat(((LEAVE_ALONE_MS + 1_000) / FRAME_MS).toInt()) { frame() }
         } finally {
@@ -417,9 +425,6 @@ class LyricsFollowTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Brass Bell", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil(5_000) { shows(none) }
         compose.onAllNodesWithText(search).assertCountEquals(0)
-        // Full screen lyrics' Edit timing opens an editor that cannot save such a file either (SyncEditor.kt).
-        val full = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/FullLyrics.kt").readText().substringAfter("fun FullLyricsView(").substringBefore("\n}\n")
-        assertTrue(full.contains("syncAction(lyrics)?.takeIf { ui.song != null }?.let { action -> SyncMenu(action)"))
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -481,45 +486,132 @@ class LyricsFollowTest {
         assertTrue("the line did not wrap", layouts.single().lineCount > 1)
     }
 
-    @Test(timeout = TIMEOUT_MS)
-    fun whereLyricsAreNotLookedUpFullLyricsOffersNeitherSearchNorAnEditor() {
-        var lookup by mutableStateOf(false)
-        var lyrics by mutableStateOf<PanelLyrics>(PanelLyrics.None)
+    private val toasts = ToastState()
+    private var lookup by mutableStateOf(true)
+    private var shown by mutableStateOf<PanelLyrics>(PanelLyrics.None)
+    private val loaded = MutableStateFlow<PlayerUi?>(null)
+
+    /** Paper Lantern playing, a song of the library or, as a file another app opened, not one ([known] false). */
+    private fun lantern(known: Boolean = true): PlayerUi {
         val ref = SongRef("/storage/emulated/0/Music/Made up/Paper Lantern.mp3")
-        val library = Library.of(listOf(song("Music/Made up/Paper Lantern.mp3", title = "Paper Lantern").copy(ref = ref)), Settings())
-        val playing = playerUi(QueueBook().play(listOf(ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), library = library, now = 0)!!
-        assertNotNull(playing.song)
-        compose.setContent {
-            val toasts = remember { ToastState() }
-            val app = rememberAndroidUiGraph(toasts)
-            val graph = remember(app) {
+        val library = Library.of(if (known) listOf(song("Music/Made up/Paper Lantern.mp3", title = "Paper Lantern").copy(ref = ref)) else emptyList(), Settings())
+        return playerUi(QueueBook().play(listOf(ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), library = library, now = 0)!!
+    }
+
+    /** [content] (full lyrics) over Android's graph, with [loaded] playing, [shown] its lyrics, [lookup] and [change]'s own. */
+    private fun setFull(change: (UiGraph) -> UiGraph = { it }, content: @Composable () -> Unit = { FullLyricsView() }) = compose.setContent {
+        val app = rememberAndroidUiGraph(toasts)
+        val graph = remember(app) {
+            change(
                 object : UiGraph by app {
                     override val features get() = app.features.copy(lyricsLookup = lookup)
-                    override val player = object : PlayerUiPort by app.player { override val ui = MutableStateFlow<PlayerUi?>(playing) }
+                    override val player = object : PlayerUiPort by app.player { override val ui = loaded }
 
                     @Composable
-                    override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = lyrics
-                }
-            }
-            CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }, LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides graph) {
-                LyrifyTheme { FullLyricsView() }
-            }
+                    override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = shown
+                },
+            )
         }
+        val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
+        CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalUiGraph provides graph) {
+            LyrifyTheme(content = content)
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun whereLyricsAreNotLookedUpFullLyricsOffersNeitherSearchNorAnEditor() {
         val search = sharedWords("player_search_lyrics")
         val more = sharedWords("lyrics_more")
+        lookup = false
+        loaded.value = lantern()
+        setFull()
         compose.onNodeWithText(sharedWords("player_no_lyrics")).assertExists()
         compose.onAllNodesWithText(search).assertCountEquals(0)
         lookup = true
         compose.waitForIdle()
         compose.onNodeWithText(search).assertExists()
 
-        lyrics = PanelLyrics.Synced(lines)
+        // Edit timing, then Make synced.
+        for (kind in listOf(PanelLyrics.Synced(lines), PanelLyrics.Plain(listOf("Lantern line 0")))) {
+            lookup = true
+            shown = kind
+            compose.waitForIdle()
+            assertEquals("$kind", 1, compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().size)
+            lookup = false
+            compose.waitForIdle()
+            assertEquals("$kind", 0, compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().size)
+        }
+        // A song not in the library: the editor could not save it (SyncEditor.kt), and Search needs the library's song.
+        lookup = true
         compose.waitForIdle()
         compose.onAllNodesWithContentDescription(more).assertCountEquals(1)
-        lookup = false
+        loaded.value = lantern(known = false)
         compose.waitForIdle()
-        compose.onAllNodesWithText("Lantern line 0").assertCountEquals(1)
         compose.onAllNodesWithContentDescription(more).assertCountEquals(0)
+        shown = PanelLyrics.None
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("player_no_lyrics")).assertExists()
+        compose.onAllNodesWithText(search).assertCountEquals(0)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun searchAskedForWhereLyricsAreNotLookedUpClosesAndNeverAsksForItsSheet() {
+        // The iPhone's slot is an error: one caller that forgets the flag would end KJB there.
+        lookup = false
+        var asked = false
+        var closed = 0
+        setFull(change = { app ->
+            object : UiGraph by app {
+                @Composable
+                override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) {
+                    asked = true
+                }
+            }
+        }) { PlayerLyricsSheet(PlayerRoute.SEARCH_LYRICS, lantern()) { closed++ } }
+        compose.waitForIdle()
+        assertEquals("asked to closed", false to 1, asked to closed)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun searchInFullLyricsOpensAndroidsSearchMyselfForTheSong() {
+        loaded.value = lantern()
+        setFull()
+        compose.onNode(hasText(sharedWords("player_search_lyrics")) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.check_search_myself)).assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSizePickedInAaIsKeptAndOneThatCannotBeKeptIsSaid() {
+        val kept = MutableStateFlow(Settings())
+        var full = false
+        loaded.value = lantern()
+        shown = PanelLyrics.Synced(lines)
+        setFull(change = { app ->
+            object : UiGraph by app {
+                override val settings = object : SettingsStore {
+                    override val settings = kept
+
+                    override suspend fun update(change: (Settings) -> Settings): Boolean = !full && run {
+                        kept.update(change)
+                        true
+                    }
+                }
+            }
+        })
+        compose.onNode(hasContentDescription(sharedWords("player_lyrics_text"))).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        fun pick(size: String) = compose.onNode(hasText(sharedWords(size)) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        pick("lyrics_size_xl")
+        runCatching { compose.waitUntil(5_000) { kept.value.lyrics.textSize == LyricsSize.XL } }
+        assertEquals(LyricsSize.XL, kept.value.lyrics.textSize)
+        assertNull(toasts.current?.toast?.text)
+        // No space left.
+        full = true
+        pick("lyrics_size_s")
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals(sharedWords("lyrics_not_saved"), toasts.current?.toast?.text)
+        assertEquals(LyricsSize.XL, kept.value.lyrics.textSize)
     }
 
     private companion object {

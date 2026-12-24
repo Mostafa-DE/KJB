@@ -28,6 +28,14 @@ class PanelLyricsTest {
     }
 
     @Test
+    fun `an lrc of time stamps with no words is no lyrics so the song's own tags are shown`() = runTest {
+        val stamps = "[ar:Wren]\n[00:01.00]\n[00:04.50][00:06.00] \n"
+        assertEquals(timed, fileLyrics(path, book = false, lrc = { stamps }, tags = { synced }))
+        assertEquals(PanelLyrics.None, fileLyrics(path, book = false, lrc = { stamps }, tags = { null }))
+        assertEquals(PanelLyrics.Plain(listOf("[00:01.00]", "Lit")), fileLyrics(path, book = false, lrc = { "[00:01.00]\nLit" }, tags = { error("not read") }))
+    }
+
+    @Test
     fun `a song without lyrics has none and is never still finding them`() = runTest {
         assertEquals(PanelLyrics.None, fileLyrics(path, book = false, lrc = { null }, tags = { null }))
         assertEquals(PanelLyrics.None, fileLyrics(path, book = false, lrc = { null }, tags = { TagLyrics.Plain(" \n") }))

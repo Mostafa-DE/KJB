@@ -27,6 +27,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
@@ -35,6 +36,7 @@ import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -186,6 +188,26 @@ class LyricsQuoteTest {
                 compose.onNodeWithText(words(R.string.lyrics_quote)).assertDoesNotExist()
             }
         }
+    }
+
+    @Test
+    fun quoteInFullLyricsShowsAndroidsCardUntilItIsClosed() {
+        val line = firstLines.getValue(Kind.SYNCED)
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            val app = rememberAndroidUiGraph(toasts)
+            val graph = remember(app) { object : UiGraph by app { override val player = object : PlayerUiPort by app.player { override val ui = MutableStateFlow<PlayerUi?>(ui(Kind.SYNCED)) } } }
+            CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }, LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides graph) {
+                LyrifyTheme { FullLyricsView() }
+            }
+        }
+        compose.waitUntil(5_000) { shows(Kind.SYNCED) }
+        quote(Kind.SYNCED)
+        compose.onNodeWithText(words(R.string.lyrics_quote)).assertExists()
+        compose.onNodeWithText(line).assertExists()
+        compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText(words(R.string.lyrics_quote)).assertDoesNotExist()
     }
 
     @Test
