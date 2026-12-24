@@ -1,6 +1,21 @@
 package app.lyrify.library
 
+import app.lyrify.settings.Settings
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
+import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -15,6 +30,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** The iPhone's library: the songs in KJB's folder, as LibraryReader lists MediaStore's on Android. */
 class FolderSourceTest {
@@ -23,16 +40,18 @@ class FolderSourceTest {
 
     private var tagReads = 0
 
-    private val lanternTags = TagReader { path, song ->
+    private val lanternTags = TagReader { path, song, _ ->
         tagReads++
-        when (path.name) {
+        val tagged = when (path.name) {
             "01 Paper Lantern.mp3" -> song.copy(title = "Paper Lantern", artist = "Wren", album = "Harbour Glass", albumArtist = "Wren", durationMs = 201_000, track = 1, disc = 1, year = 2024, genre = "Folk")
             "Blank Take.mp3" -> song.copy(title = "  ", artist = "Rook")
+            "Kit - Tin Roof.flac" -> null
             else -> song
         }
+        tagged?.let(TagsRead::Read) ?: TagsRead.Unreadable
     }
 
-    private val source = FolderSource(files, root, lanternTags, emptyFlow())
+    private val source = FolderSource(files, root, lanternTags, emptyFlow(), Dispatchers.Unconfined)
 
     @AfterTest
     fun deleteRoot() = files.deleteRecursively(root)
@@ -194,6 +213,119 @@ class FolderSourceTest {
     }
 
     @Test
+    fun `a song's tags are read again only when its path or size or date changes`() {
+        val bell = write("Music/Tide Bell.mp3")
+        write("Music/Harbour Glass/01 Paper Lantern.mp3")
+        var laterMs = 0L
+        val dated = object : ForwardingFileSystem(files) {
+            override fun metadataOrNull(path: Path): FileMetadata? = super.metadataOrNull(path)?.let { file ->
+                if (path.name == "Tide Bells.mp3") file.copy(lastModifiedAtMillis = file.lastModifiedAtMillis?.plus(laterMs)) else file
+            }
+        }
+        val source = FolderSource(dated, root, lanternTags, emptyFlow(), Dispatchers.Unconfined)
+        fun titles() = assertIs<SongsRead.Songs>(source.read()).songs.map { it.title }
+
+        assertEquals(listOf("Paper Lantern", "Tide Bell"), titles())
+        assertEquals(2, tagReads)
+        assertEquals(listOf("Paper Lantern", "Tide Bell"), titles())
+        assertEquals(2, tagReads)
+
+        write("Music/Tide Bell.mp3", bytes = 9)
+        titles()
+        assertEquals(3, tagReads)
+        files.atomicMove(bell, root / "Music/Tide Bells.mp3".toPath())
+        assertEquals(listOf("Paper Lantern", "Tide Bells"), titles())
+        assertEquals(4, tagReads)
+        laterMs = 1
+        titles()
+        assertEquals(5, tagReads)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a file whose tags cannot be read is tried twice in a run and again when it changes or KJB starts again`() = runTest {
+        write("Kit - Tin Roof.flac")
+        write("Music/Tide Bell.mp3")
+        val tried = mutableListOf<String>()
+        val tags = TagReader { path, song, limitMs ->
+            tried += path.name
+            lanternTags.read(path, song, limitMs)
+        }
+        val front = MutableSharedFlow<Unit>()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val source = FolderSource(files, root, tags, front, Dispatchers.Unconfined)
+        val library = LibraryRepository(source, flowOf(Settings()), backgroundScope, io = dispatcher, compute = dispatcher)
+        suspend fun comeToFront() {
+            front.emit(Unit)
+            advanceTimeBy(LibraryRepository.DEBOUNCE_MS + 1)
+            runCurrent()
+        }
+        runCurrent()
+        assertEquals(listOf("Kit - Tin Roof.flac", "Tide Bell.mp3"), tried)
+
+        repeat(3) { comeToFront() }
+        assertEquals(listOf("Kit - Tin Roof.flac", "Tide Bell.mp3", "Kit - Tin Roof.flac"), tried)
+        assertEquals(listOf("Kit - Tin Roof", "Tide Bell"), assertIs<LibraryState.Ready>(library.state.value).library.all.map { it.title }.sorted())
+
+        write("Kit - Tin Roof.flac", bytes = 9)
+        repeat(3) { comeToFront() }
+        assertEquals(4, tried.count { it == "Kit - Tin Roof.flac" })
+        assertEquals(1, tried.count { it == "Tide Bell.mp3" })
+
+        FolderSource(files, root, tags, emptyFlow(), Dispatchers.Unconfined).read()
+        assertEquals(5, tried.count { it == "Kit - Tin Roof.flac" })
+    }
+
+    @Test
+    fun `four songs' tags are read at once and the songs keep their order`() {
+        val names = List(12) { "Tide Bell ${it + 10}.mp3" }.onEach { write(it) }
+        val lock = SynchronizedObject()
+        var reading = 0
+        var most = 0
+        val tags = TagReader { _, song, _ ->
+            synchronized(lock) { most = maxOf(most, ++reading) }
+            // Until three more are being read beside it, then long enough for a fifth to show.
+            runBlocking {
+                withTimeoutOrNull(1.seconds) { while (synchronized(lock) { most } < 4) delay(5.milliseconds) }
+                delay(30.milliseconds)
+            }
+            synchronized(lock) { reading-- }
+            TagsRead.Read(song.copy(artist = "Wren"))
+        }
+
+        val songs = assertIs<SongsRead.Songs>(FolderSource(files, root, tags, emptyFlow()).read()).songs
+        assertEquals(4, most)
+        assertEquals(names.map { it to "Wren" }, songs.map { it.fileName to it.artist })
+    }
+
+    @Test
+    fun `once eight files hang in a scan the rest get a short time and a slow song among them is not given up`() {
+        repeat(20) { write("Hangs ${it + 10}.mp3") }
+        write("Slow.mp3")
+        val limits = mutableListOf<Pair<String, Long>>()
+        val tags = TagReader { path, song, limitMs ->
+            limits += path.name to limitMs
+            if (path.name == "Slow.mp3" && limitMs >= 2_000) TagsRead.Read(song.copy(artist = "Rook")) else TagsRead.Hung
+        }
+        val source = FolderSource(files, root, tags, emptyFlow(), Dispatchers.Unconfined)
+        fun slow() = assertIs<SongsRead.Songs>(source.read()).songs.single { it.fileName == "Slow.mp3" }
+
+        assertNull(slow().artist)
+        assertEquals(List(8) { 2_000L } + List(13) { 250L }, limits.map { it.second })
+        // Two scans settle the first eight, two the next, two the last four.
+        repeat(5) {
+            assertNull(source.stamp())
+            source.read()
+        }
+        assertNotNull(source.stamp())
+        assertEquals("Rook", slow().artist)
+        assertEquals(List(20) { 2 } + 1, limits.filter { it.second == 2_000L }.groupingBy { it.first }.eachCount().toList().sortedBy { it.first }.map { it.second })
+        val asked = limits.size
+        source.read()
+        assertEquals(asked, limits.size)
+    }
+
+    @Test
     fun `a folder that cannot be listed reads as unavailable with no stamp`() {
         files.deleteRecursively(root)
 
@@ -218,7 +350,7 @@ class FolderSourceTest {
 
             override fun listOrNull(dir: Path): List<Path> = list(dir)
         }
-        val lockedSource = FolderSource(locked, root, lanternTags, emptyFlow())
+        val lockedSource = FolderSource(locked, root, lanternTags, emptyFlow(), Dispatchers.Unconfined)
 
         assertEquals(listOf("Paper Lantern"), assertIs<SongsRead.Songs>(lockedSource.read()).songs.map { it.title })
         assertNotNull(lockedSource.stamp())
@@ -232,7 +364,7 @@ class FolderSourceTest {
         val moved = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-folder-${Random.nextLong().toULong()}"
         files.atomicMove(root, moved)
         try {
-            val after = FolderSource(files, moved, lanternTags, emptyFlow())
+            val after = FolderSource(files, moved, lanternTags, emptyFlow(), Dispatchers.Unconfined)
 
             assertEquals("Paper Lantern", assertNotNull(SongResolver(assertIs<SongsRead.Songs>(after.read()).songs).find(kept)).title)
             assertEquals(files.canonicalize(moved) / "Music/Harbour Glass/01 Paper Lantern.mp3", after.fileOf(kept))

@@ -1,6 +1,9 @@
 package app.lyrify.library
 
 import app.lyrify.books.inAudiobooksFolder
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileMetadata
@@ -8,9 +11,20 @@ import okio.FileSystem
 import okio.IOException
 import okio.Path
 
-/** Reads a song file's tags into [song], the song as its file alone gives it; returns [song] as it is when it can't. Blocking. */
+/** What a [TagReader] made of a song file. */
+sealed interface TagsRead {
+    data class Read(val song: Song) : TagsRead
+
+    /** The file is no song that can be read. */
+    data object Unreadable : TagsRead
+
+    /** No answer within the time it had. */
+    data object Hung : TagsRead
+}
+
 fun interface TagReader {
-    fun read(path: Path, song: Song): Song
+    /** Reads a song file's tags into [song], the song as its file alone gives it, in [limitMs] at most. Blocking, on several threads at once. */
+    fun read(path: Path, song: Song, limitMs: Long): TagsRead
 }
 
 /**
@@ -25,6 +39,8 @@ class FolderSource(
     private val root: Path,
     private val tags: TagReader,
     override val changes: Flow<Unit>,
+    /** Where [tags] reads, [TAGS_AT_ONCE] songs at a time. */
+    private val reads: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(TAGS_AT_ONCE),
 ) : LibrarySource {
     override fun read(): SongsRead = try {
         SongsRead.Songs(
@@ -50,7 +66,7 @@ class FolderSource(
                     mimeType = mimeType,
                     isAudiobook = path.type == "m4b" || inAudiobooksFolder(folder),
                 )
-                tags.read(path, song).let { if (it.title.isBlank()) it.copy(title = song.title) else it }
+                ((tags.read(path, song, SONG_MS) as? TagsRead.Read)?.song ?: song).let { if (it.title.isBlank()) it.copy(title = song.title) else it }
             },
         )
     } catch (e: IOException) {
@@ -104,9 +120,12 @@ class FolderSource(
 
     private val Path.type: String get() = name.substringAfterLast('.', "").lowercase()
 
-    private companion object {
+    internal companion object {
+        /** The time a song has to give its tags: on CI's simulator the first of a run took 302 ms, the others 1 to 13 ms. */
+        const val SONG_MS: Long = 2_000
+
         /** What AVAudioFile plays (A-12), by extension, with its MIME type as dupes/DuplicateGrouping.kt lists it. */
-        val PLAYABLE: Map<String, String> = mapOf(
+        private val PLAYABLE: Map<String, String> = mapOf(
             "mp3" to "audio/mpeg",
             "m4a" to "audio/mp4",
             "m4b" to "audio/mp4",
@@ -117,11 +136,13 @@ class FolderSource(
             "aiff" to "audio/aiff",
         )
 
-        val NOT_PLAYABLE: Set<String> = setOf("ogg", "opus")
+        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "opus")
 
-        const val APP_DATA: String = "Application Support"
+        private const val TAGS_AT_ONCE: Int = 4
+
+        private const val APP_DATA: String = "Application Support"
 
         /** Can't be an Android path, which always starts with "/". */
-        const val DOCUMENTS: String = "kjb-docs:/"
+        private const val DOCUMENTS: String = "kjb-docs:/"
     }
 }

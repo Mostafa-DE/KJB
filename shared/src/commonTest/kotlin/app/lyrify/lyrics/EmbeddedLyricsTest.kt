@@ -387,4 +387,22 @@ class EmbeddedLyricsTest {
             inflate(flipped, 2L * body.size)?.let { assertContentEquals(body, it, "byte $at changed") }
         }
     }
+
+    @Test
+    fun `a FLAC's first picture is read whole and a broken one is none`() {
+        fun picture(image: ByteArray, size: Int = image.size) =
+            Buffer().writeInt(3).writeInt(10).writeUtf8("image/jpeg").writeInt(5).writeUtf8("Cover").write(ByteArray(16)).writeInt(size).write(image).readByteArray()
+        fun read(name: String, bytes: ByteArray) = EmbeddedLyrics.flacPicture((folder / name).also { files.write(it) { write(bytes) } })
+        val image = Random(9).nextBytes(5_000_000)
+
+        assertContentEquals(image, read("a.flac", TagFixtures.flac(picture = picture(image))))
+        assertContentEquals(image, read("b.flac", TagFixtures.flac(picture = picture(image), id3Prefix = TagFixtures.id3v2(ByteArray(0), padding = 64))))
+        assertNull(read("c.flac", TagFixtures.flac()))
+        assertNull(read("d.flac", TagFixtures.flac(picture = picture(image, size = image.size + 1))))
+        assertNull(read("e.flac", TagFixtures.flac(picture = picture(image, size = -1))))
+        assertNull(read("f.flac", TagFixtures.flac(picture = ByteArray(6))))
+        assertNull(read("g.flac", TagFixtures.flac(picture = picture(image)).copyOf(9_000)))
+        assertNull(read("h.mp3", TagFixtures.mp3()))
+        assertNull(EmbeddedLyrics.flacPicture(folder / "missing.flac"))
+    }
 }

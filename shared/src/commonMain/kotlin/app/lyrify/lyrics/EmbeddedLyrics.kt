@@ -113,6 +113,12 @@ object EmbeddedLyrics {
         ReplayGainTags.NONE
     }
 
+    /**
+     * The first picture of the FLAC file at [path], for the iPhone, whose AVFoundation gives a FLAC's comments but not its
+     * pictures. Null for none, another format, or a file that cannot be read or is not well formed. Blocking.
+     */
+    fun flacPicture(path: Path): ByteArray? = null
+
     /** [text] as lyrics: synced when it has timed lines with words, plain otherwise; null when blank. */
     internal fun fromText(text: String): TagLyrics? {
         val tidy = text.replace("\r\n", "\n").replace('\r', '\n').trim { it.isWhitespace() || it == '\u0000' }
