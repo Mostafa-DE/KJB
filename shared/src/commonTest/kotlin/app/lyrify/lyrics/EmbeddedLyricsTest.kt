@@ -12,6 +12,7 @@ import app.lyrify.lyrics.LyricsTagFixtures.sylt
 import app.lyrify.lyrics.LyricsTagFixtures.txxx
 import app.lyrify.lyrics.LyricsTagFixtures.uslt
 import app.lyrify.tags.PayloadFile
+import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.TagFixtures
 import okio.Buffer
 import okio.Deflater
@@ -208,6 +209,21 @@ class EmbeddedLyricsTest {
         val broken = Opened(LyricsTagFixtures.oggVorbis("LYRICS" to plain).also { it[0] = 0 })
         assertNull(EmbeddedLyrics.read("a.ogg") { broken })
         assertEquals(1, broken.closed)
+    }
+
+    @Test
+    fun `a file that gives nothing each time it is asked is not asked forever`() {
+        var asked = 0
+        val file = object : PayloadFile {
+            override fun size(): Long = 1_000
+
+            override fun read(at: Long, into: ByteArray, offset: Int, length: Int): Int = 0.also { check(++asked < 100) { "asked again and again" } }
+
+            override fun close() = Unit
+        }
+
+        assertNull(EmbeddedLyrics.read("a.mp3") { file })
+        assertNull(PayloadHash.of("a.mp3", { file }))
     }
 
     // Files made to use up memory or time

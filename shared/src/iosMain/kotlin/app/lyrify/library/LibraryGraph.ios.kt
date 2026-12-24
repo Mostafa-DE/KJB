@@ -130,6 +130,8 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
     }
 }
 
+internal fun moveNew(from: Path, to: Path): Boolean = FileSystem.SYSTEM.atomicMove(from, to).let { true }
+
 /**
  * Song tags as AVFoundation gives them (design 6.4 has what it gives for each format), by the names Android's own readers
  * take (its MetaDataUtils, MP3Extractor and MPEG4Extractor, and MediaProvider's scan). On purpose it gives two things more: a year

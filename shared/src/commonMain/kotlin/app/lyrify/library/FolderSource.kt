@@ -61,7 +61,7 @@ class Picked(
 }
 
 /** The songs an import added, those that were there already, and the names of the files it left out: those KJB can't play here (S-7) and those that couldn't be copied. */
-data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>)
+data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val lyrics: Int = 0)
 
 /**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
@@ -82,6 +82,7 @@ class FolderSource(
     override val changes: Flow<Unit>,
     /** Where [tags] reads, [TAGS_AT_ONCE] songs at a time, and where an import copies. */
     private val reads: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(TAGS_AT_ONCE),
+    private val move: (part: Path, to: Path) -> Boolean = { part, to -> files.atomicMove(part, to).let { true } },
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
     @Volatile private var tagged: Map<Song, Tagged> = emptyMap()
@@ -230,7 +231,7 @@ class FolderSource(
         files.createDirectories(checkNotNull(to.parent))
         files.sink(to, mustCreate = true).close()
         try {
-            files.atomicMove(part, to)
+            move(part, to)
         } catch (e: IOException) {
             files.delete(to)
             throw e

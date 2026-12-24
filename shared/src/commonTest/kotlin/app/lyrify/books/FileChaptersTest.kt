@@ -174,4 +174,16 @@ class FileChaptersTest {
         FileSystem.SYSTEM.write(file) { write(LyricsTagFixtures.mp3(*Array(BookState.MAX_CHAPTERS + 5) { frame("CHAP", chap("a", it, it)) })) }
         assertEquals(BookState.MAX_CHAPTERS, PayloadHash.handle(file).use { EmbeddedLyrics.id3Chapters(it) }.size)
     }
+
+    @Test
+    fun `a huge ID3 chapter title is not kept whole`() = runTest {
+        assertEquals("a".repeat(1_024), read(LyricsTagFixtures.mp3(frame("CHAP", chap("a", 0, 4_000, title(" " + "a".repeat(300_000))))))?.single()?.title)
+    }
+
+    @Test
+    fun `a FLAC's chapters are read from its comments`() = runTest {
+        val book = LyricsTagFixtures.flac("TITLE" to "Lantern Keeper", "CHAPTER002" to "00:00:04.000", "chapter002name" to "Lantern Two", "CHAPTER001" to "00:00:00.000", "CHAPTER001NAME" to "Lantern One")
+
+        assertEquals(listOf(Chapter(0, 4_000, "Lantern One"), Chapter(4_000, 12_000, "Lantern Two")), read(book))
+    }
 }
