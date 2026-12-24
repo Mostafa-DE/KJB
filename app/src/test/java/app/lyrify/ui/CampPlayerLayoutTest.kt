@@ -446,7 +446,7 @@ class CampPlayerLayoutTest {
                 Box(Modifier.size(100.dp)) { CoverFace(ui(own), 100.dp, 100.dp, enabled = true, onFlip = {}, onNext = {}, onPrevious = {}) }
             }
         }
-        val words = compose.activity.getString(R.string.player_lyrics_chip)
+        val words = sharedWords("player_lyrics_chip")
         val results = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         // On 4.2 r4 it broke into "Lyri / cs" over the Camp's small cover.
@@ -456,7 +456,7 @@ class CampPlayerLayoutTest {
         assertFalse(laid.isLineEllipsized(0))
         assertEquals(laid.multiParagraph.intrinsics.maxIntrinsicWidth, laid.size.width.toFloat(), 1f)
         // 48 dp to touch (Grok review of fx5).
-        val chip = compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_show_lyrics)).fetchSemanticsNode().touchBoundsInRoot
+        val chip = compose.onNodeWithContentDescription(sharedWords("player_show_lyrics")).fetchSemanticsNode().touchBoundsInRoot
         assertTrue("the chip is ${chip.height} px tall to touch", chip.height >= 48 * compose.activity.resources.displayMetrics.density - 0.5f)
     }
 
@@ -993,7 +993,7 @@ class CampPlayerLayoutTest {
                 val covers = listOf(null, "s-auk").map { by ->
                     camp(hosting.copy(state = state.copy(playing = false, by = by)))
                     assertEquals(if (by == null) 0 else 1, compose.onAllNodes(hasContentDescription(activity.getString(R.string.camp_added_by, "Auk"))).fetchSemanticsNodes().size)
-                    compose.onNodeWithContentDescription(activity.getString(R.string.player_cover, TITLE)).getBoundsInRoot()
+                    compose.onNodeWithContentDescription(sharedWords("player_cover", TITLE)).getBoundsInRoot()
                 }
                 val at = "at font $scale: with no adder ${covers[0]}, with Auk ${covers[1]}"
                 assertEquals(at, covers[0].top.value, covers[1].top.value, 0.5f)
@@ -2479,9 +2479,9 @@ class CampPlayerLayoutTest {
             compose.waitForIdle()
             val react = bounds(sharedWords("camp_react"))
             val title = compose.onNodeWithText(TITLE).getBoundsInRoot()
-            val cover = bounds(activity.getString(R.string.player_cover, TITLE))
+            val cover = bounds(sharedWords("player_cover", TITLE))
             // The Camp row's foot: the queue's handle starts there; the screen's foot where a large font pushes it off.
-            val handle = bounds(activity.getString(R.string.player_next_open, NEXT))
+            val handle = bounds(sharedWords("player_next_open", NEXT))
             val foot = if (handle.bottom > handle.top) handle.top else compose.onRoot().getBoundsInRoot().bottom
             val play = bounds(activity.getString(R.string.player_play))
             compose.onNodeWithContentDescription(sharedWords("camp_react")).performClick()
@@ -2511,7 +2511,7 @@ class CampPlayerLayoutTest {
             compose.waitForIdle()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
             compose.onNodeWithContentDescription(activity.getString(R.string.player_play)).assertExists()
-            compose.onNodeWithContentDescription(activity.getString(R.string.player_cover, TITLE)).assertExists()
+            compose.onNodeWithContentDescription(sharedWords("player_cover", TITLE)).assertExists()
             compose.onNodeWithContentDescription(sharedWords("camp_react")).performClick()
             compose.waitForIdle()
             compose.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
@@ -2820,7 +2820,7 @@ class CampPlayerLayoutTest {
             // The owner's 4.2 r7: no "^ Next: <song>" under the dash, in a Camp or out of one.
             for (words in listOf("Next:", NEXT)) assertTrue(words, compose.onAllNodes(hasText(words, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
             // TalkBack still hears which song comes next.
-            val handle = compose.onNodeWithContentDescription(activity.getString(R.string.player_next_open, NEXT))
+            val handle = compose.onNodeWithContentDescription(sharedWords("player_next_open", NEXT))
             val shown = handle.getBoundsInRoot()
             assertTrue("the handle is ${shown.bottom - shown.top} tall", shown.bottom - shown.top < 26.dp)
             // Thinner to see, still 48 dp to touch, across the player.
@@ -2934,7 +2934,7 @@ class CampPlayerLayoutTest {
             val places = listOf(CampView(), hosting).map { view ->
                 camp(view)
                 listOf(
-                    compose.onNodeWithContentDescription(activity.getString(R.string.player_cover, TITLE)),
+                    compose.onNodeWithContentDescription(sharedWords("player_cover", TITLE)),
                     compose.onNodeWithText(TITLE),
                     compose.onNodeWithContentDescription(activity.getString(R.string.player_position)),
                     compose.onNodeWithContentDescription(activity.getString(R.string.player_play)),
@@ -3382,7 +3382,7 @@ class CampPlayerLayoutTest {
             assertEquals("TalkBack hears the whole title", LONG, node.config[SemanticsProperties.Text].joinToString())
             return mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single() to node.boundsInRoot.height
         }
-        fun cover(name: String) = compose.onNodeWithContentDescription(activity.getString(R.string.player_cover, name)).getBoundsInRoot()
+        fun cover(name: String) = compose.onNodeWithContentDescription(sharedWords("player_cover", name)).getBoundsInRoot()
         assertEquals("out of a Camp", 2, title().first.lineCount)
         camp(hosting)
         val (layout, height) = title()

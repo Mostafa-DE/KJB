@@ -59,10 +59,24 @@
     <string name="suggest_keep_mood">Keep this mood</string>
     <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
     <string name="suggest_mood_lost">Not feeling it?</string>
-    <!-- Books: the player's chapter buttons. -->
+    <!-- The cover, and an opened file's line under its title. -->
+    <string name="player_lyrics_chip">Lyrics</string>
+    <string name="player_show_lyrics">Show the lyrics</string>
+    <string name="player_cover">Cover of %1$s. Tap for lyrics, swipe to skip.</string>
+    <string name="open_queue">Opened file</string>
+    <!-- The player as a pane; its queue's handle at the foot (a swipe up from there, or a tap, opens the queue) and the queue's panel. -->
+    <string name="player_pane">Player</string>
+    <string name="player_next_open">Open the queue. Next: %1$s. Or swipe up.</string>
+    <string name="player_queue_open">Open the queue. Or swipe up.</string>
+    <string name="queue_title">Queue</string>
+    <string name="queue_close">Close the queue</string>
+    <!-- Books: the player's chapter buttons, a book's cover and its chapter in the title's place. -->
     <string name="books_chapters">Chapters</string>
     <string name="book_previous_chapter">Previous chapter</string>
     <string name="book_next_chapter">Next chapter</string>
+    <string name="book_cover">Cover of %1$s. Swipe to skip.</string>
+    <string name="book_chapter_of">Chapter %1$s of %2$s</string>
+    <string name="book_chapter">Chapter %1$s</string>
     <!-- A synced line of the lyrics: when it is sung and its words; the hold on it as a screen reader says it ("double-tap and
          hold to Select words"). -->
     <string name="player_line_at">%1$s, %2$s</string>
