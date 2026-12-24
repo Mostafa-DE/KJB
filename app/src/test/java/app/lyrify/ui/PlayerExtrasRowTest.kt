@@ -49,6 +49,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
 import app.lyrify.player.CampPart
+import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Queue
@@ -551,14 +552,17 @@ class PlayerExtrasRowTest {
         compose.waitUntil(10_000) { PlayerGraph.core(compose.activity).book.value.current?.shuffleStep == ShuffleStep.SHUFFLE }
     }
 
+    /** Over a connection no screen attaches: attached, the place's time is the one read from the session's player. */
     @Test
-    fun theRealPlayersPlaceIsReadOnTheClockThatRunsOnWhileThePhoneSleeps() {
+    fun theRealPlayersClockRunsOnWhileThePhoneSleeps() {
         player(Suggested.AUTOPLAY)
         ShadowSystemClock.simulateDeepSleep(Duration.ofHours(1))
         val slept = SystemClock.elapsedRealtime()
-        val connection = PlayerGraph.connection(compose.activity)
-        compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.at(it.current!!.items.first().uid, now = 3) } }
-        compose.waitUntil(10_000) { connection.ui.value?.song?.path == seed.path }
+        val connection = PlayerConnection(compose.activity, PlayerGraph.core(compose.activity), LibraryGraph.repository(compose.activity), scope, BooksGraph.store(compose.activity))
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            connection.ui.value != null
+        }
         val at = connection.ui.value!!.at
         assertTrue("$at is not in $slept..${SystemClock.elapsedRealtime()}", at in slept..SystemClock.elapsedRealtime())
     }

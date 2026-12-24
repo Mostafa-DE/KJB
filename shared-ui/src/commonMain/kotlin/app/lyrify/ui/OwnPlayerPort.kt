@@ -71,7 +71,7 @@ abstract class OwnPlayerPort(
     opened: Flow<Map<String, Song>>,
     /** Every queue's name by its id, as every list shows it. */
     names: suspend (QueueBook) -> Map<String, String>,
-    /** The clock [Transport.at] is read on. */
+    /** The time now, on the clock [Transport.at] is written on. */
     private val ticks: () -> Long,
     /** Whether this phone suggests songs: without, Shuffle has no Smart shuffle, and a queue kept with it on turns to plain Shuffle once it is the one playing. */
     private val suggests: Boolean,

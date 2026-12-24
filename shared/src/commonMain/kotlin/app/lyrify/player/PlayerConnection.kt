@@ -115,7 +115,7 @@ interface PlayerUiPort : PlaybackCommands {
     val book: StateFlow<QueueBook>
 
     /**
-     * A list's tap while this phone's Camp plays (`campAsks` in :app): it waits for the Camp's sheet (Add to the Camp, Play it now
+     * A list's tap while this phone's Camp plays (`campAsks` in shared-ui): it waits for the Camp's sheet (Add to the Camp, Play it now
      * in the Camp, Play just for me or Cancel; ui/CampSheets.kt), which plays it or lets it go ([picked]). Null when none waits.
      */
     val campPick: StateFlow<CampPicked?>
