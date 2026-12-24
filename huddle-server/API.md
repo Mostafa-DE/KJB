@@ -23,7 +23,7 @@ Plain `http` is not used. Every path below is the same on both hosts.
 |---|---|
 | `GET /health` | `200 {"ok":true}` when the server and its database answer; `503 {"ok":false}` otherwise. |
 | `GET /.well-known/assetlinks.json` | Android App Links file for package `app.lyrify` (release key fingerprint), `200`, `Content-Type: application/json`, no redirect, on whatever host was asked. |
-| `GET /.well-known/apple-app-site-association` | The same for KJB on the iPhone: `applinks` for path `/i` with the App ID in `HUDDLE_APPLE_APP_ID`, `application/json`, no redirect; `404` while that is not set. |
+| `GET /.well-known/apple-app-site-association` | The same for KJB on the iPhone: `applinks` for path `/i` with the App ID in `HUDDLE_APPLE_APP_ID`, `application/json`, no redirect; `404` while that is not set, or is not an App ID. |
 | `GET /i` | The invite landing page for a friend who does not have KJB yet (see "Invite links"). |
 | `GET /` | A one-screen page saying what this server is, with the KJB download link. |
 
@@ -222,8 +222,8 @@ none of these. Each send wakes the reads held on that mailbox (see `wait` below)
 
 A friend's sealed profile carries their phone's Firebase token. A `card` or a `signal` (a Camp invite, a song asked
 for again) sent with that token as `wake` makes the server send their phone one Firebase message: high priority,
-data `{"w": "1"}` and nothing else, collapse key `kjb`, kept by Firebase 1 day for a card and 10 minutes for a
-signal. The phone syncs and shows what came itself. The server stores no token.
+data `{"w": "1"}` and nothing else for an Android phone, collapse key `kjb`, kept by Firebase 1 day for a card and
+10 minutes for a signal. The phone syncs and shows what came itself. The server stores no token.
 
 The same message holds an iPhone's part, which Firebase gives to iPhones only: an alert iOS shows itself, always
 "KJB: Your friends sent something. Open KJB to see it.", with `apns-collapse-id` `kjb` and the same day or 10 minutes.

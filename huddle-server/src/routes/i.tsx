@@ -9,8 +9,7 @@ type InviteLandingProps = {
   /** The text after `#` in the invite link; undefined until the browser has read it. */
   code: string | undefined
   host: string
-  /** The page is open on an iPhone, where neither the APK nor Chrome's link to KJB does anything. */
-  iphone?: boolean
+  /** The browser's own name for itself; undefined until the browser has read it. */
   userAgent?: string
 }
 
@@ -29,7 +28,9 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-export function InviteLanding({ code, host, iphone = false }: InviteLandingProps) {
+export function InviteLanding({ code, host, userAgent = "" }: InviteLandingProps) {
+  // Neither the APK nor Chrome's link to KJB does anything there.
+  const iphone = /iPhone|iPod/.test(userAgent)
   const valid = code !== undefined && INVITE_CODE.test(code)
   // Chrome hands this to KJB as https://<host>/i#<code>; without KJB it opens the download page instead.
   const openInKjb =
@@ -100,16 +101,16 @@ export function InviteLanding({ code, host, iphone = false }: InviteLandingProps
 }
 
 function InvitePage() {
-  const [invite, setInvite] = useState<{ code: string; host: string; iphone: boolean }>()
+  const [invite, setInvite] = useState<Required<InviteLandingProps>>()
   useEffect(() => {
     // The code is in the fragment, which the browser never sends to the server: read it here.
     setInvite({
       code: window.location.hash.slice(1),
       host: window.location.host,
-      iphone: /iPhone|iPod/.test(navigator.userAgent),
+      userAgent: navigator.userAgent,
     })
   }, [])
-  return <InviteLanding code={invite?.code} host={invite?.host ?? ""} iphone={invite?.iphone} />
+  return <InviteLanding code={invite?.code} host={invite?.host ?? ""} userAgent={invite?.userAgent} />
 }
 
 export const Route = createFileRoute("/i")({

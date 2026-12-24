@@ -139,11 +139,12 @@ export async function wakePhone(token: string, kind: keyof typeof LIMITS.pushTtl
     )
     const answer = await response.json().catch(() => undefined)
     if (response.ok) return "sent"
-    const causes = fcmErrorSchema.safeParse(answer).data?.error.details ?? []
-    if (response.status === 404 && causes.some((cause) => cause.errorCode === "UNREGISTERED")) return "gone"
-    // Google no longer takes this access token: the next wake-up fetches a new one (unless one came meanwhile).
-    if (response.status === 401 && access?.token === bearer) access = undefined
-    console.error("huddle: wake-up failed: FCM", response.status)
+    const causes = (fcmErrorSchema.safeParse(answer).data?.error.details ?? []).flatMap((detail) => detail.errorCode ?? [])
+    if (response.status === 404 && causes.includes("UNREGISTERED")) return "gone"
+    // Google no longer takes this access token: the next wake-up fetches a new one (unless one came meanwhile). With
+    // THIRD_PARTY_AUTH_ERROR it is Apple's key in Firebase that is missing or refused, and the token is still good.
+    if (response.status === 401 && !causes.includes("THIRD_PARTY_AUTH_ERROR") && access?.token === bearer) access = undefined
+    console.error("huddle: wake-up failed: FCM", response.status, ...causes)
     return "failed"
   } catch (error) {
     console.error("huddle: wake-up failed:", describeError(error))

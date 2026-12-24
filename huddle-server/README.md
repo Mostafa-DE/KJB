@@ -24,12 +24,18 @@ pnpm db:generate   # after a change to src/db/schema.ts: writes the next migrati
 Settings (Railway variables): `DATABASE_URL` (set by the IaC file) and, optionally, `HUDDLE_MAX_STORE_MB`, the storage
 guard (1024 by default), and `FCM_SERVICE_ACCOUNT`, the Firebase service account's key file, base64'd (`base64 -w0
 key.json`), for wake-ups (API.md, "Wake-ups"); without it every wake-up answers `skipped`. Set it in the Railway
-dashboard, never in a file. `HUDDLE_APPLE_APP_ID` is KJB's App ID on the iPhone (`<Team ID>.<bundle ID>`), so invite
-links open KJB there; the file it goes into is public. Without it that file answers `404`. `PORT` comes from Railway. `FCM_BASE_URL` is for the tests only. Song files need the
-bucket's five, which the IaC file maps from the `songs` bucket's own variables: `HUDDLE_BUCKET` (its S3 name),
-`HUDDLE_BUCKET_ENDPOINT`, `HUDDLE_BUCKET_REGION`, `HUDDLE_BUCKET_KEY_ID` and `HUDDLE_BUCKET_SECRET`; without them
-`files/create`, `files/done` and `files/download` answer `503 files_unavailable` (no file can be made, so the others
-find nothing to act on). `HUDDLE_MAX_BUCKET_MB`, optional, is the bucket guard (20,480 by default).
+dashboard, never in a file.
+
+`HUDDLE_APPLE_APP_ID` is KJB's App ID on the iPhone (`<Team ID>.<bundle ID>`), so invite links open KJB there. The
+server puts it in a public file (`/.well-known/apple-app-site-association`), which makes the Team ID public: tell the
+team's owner first. Set it before the first iPhone installs KJB, as the invite page already says the link opens there.
+Without it that file answers `404`; with one that is not an App ID too, and the log says so.
+
+`PORT` comes from Railway. `FCM_BASE_URL` is for the tests only. Song files need the bucket's five, which the IaC file
+maps from the `songs` bucket's own variables: `HUDDLE_BUCKET` (its S3 name), `HUDDLE_BUCKET_ENDPOINT`,
+`HUDDLE_BUCKET_REGION`, `HUDDLE_BUCKET_KEY_ID` and `HUDDLE_BUCKET_SECRET`; without them `files/create`, `files/done`
+and `files/download` answer `503 files_unavailable` (no file can be made, so the others find nothing to act on).
+`HUDDLE_MAX_BUCKET_MB`, optional, is the bucket guard (20,480 by default).
 
 After the bucket is first made, check it does what the server counts on (presigned PUT with a signed length, GET by
 Range, list, delete), with the service's variables and without printing them:
@@ -85,7 +91,8 @@ curl https://kjb-huddle.up.railway.app/health
 curl -i https://kjb-huddle.up.railway.app/.well-known/assetlinks.json
 # 200, content-type application/json, package app.lyrify with the release key's fingerprint, no redirect
 curl -i https://kjb-huddle.up.railway.app/.well-known/apple-app-site-association
-# 200, content-type application/json, KJB's App ID, no redirect (404 while HUDDLE_APPLE_APP_ID is not set)
+# 200, content-type application/json, no redirect, and the App ID the iPhone's build has (404: HUDDLE_APPLE_APP_ID is not
+# set, or not an App ID)
 curl "https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://kjb-huddle.up.railway.app&relation=delegate_permission/common.handle_all_urls"
 # lists app.lyrify
 railway logs --service huddle --deployment --lines 200 | grep "no X-Real-IP"
