@@ -3461,6 +3461,26 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aPhoneWithoutTheCampShowsNoCampBarAndSaysNothingOfOne() {
+        camp(member.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN, suggestAnswer = CampSuggestAnswer("sg-0", added = true)))
+        try {
+            compose.setContent {
+                Shell(1f, graph = { app -> object : UiGraph by app { override val features = app.features.copy(camp = false) } }) {
+                    CampBars()
+                    CampHost()
+                }
+            }
+            compose.waitForIdle()
+            assertEquals("Rejoin", 0, compose.onAllNodesWithText(sharedWords("camp_rejoin")).fetchSemanticsNodes().size)
+            camp(member.copy(suggestAnswer = CampSuggestAnswer("sg-1", added = true)))
+            runCatching { compose.waitUntil(1_000) { toasts.current != null } }
+            assertNull(toasts.current?.toast?.text)
+        } finally {
+            camp(CampView())
+        }
+    }
+
+    @Test
     fun aMemberHearsTheHostsAnswerToTheirSuggestionOnceFromTheAppsCamp() {
         // 4.5 (design 2.4): the host's states repeat the answer; it is said once, and not one standing as the app comes up.
         val activity = compose.activity

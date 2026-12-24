@@ -150,6 +150,23 @@ class OkioCardAnswersTest {
     }
 
     @Test
+    fun `the answers kept come back once they can be read with no new answer given`() = runTest {
+        val kept = CardAnswer(lantern, "Music/a.mp3", yes = true)
+        write(file, """{"version":1,"answers":${CardAnswersJson.encode(listOf(kept))}}""")
+        val phone = Locked()
+        val shown = mutableListOf<List<CardAnswer>>()
+        val store = store(scope = backgroundScope, fileSystem = phone)
+        backgroundScope.launch { store.kept.toList(shown) }
+        advanceTimeBy(8_000)
+        assertEquals(listOf(emptyList()), shown)
+
+        phone.locked = false
+        // The longest wait between two reads is 30 s.
+        advanceTimeBy(31_000)
+        assertEquals(listOf(emptyList(), listOf(kept)), shown)
+    }
+
+    @Test
     fun `an answer given while the answers cannot be read shows at once and is written with the next one`() = runTest {
         val before = CardAnswer(lantern, "Music/a.mp3", yes = true)
         val given = CardAnswer(lantern, "Music/b.mp3", yes = false)
@@ -173,9 +190,9 @@ class OkioCardAnswersTest {
     }
 
     @Test
-    fun `an answer that cannot be written is tried 4 times in all and then gives false`() = runBlocking {
+    fun `an answer that cannot be written is tried 4 times in all and then gives false`() = runTest {
         write(folder / "taken", "a file where the folder should be")
-        assertFalse(store(folder / "taken" / "card-answers.json").answered(lantern, "Music/a.mp3", yes = true))
+        assertFalse(store(folder / "taken" / "card-answers.json", scope = backgroundScope).answered(lantern, "Music/a.mp3", yes = true))
         assertEquals(4, log.value.count { it.startsWith("card-answers not written: ") })
     }
 

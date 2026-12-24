@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -480,18 +481,36 @@ class PeekSheetTest {
         val files = huddleFiles("""{"schemaVersion":99}""")
         val log = JdbcHuddleLog()
         runBlocking { assertTrue(log.keep(listOf(Received("c-tide", wren.id, 1, Card(CardKind.SONG, listOf(tideCard)))), playsFrom = 0)) }
+        fun seen() = (runBlocking { log.card("c-tide") } as Received).opened
         var closed = 0
         compose.setContent { OnHuddle(files, log) { ReceivedHost("c-tide", onPlayer = {}, onSendBack = {}) { closed++ } } }
-        compose.waitForIdle()
+        // Not on screen, it is still New.
+        runCatching { compose.waitUntil(1_000) { seen() } }
+        assertFalse("opened before it is on screen", seen())
         assertEquals("closed", 0, closed)
         assertEquals(1, compose.onAllNodes(isRoot()).fetchSemanticsNodes().size)
         readAgain()
         runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
         assertTrue("shown", count("Made-up Tide") > 0)
+        runCatching { compose.waitUntil(5_000) { seen() } }
+        assertTrue("opened", seen())
         assertEquals("closed", 0, closed)
         runBlocking { assertTrue(files.change { it.copy(friends = emptyList()) }) }
         runCatching { compose.waitUntil(5_000) { closed > 0 } }
         compose.runOnIdle { assertEquals("closed", 1, closed) }
+    }
+
+    @Test
+    fun aCardOpenFromAFriendClosesWhenHuddleStartedOver() {
+        // Read, empty, and not yet anybody, as in [aFriendsSheetClosesWhenHuddleStartedOver].
+        val files = huddleFiles("{ not a huddle")
+        val log = JdbcHuddleLog()
+        runBlocking { assertTrue(log.keep(listOf(Received("c-tide", wren.id, 1, Card(CardKind.SONG, listOf(tideCard)))), playsFrom = 0)) }
+        var closed = 0
+        compose.setContent { OnHuddle(files, log) { ReceivedHost("c-tide", onPlayer = {}, onSendBack = {}) { closed++ } } }
+        runCatching { compose.waitUntil(5_000) { closed > 0 } }
+        compose.runOnIdle { assertEquals("closed", 1, closed) }
+        assertTrue(files.readable)
     }
 
     @Test
@@ -535,6 +554,9 @@ class PeekSheetTest {
         readAgain()
         runCatching { compose.waitUntil(5_000) { count("No past friends") > 0 } }
         assertEquals(1, count("No past friends"))
+        runBlocking { assertTrue(files.change { it.copy(past = listOf(PastFriend("f-auk", "Auk", leftAt = 1))) }) }
+        waits("Auk")
+        assertEquals(0, count("No past friends"))
     }
 
     @Test
@@ -543,7 +565,14 @@ class PeekSheetTest {
         runBlocking { assertTrue(log.keep(listOf(Received("c-tide", wren.id, 1, Card(CardKind.SONG, listOf(tideCard)))), playsFrom = 0)) }
         var files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me", friends = listOf(wren))))
         val restored = StateRestorationTester(compose)
-        restored.setContent { OnHuddle(files, log) { HuddleHistoryPage(Page.HuddleCards) } }
+        var unread = false
+        restored.setContent {
+            OnHuddle(files, log) {
+                val state = rememberHuddleState()
+                SideEffect { unread = state?.standIn == true }
+                HuddleHistoryPage(Page.HuddleCards)
+            }
+        }
         fun from(name: String) = compose.onAllNodes(hasContentDescription(sharedWords("huddle_cards_from", name)))
         fun waits(done: () -> Boolean) = runCatching { compose.waitUntil(5_000, done) }
         waits { from("Everyone").fetchSemanticsNodes().isNotEmpty() }
@@ -559,7 +588,8 @@ class PeekSheetTest {
         val newer = File(folder.root, "newer.json")
         files = huddleFiles("""{"schemaVersion":99}""", newer)
         restored.emulateSavedInstanceStateRestore()
-        compose.waitForIdle()
+        waits { unread }
+        compose.runOnIdle { assertTrue("drawn while it can't be read", unread) }
         assertEquals("cards counted while it can't be read", 0, counts("0 cards"))
         readAgain(newer)
         waits { from("Wren").fetchSemanticsNodes().isNotEmpty() }
