@@ -222,11 +222,11 @@ class PlayerViewTest {
         compose.setContent {
             Shell {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null, tour = Modifier)
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null)
                 }
             }
         }
-        val bar = compose.onNodeWithContentDescription(sharedWords("nowbar_open_player", "Paper Lantern"), substring = true)
+        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
         fun swipe(dp: Int, ms: Long) {
             bar.performTouchInput { swipeUp(centerY, centerY - dp.dp.toPx(), durationMillis = ms) }
             compose.waitForIdle()
@@ -461,11 +461,11 @@ class PlayerViewTest {
             Shell {
                 val generation = shell
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null, tour = Modifier)
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null)
                 }
             }
         }
-        val bar = compose.onNodeWithContentDescription(sharedWords("nowbar_open_player", "Paper Lantern"), substring = true)
+        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
         bar.performTouchInput {
             down(center)
             moveBy(Offset(0f, -20.dp.toPx()))

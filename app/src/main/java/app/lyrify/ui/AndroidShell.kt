@@ -184,7 +184,7 @@ fun AppShell(
     val followed by NowPlaying.followed.collectAsStateWithLifecycle()
     val other = rememberOtherSession(followed?.takeIf { grants.access.notifications })
     val otherPlayback = other?.playback
-    val bar = nowBarShows(own.now, track?.forBar(), otherPlayback?.playing == true)
+    val bar = nowBarShows(own.now, track, otherPlayback?.playing == true)
     val backup = rememberBackupActions { on -> onSettings { it.copy(backup = it.backup.copy(automatic = on)) } }
     val ime = WindowInsets.isImeVisible
     val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime, fullScreen = state.views.isNotEmpty())
@@ -296,18 +296,16 @@ fun AppShell(
                     selection = nav.selectionBar,
                     bar = {
                         // A Camp's Rejoin and Filling in bars sit on the Now bar (CampScreen.kt).
-                        val openBar = { nav.show(if (bar is NowBarShows.Own) FullScreen.Player else FullScreen.CompanionNow) }
                         Column {
                             CampBars()
                             NowBar(
                                 shows = bar,
                                 ledger = ledger,
                                 other = otherPlayback,
-                                onOpen = openBar,
+                                onOpen = { nav.show(if (bar is NowBarShows.Own) FullScreen.Player else FullScreen.CompanionNow) },
                                 onPlayPause = barPlayPause(bar, own::playPause, otherPlayback, other?.let { session -> session::playPause }),
                                 progress = { own.progress },
                                 friend = { NowBarFriend(it.title, it.artist) },
-                                tour = Modifier.tourTarget(TourStop.NOW_BAR, stringResource(R.string.tour_open_player), openBar),
                             )
                         }
                     },

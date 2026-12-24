@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.test.SemanticsMatcher
@@ -22,7 +21,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.data.LedgerState
@@ -661,9 +659,6 @@ class ChromeTest {
 
         @Composable
         override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = error("ChromeTest picks no song")
-
-        @Composable
-        override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = error("ChromeTest shows no other app")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
     }

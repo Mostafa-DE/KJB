@@ -461,6 +461,17 @@ fun comingFrom(shift: Float): SkipWay? = when {
     else -> null
 }
 
+/** One name on the line under a song's title: the tag's [text], or null for a missing tag, shown as its placeholder. */
+data class MetaName(val text: String?) {
+    /** A tag opens its page; a placeholder ("No artist", "No album") does nothing. */
+    val tappable: Boolean get() = text != null
+}
+
+/** The line under a song's title: "Artist · Album", each as tagged (the same name twice included), or its placeholder. */
+data class MetaLine(val artist: MetaName, val album: MetaName)
+
+fun metaLine(artist: String?, album: String?): MetaLine = MetaLine(MetaName(artist?.trim()?.takeIf(String::isNotEmpty)), MetaName(album?.trim()?.takeIf(String::isNotEmpty)))
+
 /** "Tap the cover for lyrics": once, when the player opens on a song's cover; a [book]'s cover never flips, so not there. */
 fun flipHintOnOpen(ui: PlayerUiSettings, book: Boolean): Boolean = !book && !ui.flipHintShown && !ui.showLyrics
 

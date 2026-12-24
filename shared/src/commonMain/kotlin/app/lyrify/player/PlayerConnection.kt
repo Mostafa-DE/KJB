@@ -69,7 +69,7 @@ data class PlayerUi(
  */
 data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource, val own: (() -> Unit)? = null, val note: String? = null, val ahead: (suspend (List<SongRef>) -> Unit)? = null, val tap: Any = Any())
 
-/** KJB's player as the screens use it: the player, Queues, Books, Huddle and the Camp (lyrify-bench handoff/ios/u-plan.md U2a, U3a). */
+/** KJB's player as the Huddle and Camp screens use it (lyrify-bench handoff/ios/u-plan.md U2a); :app's `PlayerConnection` implements it. */
 @HiddenFromObjC
 interface PlayerUiPort : PlaybackCommands {
     val ui: StateFlow<PlayerUi?>
@@ -113,10 +113,10 @@ interface PlayerUiPort : PlaybackCommands {
     /** Returns once the queues are read and nothing is loaded ([PlayerCore.awaitNothingLoaded]). */
     suspend fun awaitNothingLoaded()
 
-    /** A screen that shows the player is visible: until its [detach], [ui] follows what plays. */
+    /** A screen that shows the player is visible: the controller connects (the first one), so the service runs. */
     fun attach()
 
-    /** That screen is gone; the music plays on. */
+    /** That screen is gone: the last one lets the controller go; playback goes on in the service. */
     fun detach()
 
     fun playPause()

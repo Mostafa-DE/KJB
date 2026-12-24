@@ -36,7 +36,15 @@
     <string name="tools_ai_off">Off</string>
     <string name="tools_ai_line">%1$s · %2$s</string>
 
-    <!-- Companion Now -->
+    <!-- The Now bar and Companion Now -->
+    <string name="nowbar_in_app">In %1$s</string>
+    <string name="nowbar_other_app">another app</string>
+    <string name="nowbar_open_player">Open the player, %1$s</string>
+    <string name="nowbar_open_other">Open what plays in %1$s, %2$s</string>
+    <string name="nowbar_play">Play</string>
+    <string name="nowbar_pause">Pause</string>
+    <string name="nowbar_play_in">Play %1$s</string>
+    <string name="nowbar_pause_in">Pause %1$s</string>
     <string name="companion_close">Close</string>
 
     <string name="banner_fix">Fix</string>

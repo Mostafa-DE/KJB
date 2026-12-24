@@ -2,8 +2,6 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
@@ -84,10 +82,6 @@ internal object IosUiGraph : UiGraph {
     /** None till U4b moves the song picker: Huddle is off on the iPhone. */
     @Composable
     override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = Unit
-
-    /** Never asked: another app's song shows only in Android's Companion mode. */
-    @Composable
-    override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = null
 
     /** None till U2h: Huddle is off on the iPhone; U2h keeps the answer for the iPhone's matcher. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit

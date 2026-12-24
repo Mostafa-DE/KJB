@@ -207,7 +207,7 @@ class ThemeTokensTest {
         // The JVM has no Compose renderer here (no Robolectric), so which fill a composable draws is read from its source:
         // the Now bar and the dock are solid glass, and solid glass draws the bar colour.
         val source = { name: String -> java.io.File("src/main/java/app/lyrify/ui/$name").readText() }
-        val nowBar = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/NowBar.kt").readText()
+        val nowBar = source("NowBar.kt")
         val androidChrome = source("AndroidChrome.kt")
         val chromeKt = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Chrome.kt").readText()
         assertTrue(Regex("GlassSurface\\(null, CircleShape, [^\\n]*, solid = true\\)").containsMatchIn(nowBar))

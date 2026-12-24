@@ -6,15 +6,4 @@
     <string name="nav_downloads">Downloads</string>
     <string name="nav_books">Books</string>
     <string name="nav_insights">Insights</string>
-    <!-- The Now bar. -->
-    <string name="nowbar_in_app">In %1$s</string>
-    <string name="nowbar_other_app">another app</string>
-    <string name="nowbar_open_player">Open the player, %1$s</string>
-    <string name="nowbar_open_other">Open what plays in %1$s, %2$s</string>
-    <string name="nowbar_play">Play</string>
-    <string name="nowbar_pause">Pause</string>
-    <string name="nowbar_play_in">Play %1$s</string>
-    <string name="nowbar_pause_in">Pause %1$s</string>
-    <string name="player_no_artist">No artist</string>
-    <string name="player_no_album">No album</string>
 </resources>

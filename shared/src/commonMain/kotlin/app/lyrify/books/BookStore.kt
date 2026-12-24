@@ -1,3 +1,5 @@
+@file:kotlin.jvm.JvmName("BookStoreShared")
+
 package app.lyrify.books
 
 import app.lyrify.library.Song

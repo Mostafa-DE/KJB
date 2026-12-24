@@ -4,8 +4,6 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
@@ -85,14 +83,6 @@ interface UiGraph {
      */
     @Composable
     fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit)
-
-    /**
-     * The icon of the app [packageName] at [size], for its song on the Now bar; null until it is drawn, and when the phone
-     * does not show KJB that app. A slot (u-plan.md 8.1's Slots rule) asked only for another app's song: Android's is
-     * CompanionNowScreen.kt's `rememberAppIcon`; the iPhone has none.
-     */
-    @Composable
-    fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap?
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
