@@ -131,3 +131,34 @@ tasks.withType<KotlinNativeTest>().configureEach {
     inputs.dir(player).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("playerFixtures")
     environment("SIMCTL_CHILD_KJB_PLAYER_FIXTURES", player.asFile.path)
 }
+
+// Throwaway, never to land: load and memory beside the parts, then each test's time and the list check.
+val watchFile = layout.buildDirectory.file("speed-watch.txt").get().asFile.path
+val speedWatch by tasks.registering(Exec::class) { commandLine("bash", rootProject.file("speed-probe/watch.sh").path, watchFile) }
+val speedReport by tasks.registering(Exec::class) {
+    workingDir = rootDir
+    commandLine("bash", rootProject.file("speed-probe/report.sh").path, watchFile)
+    mustRunAfter(":shared-ui:iosSimulatorArm64Test")
+    mustRunAfter(tasks.withType<KotlinNativeTest>())
+}
+tasks.named("iosSimulatorArm64Test") {
+    dependsOn(speedWatch)
+    finalizedBy(speedReport)
+}
+
+// Throwaway: two parts whose process ends halfway, after everything else: Gradle and the list check must each say so.
+kotlin {
+    iosSimulatorArm64 {
+        val main = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64Test")
+        listOf("ProbeExit", "ProbeAbort").forEach { name ->
+            testRuns.create(name.replaceFirstChar { it.lowercase() })
+            val part = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64${name}Test") {
+                device.set(main.flatMap { it.device })
+                filter.includeTestsMatching("app.lyrify.${name}Test.*")
+                mustRunAfter("iosSimulatorArm64RuleDCasesTest", "iosSimulatorArm64RuleDTest", "iosSimulatorArm64TimelineCheckTest", "iosSimulatorArm64RestTest", ":shared-ui:iosSimulatorArm64Test")
+            }
+            tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64RestTest") { filter.excludeTestsMatching("app.lyrify.${name}Test.*") }
+            main.configure { finalizedBy(part) }
+        }
+    }
+}
