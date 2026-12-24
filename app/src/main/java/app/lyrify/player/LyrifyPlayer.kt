@@ -406,9 +406,4 @@ class LyrifyPlayer(
      * when the library has no length for it ([decodedAt], null when it has one).
      */
     private class KeptTimeline(val items: List<MediaItem>, val decodedAt: Pair<Int, Long>?, val timeline: Timeline)
-
-    private companion object {
-        /** Previous restarts the song once it has played this long, as the player's own Previous does. */
-        const val MAX_SEEK_TO_PREVIOUS_MS: Long = 3_000
-    }
 }

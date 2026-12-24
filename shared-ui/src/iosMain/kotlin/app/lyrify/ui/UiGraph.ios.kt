@@ -54,6 +54,7 @@ import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
@@ -307,6 +308,16 @@ internal object IosUiGraph : UiGraph {
     /** None till U3f's f-4 lets the lyrics' words be selected: nothing is quoted before. */
     @Composable
     override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = Unit
+
+    /** Never asked, as [rememberWhyThis]. */
+    @Composable
+    override fun rememberReason(song: Song, after: Song?): String? = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun SmartShuffleCard() = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun AutoplayCard(queue: Queue) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
 
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")

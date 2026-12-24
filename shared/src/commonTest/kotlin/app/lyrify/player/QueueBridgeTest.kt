@@ -920,4 +920,35 @@ class QueueBridgeTest {
         assertEquals(listOf(AfterError.Skip(1), AfterError.Skip(2), AfterError.Stop), steps)
         assertEquals(AfterError.Stop, afterError(next = 0, failedInARow = 1, size = 1))
     }
+
+    @Test
+    fun nextGoesOnToTheSongAfterAndFromTheLastToTheFirst() {
+        val port = FakePort()
+        port.toNext()
+        assertEquals(-1, port.index)
+        port.loaded = listOf(1, 2, 3)
+        port.index = 1
+        port.toNext()
+        assertEquals(2, port.index)
+        port.toNext()
+        assertEquals(0, port.index)
+    }
+
+    @Test
+    fun previousGoesToTheSongBeforeUntilThreeSecondsInThenStartsTheSongAgain() {
+        val port = FakePort()
+        port.toPrevious(Repeat.OFF)
+        assertEquals(-1, port.index)
+        port.loaded = listOf(1, 2, 3)
+        fun from(index: Int, positionMs: Long, repeat: Repeat): Pair<Int, Long> {
+            port.seek(index, positionMs)
+            port.toPrevious(repeat)
+            return port.index to port.positionMs
+        }
+        assertEquals(1 to 0L, from(2, 3_000, Repeat.OFF))
+        assertEquals(2 to 0L, from(2, 3_001, Repeat.OFF))
+        assertEquals(0 to 0L, from(0, 2_000, Repeat.ONE))
+        assertEquals(2 to 0L, from(0, 2_000, Repeat.ALL))
+        assertEquals(0 to 0L, from(0, 3_001, Repeat.ALL))
+    }
 }

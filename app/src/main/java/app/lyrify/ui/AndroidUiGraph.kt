@@ -48,6 +48,7 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
@@ -193,6 +194,15 @@ class AndroidUiGraph(
 
     @Composable
     override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = app.lyrify.ui.QuoteSheet(quote, onDismiss)
+
+    @Composable
+    override fun rememberReason(song: Song, after: Song?): String? = app.lyrify.ui.rememberReason(song, after)
+
+    @Composable
+    override fun SmartShuffleCard() = app.lyrify.ui.SmartShuffleCard()
+
+    @Composable
+    override fun AutoplayCard(queue: Queue) = app.lyrify.ui.AutoplayCard(queue)
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 

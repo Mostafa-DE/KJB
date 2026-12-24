@@ -3,7 +3,6 @@
     <!-- Suggestions (v4): Autoplay, Smart shuffle, For you, More like this, Why this?, Settings and Suggestions health. -->
 
     <!-- The mark on a suggested song, and its reason in grey under it (suggestions/Picks.kt's Reason). -->
-    <string name="suggest_mark">Suggested</string>
     <plurals name="suggest_reason_picked">
         <item quantity="one">You picked this once in %2$s</item>
         <item quantity="other">You picked this %1$d times in %2$s</item>

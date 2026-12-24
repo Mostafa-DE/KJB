@@ -81,7 +81,7 @@ private const val TURNS = 3_000
 
 /** An engine that renders by hand, [block] frames at a time, at 48 kHz in stereo, and what came out of it. */
 internal class OfflineOutput(private val block: Int = 512) {
-    private val format = AVAudioFormat(standardFormatWithSampleRate = RATE, channels = 2u)
+    private var format = AVAudioFormat(standardFormatWithSampleRate = RATE, channels = 2u)
     val engine = AVAudioEngine().also { assertTrue(it.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, block.toUInt(), null), "no manual rendering") }
     val left = mutableListOf<Float>()
     val right = mutableListOf<Float>()
@@ -110,6 +110,15 @@ internal class OfflineOutput(private val block: Int = 512) {
         }
     }
 
+    /** The phone's output goes to [rate]: the engine stops, its nodes connected as they were, as at a configuration change. */
+    fun outputAt(rate: Double) {
+        engine.stop()
+        format = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u)
+        assertTrue(engine.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, block.toUInt(), null), "no manual rendering at $rate")
+        left.clear()
+        right.clear()
+    }
+
     /** One render, as an output's own thread would do meanwhile. */
     fun render1() = render()
 
@@ -127,6 +136,20 @@ internal class OfflineOutput(private val block: Int = 512) {
 
     /** What was heard, for a failure to say. */
     fun heard(): String = span.let { "heard $it, ${it.count()} samples of ${left.size}, longest silent run ${if (it.first < 0) left.size else silence(it)}" }
+
+    /**
+     * The [frames] of a song heard after an engine stopped with sound in it started again, none missing: at most [OLD_SOUND]
+     * of what it held come first, then silence.
+     */
+    fun assertWholeAfterOldSound(frames: Int, what: String): IntRange {
+        val old = left.take(OLD_SOUND).indexOfLast { abs(it) > HEARD }
+        val first = left.drop(OLD_SOUND).indexOfFirst { abs(it) > HEARD }.let { if (it < 0) left.size else it + OLD_SOUND }
+        val song = first..left.indexOfLast { abs(it) > HEARD }
+        val spans = "$what: old sound ${0..old}, silence ${old + 1 until first}, song $song of ${left.size}, $frames expected"
+        assertTrue(first > OLD_SOUND + block, "no silence after the old sound, $spans")
+        assertTrue(abs(song.count() - frames) <= 80, "${song.count()} samples of the song, $spans")
+        return song
+    }
 
     /** The level and phase (in samples) of the tone of [hz] in ten of its waves from [at]. */
     fun tone(at: Int, hz: Double = TONE): Pair<Double, Double> {
@@ -155,5 +178,8 @@ internal class OfflineOutput(private val block: Int = 512) {
         const val TONE = 441.0
         const val LEVEL = 0.5
         const val HEARD = 0.01f
+
+        /** Twice what the speed unit was seen to hold back (some 100 samples, 2 ms) when its engine was stopped mid-song. */
+        const val OLD_SOUND = 200
     }
 }

@@ -621,9 +621,9 @@ class AvNodeGraphIosTest {
 
     /**
      * What came out of first-48-mono.wav from its first sample on, played at [rate] and at [last] from 2,048 frames before its
-     * end, then [after] its last frame was rendered.
+     * end, then [after] its last frame was rendered; [followed] when that plays another song.
      */
-    private fun heardPastItsEnd(rate: Float, last: Float, keepPitch: Boolean, after: () -> Unit = {}): List<Float> {
+    private fun heardPastItsEnd(rate: Float, last: Float, keepPitch: Boolean, followed: Boolean = false, after: () -> Unit = {}): List<Float> {
         renderedBy(512)
         graph.setRate(rate, 1f, keepPitch)
         val frames = assertNotNull(graph.open(path("first-48-mono.wav"))).frames
@@ -635,13 +635,14 @@ class AvNodeGraphIosTest {
         renderTo(2_048)
         graph.setRate(last, 1f, keepPitch)
         renderTo(0)
-        // The speed unit's own part of the path, less what was rendered past the end.
+        // The path without the output's part, less what was rendered past the end.
         val held = (graph.pathDelayUs - graph.ioBufferUs - AVAudioSession.sharedInstance().outputLatency * 1e6) * 48_000 / 1e6 - past() / last
         val end = output.span.last
         after()
         output.render(64)
         val heard = output.left.drop(output.span.first)
-        assertTrue(output.span.last - end > held - 600, "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, not some $held")
+        // After a change of speed what the unit pulled before it may still come out.
+        assertTrue(output.span.last - end > held - 600 && (followed || rate != last || output.span.last - end < held + 600), "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, told $held")
         return heard
     }
 
@@ -656,9 +657,26 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `after the output's rate changed a song goes on whole with no new connections`() {
+        for ((rate, name) in listOf(44_100.0 to "first-48-mono.wav", 48_000.0 to "first-44-stereo.wav", 24_000.0 to "first-48-mono.wav")) {
+            told.clear()
+            load(name)
+            engine.setPlayWhenReady(true)
+            output.render(10)
+            engine.tick()
+            output.outputAt(rate)
+            engine.seek(0, 0)
+            playToEnd()
+            val heard = output.assertWholeAfterOldSound((14_400 * rate / 48_000).toInt(), "$name at $rate")
+            assertEquals(0.5, output.tone(heard.first + 1_000, OfflineOutput.TONE * OfflineOutput.RATE / rate).first, 0.02, "$name at $rate")
+            engine.setPlayWhenReady(false)
+        }
+    }
+
+    @Test
     fun `a song of another rate started right after a stop leaves the end of the one before whole`() {
         val whole = heardPastItsEnd(1f, 1f, keepPitch = true).dropLastWhile { abs(it) <= OfflineOutput.HEARD }
-        val both = heardPastItsEnd(1f, 1f, keepPitch = true) {
+        val both = heardPastItsEnd(1f, 1f, keepPitch = true, followed = true) {
             graph.stop(0)
             assertNotNull(graph.open(path("first-44-stereo.wav")))
             graph.schedule(0, path("first-44-stereo.wav"), 0) {}
@@ -817,6 +835,10 @@ class AvNodeGraphIosTest {
         assertEquals(0, clocksApart({ 5_120L + renders * 512 }, { 5_120L + maxOf(renders, 1) * 512 }, { renders++ }), "read inside a render")
         renders = 0
         assertEquals(512, clocksApart({ 5_632L + renders * 512 }, { 5_120L + maxOf(renders, 1) * 512 }, { renders++ }), "0 only inside a render")
+        // A render between the two clocks in each of the first two reads: they agree, and count for nothing.
+        renders = 0
+        var inside = 2
+        assertEquals(0, clocksApart({ 5_120L + renders * 512 }, { if (inside-- > 0) renders++; 5_120L + renders * 512 }, { renders++ }), "a render inside two reads that agree")
         // Each read of the one slot finds one more render: the last one is taken as it is.
         var held = 4_608L
         assertEquals(512, clocksApart({ held.also { held += 512 } }, { held - 1_024 }, {}), "a render inside every read")

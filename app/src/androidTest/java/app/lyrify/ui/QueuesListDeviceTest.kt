@@ -55,6 +55,9 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.queueLabels
 import app.lyrify.settings.LibrarySettings
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -88,6 +91,16 @@ class QueuesListDeviceTest {
         book = book.rename(sunday, "Sunday chores").keep(sunday)
         book = book.play((1..3).map { song("Rips $it") }, 0, QueueSource(SourceKind.FOLDER, "folder:Music/Rips", "Rips"), now = 2).book
         return book.play((1..4).map { song("Harbour Glass $it") }, 2, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 3).book
+    }
+
+    /** :shared-ui's words for [name], filled with [args], as OnboardingScreenDeviceTest reads them: its Res is internal. */
+    private fun sharedWords(name: String, vararg args: Any): String {
+        val res = Class.forName("app.lyrify.sharedui.Res")
+        val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
+        check(all is Map<*, *>)
+        val words = all[name]
+        check(words is StringResource) { name }
+        return runBlocking { getString(words, *args) }
     }
 
     @Test
@@ -208,8 +221,8 @@ class QueuesListDeviceTest {
         val others = book.others
         val labels = queueLabels(context, book)
         show(width = 360.dp, fontScale = 2f, dark = true) { OtherQueues(others, labels) { opened += it } }
-        val title = compose.onNodeWithText(context.getString(R.string.queue_others)).getUnclippedBoundsInRoot()
-        val hint = compose.onNodeWithText(context.getString(R.string.queue_others_hint)).getUnclippedBoundsInRoot()
+        val title = compose.onNodeWithText(sharedWords("queue_others")).getUnclippedBoundsInRoot()
+        val hint = compose.onNodeWithText(sharedWords("queue_others_hint")).getUnclippedBoundsInRoot()
         val chip = compose.onNodeWithText(labels.getValue(others.first().id)).getUnclippedBoundsInRoot()
         assertTrue("title, hint and chips in that order", title.bottom <= hint.top && hint.bottom <= chip.top)
         compose.onNodeWithText(labels.getValue(others.first().id)).performClick()
@@ -234,7 +247,7 @@ class QueuesListDeviceTest {
         }
         val songs = compose.onNodeWithTag("songs").getUnclippedBoundsInRoot()
         assertTrue("the songs keep ${songs.bottom - songs.top} of $window", songs.bottom - songs.top >= window * 0.5f)
-        compose.onNodeWithText(context.getString(R.string.queue_save_playlist)).assertExists()
+        compose.onNodeWithText(sharedWords("queue_save_playlist")).assertExists()
     }
 
     /** 3.1: a queue page's pinned buttons, both on one line at 360 dp and the largest font, each named for TalkBack. */
@@ -242,12 +255,12 @@ class QueuesListDeviceTest {
     fun aQueuePagesResumeAndPlayFromStartBothFitOnOneLineAtFontScaleTwo() {
         val taps = mutableListOf<String>()
         show(width = 360.dp, fontScale = 2f) { QueueButtons(playing = false, on = false, onResume = { taps += "resume" }, onFromStart = { taps += "start" }) }
-        val resume = compose.onNodeWithContentDescription(context.getString(R.string.queue_resume)).getUnclippedBoundsInRoot()
-        val start = compose.onNodeWithContentDescription(context.getString(R.string.queue_from_start)).getUnclippedBoundsInRoot()
+        val resume = compose.onNodeWithContentDescription(sharedWords("queue_resume")).getUnclippedBoundsInRoot()
+        val start = compose.onNodeWithContentDescription(sharedWords("queue_from_start")).getUnclippedBoundsInRoot()
         assertTrue("Play from start ends at ${start.right}", start.right <= 360.dp)
         assertTrue("one line", start.top < resume.bottom && resume.top < start.bottom)
-        compose.onNodeWithContentDescription(context.getString(R.string.queue_resume)).performClick()
-        compose.onNodeWithContentDescription(context.getString(R.string.queue_from_start)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("queue_resume")).performClick()
+        compose.onNodeWithContentDescription(sharedWords("queue_from_start")).performClick()
         assertEquals(listOf("resume", "start"), taps)
     }
 
