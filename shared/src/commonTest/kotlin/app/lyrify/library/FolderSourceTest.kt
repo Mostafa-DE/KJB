@@ -522,6 +522,16 @@ class FolderSourceTest {
     }
 
     @Test
+    fun `a song keeps its name when only its lyrics are there already`() = runTest {
+        source.importFiles(listOf(picked("Tide Bell.lrc")))
+
+        val imported = source.importFiles(listOf(picked("Tide Bell.mp3"), picked("Tide Bell.lrc")))
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), imported)
+        assertEquals(setOf("Tide Bell.mp3", "Tide Bell.lrc"), held().keys)
+    }
+
+    @Test
     fun `a folder import keeps its subfolders`() = runTest {
         val imported = source.importFiles(listOf(
             picked("Tide Bell.mp3", folders = listOf("Wren"), from = "Wren"),
