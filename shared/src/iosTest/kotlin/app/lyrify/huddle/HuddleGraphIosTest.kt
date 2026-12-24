@@ -139,12 +139,15 @@ class HuddleGraphIosTest {
         private val parts = (FileSeal.records(size) + FileSeal.PART_RECORDS - 1) / FileSeal.PART_RECORDS
         val let = MutableStateFlow(let)
 
-        /** Parts whose PUT began, and the bodies that went up, by part. */
+        /** Parts whose PUT began, or GETs of the friend's; and the bodies that went up, by part. */
         val begun = MutableStateFlow(0)
         val up = MutableStateFlow<Map<Int, ByteArray>>(emptyMap())
 
         /** How many of the PUTs let through next the bucket answers with an error. */
         val errors = MutableStateFlow(0)
+
+        /** How many of the next cards get no answer. */
+        val unanswered = MutableStateFlow(0)
 
         /** The friend's upload is up; and whether a GET of it is answered now, or waits. */
         val there = MutableStateFlow(true)
@@ -163,14 +166,18 @@ class HuddleGraphIosTest {
                 }
                 request.method == "GET" && !there.value -> answer(404, "")
                 request.method == "GET" -> {
+                    begun.update { it + 1 }
                     gives.first { it }
                     val (from, to) = request.headers.getValue("Range").removePrefix("bytes=").split('-').map(String::toInt)
                     HttpAnswer.Answered(206, emptyMap(), sealed[request.url.substringAfterLast('/').toInt()].copyOfRange(from, to + 1))
                 }
-                name == "files/create" -> answer(201, """{"file":"F1","parts":$parts,"expiresAt":4000000000000,"urls":[$links]}""")
+                name == "files/create" -> answer(201, """{"file":"$FILE","parts":$parts,"expiresAt":4000000000000,"urls":[$links]}""")
                 name == "files/download" -> answer(200, """{"size":$size,"parts":$parts,"expiresAt":4000000000000,"complete":${there.value},"urls":[$links]}""")
                 name == "messages/inbox" -> inbox?.let { answer(200, it) }.also { inbox = null } ?: HttpAnswer.Unsent
-                name == "messages/send" -> answer(201, "{}")
+                name == "messages/send" -> if (unanswered.getAndUpdate { maxOf(0, it - 1) } > 0) HttpAnswer.Unsent else answer(201, "{}")
+                name == "files/done" -> ((0 until parts) - up.value.keys).let { missing ->
+                    if (missing.isEmpty()) answer(200, "{}") else answer(409, """{"missing":$missing,"urls":[${missing.joinToString(",") { "\"https://bucket.test/$it\"" }}]}""")
+                }
                 name.startsWith("files/") || name == "messages/ack" -> answer(200, "{}")
                 else -> HttpAnswer.Unsent
             }.also { if (it is HttpAnswer.Answered) calls.update { all -> all + name } }
@@ -448,7 +455,7 @@ class HuddleGraphIosTest {
         val size = bytes.size.toLong()
         val fileKey = ByteArray(32) { 9 }
         val sealed = sealPart({ offset, into -> bytes.copyInto(into, 0, offset.toInt(), offset.toInt() + into.size) }, fileKey, size, 0).second
-        val file = SongFile("bytes:$size:${bytes.toByteString().sha256().hex()}", "mp3", "F1", "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), "token-wren")
+        val file = SongFile("bytes:$size:${bytes.toByteString().sha256().hex()}", "mp3", FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), HuddleCrypto.encode(ByteArray(32) { 5 }))
         val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Rook", null, 200_000)), file = file))
         val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(card), "in-kit".encodeToByteArray(), SecureRandom()))
         return SongServer(size, listOf(sealed), """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"1","sentAt":1800000000000,"data":"$data"}]}]}""")
@@ -464,8 +471,8 @@ class HuddleGraphIosTest {
         made.front.value = true
         made.huddle.sync()
 
-        assertTrue(mainUntil(20.seconds) { made.files.incoming.value["F1"]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
-        assertEquals(setOf("huddle-files.json.new", "F1.mp3", "F1.mp3.got", ".Rook - Paper Lantern.mp3.part"), marked.value)
+        assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
+        assertEquals(setOf("huddle-files.json.new", "$FILE.mp3", "$FILE.mp3.got", ".Rook - Paper Lantern.mp3.part"), marked.value)
     }
 
     @Test
@@ -499,11 +506,12 @@ class HuddleGraphIosTest {
         post(UIApplicationDidEnterBackgroundNotification)
         server.there.value = true
         // Past its 2 s wait: it gets no place while KJB is in the background.
-        assertFalse(mainUntil(3.seconds) { tasks.isNotEmpty() }, "$tasks")
-        made.files.fetch(made.files.incoming.value.getValue("F1").file, CampFetch.KEEP)
+        assertFalse(mainUntil(3.seconds) { server.begun.value > 0 }, "$tasks")
+        assertEquals(tasks.count { it == "asked" }, tasks.count { it == "given back" }, "$tasks")
+        made.files.fetch(made.files.incoming.value.getValue(FILE).file, CampFetch.KEEP)
         assertTrue(mainUntil(20.seconds) { tasks.lastOrNull() == "asked" }, "$tasks")
         server.gives.value = true
-        assertTrue(mainUntil(20.seconds) { made.files.incoming.value["F1"]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
+        assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
         assertTrue(mainUntil(20.seconds) { tasks.lastOrNull() == "given back" }, "$tasks")
     }
 
@@ -521,18 +529,26 @@ class HuddleGraphIosTest {
         return made
     }
 
+    /** The main queue run till [parts] more of an upload's parts wait for KJB's front than [before] did. */
+    private fun waiting(made: IosHuddleGraph, before: Int, parts: Int) = assertTrue(mainUntil { made.front.subscriptionCount.value == before + parts }, "$parts wait for the front: ${made.front.subscriptionCount.value - before}")
+
+    /** What came from the first "asked" on, by name. */
+    private fun sinceAsked() = calls.value.dropWhile { it != "asked" }
+
     @Test
     fun `parts under way as KJB leaves the front are finished in the background and the rest go up once it is back`() = runBlocking {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
-        sending(server)
+        val made = sending(server)
         assertEquals(emptyList(), tasks, "nothing is asked for while KJB is in front")
+        val before = made.front.subscriptionCount.value
 
         post(UIApplicationDidEnterBackgroundNotification)
         assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
-        assertFalse(mainUntil(500.milliseconds) { tasks.size > 1 }, "kept while they are under way")
         server.let.value = 5
-        assertTrue(mainUntil { server.up.value.size == 3 && tasks.size == 2 }, "$tasks")
-        assertFalse(mainUntil(500.milliseconds) { server.begun.value > 3 }, "no new part in the background")
+        assertTrue(mainUntil { tasks.size == 2 }, "$tasks")
+        assertEquals(listOf("given back"), sinceAsked().drop(4), "kept while they are under way: ${sinceAsked()}")
+        waiting(made, before, 2)
+        assertEquals(3, server.begun.value, "no new part in the background")
         assertEquals(listOf("asked", "given back"), tasks)
 
         post(UIApplicationWillEnterForegroundNotification)
@@ -541,44 +557,82 @@ class HuddleGraphIosTest {
         assertEquals(listOf("asked", "given back"), tasks)
     }
 
+    /** KJB in front, sending Kit a song to [server], its last three parts under way. */
+    private suspend fun lastParts(server: SongServer) {
+        sending(server)
+        server.let.value = 2
+        assertTrue(mainUntil(20.seconds) { server.begun.value == 5 }, "the last three")
+    }
+
     @Test
     fun `the last part under way in the background is followed by the song's card before iOS's time is given back`() = runBlocking {
-        val server = SongServer(FIVE_PARTS.toLong(), let = 2)
-        sending(server)
-        assertTrue(mainUntil(20.seconds) { server.begun.value == 5 })
+        val server = SongServer(FIVE_PARTS.toLong(), let = 0)
+        lastParts(server)
 
         post(UIApplicationDidEnterBackgroundNotification)
         val left = TimeSource.Monotonic.markNow()
         server.let.value = 5
         assertTrue(mainUntil(20.seconds) { tasks.lastOrNull() == "given back" }, "${calls.value}")
         val took = left.elapsedNow()
-        assertEquals(listOf("asked", "files/done", "messages/send", "given back"), calls.value.dropWhile { it != "asked" }.filterNot { it.startsWith("https://bucket.test/") })
+        assertEquals(ENDED, sinceAsked().filterNot { it.startsWith("https://bucket.test/") })
         assertTrue(took < Huddle.UNDO_MS.milliseconds, "its hold ends as KJB leaves the front: $took")
     }
 
     @Test
     fun `a part that fails in the background is tried again before iOS's time is given back`() = runBlocking {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
-        sending(server)
+        lastParts(server)
         server.errors.value = 1
         post(UIApplicationDidEnterBackgroundNotification)
         server.let.value = Int.MAX_VALUE
-        assertTrue(mainUntil(20.seconds) { server.up.value.size == 3 && tasks.size > 1 }, "${calls.value}")
-        assertEquals(4, server.begun.value, "three parts, one of them twice")
-        assertEquals(listOf("asked", "given back"), tasks)
-        assertEquals("given back", calls.value.last())
+        assertTrue(mainUntil(20.seconds) { tasks.size > 1 }, "${calls.value}")
+        assertEquals(6, server.begun.value, "five parts, one of them twice")
+        assertEquals(ENDED, sinceAsked().filterNot { it.startsWith("https://bucket.test/") })
+    }
+
+    @Test
+    fun `a card without an answer in the background goes again before iOS's time is given back`() = runBlocking {
+        val server = SongServer(FIVE_PARTS.toLong(), let = 0)
+        lastParts(server)
+        server.unanswered.value = 1
+        post(UIApplicationDidEnterBackgroundNotification)
+        server.let.value = Int.MAX_VALUE
+        assertTrue(mainUntil(20.seconds) { tasks.size > 1 }, "${calls.value}")
+        assertEquals(0, server.unanswered.value)
+        assertEquals(ENDED, sinceAsked().filterNot { it.startsWith("https://bucket.test/") })
+    }
+
+    @Test
+    fun `a download's last part under way as KJB leaves the front is saved before iOS's time is given back`() = runBlocking {
+        befriend()
+        val bytes = audio(300_000)
+        val server = friendsSong(bytes).apply { gives.value = false }
+        val made = launch(started = true, http = server)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+        assertTrue(mainUntil(20.seconds) { server.begun.value == 1 }, "its one part is under way")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
+        server.gives.value = true
+        assertTrue(mainUntil(20.seconds) { tasks.size > 1 }, "${calls.value}")
+        assertEquals(listOf("asked", "https://bucket.test/0", "files/ack", "given back"), sinceAsked())
+        assertEquals(FileStage.SAVED, made.files.incoming.value[FILE]?.stage)
+        assertContentEquals(bytes, FileSystem.SYSTEM.read(folder / "Documents" / "Rook - Paper Lantern.mp3") { readByteArray() })
     }
 
     @Test
     fun `a part whose turn comes as KJB leaves the front does not begin`() = runBlocking {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
-        sending(server)
+        val made = sending(server)
+        val before = made.front.subscriptionCount.value
         server.let.value = Int.MAX_VALUE
         // The main queue does not run here, as when it is busy leaving the front: the last two parts have to ask there.
         withTimeout(10.seconds) { server.up.first { it.size == 3 } }
         assertNull(withTimeoutOrNull(500) { server.begun.first { it > 3 } }, "none begins on what was said before")
         post(UIApplicationDidEnterBackgroundNotification)
-        assertFalse(mainUntil(500.milliseconds) { server.begun.value > 3 })
+        waiting(made, before, 2)
+        assertEquals(3, server.begun.value)
         assertEquals(tasks.count { it == "asked" }, tasks.count { it == "given back" }, "$tasks")
 
         post(UIApplicationWillEnterForegroundNotification)
@@ -600,7 +654,8 @@ class HuddleGraphIosTest {
         expire()
         assertEquals(listOf("asked", "given back"), tasks)
         post(UIApplicationDidEnterBackgroundNotification)
-        assertFalse(mainUntil(500.milliseconds) { tasks.size > 2 }, "$tasks")
+        // Told on this queue, before it returns.
+        assertEquals(listOf("asked", "given back"), tasks)
 
         post(UIApplicationWillEnterForegroundNotification)
         post(UIApplicationDidEnterBackgroundNotification)
@@ -611,6 +666,7 @@ class HuddleGraphIosTest {
     fun `while music plays song files go on in the background and as it stops only what is under way`() = runBlocking {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
         val made = sending(server)
+        val before = made.front.subscriptionCount.value
         made.playing.value = true
         post(UIApplicationDidEnterBackgroundNotification)
         server.let.value = 1
@@ -621,7 +677,8 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil { tasks == listOf("asked") }, "$tasks")
         server.let.value = 5
         assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
-        assertFalse(mainUntil(500.milliseconds) { server.begun.value > 4 }, "no new part in the background")
+        waiting(made, before, 1)
+        assertEquals(4, server.begun.value, "no new part in the background")
     }
 
     @Test
@@ -673,6 +730,12 @@ class HuddleGraphIosTest {
     }
 
     private companion object {
+        /** A song file's id, as long as the server's: a card with another is one with no file. */
+        const val FILE = "song-file-paperlantern"
+
+        /** An upload's end in the background, its parts aside. */
+        val ENDED = listOf("asked", "files/done", "messages/send", "given back")
+
         /** The size of a song of five parts, the last of them short. */
         const val FIVE_PARTS = 4 * FileSeal.PART_RECORDS * FileSeal.RECORD_BYTES + 10
     }

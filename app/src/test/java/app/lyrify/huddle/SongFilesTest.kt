@@ -6937,13 +6937,25 @@ class SongFilesTest {
                         reads[1].await()
                     }
                 }
-                val run = async(Dispatchers.Default) { files.receive(file.fileId, turn) }
-                while (turn.heard.isEmpty()) delay(10)
+                // The run goes on only as the test lets it: with its place back, its next look at the lock is one step.
+                val line = StandardTestDispatcher()
+                val run = scope.async(line) { files.receive(file.fileId, turn) }
+                while (turn.heard.isEmpty()) {
+                    line.scheduler.advanceUntilIdle()
+                    delay(10)
+                }
                 goesOn[0].complete(Unit)
                 assertEquals(FileStep.RETRY, first.await())
-                withTimeoutOrNull(10_000) { while (turn.heard.size < 3) delay(10) }
+                while ("taken" !in turn.heard) {
+                    line.scheduler.advanceUntilIdle()
+                    delay(10)
+                }
                 assertEquals(listOf("left", "taken", "left"), turn.heard)
                 goesOn[1].complete(Unit)
+                while (run.isActive) {
+                    line.scheduler.advanceUntilIdle()
+                    delay(10)
+                }
                 assertEquals(FileStep.DONE, run.await())
                 assertEquals(listOf("left", "taken", "left", "taken"), turn.heard)
             }
