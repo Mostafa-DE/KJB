@@ -22,9 +22,12 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -557,7 +560,8 @@ class QueueStoreTest {
         core.follow { PlayerAt(made.current!!.items[0].uid, 4_000) }
 
         disk.fails = false
-        core.book.first { it !== made }
+        // DataStore reads the file on threads of its own: a wait in real time, with an end.
+        assertNotNull("not read again", withContext(Dispatchers.Default) { withTimeoutOrNull(10_000) { core.book.first { it !== made } } })
         runCurrent()
 
         val book = core.book.value
