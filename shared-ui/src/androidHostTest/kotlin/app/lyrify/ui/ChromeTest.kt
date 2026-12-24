@@ -38,7 +38,7 @@ import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
-import app.lyrify.library.NoPlaylists
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
@@ -642,7 +642,7 @@ class ChromeTest {
             override suspend fun update(change: (Settings) -> Settings): Boolean = stores.also { if (it) now.value = change(now.value) }
         }
         override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
-        override val playlists = NoPlaylists
+        override val playlists: PlaylistStore get() = error("ChromeTest shows no playlists")
         override val plays = NoPlays
         override val playsWritten = MutableStateFlow(0)
         override val favourites = object : FavouritesPort by NoFavourites {

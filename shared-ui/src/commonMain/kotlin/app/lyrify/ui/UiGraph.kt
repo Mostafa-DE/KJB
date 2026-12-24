@@ -265,7 +265,7 @@ data class UiFeatures(
     val suggestions: Boolean,
     /** The Books tab: off on the iPhone till U3d. */
     val books: Boolean,
-    /** New playlist: off on the iPhone until it stores playlists (I4i). */
+    /** New playlist: off on the iPhone till U4c brings its dialog. */
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,

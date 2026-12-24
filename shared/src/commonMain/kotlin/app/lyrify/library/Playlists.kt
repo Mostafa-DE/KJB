@@ -5,7 +5,6 @@ package app.lyrify.library
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.SongPlays
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonElement
 
 /** One of the user's playlists: its songs in the user's order, a song possibly twice. [id] never changes. */
@@ -154,35 +153,6 @@ interface PlaylistStore : FavouritesPort {
      * writes keep.
      */
     suspend fun stored(): PlaylistsState?
-}
-
-/** No playlists and no Favourites, and nothing can be stored, as [NoFavourites]: the iPhone's until its own store. */
-object NoPlaylists : PlaylistStore, FavouritesPort by NoFavourites {
-    override val state: Flow<PlaylistsState> = flowOf(PlaylistsState())
-
-    override suspend fun create(name: String, songs: List<SongRef>): Playlist? = null
-
-    override suspend fun rename(id: String, name: String): Boolean = false
-
-    override suspend fun add(id: String, songs: List<SongRef>): Boolean = false
-
-    override suspend fun removeAt(id: String, positions: Set<Int>): Boolean = false
-
-    override suspend fun delete(id: String): Boolean = false
-
-    override suspend fun arrange(id: String, order: List<SongRef>): Boolean = false
-
-    override suspend fun arrangeFavourites(order: List<SongRef>): Boolean = false
-
-    override suspend fun put(playlist: Playlist): Boolean = false
-
-    override suspend fun edit(id: String, change: (Playlist) -> Playlist): Boolean = false
-
-    override suspend fun forget(paths: Set<String>): Boolean = false
-
-    override suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean = false
-
-    override suspend fun stored(): PlaylistsState? = null
 }
 
 /** The Songs tab's "This month" run of its Recently added order: the last 30 days, today one of them. */

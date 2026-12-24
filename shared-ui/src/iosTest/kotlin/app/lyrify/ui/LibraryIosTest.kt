@@ -2,7 +2,9 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -30,6 +33,8 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.CollectionKind
+import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
@@ -51,7 +56,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /** The Library's shared screens on the iPhone (U4b). */
 @OptIn(ExperimentalTestApi::class)
@@ -114,6 +121,50 @@ class LibraryIosTest {
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Added 3 songs to Kit's list, 1 already there").fetchSemanticsNodes().size == 1 }
         onNodeWithText("Undo").performClick()
         waitUntil(timeoutMillis = 10_000) { undone == 1 }
+    }
+
+    @Test
+    fun aDoubleTapOnAnAlbumKeepsItAsAFavouriteUntilItsUndo() = runComposeUiTest {
+        val album = FavouriteCollection(CollectionKind.ALBUM, "low-harbour")
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme {
+                    Column(Modifier.doubleTapHost(rememberDoubleTaps())) {
+                        NavRow("Low Harbour", "Wren", favourite = FavouriteTarget.album(album.key), lead = {}) {}
+                        Spacer(Modifier.height(200.dp))
+                        ToastSlot()
+                    }
+                }
+            }
+        }
+        fun kept() = runBlocking { IosUiGraph.playlists.state.first().favouriteCollections }
+        onNodeWithContentDescription("Low Harbour, Wren").performTouchInput { doubleClick() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Added to Favourites").fetchSemanticsNodes().size == 1 }
+        assertEquals(listOf(album), kept())
+        onNodeWithText("Undo").performClick()
+        waitUntil(timeoutMillis = 10_000) { kept().isEmpty() }
+    }
+
+    @Test
+    fun aSongsHeartIsStillOnWhenKjbStartsAgainAndTurnsOff() {
+        val tide = SongRef("kjb-docs:/Low Harbour/tide.mp3")
+        fun tapHeart(on: Boolean) = runComposeUiTest {
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                    val (favourite, tap) = rememberHeart(tide)
+                    LyrifyTheme { Text(if (favourite) "On" else "Off", Modifier.clickable(onClick = tap)) }
+                }
+            }
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(if (on) "Off" else "On").fetchSemanticsNodes().size == 1 }
+            onNodeWithText(if (on) "Off" else "On").performClick()
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(if (on) "On" else "Off").fetchSemanticsNodes().size == 1 }
+        }
+        tapHeart(on = true)
+        own.start()
+        assertEquals(listOf(tide), runBlocking { IosUiGraph.favourites.songs.first() })
+        tapHeart(on = false)
+        own.start()
+        assertEquals(emptyList(), runBlocking { IosUiGraph.favourites.songs.first() })
     }
 
     @Test
