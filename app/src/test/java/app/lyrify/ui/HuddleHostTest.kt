@@ -424,7 +424,7 @@ class HuddleHostTest {
         val notifications = shadowOf(activity.getSystemService(NotificationManager::class.java))
         val push = HuddleGraph.push(activity)
         val card = Card(CardKind.SONG, listOf(CardSong("Made-up Tide", "Made-up Band", "Made-up Album", 300_000)))
-        val front = AndroidUiGraph(activity, activity.resources, ToastState()).huddleInFront()
+        val front = AndroidUiGraph(activity, ToastState()).huddleInFront()
         // A card that comes while KJB is in front shows in KJB, with no notification.
         runBlocking { push.received(wren, Message.Share("m-1", 1, card)) }
         assertTrue(notifications.allNotifications.none { it.extras.getString(Notification.EXTRA_TITLE) == "Wren" })

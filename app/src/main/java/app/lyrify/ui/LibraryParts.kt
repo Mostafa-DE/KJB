@@ -175,7 +175,7 @@ fun SongPageFrame(
     val sheets = rememberSongSheets()
     var selection by rememberSaveable(stateSaver = SongSelection.Saver) { mutableStateOf(SongSelection()) }
     val playback = rememberPlayback()
-    val name = sourceLabel(LocalResources.current, source)
+    val name = sourceLabel(source)
     // Made again only when what it holds changes: every row's taps hold it (area council u4).
     val list = remember(ui, songs, source, sheets, selection, playback, name) { PageSongs(ui, songs, source, sheets, selection, { selection = it }, playback, name) }
     SelectionHost(selection, songs, loaded, ui, sheets) { selection = it }

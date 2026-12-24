@@ -5,15 +5,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.data.LedgerState
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -60,5 +64,21 @@ class LibraryIosTest {
         onNodeWithText("Kit").performClick()
         waitForIdle()
         assertEquals(listOf("Kit"), opened)
+    }
+
+    @Test
+    fun aSongActionSaysWhatItDidAndItsUndoTakesItBack() = runComposeUiTest {
+        var undone = 0
+        lateinit var toasts: ToastState
+        lateinit var scope: CoroutineScope
+        setContent {
+            toasts = rememberToastState(null)
+            scope = rememberCoroutineScope()
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) { LyrifyTheme { ToastSlot() } }
+        }
+        runOnIdle { scope.launch { toasts.say(Outcome(Said.AddedTo("Kit's list", 3, already = 1)) { undone++; true }) } }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Added 3 songs to Kit's list, 1 already there").fetchSemanticsNodes().size == 1 }
+        onNodeWithText("Undo").performClick()
+        waitUntil(timeoutMillis = 10_000) { undone == 1 }
     }
 }

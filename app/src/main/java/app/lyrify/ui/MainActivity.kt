@@ -131,8 +131,7 @@ class MainActivity : ComponentActivity() {
                 // The app's one message queue, setKjbContent's: the shell shows it above the dock, a sheet or full screen
                 // above its buttons.
                 val toasts = LocalToasts.current
-                val resources = LocalResources.current
-                val graph = remember(toasts, resources) { AndroidUiGraph(this@MainActivity, resources, toasts) }
+                val graph = remember(toasts) { AndroidUiGraph(this@MainActivity, toasts) }
                 CompositionLocalProvider(LocalUiGraph provides graph) {
                     App(
                         ledger,

@@ -95,7 +95,7 @@ class HuddleScreenTest {
         assertEquals(2, Regex("""playCards\(graph, lifecycle, toasts, cards, cardsSource\(cards, names, title\), shuffle\)""").findAll(sent).count())
         assertEquals(2, Regex("""val title = stringResource\(Res\.string\.huddle_title\)""").findAll(sent).count())
         assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("SourceKind.HUDDLE -> return context.getString(R.string.huddle_from, source.name)"))
-        assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("SourceKind.HUDDLE -> resources.getString(R.string.huddle_from, source.name)"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("SourceKind.HUDDLE -> stringResource(Res.string.huddle_from, source.name)"))
         // The player's own line is "From <name>" already: the friend's name goes in it as it is.
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("val queueName = ui.queue.name ?: ui.queue.source.name.takeIf { ui.queue.source.kind == SourceKind.HUDDLE } ?: sourceLabel("))

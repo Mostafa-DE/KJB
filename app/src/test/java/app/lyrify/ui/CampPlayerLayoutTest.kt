@@ -1927,7 +1927,7 @@ class CampPlayerLayoutTest {
         // Saved: the love the tap asked for lands on the saved song, never the temporary address.
         incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.SAVED, saved = saved)))
         compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == saved } }
-        compose.waitUntil(5_000) { toasts.current?.toast?.text == activity.getString(R.string.lib_favourites_added) }
+        compose.waitUntil(5_000) { toasts.current?.toast?.text == sharedWords("lib_favourites_added") }
         assertFalse(runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == playing })
         compose.runOnIdle { assertNull("the heart's Save opens no More", more) }
     }
@@ -2988,7 +2988,7 @@ class CampPlayerLayoutTest {
         try {
             camp(view)
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            val play = { compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) } }
+            val play = { compose.runOnIdle { playCards(AndroidUiGraph(activity, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) } }
             check(play, sharedPlural("huddle_cards_skipped", 1, "1"))
         } finally {
             camp(CampView())
@@ -3790,7 +3790,7 @@ class CampPlayerLayoutTest {
             camp.attach(noted)
             camp(hosting)
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
             compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
@@ -3837,7 +3837,7 @@ class CampPlayerLayoutTest {
             camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID), keep = false))
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
             for (words in listOf(sharedWords("camp_suggest_sent", "Kit"), sharedWords("camp_suggest_wait"))) {
-                compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+                compose.runOnIdle { playCards(AndroidUiGraph(activity, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(hasText(sharedWords("camp_suggest")) and hasClickAction()).performScrollTo().performClick()
                 compose.waitUntil(10_000) {
@@ -3869,7 +3869,7 @@ class CampPlayerLayoutTest {
             camp.attach(NotedPlayer())
             camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID), keep = false))
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText(sharedWords("camp_suggest")) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(10_000) {
@@ -4167,7 +4167,7 @@ class CampPlayerLayoutTest {
         inTheAppsCamp {
             camp(hosting)
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Up to 10 songs at a time", useUnmergedTree = true).assertExists()
         }
@@ -4240,7 +4240,7 @@ class CampPlayerLayoutTest {
             camp.attach(noted)
             camp(hosting.copy(state = state.copy(next = listOf(waiting))))
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(AndroidUiGraph(activity, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(sharedWords("camp_dedicate_to")).assertDoesNotExist()
             compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
@@ -4269,7 +4269,7 @@ class CampPlayerLayoutTest {
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
             val said = (1..2).map {
                 toasts.current?.dismiss()
-                compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+                compose.runOnIdle { playCards(AndroidUiGraph(activity, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
                 compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
@@ -4932,7 +4932,7 @@ class CampPlayerLayoutTest {
 
     @Test
     fun deleteMineOnAndroidAsksTheAppsMoveToTrash() {
-        // AndroidUiGraph's slot: SongActions.kt's own sheets, till U4c moves them.
+        // AndroidUiGraph's slot: SongSheetsHost.kt's own sheets, till U4c moves them.
         anotherVersion({ it }) {
             compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
             val title = compose.activity.resources.getQuantityString(R.plurals.dupes_trash_title, 1, 1)

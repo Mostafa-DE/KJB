@@ -22,7 +22,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -46,7 +45,7 @@ import kotlinx.coroutines.launch
 import java.text.Collator
 
 // What leaves the library but stays on the phone (features 2026-11-15, item 6): Hide in the song sheet and the selection's
-// More (SongActions.kt), Hide folder on the Folders tab, Settings > Folders to skip and Settings > Hidden songs with
+// More (SongSheetsHost.kt), Hide folder on the Folders tab, Settings > Folders to skip and Settings > Hidden songs with
 // Unhide. All stored in settings.json, which the backup carries; each Undo takes back only what its own change did, so
 // songs hidden before, or since while the toast was up, stay hidden.
 
@@ -164,7 +163,6 @@ fun HiddenSongsPage() {
     val nav = LocalNavigator.current
     val ui = rememberLibraryUi() ?: return
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
     val settings = rememberSettingsStore()
@@ -188,7 +186,7 @@ fun HiddenSongsPage() {
             }
             items(songs, key = { "hidden ${it.first.path}" }, contentType = { "row" }) { (kept, song) ->
                 HiddenRow(song, ui.title(song), rowMotion(reduced)) {
-                    scope.launch { toasts.say(resources, actions.unhide(listOf(kept), settings)) }
+                    scope.launch { toasts.say(actions.unhide(listOf(kept), settings)) }
                 }
             }
         }
@@ -247,7 +245,6 @@ internal fun HiddenRow(
 @Composable
 fun FolderMenu(folder: Folder, onHidden: () -> Unit = {}, more: @Composable (close: () -> Unit) -> Unit = {}) {
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     // The toast outlives a folder page Hide folder leaves: it runs in the activity's scope, not the page's.
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val actions = rememberSongActions()
@@ -262,7 +259,7 @@ fun FolderMenu(folder: Folder, onHidden: () -> Unit = {}, more: @Composable (clo
                 scope.launch {
                     val outcome = actions.hideFolder(folder.path, settings)
                     if (outcome.said == Said.FolderHidden) onHidden()
-                    toasts.say(resources, outcome)
+                    toasts.say(outcome)
                 }
             })
         }

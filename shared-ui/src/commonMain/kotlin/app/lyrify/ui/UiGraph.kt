@@ -14,12 +14,11 @@ import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
-import app.lyrify.library.PlaylistsState
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.SettingsStore
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -40,9 +39,9 @@ interface UiGraph {
     /** The settings ([rememberSettings], [rememberSettingsStore], [rememberSettingsChange]). */
     val settings: SettingsStore
 
-    /** The library as read, and the playlists and Favourites ([rememberLibraryUi]). */
+    /** The library as read, and the playlists and Favourites ([rememberLibraryUi], [rememberSongActions]). */
     val library: StateFlow<LibraryState>
-    val playlists: Flow<PlaylistsState>
+    val playlists: PlaylistStore
 
     /** Favourites, for a song's heart ([rememberHeart]). */
     val favourites: FavouritesPort
@@ -70,7 +69,7 @@ interface UiGraph {
 
     /**
      * Move to trash's sheets, placed once where a screen asks for them (the Camp's Delete mine); [onActed] once one went
-     * ahead. Asked only while [UiFeatures.trash] is on (u-plan.md 8.1's Slots rule): Android's are SongActions.kt's, till
+     * ahead. Asked only while [UiFeatures.trash] is on (u-plan.md 8.1's Slots rule): Android's are SongSheetsHost.kt's, till
      * U4c moves them and drops this.
      */
     @Composable

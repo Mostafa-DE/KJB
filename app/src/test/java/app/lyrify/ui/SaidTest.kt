@@ -1,6 +1,8 @@
 package app.lyrify.ui
 
 import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
@@ -12,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,6 +25,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SaidTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     /** Each [Said], its words in English and its icon's file. */
@@ -70,7 +76,7 @@ class SaidTest {
         for (stored in listOf(true, false)) {
             var undone = 0
             val state = ToastState()
-            val said = async { state.say(context.resources, Outcome(Said.Renamed) { undone++; stored }) }
+            val said = async { state.say(Outcome(Said.Renamed) { undone++; stored }) }
             current(state, "Renamed").dismiss(acted = true)
             if (!stored) current(state, "Couldn't save. Try again.").dismiss()
             said.await()
@@ -87,14 +93,20 @@ class SaidTest {
             fun String.own() = map { if (it in '0'..'9') digits + (it - '0') else it }.joinToString("")
             assertEquals(
                 listOf("Added 1234 songs to Night Ferry", "Added 3 songs to Night Ferry, 11 already there", "All 5 songs are already in Night Ferry", "7 songs hidden", "7 songs back in your library").map { it.own() },
-                runBlocking { counted.map { saidText(context.resources, it) } },
+                runBlocking { counted.map { saidText(it) } },
             )
         }
     }
 
     @Test
     fun `every queue's source reads as its place in the app`() {
-        val names = SourceKind.entries.associateWith { source(QueueSource(it, "key", "Wren")) }
+        var names = emptyMap<SourceKind, String>()
+        var songs = ""
+        compose.setContent {
+            names = SourceKind.entries.associateWith { sourceLabel(QueueSource(it, "key", "Wren")) }
+            songs = sourceLabel(QueueSource(SourceKind.SONGS, "songs", ""))
+        }
+        compose.waitForIdle()
         assertEquals(
             mapOf(
                 SourceKind.SONGS to "Wren", SourceKind.ALBUM to "Album · Wren", SourceKind.ARTIST to "Artist · Wren", SourceKind.FOLDER to "Folder · Wren",
@@ -105,14 +117,12 @@ class SaidTest {
             ),
             names,
         )
-        assertEquals("Songs", source(QueueSource(SourceKind.SONGS, "songs", "")))
+        assertEquals("Songs", songs)
     }
-
-    private fun source(source: QueueSource): String = sourceLabel(context.resources, source)
 
     private suspend fun shown(outcome: Outcome): Toast = withContext(Dispatchers.Default) {
         val state = ToastState()
-        val said = async { state.say(context.resources, outcome) }
+        val said = async { state.say(outcome) }
         val shown = current(state)
         shown.dismiss()
         said.await()

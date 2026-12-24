@@ -143,13 +143,14 @@ class SongMenuSheetTest {
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
         settle()
-        compose.onAllNodesWithText(text(R.string.lib_removed_from_queue)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).assertCountEquals(0)
         compose.runOnIdle { gone.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2))) }
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
         settle()
         assertEquals(listOf(1L), book().items.map { it.uid })
-        compose.onNodeWithText(text(R.string.lib_removed_from_queue)).assertExists()
+        // Its words are read off the main thread.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithText(text(R.string.lib_undo)).performClick()
         settle()
         assertEquals(listOf(1L, 2L), book().items.map { it.uid })

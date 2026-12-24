@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The built-in lists -->
+    <string name="lib_favourites">Favourites</string>
+    <string name="lib_most_played">Most played</string>
+    <string name="lib_recently_played">Recently played</string>
+    <string name="lib_recently_added">Recently added</string>
+
+    <!-- Where a queue comes from, its name to start with: "Album · Harbour Glass". -->
+    <string name="lib_source_artist">Artist · %1$s</string>
+    <string name="lib_source_folder">Folder · %1$s</string>
+    <string name="lib_source_genre">Genre · %1$s</string>
+    <string name="lib_source_search">Search · %1$s</string>
+    <string name="lib_source_picked">Picked · %1$s</string>
+
+    <!-- Toasts after a song action -->
+    <string name="lib_undo">Undo</string>
+    <string name="lib_plays_next">Plays next</string>
+    <string name="lib_added_to_queue">Added to queue</string>
+    <string name="lib_added_to">Added to %1$s</string>
+    <plurals name="lib_added_songs">
+        <item quantity="one">Added %1$s song to %2$s</item>
+        <item quantity="other">Added %1$s songs to %2$s</item>
+    </plurals>
+    <!-- "Added 5 songs to Road trip, 2 already there": a queue holds a song once. -->
+    <plurals name="lib_added_already">
+        <item quantity="one">Added %1$s song to %2$s, %3$s already there</item>
+        <item quantity="other">Added %1$s songs to %2$s, %3$s already there</item>
+    </plurals>
+    <string name="lib_already_in">Already in %1$s</string>
+    <plurals name="lib_all_already_in">
+        <item quantity="one">%1$s song is already in %2$s</item>
+        <item quantity="other">All %1$s songs are already in %2$s</item>
+    </plurals>
+    <string name="lib_favourites_added">Added to Favourites</string>
+    <string name="lib_favourites_removed">Removed from Favourites</string>
+    <string name="lib_made">%1$s made</string>
+    <string name="lib_removed_from">Removed from %1$s</string>
+    <string name="lib_removed_from_queue">Removed from queue</string>
+    <string name="lib_renamed">Renamed</string>
+    <string name="lib_playlist_deleted">Playlist deleted</string>
+</resources>

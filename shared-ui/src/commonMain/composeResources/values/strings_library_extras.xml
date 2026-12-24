@@ -137,4 +137,16 @@
     <string name="lib_not_saved">Couldn't save. Try again.</string>
     <string name="lib_delete">Delete</string>
     <string name="lib_view_all">View all</string>
+    <plurals name="lib_hidden_songs">
+        <item quantity="one">%1$s song hidden</item>
+        <item quantity="other">%1$s songs hidden</item>
+    </plurals>
+    <plurals name="lib_shown_again_songs">
+        <item quantity="one">%1$s song back in your library</item>
+        <item quantity="other">%1$s songs back in your library</item>
+    </plurals>
+    <string name="lib_folder_hidden">Folder hidden</string>
+    <string name="lib_hidden">Hidden</string>
+    <string name="lib_not_played">Not played</string>
+    <string name="lib_shown_again">Back in your library</string>
 </resources>

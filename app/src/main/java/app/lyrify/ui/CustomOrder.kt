@@ -45,7 +45,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -499,7 +498,6 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val rows by rememberUpdatedState(places)
     val latest by rememberUpdatedState(store)
     val reorder = remember(state, haptics, entries) {
@@ -512,7 +510,7 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
                 scope.launch {
                     var failed: Outcome? = null
                     entries.write(songs) { shown -> latest(shown).also { failed = it } == null }
-                    failed?.let { toasts.say(resources, it) }
+                    failed?.let { toasts.say(it) }
                 }
             },
         )

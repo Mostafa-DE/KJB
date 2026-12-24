@@ -453,7 +453,7 @@ class PeekSheetTest {
     @Test
     fun androidsAnswerDownloadKeepsTheAnswerWithDownloads() {
         val ember = CardSong("Made-up Ember", "Made-up Band", null, 200_000)
-        AndroidUiGraph(compose.activity, compose.activity.resources, ToastState()).answerDownload(ember, "Music/Made up/Made-up Ember.mp3", yes = true)
+        AndroidUiGraph(compose.activity, ToastState()).answerDownload(ember, "Music/Made up/Made-up Ember.mp3", yes = true)
         val kept = { Downloads.state.value.answers.filter { it.song == ember } }
         runCatching { compose.waitUntil(5_000) { kept().isNotEmpty() } }
         assertEquals(listOf(CardAnswer(ember, "Music/Made up/Made-up Ember.mp3", yes = true)), kept())

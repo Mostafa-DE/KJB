@@ -391,7 +391,7 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConn
                 if (playNext != null) ActionRow(R.drawable.ic_queue_play_next, stringResource(R.string.lib_play_next), supporting = stringResource(R.string.queue_play_next_line)) {
                     onDismiss()
                     if (playNext == PlayNextTo.CAMP) {
-                        lifecycle.launch { toasts.say(resources, actions.playNext(queue.items.map { it.song }, queue.items.firstOrNull()?.let { item -> connection.library.value?.resolver?.find(item.song)?.let { displayTitle(it, names) } ?: item.song.path.substringAfterLast('/') }.orEmpty())) }
+                        lifecycle.launch { toasts.say(actions.playNext(queue.items.map { it.song }, queue.items.firstOrNull()?.let { item -> connection.library.value?.resolver?.find(item.song)?.let { displayTitle(it, names) } ?: item.song.path.substringAfterLast('/') }.orEmpty())) }
                     } else {
                         connection.playNext(queue.items.map { it.song })?.let { say(resources.getString(R.string.queue_play_next_done), R.drawable.ic_queue_play_next, it) }
                     }

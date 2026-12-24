@@ -257,7 +257,7 @@ class PlayerScreenTest {
         val sheets = java.io.File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
         val info = sheets.substringAfter("internal fun SongInfoSheet(").substringBefore("\n}\n")
         assertTrue(info.contains("R.string.lib_edit_tags"))
-        val actions = java.io.File("src/main/java/app/lyrify/ui/SongActions.kt").readText()
+        val actions = java.io.File("src/main/java/app/lyrify/ui/SongSheetsHost.kt").readText()
         assertTrue(actions.substringAfter("is OpenSheet.Info ->").substringBefore("\n            is OpenSheet").contains("FullScreen.EditTags"))
     }
 

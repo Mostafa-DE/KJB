@@ -21,20 +21,9 @@
 
     <!-- Hide a song or a folder (features 2026-11-15, item 6). -->
     <string name="lib_hide">Hide</string>
-    <string name="lib_hidden">Hidden</string>
-    <plurals name="lib_hidden_songs">
-        <item quantity="one">%1$d song hidden</item>
-        <item quantity="other">%1$d songs hidden</item>
-    </plurals>
     <string name="lib_unhide">Unhide</string>
     <string name="lib_unhide_song">Unhide %1$s</string>
-    <string name="lib_shown_again">Back in your library</string>
-    <plurals name="lib_shown_again_songs">
-        <item quantity="one">%1$d song back in your library</item>
-        <item quantity="other">%1$d songs back in your library</item>
-    </plurals>
     <string name="lib_hide_folder">Hide folder</string>
-    <string name="lib_folder_hidden">Folder hidden</string>
     <string name="lib_more_folder">More for this folder</string>
     <string name="set_hidden">Hidden songs</string>
     <string name="set_hidden_none">None</string>
