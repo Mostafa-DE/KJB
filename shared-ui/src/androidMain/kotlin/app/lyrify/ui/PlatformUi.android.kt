@@ -91,6 +91,8 @@ internal actual fun glassBlur(): Boolean {
     return phoneSetting { glassOn(context) }
 }
 
+internal actual val blurs: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 /** Blur needs Android 12; it is off in Battery Saver and when the user raised contrast (Android 14 and later). */
 fun glassBlurs(sdk: Int, powerSave: Boolean, contrast: Float): Boolean = sdk >= Build.VERSION_CODES.S && !powerSave && contrast <= 0f
 

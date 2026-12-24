@@ -264,7 +264,7 @@ class PlayerExtrasRowTest {
     /** The cover's room, the cover and the artist line, where they are now. */
     private fun places(): List<DpRect> = listOf(
         compose.onNodeWithTag(PLAYER_FLIP_TAG).getBoundsInRoot(),
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_cover, playing.title)).getBoundsInRoot(),
+        compose.onNodeWithContentDescription(sharedWords("player_cover", playing.title)).getBoundsInRoot(),
         compose.onNodeWithText(ARTIST_LINE).getBoundsInRoot(),
     )
 
