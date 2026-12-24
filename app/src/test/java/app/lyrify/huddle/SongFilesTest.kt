@@ -2907,6 +2907,50 @@ class SongFilesTest {
     }
 
     @Test
+    fun `A Camp's song that comes while the book cannot be read lands once it can be, end to end`() = runTest {
+        val logs = ArrayList<JdbcHuddleLog>()
+        try {
+            val (wrenPhone, juniperPhone) = huddles(logs)
+            val server = FakeFiles { 1_000L }
+            val wren = Side("wren", server, listOf(juniper))
+            val book = File(wren.root, "huddle-files.json").apply { writeText("{}") }
+            val files = wren.files(backgroundScope)
+            wrenPhone.plug(files)
+            val camp = Camp(campLink(wrenPhone), files, backgroundScope, ticks = { testScheduler.currentTime * 1_000_000 }, bootMs = { testScheduler.currentTime }).also(wrenPhone::plug)
+            val (fileId, card) = sent(server, Random(223).nextBytes(200_000), backgroundScope)
+            camp.attach(object : CampPlayer {
+                override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 60_000, true, emptyList(), readMs = testScheduler.currentTime, queue = listOf(lantern to SongRef("Music/HG/Paper Lantern.mp3")))
+                override suspend fun copy(song: CardSong, hash: String): CampCopy? = null
+                override suspend fun campSong(song: SongRef): CampSong? = null
+                override fun control(action: CampAction, positionMs: Long?) = Unit
+                override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
+                override fun endWith(songs: List<SongRef>) = Unit
+                override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+                override fun waitingMove(): Pair<Long, Long?>? = null
+                override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
+                override fun pick(hash: String, nth: Int) = Unit
+                override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
+            })
+            assertTrue(camp.start(wrenPhone.state.first().friends.map { it.id }, CampSettings()))
+            val campId = checkNotNull(camp.view.value.campId)
+
+            assertTrue(book.setReadable(false))
+            assertNotNull(juniperPhone.send(juniperPhone.state.first().friends.single().id, card.copy(file = checkNotNull(card.file).copy(campId = campId))))
+            advanceTimeBy(Huddle.UNDO_MS + 1)
+            assertTrue(wrenPhone.sync())
+            // Long enough for a fetch that does not wait to have ended.
+            withContext(Dispatchers.IO) { withTimeoutOrNull(500) { while (wren.phone.receives.isEmpty()) delay(5) } }
+            assertTrue("nothing here yet", files.incoming.value.isEmpty())
+            assertTrue(book.setReadable(true))
+            withContext(Dispatchers.IO) { withTimeoutOrNull(10_000) { while (files.incoming.value[fileId]?.stage != FileStage.SAVED) delay(5) } }
+            assertEquals("the Camp's song landed", FileStage.SAVED, files.incoming.value[fileId]?.stage)
+            assertEquals("one copy", 1, wren.phone.saves.size)
+        } finally {
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
+
+    @Test
     fun `An owed token a Camp's fetch takes again, on a new row or one taken over, goes off the book unsent and its download lands (c5, council r1)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {

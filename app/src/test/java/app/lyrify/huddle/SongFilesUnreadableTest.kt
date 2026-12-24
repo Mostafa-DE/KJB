@@ -1,15 +1,23 @@
 package app.lyrify.huddle
 
+import app.lyrify.library.Song
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.FileHandle
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.Path
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,6 +29,8 @@ import java.io.File
 import java.io.IOException
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /** huddle-files.json that cannot be read now, over the files [SongFilesGoldenTest] holds: never an empty book, only one not there is. */
@@ -232,6 +242,7 @@ class SongFilesUnreadableTest {
         val files = kit.files(backgroundScope)
         assertTrue(book.setReadable(false))
         assertEquals(SendAnswer.NO_ANSWER, files.send(kit.song(bytes), listOf("f-Wren")))
+        assertEquals("a Camp's too", SendAnswer.NO_ANSWER, files.send(kit.song(bytes), listOf("f-Wren"), campId = "k".repeat(22)))
         assertNull(files.canSend(ask))
         assertEquals(false, files.sendAgain(ask))
         assertFalse(files.dismiss(ask))
@@ -245,9 +256,9 @@ class SongFilesUnreadableTest {
     }
 
     /** [wren]'s KJB, its book read by [readBook] and again after a second; its work in [scope]. */
-    private fun started(wren: SongFilesGoldenPhone, scope: CoroutineScope, readBook: (File) -> ByteArray?) = SongFiles(
-        wren, server, server, wren, File(wren.root, "received"), wren.book(), GoldenServer.HOST, listOf(GoldenServer.HOST),
-        { SongFilesGoldenPhone.NOW }, SecureRandom(), scope, retryMs = listOf(1_000), readBook = readBook,
+    private fun started(wren: SongFilesGoldenPhone, scope: CoroutineScope, phone: FilePhone = wren, fileSystem: FileSystem = FileSystem.SYSTEM, readBook: (File) -> ByteArray?) = SongFiles(
+        wren, server, server, phone, File(wren.root, "received"), wren.book(), GoldenServer.HOST, listOf(GoldenServer.HOST),
+        { SongFilesGoldenPhone.NOW }, SecureRandom(), scope, retryMs = listOf(1_000), readBook = readBook, fileSystem = fileSystem,
     )
 
     private fun ask(number: Int) = Message.CampSignal(
@@ -302,9 +313,146 @@ class SongFilesUnreadableTest {
         assertTrue("nothing to say no to", auk.decline(FILE))
     }
 
+    @Test
+    fun `a start that could not read the book ends with it, before a Camp's song that came meanwhile`() = runTest {
+        val kit = phone("kit", "Wren")
+        val sending = kit.files(backgroundScope)
+        assertEquals(SendAnswer.SENT, sending.send(kit.song(bytes), listOf("f-Wren")))
+        assertEquals(SendAnswer.SENT, sending.send(kit.song(bytes.reversedArray()), listOf("f-Wren"), campId = "k".repeat(22)))
+        val camps = "F2".padEnd(22, 'x')
+        assertEquals(FileStep.DONE, sending.upload(camps))
+        val cards = kit.cards.map { it.first }.associateBy { checkNotNull(it.file).fileId }
+        val wren = phone("wren", "Kit")
+        wren.files(backgroundScope).received(wren.friends().single(), Message.Share("m1", SongFilesGoldenPhone.NOW, cards.getValue(FILE)))
+        wren.book().writeText(wren.book().readText().replace("\"expiresAt\":${GoldenServer.END}", "\"expiresAt\":1"))
+        val left = listOf("received/older.mp3", "camp/older.mp3").map { File(wren.root, it).apply { parentFile!!.mkdirs() }.apply { writeText("left") } }
+
+        val files = wren.files(backgroundScope)
+        wren.closed {
+            files.start()
+            files.fetch(checkNotNull(cards.getValue(camps).file), CampFetch.TEMPORARY)
+        }
+        assertTrue("what is left over goes", soon { left.none(File::exists) })
+        assertEquals(FileStage.EXPIRED, files.incoming.value.getValue(FILE).stage)
+        assertTrue("the Camp's song lands", soon { files.incoming.value[camps]?.stage == FileStage.SAVED })
+        assertTrue(File(wren.root, "camp/$camps.mp3").isFile)
+    }
+
+    @Test
+    fun `a book that is none and cannot be kept aside leaves no cut copy at each try`() = runTest {
+        val wren = phone("wren", "Kit")
+        wren.book().writeText("no book")
+        fun copies() = wren.root.listFiles().orEmpty().filter { "corrupt" in it.name }
+        val full = AtomicBoolean(true)
+        val left = CopyOnWriteArrayList<Int>()
+        // A full disk: the file is made, and its bytes don't fit.
+        val disk = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle {
+                val handle = super.openReadWrite(file, mustCreate, mustExist)
+                if ("corrupt" !in file.name || !full.get()) return handle
+                handle.close()
+                throw IOException("full")
+            }
+        }
+        val files = started(wren, backgroundScope, fileSystem = disk) { book ->
+            left += copies().size
+            book.readBytes()
+        }
+        files.start()
+        assertTrue("tried again", soon { left.size >= 3 })
+        assertEquals("no book", wren.book().readText())
+        assertEquals(setOf(0), left.toSet())
+
+        full.set(false)
+        assertTrue("started over", soon { wren.book().readText() != "no book" })
+        assertEquals("no book", copies().single().readText())
+    }
+
+    @Test
+    fun `a friend's cards with no file take no place among the messages waiting`() = runTest {
+        val wren = phone("wren", "Kit")
+        val kit = wren.friends().single()
+        val away = AtomicBoolean(true)
+        val files = started(wren, backgroundScope) { if (away.get()) throw IOException("out of reach") else "{}".toByteArray() }
+        repeat(100) { files.received(kit, Message.Share("c$it", SongFilesGoldenPhone.NOW, Card(CardKind.SONG, listOf(TIN)))) }
+        files.received(kit, ask(0))
+        away.set(false)
+        assertTrue("the ask is kept", soon { files.asks.value.any { it.fileId == "file-0" } })
+    }
+
+    /** [wren]'s phone, [first] run as the first message waiting is taken in. */
+    private fun asTaken(wren: SongFilesGoldenPhone, first: suspend () -> Unit): FilePhone = object : FilePhone by wren {
+        private val taken = AtomicBoolean()
+
+        override suspend fun autoDownload(): Boolean {
+            if (taken.compareAndSet(false, true)) first()
+            return true
+        }
+    }
+
+    @Test
+    fun `an ask that comes as the waiting ones are taken in stays behind them`() = runTest {
+        val wren = received()
+        val card = Message.Share("m1", SongFilesGoldenPhone.NOW, Card(CardKind.SONG, listOf(TIN), file = WAITING))
+        val kit = wren.friends().single()
+        val taking = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        val away = AtomicBoolean(true)
+        val files = started(wren, backgroundScope, asTaken(wren) { taking.complete(Unit); go.await() }) { book -> if (away.get()) throw IOException("out of reach") else book.readBytes() }
+        files.received(kit, card)
+        files.received(kit, ask(0).copy(fileId = "older"))
+        away.set(false)
+        taking.await()
+        // The newer ask for a song stands for the older one.
+        files.received(kit, ask(0).copy(id = "a1", fileId = "newer"))
+        go.complete(Unit)
+        assertTrue("the last one stands", soon { files.asks.value.any { it.fileId == "newer" } })
+        assertEquals(listOf("newer"), files.asks.value.map { it.fileId })
+        files.received(kit, ask(2))
+        assertEquals("with none waiting, taken at once", listOf("newer", "file-2"), files.asks.value.map { it.fileId })
+    }
+
+    @Test
+    fun `an error in one message waiting leaves the next ones a reader`() = runTest {
+        val wren = received()
+        val card = Message.Share("m1", SongFilesGoldenPhone.NOW, Card(CardKind.SONG, listOf(TIN), file = WAITING))
+        val kit = wren.friends().single()
+        val errors = CopyOnWriteArrayList<Throwable>()
+        val scope = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job) + CoroutineExceptionHandler { _, e -> errors += e })
+        val away = AtomicBoolean(true)
+        val files = started(wren, scope, asTaken(wren) { throw OutOfMemoryError("test") }) { book -> if (away.get()) throw IOException("out of reach") else book.readBytes() }
+        files.received(kit, card)
+        files.received(kit, ask(0))
+        away.set(false)
+        assertTrue("the error is heard", soon { errors.isNotEmpty() })
+        files.received(kit, ask(1))
+        assertTrue("both are taken in", soon { files.asks.value.size == 2 })
+        assertEquals(listOf("file-0", "file-1"), files.asks.value.map { it.fileId })
+    }
+
+    @Test
+    fun `a song whose friend's ask cannot be read does not go, and answers it after`() = runTest {
+        val kit = phone("kit", "Wren")
+        val song = kit.song(bytes)
+        // A library not read keeps the ask for the page.
+        val unread = object : FilePhone by kit {
+            override suspend fun songs(): List<Song>? = null
+        }
+        started(kit, backgroundScope, unread) { null }.received(kit.friends().single(), Message.CampSignal("m1", SongFilesGoldenPhone.NOW, campId = null, type = CampSignalType.WANT, song = Messages.song(song)))
+        assertTrue("Paper Lantern" in kit.book().readText())
+
+        val reads = AtomicInteger()
+        val files = started(kit, backgroundScope) { book -> if (reads.getAndIncrement() == 0) throw IOException("out of reach") else book.readBytes() }
+        assertEquals(SendAnswer.NO_ANSWER, files.send(song, listOf("f-Wren")))
+        assertTrue(kit.cards.isEmpty())
+        assertEquals(SendAnswer.SENT, files.send(song, listOf("f-Wren")))
+        assertTrue("the ask is answered", files.asks.value.isEmpty())
+    }
+
     private companion object {
         val TIN = CardSong("Tin Whistle", null, null, 95_000)
         val FILE = "F1".padEnd(22, 'x')
+        val WAITING = SongFile("test:tin", "mp3", "F9".padEnd(22, 'x'), GoldenServer.HOST, 200_000, 1, GoldenServer.END, key = "k", token = "t")
         val BRASS = CardSong("Brass Bell", null, null, 187_500)
     }
 }
