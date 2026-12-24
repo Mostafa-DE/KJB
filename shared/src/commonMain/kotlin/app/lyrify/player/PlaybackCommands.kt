@@ -47,8 +47,8 @@ data class QueueTarget(val id: String, val name: String, val songs: Int, val pla
 data class QueueAdded(val added: Int, val already: Int, val undo: Undo?)
 
 /**
- * What lists, sheets, search and the widget ask of KJB's own player. player/PlayerConnection.kt implements it
- * (milestone P1); until then [NoPlayback]. Called on the main thread; never blocks.
+ * What lists, sheets, search and the widget ask of KJB's own player: OwnPlayerPort in shared-ui, whose sound is each
+ * phone's own; [NoPlayback] where there is none. Called on the main thread; never blocks.
  */
 interface PlaybackCommands {
     /** Every queue as the screens list them ([QueueBook.listed]): the Add to sheet's Queues and the Queues row. */

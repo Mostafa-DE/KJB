@@ -2,6 +2,8 @@
 
 package app.lyrify.library
 
+import app.lyrify.books.BookMarks
+import app.lyrify.books.IosBooks
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.phoneLog
 import app.lyrify.settings.IosSettings
@@ -19,6 +21,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import okio.FileSystem
 import okio.Path
@@ -57,7 +60,7 @@ import kotlin.native.HiddenFromObjC
  * Swift's header.
  */
 @HiddenFromObjC
-class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>) {
+class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>, marks: Flow<BookMarks> = flowOf(BookMarks())) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
@@ -70,7 +73,7 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
         },
     )
 
-    val repository = LibraryRepository(source, settings, scope, log = phoneLog)
+    val repository = LibraryRepository(source, settings, scope, marks = marks, log = phoneLog)
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()
@@ -81,7 +84,7 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
 
         /** The process's graph; [folder] is read only when it is made. */
         fun graph(folder: () -> Path = { documents() }): IosLibraryGraph = synchronized(lock) {
-            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also { made = it }
+            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings, IosBooks.store().marks).also { made = it }
         }
 
         /** The graph let go, so the next [graph] makes another: for tests, as the process's lives as long as KJB. */

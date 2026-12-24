@@ -3,6 +3,7 @@ package app.lyrify.player
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +49,7 @@ class PlayerGraphIosTest {
     private var songs = listOf("first-48-mono.wav", "second-44-stereo.wav").map { song("Music/$it") }
     private var output = OfflineOutput()
     private var following = false
-    private val library = MutableStateFlow<Library?>(null)
+    private val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
 
     /** The player is made with KJB in front. */
     private var front = true
@@ -63,6 +64,9 @@ class PlayerGraphIosTest {
 
     /** Each start asked of the graph. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
+
+    /** When the engine looked at the graph's renders: each tick does, a few times at once. */
+    private val looks = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
 
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else fixture(it) }
 
@@ -93,7 +97,7 @@ class PlayerGraphIosTest {
     private fun pump(within: Duration = 1.seconds) = mainUntil(within, turns = 0, each = { output.render() }) { false }
 
     private fun player(read: Boolean = true): IosPlayerGraph {
-        library.value = if (read) Library.of(songs, Settings()) else null
+        library.value = if (read) LibraryState.Ready(Library.of(songs, Settings())) else LibraryState.Loading
         return IosPlayerGraph(
             library,
             { file(it.path) },
@@ -103,6 +107,8 @@ class PlayerGraphIosTest {
                 val graph = AvNodeGraph(::file, output.engine, output::render1)
                 object : NodeGraph by graph {
                     override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame }
+
+                    override fun lastRender(slot: Int): Render? = graph.lastRender(slot).also { looks += TimeSource.Monotonic.markNow() }
 
                     override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) = graph.schedule(slot, path, fromFrame) { if (dones) done() }
                 }
@@ -172,6 +178,51 @@ class PlayerGraphIosTest {
         player.core.setRepeat(Repeat.OFF)
         until("parked") { !player.engine.playWhenReady }
         assertEquals(0 to 0L, player.engine.index to player.engine.positionMs)
+    }
+
+    private fun IosPlayerGraph.uids() = core.book.value.current!!.items.map { it.uid }
+
+    @Test
+    fun `the screens hear the song and its place and Next and Previous go round as on Android`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.transport.value.playing }
+        assertEquals(player.uids()[0], player.transport.value.uid)
+        player.seekTo(4_000)
+        assertEquals(true to 4_000L, player.transport.value.let { it.playing to it.positionMs })
+        player.previous()
+        assertEquals(player.uids()[0] to 0L, player.transport.value.let { it.uid to it.positionMs })
+        player.next()
+        assertEquals(player.uids()[1], player.transport.value.uid)
+        assertEquals(1, player.core.book.value.current?.index)
+        player.next()
+        assertEquals(player.uids()[0], player.transport.value.uid)
+        player.setPlayWhenReady(false)
+        assertEquals(false, player.transport.value.playing)
+    }
+
+    @Test
+    fun `a queue started over another is loaded before its Play sounds`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.playing.value }
+        player.core.switch { it.play(listOf(songs[1].ref), 0, QueueSource(SourceKind.PICKED, "other", ""), 2) }
+        player.setPlayWhenReady(true)
+        assertEquals(player.uids(), player.engine.loaded)
+    }
+
+    @Test
+    fun `a book has no Next and no Previous`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.core.switch { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.BOOK, "book", "Quiet Orchard"), 1) }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        player.next()
+        assertEquals(0, player.engine.index)
     }
 
     @Test
@@ -397,6 +448,21 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a player held by a call is ticked four times a second and not as fast as at a start`() {
+        val player = playingPast(1_000)
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
+        until("held") { player.states.suppressed }
+        output.engine.stop()
+        until("told it stopped") { !player.playing.value }
+        assertTrue(player.engine.playWhenReady)
+        pump(1_200.milliseconds)
+        looks.clear()
+        pump(2.seconds)
+        val ticks = looks.zipWithNext().count { (one, next) -> next - one > 20.milliseconds } + 1
+        assertTrue(ticks in 3..10, "$ticks ticks in 2 s")
+    }
+
+    @Test
     fun `a call holds the player and its end plays on where it may and pauses where not`() {
         val player = playingPast(1_000)
         val began = arrayOf(AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
@@ -509,7 +575,7 @@ class PlayerGraphIosTest {
         until("the queues read") { player.core.ready.value }
         player.setPlayWhenReady(true)
         pump((PhoneStates.LOAD_MS + 1_000).milliseconds)
-        library.value = Library.of(songs, Settings())
+        library.value = LibraryState.Ready(Library.of(songs, Settings()))
         until("loaded") { player.engine.loaded.size == songs.size }
         pump()
         assertEquals(false, player.engine.playWhenReady, "started by itself")
