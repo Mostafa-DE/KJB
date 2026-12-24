@@ -510,7 +510,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
 }
 
 /** The Queues row's count: every queue, the one playing too; null when there is none, so the row never reads 0. */
-internal fun queuesCount(queues: List<QueueTarget>): Int? = queues.size.takeIf { it > 0 }
+fun queuesCount(queues: List<QueueTarget>): Int? = queues.size.takeIf { it > 0 }
 
 /** Library > Songs with a lyrics filter, from the AI's results and Check these: the library's songs with that status, by title. */
 @Composable

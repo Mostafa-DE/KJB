@@ -308,7 +308,7 @@ class NavTest {
         pickLibraryTabAt(nav, LibraryTab.SONGS, opensOn = LibraryTab.SONGS)
         nav.select(DockTab.LIBRARY)
         assertEquals(1, nav.state.reselectsOf(DockTab.LIBRARY))
-        assertTrue("LaunchedEffect(tab, opensOn) { pickLibraryTabAt(nav, tab, opensOn) }" in File("../app/src/main/java/app/lyrify/ui/LibraryScreen.kt").readText())
+        assertTrue("LaunchedEffect(tab, opensOn) { pickLibraryTabAt(nav, tab, opensOn) }" in File("src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText())
     }
 
     @Test
