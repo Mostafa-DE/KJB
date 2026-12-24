@@ -230,7 +230,7 @@ class PlayerSheetsIosTest {
         waitForIdle()
         val shot = onNodeWithTag("bar").captureToImage().toPixelMap()
         fun ink(share: Float) = shot[(shot.width * share).toInt(), shot.height / 2] != Color.Black
-        assertEquals(listOf(false, true, false, true, false), listOf(1 / 6f, 1 / 3f, 1 / 2f, 2 / 3f, 5 / 6f).map(::ink))
+        assertEquals(listOf(false, false, true, false, true, false), listOf(0f, 1 / 6f, 1 / 3f, 1 / 2f, 2 / 3f, 5 / 6f).map(::ink))
     }
 
     private fun ComposeUiTest.shows(text: String): Boolean = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
