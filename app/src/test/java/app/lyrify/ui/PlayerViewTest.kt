@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Huddle
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
@@ -63,7 +64,10 @@ import coil3.compose.LocalAsyncImagePreviewHandler
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import java.time.Duration
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +76,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -451,6 +456,27 @@ class PlayerViewTest {
         assertTrue("${clock!!.value - resumed} ms on", clock!!.value > resumed)
     }
 
+    /** The bar of another app's song, [track], as its session says ([other]); gives how much of its ring is drawn. */
+    private fun ringOf(track: () -> OtherNow, other: () -> OtherPlayback?): () -> Float {
+        var highlight = Color.Unspecified
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                NowBar(NowBarShows.Companion(track(), playing = other()?.playing ?: true), LedgerState(), other(), onOpen = {}, onPlayPause = null, tour = Modifier)
+            }
+        }
+        return {
+            val shot = compose.onNodeWithContentDescription(track().title, substring = true).captureToImage().asAndroidBitmap()
+            // The middle of the ring's 2.5 dp stroke, clockwise from the top: 48 dp wide, 8 dp in.
+            (0 until 100).count { n ->
+                val angle = 2 * PI * (n + 0.5) / 100
+                val x = (32 + 22.75 * sin(angle)) * compose.density.density
+                val y = shot.height / 2 - 22.75 * cos(angle) * compose.density.density
+                Color(shot.getPixel(x.toInt(), y.toInt())).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f }
+            } / 100f
+        }
+    }
+
     @Test
     fun theRingOfAnotherAppsSongStopsWakingTheAppOnceItIsStoppedAndGoesOnWhenItComesBack() {
         // U3b-4: its clock was a plain `delay`, which went on twice a second in the background.
@@ -463,32 +489,102 @@ class PlayerViewTest {
         }
         try {
             compose.mainClock.autoAdvance = false
-            compose.setContent {
-                Shell {
-                    NowBar(
-                        NowBarShows.Companion(OtherNow("Harbour Glass", cover = null, paths = emptyList(), app = "Example Player", packageName = null), playing = true),
-                        LedgerState(), OtherPlayback(playing = true, positionMs = 0, reportedAt = SystemClock.elapsedRealtime(), speed = 1f, durationMs = 200_000),
-                        onOpen = {}, onPlayPause = null, tour = Modifier,
-                    )
-                }
-            }
+            val start = SystemClock.elapsedRealtime()
+            var other by mutableStateOf<OtherPlayback?>(OtherPlayback(playing = true, positionMs = 0, reportedAt = start, speed = 1f, durationMs = 20_000))
+            val share = ringOf({ OtherNow("Harbour Glass", cover = null, paths = emptyList(), app = "Example Player", packageName = null) }) { other }
             later(600)
             ticks.clear()
             later(1_200)
-            assertTrue("it ticks while the app is started", ticks.isNotEmpty())
+            assertEquals("the clocks that tick while the app is started: the ring's alone", 1, ticks.distinct().size)
+            val ring = ticks.first()
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             later(600)
             ticks.clear()
-            later(2_000)
-            assertEquals("ticks while the app is stopped", 0, ticks.size)
+            later(8_000)
+            assertFalse("the ring's clock ticks while the app is stopped", ring in ticks)
             val back = SystemClock.elapsedRealtime()
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             later(600)
-            val ring = ticks.last()
             assertTrue("the ring is at the time KJB came back", ring.value as Long >= back)
+            assertEquals((SystemClock.elapsedRealtime() - start) / 20_000f, share(), RING_OFF)
             ticks.clear()
             later(1_200)
             assertTrue("and goes on", ring in ticks)
+            // The session said nothing yet: no ring to draw, so nothing to wake for.
+            other = null
+            later(600)
+            ticks.clear()
+            later(1_200)
+            assertFalse("the ring's clock ticks with no ring", ring in ticks)
+            assertEquals(0f, share(), 0f)
+        } finally {
+            writes.dispose()
+        }
+    }
+
+    @Test
+    fun theRingOfAnotherAppsSongKeepsItsSpeedRestsAsItPausesAndStartsOverWithTheNextSong() {
+        fun later(ms: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        compose.mainClock.autoAdvance = false
+        val start = SystemClock.elapsedRealtime()
+        var track by mutableStateOf(OtherNow("Harbour Glass", cover = null, paths = emptyList(), app = "Example Player", packageName = null))
+        var other by mutableStateOf(OtherPlayback(playing = true, positionMs = 4_000, reportedAt = start, speed = 1.5f, durationMs = 40_000))
+        val share = ringOf({ track }) { other }
+        later(100)
+        assertEquals(0.1f, share(), RING_OFF)
+        later(12_000)
+        val gone = SystemClock.elapsedRealtime() - start
+        assertEquals("at speed 1.5", (4_000 + gone * 1.5f) / 40_000, share(), RING_OFF)
+        other = other.copy(playing = false, positionMs = 20_000, reportedAt = SystemClock.elapsedRealtime())
+        later(600)
+        assertEquals("paused half way", 0.5f, share(), RING_OFF)
+        later(8_000)
+        assertEquals("still there", 0.5f, share(), RING_OFF)
+        val next = SystemClock.elapsedRealtime()
+        track = track.copy(title = "Paper Lantern")
+        other = OtherPlayback(playing = true, positionMs = 0, reportedAt = next, speed = 1f, durationMs = 20_000)
+        later(100)
+        assertEquals("the next song from its start", 0f, share(), RING_OFF)
+        later(5_000)
+        assertEquals((SystemClock.elapsedRealtime() - next) / 20_000f, share(), RING_OFF)
+    }
+
+    @Test
+    fun theWallClockAboveTheNowBarStopsWakingTheAppOnceItIsStoppedAndIsRightAsItComesBack() {
+        // U3b-5: a plain `delay` too, every 30 s in the background with no Camp at all (council on U3b-4).
+        val ticks = mutableListOf<State<*>>()
+        val writes = Snapshot.registerGlobalWriteObserver { if (it is State<*> && (it.value as? Long ?: 0) > WALL_CLOCK_MS) ticks += it }
+        fun later(ms: Long) {
+            // The wall clock is the computer's own: without a real moment a tick would write the same time, which is no write.
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        try {
+            compose.mainClock.autoAdvance = false
+            compose.setContent { Shell { CampBars() } }
+            later(100)
+            ticks.clear()
+            repeat(2) { later(Huddle.FAST_MS) }
+            val clocks = ticks.distinct()
+            assertTrue("it ticks while the app is started", clocks.isNotEmpty())
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            later(100)
+            ticks.clear()
+            repeat(3) { later(Huddle.FAST_MS) }
+            assertEquals("ticks while the app is stopped", 0, ticks.size)
+            val back = System.currentTimeMillis()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            // Before any frame is drawn: no "5 minutes ago" from before it stopped.
+            assertTrue("it is read again as KJB comes back", clocks.all { it.value as Long >= back })
+            ticks.clear()
+            repeat(2) { later(Huddle.FAST_MS) }
+            assertTrue("and goes on", ticks.isNotEmpty())
         } finally {
             writes.dispose()
         }
@@ -635,5 +731,9 @@ class PlayerViewTest {
         const val BAR = "bar"
         // The turn ([Motion.FLIP_MS]) and a frame or two after it.
         const val FLIP_SETTLED_MS = 1_000L
+        // Past any clock that counts from the phone's start: a time above it is the wall clock's.
+        const val WALL_CLOCK_MS = 1_000_000_000_000L
+        // A ring's share as drawn: its rounded ends, and up to half a second behind.
+        const val RING_OFF = 0.045f
     }
 }

@@ -244,7 +244,7 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
             val orb = nowOrb(shows.track, ledger)
             val packageName = shows.track.packageName
             val app = shows.track.app ?: stringResource(Res.string.nowbar_other_app)
-            val clock = rememberClockState(shows.playing, RING_TICK_MS)
+            val clock = rememberClockState(shows.playing && other != null, RING_TICK_MS)
             BarRow(
                 cover = orb.cover,
                 status = orb.status,

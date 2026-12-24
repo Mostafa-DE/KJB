@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -31,8 +32,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import app.lyrify.R
+import app.lyrify.books.BookNow
 import app.lyrify.books.BooksGraph
+import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
 import app.lyrify.data.LedgerState
 import app.lyrify.library.FakeLibrarySource
@@ -81,6 +85,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 /**
  * The solo player's extras under the artist line (the owner on 4.5: four stacked rows squeezed the lyrics card; design
@@ -389,6 +394,10 @@ class PlayerExtrasRowTest {
             }
         }
         compose.onAllNodesWithText(words(R.string.suggest_keep_mood)).assertCountEquals(0)
+        on = true
+        compose.waitForIdle()
+        compose.onNodeWithText(words(R.string.suggest_keep_mood)).assertExists()
+        on = false
         ui = ui.copy(queue = ui.queue.copy(mood = null), item = ui.item.copy(suggested = Suggested.AUTOPLAY))
         compose.waitForIdle()
         val pill = sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))
@@ -448,6 +457,49 @@ class PlayerExtrasRowTest {
             compose.setContent { Shell(1f) { ExtrasChips(ui, extras, camp = false, onSpeed = {}, onSleep = {}, onStopPart = {}) } }
             compose.onNodeWithText(words(R.string.speed_value, "1.5")).assertExists()
             compose.onNodeWithText(words(R.string.speed_value, "1.25")).assertDoesNotExist()
+        } finally {
+            compose.runOnUiThread { books.change { before } }
+        }
+    }
+
+    @Test
+    fun aBooksChapterIsNotLookedAtOnceTheAppIsStoppedAndIsRightAsItComesBack() {
+        // U3b-5: it was looked at on a plain `delay`, twice a second in the background.
+        val part = song("Audiobooks/Lantern Keeper.m4b", durationMs = 900_000)
+        val library = Library.of(listOf(part), Settings())
+        val book = library.books.single()
+        val queue = Queue("b", bookSource(book), listOf(QueueItem(uid = 1, song = part.ref)))
+        val books = BooksGraph.store(compose.activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            books.ready.value
+        }
+        val before = books.state.value
+        fun later(ms: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        try {
+            compose.runOnUiThread {
+                books.change { it.withChapters(book, "stamp", listOf(Chapter(0, 10_000, "One"), Chapter(10_000, 20_000, "Two"), Chapter(20_000, 30_000, "Three"), Chapter(30_000, 900_000, "Four"))) }
+            }
+            compose.mainClock.autoAdvance = false
+            val ui = PlayerUi(QueueBook(listOf(queue), queue.id), queue, queue.current!!, part, playing = true, positionMs = 5_000, at = SystemClock.elapsedRealtime(), speed = 1f, durationMs = 900_000, repeat = Repeat.OFF, library = library)
+            var now: BookNow? = null
+            compose.setContent { Shell(1f) { now = rememberBookNow(ui) } }
+            later(1_000)
+            assertEquals(0, now?.chapter)
+            later(6_000)
+            assertEquals("it follows the chapter playing while the app is started", 1, now?.chapter)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            later(10_000)
+            assertEquals("looked at while the app is stopped", 1, now?.chapter)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("right as KJB comes back", 2, now?.chapter)
+            later(10_000)
+            assertEquals("and goes on", 3, now?.chapter)
         } finally {
             compose.runOnUiThread { books.change { before } }
         }
