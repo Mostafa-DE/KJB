@@ -152,7 +152,7 @@ class SharedSourceRulesTest {
     }
 
     @Test
-    fun `a pattern that names letters or symbols is asked through regexText`() {
+    fun `a pattern that names a kind of character or a word's edge is asked through regexText in the file that writes it`() {
         val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main")).flatMap { source -> askedAsItIs(source.readText()).map { "${source.name}: $it" } } - OWN_WORDS
         assertEquals("ask these through regexText or String.cutMatches (Platform.kt)", emptyList<String>(), found)
     }
@@ -198,8 +198,9 @@ class SharedSourceRulesTest {
 
     /**
      * Where [text] asks a pattern that names a kind of character ([KIND]) anything but a regexText, or cutMatches, which
-     * asks one: the iPhone's Regex takes an emoji for a letter, and half a rare kanji for none (Platform.kt). A Regex by its
-     * type alone may name one; a pattern another file uses, or one whose type is not written, is not seen.
+     * asks one: the iPhone's Regex takes an emoji for a letter, and half a rare kanji for none (Platform.kt). A val that is a
+     * Regex by its type alone may name one. Not seen: a use in another file than the pattern's, a pattern handed on as a
+     * parameter, and a val of neither `Regex(` nor a written type (`= made(rules)`, `= "...".toRegex()`).
      */
     private fun askedAsItIs(text: String): List<String> {
         val code = codeOf(text)

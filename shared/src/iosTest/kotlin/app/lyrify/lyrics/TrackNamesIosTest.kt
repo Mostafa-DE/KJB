@@ -25,12 +25,12 @@ class TrackNamesIosTest {
 
     /** Not in TrackNamesTextTest: the host's `\b` takes no kanji for a letter, the iPhone's and Android's do. */
     @Test
-    fun aWordWithARareKanjiAfterItNamesNoVersion() {
+    fun aWordWithARareKanjiAtItsEdgeNamesNoVersion() {
         assertEquals("Paper Lantern - Live\uD840\uDC0B", TrackNames.withoutVersionTags("Paper Lantern - Live\uD840\uDC0B"))
         assertEquals("Paper Lantern", TrackNames.withoutVersionTags("Paper Lantern (Instrumental\uD840\uDC0B)"))
         assertEquals("Paper Lantern", TrackNames.withoutVersionTags("Paper Lantern - Live Karaoke\uD840\uDC0B"))
         assertFalse(TrackNames.isInstrumental("Paper Lantern (Instrumental\uD840\uDC0B)"))
-        assertTrue(TrackNames.isInstrumental("\uD840\uDC0B (Instrumental)"))
+        assertFalse(TrackNames.isInstrumental("Paper Lantern (\uD840\uDC0BInstrumental)"))
     }
 
     @Test
