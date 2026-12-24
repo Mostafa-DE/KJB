@@ -22,6 +22,7 @@ import app.lyrify.huddle.NowCover
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.cValuesOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
@@ -41,10 +42,13 @@ import platform.CoreFoundation.CFStringRef
 import platform.CoreFoundation.kCFStringEncodingUTF8
 import platform.CoreGraphics.CGBitmapContextCreate
 import platform.CoreGraphics.CGBitmapContextCreateImage
+import platform.CoreGraphics.CGColorCreate
+import platform.CoreGraphics.CGColorRelease
 import platform.CoreGraphics.CGColorSpaceCreateWithName
 import platform.CoreGraphics.CGColorSpaceRelease
 import platform.CoreGraphics.CGContextFillRect
 import platform.CoreGraphics.CGContextRelease
+import platform.CoreGraphics.CGContextSetFillColorWithColor
 import platform.CoreGraphics.CGContextSetRGBFillColor
 import platform.CoreGraphics.CGImageAlphaInfo
 import platform.CoreGraphics.CGImageRelease
@@ -463,7 +467,9 @@ private fun imageFile(
     val context = checkNotNull(
         CGBitmapContextCreate(null, width.convert(), height.convert(), 8u, (width * 4).convert(), colours, CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value or kCGBitmapByteOrder32Big),
     )
-    CGContextSetRGBFillColor(context, red, green, blue, 1.0)
+    // Not CGContextSetRGBFillColor: its numbers are sRGB's, whatever the context's space.
+    val colour = CGColorCreate(colours, cValuesOf(red, green, blue, 1.0))
+    CGContextSetFillColorWithColor(context, colour)
     CGContextFillRect(context, CGRectMake(0.0, 0.0, width.toDouble(), height.toDouble()))
     val image = CGBitmapContextCreateImage(context)
     val target = CFBridgingRetain(url)
@@ -474,6 +480,7 @@ private fun imageFile(
     check(CGImageDestinationFinalize(destination)) { type }
     listOfNotNull(options, destination, kind, target).forEach(::CFRelease)
     CGImageRelease(image)
+    CGColorRelease(colour)
     CGContextRelease(context)
     CGColorSpaceRelease(colours)
     return url
