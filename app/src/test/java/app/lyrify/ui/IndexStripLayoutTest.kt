@@ -31,6 +31,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -753,7 +754,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 001")
-        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        awaitThumb(cardMonth(1))
         assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
 
         compose.mainClock.autoAdvance = false
@@ -856,6 +857,7 @@ class IndexStripLayoutTest {
         try {
             compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
             awaitRow("Made-up note 001")
+            awaitThumb(cardMonth(1))
             val notRead = sharedWords("huddle_cards_not_read")
             compose.waitUntil(5_000) {
                 jump(1f)
@@ -893,7 +895,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
         awaitRow("Made-up note 001")
-        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        awaitThumb(cardMonth(1))
         assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
         listOf(0.5f, 0.3f, 0.9f, 1f).forEach { at ->
             jump(at)
@@ -918,7 +920,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
         awaitRow("Made-up play 001")
-        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
+        awaitThumb(monthOf(now - 6 * DAY_MS))
         assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
         // Its rows start at the top, under their headings: a finger on the list there shows it.
         compose.mainClock.autoAdvance = false
@@ -933,7 +935,7 @@ class IndexStripLayoutTest {
         compose.mainClock.autoAdvance = true
         listOf(0.5f, 0.25f, 0.75f, 1f).forEach { at ->
             jump(at)
-            assertSaysTheTopRow("Made-up play", at) { YearMonth.from(Instant.ofEpochMilli(now - it * 6 * DAY_MS).atZone(ZoneId.systemDefault())).format(MONTH) }
+            assertSaysTheTopRow("Made-up play", at) { monthOf(now - it * 6 * DAY_MS) }
         }
     }
 
@@ -945,6 +947,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
         awaitRow("Made-up play 001")
+        awaitThumb(monthOf(now - 2 * DAY_MS))
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(Offset(width * 0.4f, height * 0.6f))
@@ -969,7 +972,8 @@ class IndexStripLayoutTest {
         assertTrue("the thumb at ${thumbAt()}, before the next page at $before", thumbAt() < before * 0.7f)
         compose.onRoot().performTouchInput { moveBy(Offset(0f, 10.dp.toPx())) }
         compose.mainClock.advanceTimeBy(300)
-        // Still held through it: the bubble says where the list is.
+        // Still held through it: the bubble says where the list is, once the longer list's index is worked out.
+        assertSaysTheTopRow("Made-up play", thumbAt()) { monthOf(now - it * 2 * DAY_MS) }
         val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         assertEquals("the bubble", 1, compose.onAllNodesWithText(says).fetchSemanticsNodes().size)
         compose.onRoot().performTouchInput { up() }
@@ -984,6 +988,9 @@ class IndexStripLayoutTest {
         history(cards = (1..5).map { card(it, juniper.id, sent = it % 2 == 1) })
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 005")
+        // A short list says nothing of its index being ready: a second for one that would come late.
+        runCatching { compose.waitUntil(1_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() } }
+            .onFailure { if (it !is ComposeTimeoutException) throw it }
         assertEquals(0, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
     }
@@ -995,6 +1002,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 001")
+        awaitThumb(cardMonth(1))
         assertEquals(emptyList<Rect>(), exclusions())
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
@@ -1023,6 +1031,7 @@ class IndexStripLayoutTest {
         backEdges(32.dp)
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 001")
+        awaitThumb(cardMonth(1))
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(Offset(width * 0.4f, height * 0.6f))
@@ -1061,6 +1070,8 @@ class IndexStripLayoutTest {
     private fun monthAt(n: Int): Long = YearMonth.of(2026, 11).minusMonths(n - 1L).atDay(15).atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
 
     private fun cardMonth(n: Int): String = YearMonth.of(2026, 11).minusMonths(n - 1L).format(MONTH)
+
+    private fun monthOf(at: Long): String = YearMonth.from(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())).format(MONTH)
 
     private fun huddleField(name: String): Any = Huddle::class.java.getDeclaredField(name).apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity))
 
@@ -1118,6 +1129,21 @@ class IndexStripLayoutTest {
         listTop = compose.onAllNodes(hasText(row, substring = true) or hasContentDescription(row, substring = true)).onFirst().getBoundsInRoot().top.value
     }
 
+    /**
+     * Waits for the thumb to say [says]: its index is worked out off the main thread, after the rows show. The app has that
+     * lag too: right after a page is read the thumb may name another month for a moment, which these waits pass over.
+     */
+    private fun awaitThumb(says: String) {
+        var said = emptyList<String>()
+        runCatching {
+            compose.waitUntil(10_000) {
+                said = compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().map { it.config[SemanticsProperties.StateDescription] }
+                said == listOf(says)
+            }
+        }.onFailure { if (it !is ComposeTimeoutException) throw it }
+        assertEquals("what the thumb says (none: no thumb)", listOf(says), said)
+    }
+
     /** The card whose note is [note] opened: its sheet says the note under the postcard's. */
     private fun awaitOpened(note: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(note, substring = true).fetchSemanticsNodes().size == 2 }
 
@@ -1130,17 +1156,27 @@ class IndexStripLayoutTest {
     /**
      * The thumb says the month of the list's top row, as Library's does: the first row of [prefix] and a number that reaches
      * below the top of the rows (under the top bar, [listTop]), or the one before, while only its margin or heading is there
-     * (not when [exact]); [month] of that number.
+     * (not when [exact]); [month] of that number. Waits for it a while: a page read makes a new index, off the main thread.
      */
     private fun assertSaysTheTopRow(prefix: String, at: Float, exact: Boolean = false, month: (Int) -> String) {
-        val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         val number = Regex("$prefix (\\d+)")
-        val top = compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
-            .filter { it.boundsInRoot.bottom > listTop * compose.activity.resources.displayMetrics.density }
-            .minBy { it.boundsInRoot.top }
-            .let { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOf { number.find(it) } }
-            .groupValues[1].toInt()
-        assertTrue("at $at: says $says, row $top is ${month(top)}", says == month(top) || (!exact && says == month(top - 1)))
+        var says = ""
+        var top = 0
+        var right = false
+        runCatching {
+            compose.waitUntil(5_000) {
+                says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+                top = compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
+                    .filter { it.boundsInRoot.bottom > listTop * compose.activity.resources.displayMetrics.density }
+                    .minBy { it.boundsInRoot.top }
+                    .let { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOf { number.find(it) } }
+                    .groupValues[1].toInt()
+                right = says == month(top) || (!exact && says == month(top - 1))
+                if (!right) compose.mainClock.advanceTimeByFrame()
+                right
+            }
+        }.onFailure { if (it !is ComposeTimeoutException) throw it }
+        assertTrue("at $at: says $says, row $top is ${month(top)}", right)
     }
 
     /** How many pixels inside [bounds] (dp) differ from the list's plain background beside them: 0 when nothing is drawn there. */

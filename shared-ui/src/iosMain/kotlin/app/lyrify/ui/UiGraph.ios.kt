@@ -24,7 +24,7 @@ import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
-import app.lyrify.settings.Settings
+import app.lyrify.settings.IosSettings
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -40,7 +40,7 @@ import platform.UserNotifications.UNUserNotificationCenter
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp; the rest idle until U2h-b, U3h, U4m. */
+/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, and its settings kept ([IosSettings]); the rest idle until U2h-b, U3h, U4m. */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
@@ -51,12 +51,8 @@ internal object IosUiGraph : UiGraph {
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
 
-    /** The defaults, and nothing stored until U2h: a change is taken quietly, so no "Couldn't save" is said for it. */
-    override val settings: SettingsStore = object : SettingsStore {
-        override val settings: Flow<Settings> = flowOf(Settings())
-
-        override suspend fun update(change: (Settings) -> Settings): Boolean = true
-    }
+    override val settings: SettingsStore
+        get() = IosSettings.store()
 
     override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
 
