@@ -699,6 +699,17 @@ class AppShellTest {
         // Library's Songs marks its rows, for the tour's Play a song.
         runCatching { compose.waitUntil(5_000) { tour.targets.of(TourStop.SONG).isNotEmpty() } }
         assertEquals(1, tour.targets.of(TourStop.SONG).size)
+        // What the shell says it has: a song in the library, none in KJB's player.
+        val plan = compose.runOnUiThread { tour.start().let { tour.state?.plan }.also { tour.skip() } }
+        assertEquals(listOf(TourStop.TABS, TourStop.SONG, TourStop.NOW_BAR, TourStop.SEARCH, TourStop.TOOLS), plan)
+    }
+
+    @Test
+    fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() {
+        showShell(Tour(ended = true), track = null)
+        val eyebrow = sharedWords("whats_new_eyebrow", RELEASES.first().name).uppercase()
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodesWithText(eyebrow).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(eyebrow).assertExists()
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
