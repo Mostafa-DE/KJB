@@ -471,6 +471,15 @@ class ChromeTest {
     }
 
     @Test
+    fun `the iPhone's photo picker tells the sheet it reads a photo, through the reads PhotosIosTest tests`() {
+        // A test binary has no window to open the picker over, so its one line of wiring is read here.
+        val picker = File("src/iosMain/kotlin/app/lyrify/ui/Photos.ios.kt").readText().substringAfter("internal actual fun rememberPhotoPicker(").substringBefore("\n}\n")
+        assertTrue(picker, "val read = rememberPhotoReads(px, onReading, onPicked)" in picker && "PhotoPick(read)" in picker)
+        val sheet = File("src/commonMain/kotlin/app/lyrify/ui/HuddleProfile.kt").readText()
+        assertTrue("{ px, onReading, onPicked -> rememberPhotoPicker(px, onReading, onPicked) }" in sheet)
+    }
+
+    @Test
     fun `a graph provided above a screen overrides the app's, and the shared helpers read its settings`() {
         val graph = FakeGraph()
         var read: UiGraph? = null

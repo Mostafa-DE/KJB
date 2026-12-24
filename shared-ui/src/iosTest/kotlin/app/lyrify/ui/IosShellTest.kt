@@ -46,10 +46,12 @@ import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import app.lyrify.settings.SettingsStore
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -121,19 +123,15 @@ class IosShellTest {
     }
 
     @Test
-    fun yourHuddleProfileOffersAPhotoAndATapWithNoWindowToShowThePickerInHoldsNothing() = runComposeUiTest {
-        // U2h-c: the profile sheet's photo row, there through the iPhone's graph; the test binary has no window, so the
-        // picker is not shown and no delegate is kept.
+    fun yourHuddleProfileOffersAPhotoThroughTheIphonesGraph() = runComposeUiTest {
+        // U2h-c: the profile sheet's photo row, there through the iPhone's graph. Not tapped: the picker asks UIKit's app for
+        // its window, and a test binary has no app, only KJB does. With no window nothing opens: shareFrom's test, below.
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
                 LyrifyTheme { ProfileSheet("Auk", null, onDismiss = {}, onSave = { _, _ -> }) }
             }
         }
         waitFor(hasText("Add a photo"))
-        onNodeWithText("Add a photo").performClick()
-        waitForIdle()
-        assertTrue(pickers.isEmpty(), "no picker held")
-        onNodeWithText("Add a photo").assertExists()
     }
 
     @Test
@@ -175,10 +173,17 @@ class IosShellTest {
 
     @Test
     fun finishedSetupIsKeptSoTheNextLaunchOpensOnTheShell() = runComposeUiTest {
-        // U1g: Welcome once, as Android's shell keeps setupDone.
+        // U1g: Welcome once, as Android's shell keeps setupDone; in the store it is read from, whatever the screens' graph has.
+        val graph = object : UiGraph by offline {
+            override val settings: SettingsStore = object : SettingsStore {
+                override val settings = flowOf(Settings())
+
+                override suspend fun update(change: (Settings) -> Settings): Boolean = false
+            }
+        }
         var launch by mutableStateOf(0)
         setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
                 if (launch >= 0) key(launch) { IosApp(DisplaySettings.DEFAULT_DOCK) }
             }
         }

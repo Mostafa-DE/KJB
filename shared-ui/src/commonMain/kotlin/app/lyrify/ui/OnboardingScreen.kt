@@ -503,7 +503,15 @@ private fun OnChip() {
 @Composable
 private fun Ready(title: FocusRequester, grants: Boolean) {
     val large = LocalDensity.current.fontScale > LARGE_TEXT
-    if (grants) CoverFan(if (large) LARGE_HERO else 1f) else GrantTile(glyph(Glyph.FOLDER_OPEN), on = false)
+    if (grants) {
+        CoverFan(if (large) LARGE_HERO else 1f)
+    } else {
+        // In the brand's colours: a grant's grey tile says that something is still off.
+        val brand = LocalBrandColors.current
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(brand.highlightContainer)) {
+            Icon(painterOf(glyph(Glyph.FOLDER_OPEN)), contentDescription = null, tint = brand.onHighlightContainer, modifier = Modifier.size(28.dp))
+        }
+    }
     Text(stringResource(Res.string.ob_ready_title), style = TitleText, modifier = Modifier.screenTitle(title).testTag(SETUP_READY_TAG))
     Text(stringResource(if (grants) Res.string.ob_ready_text else Res.string.ob_ready_text_iphone), style = BodyText)
     if (grants) SmallFact(glyph(Glyph.INFO), stringResource(Res.string.ob_ready_more))

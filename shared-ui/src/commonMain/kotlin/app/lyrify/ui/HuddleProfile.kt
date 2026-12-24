@@ -93,17 +93,23 @@ fun ProfileSheet(
     var cropping by remember { mutableStateOf<ImageBitmap?>(null) }
     var reading by remember { mutableStateOf(false) }
     var cancels by remember { mutableIntStateOf(0) }
-    // A picker lets go what it reads when it leaves the screen, so Cancel puts a new one in its place.
+    // A picker lets go what it reads when it leaves the screen, so Cancel puts a new one in its place. That takes a frame,
+    // so what the old one still says is dropped from the tap itself on: only the picker of the last Cancel is heard.
     val pick = key(cancels) {
+        val own = cancels
         photoPicker(
             CROP_PX,
             {
-                reading = true
-                cropping = null
+                if (own == cancels) {
+                    reading = true
+                    cropping = null
+                }
             },
         ) { picture ->
-            reading = false
-            if (picture != null) cropping = picture else toasts.say(Res.string.edit_photo_failed)
+            if (own == cancels) {
+                reading = false
+                if (picture != null) cropping = picture else toasts.say(Res.string.edit_photo_failed)
+            }
         }
     }
     val clean = Invites.cleanName(typed)

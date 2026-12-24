@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
@@ -47,6 +48,7 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.NowCover
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -366,6 +368,65 @@ class HuddleProfileTest {
         compose.onNodeWithText(compose.activity.getString(R.string.huddle_save)).assertIsEnabled().performClick()
         assertEquals("Kestrel Vale", saved?.first)
         assertSame("the photo as it was", mine, saved?.second)
+    }
+
+    @Test
+    fun aPhotoThatComesAfterTheTapOnCancelButBeforeTheNextFrameOpensNoCrop() {
+        assertNull(inTheFrameOfCancel { picked, _ -> picked(Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).asImageBitmap()) })
+        compose.waitForIdle()
+        compose.onNodeWithText("Use this photo").assertDoesNotExist()
+        compose.onNodeWithText("Add a photo").assertExists()
+    }
+
+    @Test
+    fun aFailureThatComesAfterTheTapOnCancelButBeforeTheNextFrameSaysNothing() {
+        assertNull(inTheFrameOfCancel { picked, _ -> picked(null) })
+    }
+
+    @Test
+    fun aPhotoPickedInAPickerStillOpenAtCancelBringsNoBarBack() {
+        // Council r3 (Opus 4): the bar came back, and stayed, for a photo that could reach nobody.
+        assertNull(inTheFrameOfCancel { _, reading -> reading() })
+        compose.waitForIdle()
+        compose.onNodeWithText("Getting your photo…").assertDoesNotExist()
+        compose.onNodeWithText("Add a photo").assertExists()
+    }
+
+    /**
+     * Cancel tapped in the sheet while it reads a photo, then [late] in that same frame, the old picker not gone yet: it
+     * gets what that picker answers with and what it says as it starts to read. The toast on screen right after.
+     */
+    private fun inTheFrameOfCancel(late: (picked: (ImageBitmap?) -> Unit, reading: () -> Unit) -> Unit): Toast? {
+        val toasts = ToastState()
+        lateinit var reading: () -> Unit
+        lateinit var picked: suspend (ImageBitmap?) -> Unit
+        lateinit var scope: CoroutineScope
+        compose.setContent {
+            Shell(toasts) {
+                ProfileSheet("Kestrel", null, onDismiss = {}, photoPicker = { _, onReading, onPicked ->
+                    scope = rememberCoroutineScope()
+                    reading = onReading
+                    picked = onPicked
+                    { }
+                }) { _, _ -> }
+            }
+        }
+        fun answer(picture: ImageBitmap?) = scope.launch(start = CoroutineStart.UNDISPATCHED) { picked(picture) }
+        compose.waitForIdle()
+        // A failure nobody cancelled is said, so silence after Cancel means something.
+        compose.runOnUiThread { answer(null) }
+        compose.waitUntil(5_000) { toasts.current?.toast == Toast("Couldn't use that photo") }
+        compose.runOnUiThread { toasts.current?.dismiss() }
+        compose.waitUntil(5_000) { toasts.current == null }
+        compose.runOnUiThread { reading() }
+        val cancel = checkNotNull(compose.onNodeWithText("Cancel").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        var said: Toast? = null
+        compose.runOnUiThread {
+            cancel()
+            late({ answer(it) }, reading)
+            said = toasts.current?.toast
+        }
+        return said
     }
 
     @Test
