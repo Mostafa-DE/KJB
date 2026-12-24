@@ -1482,6 +1482,31 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `the Camp's silence comes back after every new output once it ran a while`() {
+        held()
+        repeat(PhoneStates.MAX_STARTS + 2) {
+            camp.stop()
+            configurationChanges()
+            after(PhoneStates.SETTLE_MS + PhoneStates.PLAYED_MS)
+        }
+        assertEquals(PhoneStates.MAX_STARTS + 2, asked.count { it == "silence starts true" })
+        assertEquals(0, asked.count { it.startsWith("deactivate") })
+    }
+
+    @Test
+    fun `after a Play in the background the Camp's own takes no sound from the next app`() {
+        playing()
+        states.inFront(false)
+        states.pause()
+        states.play()
+        states.campPause()
+        phone.othersSound = true
+        assertFalse(states.campPlay())
+        assertTrue(phone.othersSound)
+        assertFalse(engine.playWhenReady)
+    }
+
+    @Test
     fun `headphones out in a hold is the person's own Pause in the background alone`() {
         held()
         states.outputChanged(lost = true)
