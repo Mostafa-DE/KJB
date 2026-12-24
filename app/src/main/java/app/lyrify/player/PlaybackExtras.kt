@@ -1,44 +1,28 @@
 package app.lyrify.player
 
-import android.content.Context
-import android.util.Log
-import androidx.datastore.dataStoreFile
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.session.MediaLibraryService
-import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
-import app.lyrify.books.Book
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.bookSpeeds
 import app.lyrify.books.playsAsBook
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
-import app.lyrify.library.SongRef
 import app.lyrify.logFailures
-import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -46,10 +30,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 // Speed and pitch with a speed of a song's own, Repeat a part (A-B), bookmarks and Remember my place (milestone P2): the
 // rules as pure functions over [SongState] (:shared's player/PlaybackExtras.kt; kept in `song-state.json`,
