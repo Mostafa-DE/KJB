@@ -14,6 +14,7 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
@@ -78,6 +79,17 @@ interface UiGraph {
      */
     @Composable
     fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
+
+    /**
+     * The sheets and dialogs a page of songs opens ([SongSheets]), placed once on it; [onActed] once one did something. A
+     * slot till U4c moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
+     */
+    @Composable
+    fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
+
+    /** What a page's selection does (Back, its bar of verbs): a slot till U4c, Android's `SelectionHost`. */
+    @Composable
+    fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit)
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)

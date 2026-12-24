@@ -18,6 +18,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.NoPlaylists
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPicked
 import app.lyrify.player.NoPlayback
@@ -179,6 +180,14 @@ internal object IosUiGraph : UiGraph {
 
         override fun show(songs: List<SongRef>) = Unit
     }
+
+    /** None till U4c. */
+    @Composable
+    override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
+
+    /** None till U4c. */
+    @Composable
+    override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) = Unit
 
     /** None till U2h-b: no card matcher on the iPhone, so no download is asked about; U2h-b keeps the answer. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit

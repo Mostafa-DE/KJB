@@ -389,7 +389,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         }
         sections.forEachIndexed { at, (section, start, slice) ->
             if (section != ListSection.None) stickyHeader(key = "section $start", contentType = "section") { SectionChip(sectionWords(section)) }
-            songRows(list, slice, offset = start, keys = keys[at], tour = true)
+            songRows(list, slice, offset = start, keys = keys[at], mark = { song, tap -> Modifier.tourTarget(TourStop.SONG, stringResource(R.string.tour_play_song, ui.title(song)), tap) })
         }
     }
     if (sorting) {
@@ -971,6 +971,3 @@ fun filterCounts(songs: List<Song>, statuses: (Song) -> LyricsStatus?): Map<Lyri
     val marks = songs.groupingBy { lyricsMark(statuses(it)) }.eachCount()
     return LyricsFilter.entries.associateWith { filter -> marks.filterKeys(filter::shows).values.sum() }
 }
-
-/** The longest Library waits for what leads its list before it shows the songs without it. */
-internal const val HEAD_WAIT_MS: Long = 250

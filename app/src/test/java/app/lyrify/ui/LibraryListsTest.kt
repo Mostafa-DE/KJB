@@ -688,7 +688,7 @@ class LibraryListsTest {
         val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         assertFalse(page.contains("songs.associate"))
         assertTrue(page.contains("songRows(songList, note = { song -> rowPlays?.get(song.path)?.let { p -> if (list == BuiltInList.MOST_PLAYED) playsNote(p.count) else lastPlayedText(p.lastPlayedAt) } })"))
-        assertTrue(File("src/main/java/app/lyrify/ui/LibraryPages.kt").readText().contains("note: (@Composable (Song) -> String?)? = null,"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryPages.kt").readText().contains("note: (@Composable (Song) -> String?)? = null,"))
     }
 
     @Test

@@ -543,7 +543,7 @@ private fun ForYouPage(ui: LibraryUi, library: Library) {
         if (listed != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), title, text = stringResource(R.string.suggest_for_you_empty)) }
         }
-        songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+        songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] }, reasonLine = { ReasonLine(it) })
     }
 }
 
@@ -604,7 +604,7 @@ private fun WeeklyMixPage(ui: LibraryUi, library: Library) {
                         )
                     }
                 }
-                songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+                songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] }, reasonLine = { ReasonLine(it) })
             }
             is WeeklyMix.Waiting -> item(key = "empty", contentType = "empty") {
                 EmptyState(
@@ -755,7 +755,7 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
         if (found != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_explore), stringResource(R.string.suggest_more_like), text = stringResource(R.string.suggest_more_like_empty)) }
         }
-        songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] })
+        songRows(list, place = { SheetPlace.Suggestion }, reason = { reasons[it.path] }, reasonLine = { ReasonLine(it) })
     }
 }
 

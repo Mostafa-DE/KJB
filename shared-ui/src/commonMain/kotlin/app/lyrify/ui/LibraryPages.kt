@@ -1,15 +1,8 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,13 +12,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -33,33 +30,31 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import app.lyrify.Lyrify
-import app.lyrify.R
 import app.lyrify.library.Song
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.QueueSource
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.delay
-import java.io.Serializable
 import org.jetbrains.compose.resources.stringResource
 
 // What every page of songs is built from: its songs, selection and sheets, the song-list frame, and its rows.
 
 /** KJB's own player, for the lists' taps and headers. */
 @Composable
-fun rememberPlayback(): PlaybackCommands {
-    val context = LocalContext.current
-    return remember(context) { Lyrify.playback(context) }
-}
+fun rememberPlayback(): PlaybackCommands = LocalUiGraph.current.player
 
 // A page of songs
 
 /** A page's songs as listed, where they play from, its selection and its sheets: what its header and rows act on. */
 @Stable
+@HiddenFromObjC
 class PageSongs(
     val ui: LibraryUi,
     val songs: List<Song>,
@@ -130,13 +125,14 @@ fun SongPageFrame(
     sheet: @Composable (PageSongs) -> Unit = {},
     body: @Composable (PageSongs, PaddingValues) -> Unit,
 ) {
+    val graph = LocalUiGraph.current
     val sheets = rememberSongSheets()
     var selection by rememberSaveable(stateSaver = SongSelection.Saver) { mutableStateOf(SongSelection()) }
     val playback = rememberPlayback()
     val name = sourceLabel(source)
     // Made again only when what it holds changes: every row's taps hold it (area council u4).
     val list = remember(ui, songs, source, sheets, selection, playback, name) { PageSongs(ui, songs, source, sheets, selection, { selection = it }, playback, name) }
-    SelectionHost(selection, songs, loaded, ui, sheets) { selection = it }
+    graph.SelectionSlot(selection, songs, loaded, ui, sheets) { selection = it }
     LocalTabPage.current?.OwnTopBar(if (selection.active) { under, backdrop -> SelectionTopBar(selection, songs, under, backdrop) { selection = it } } else null)
     PageFrame(
         topBar = { under, backdrop -> if (selection.active) SelectionTopBar(selection, songs, under, backdrop) { selection = it } else topBar(under, backdrop) },
@@ -157,7 +153,7 @@ fun SongPageFrame(
             }
         }
     }
-    SongSheetsHost(sheets, ui) { selection = SongSelection() }
+    graph.SongSheetsSlot(sheets, ui) { selection = SongSelection() }
     sheet(list)
 }
 
@@ -181,10 +177,11 @@ fun AboveChrome(content: @Composable () -> Unit) {
  * first), each playing [PageSongs.songs] from where it is in them. [place] says where the song sheet opens (a playlist:
  * the song's place in it); [note] adds a word after the artist ("12 plays"); [keys]: the rows' own keys, by place (the
  * entries of a list that may hold a song twice, [OrderedEntries]), else each song's path. With [reorder] (a list in its
- * custom order, all of it shown) each row starts with a drag handle and has TalkBack's Move up and Move down. [tour]: the
- * tour's Play a song may point at these rows (Library's Songs). [reason]: a suggestion's reason in grey under a row
- * (For you, More like this).
+ * custom order, all of it shown) each row starts with a drag handle and has TalkBack's Move up and Move down. [mark]
+ * marks a row, given its song and its tap (the tour's Play a song, on Library's Songs). [reason]: a suggestion's reason
+ * under a row (For you, More like this), drawn by [reasonLine].
  */
+@HiddenFromObjC
 fun LazyListScope.songRows(
     list: PageSongs,
     shown: List<Song> = list.songs,
@@ -193,8 +190,9 @@ fun LazyListScope.songRows(
     note: (@Composable (Song) -> String?)? = null,
     keys: List<Any> = songRowKeys(shown),
     reorder: SongReorder? = null,
-    tour: Boolean = false,
+    mark: @Composable (Song, onTap: () -> Unit) -> Modifier = { _, _ -> Modifier },
     reason: ((Song) -> String?)? = null,
+    reasonLine: @Composable (String) -> Unit = {},
 ) {
     // Places in [shown]: while a row is dragged, in the drag's order.
     val places = reorder?.shown(shown) ?: shown.indices.toList()
@@ -212,7 +210,7 @@ fun LazyListScope.songRows(
             selected = song.path in list.selection.paths,
             note = note?.invoke(song),
             reason = reason?.invoke(song),
-            reasonLine = { ReasonLine(it) },
+            reasonLine = reasonLine,
             onTap = { list.tap(song, index) },
             onCheck = { list.check(song) },
             onLongPress = { list.onSelection(SongSelection(setOf(song.path))) },
@@ -224,7 +222,7 @@ fun LazyListScope.songRows(
                 reorderMotion(reorder, key, lift, MaterialTheme.colorScheme.surfaceContainerHigh, reduced, LocalDensity.current).onSizeChanged { height = it.height.toFloat() }
             } else {
                 rowMotion(reduced)
-            }.tourTarget(TourStop.SONG.takeIf { tour }, if (tour) stringResource(R.string.tour_play_song, list.ui.title(song)) else null) { list.tap(song, index) },
+            }.then(mark(song) { list.tap(song, index) }),
         )
     }
 }
@@ -233,6 +231,7 @@ fun LazyListScope.songRows(
  * The keys of [songs]' rows, by place: a song's path, so a sort or a song added at the top moves rows instead of making
  * each one new. A list that may hold a song twice keys its rows by entry instead ([OrderedEntries]).
  */
+@HiddenFromObjC
 fun songRowKeys(songs: List<Song>): List<Any> = songs.map { "song ${it.path}" }
 
 /**
@@ -240,7 +239,9 @@ fun songRowKeys(songs: List<Song>): List<Any> = songs.map { "song ${it.path}" }
  * ([ListedEntry]), so no row is past the keys; should one be asked for all the same, it gets a key of its own, equal to
  * no row's and saveable as a lazy list's key must be, never a crash.
  */
-fun songRowKey(keys: List<Any>, at: Int): Any = keys.getOrNull(at) ?: PastTheKeys(at)
+@HiddenFromObjC
+fun songRowKey(keys: List<Any>, at: Int): Any = keys.getOrNull(at) ?: "past the keys $at"
 
-/** The key of a song row asked for past its list's keys ([songRowKey]). */
-private data class PastTheKeys(val at: Int) : Serializable
+/** The longest Library waits for what leads its list before it shows the songs without it. */
+@HiddenFromObjC
+const val HEAD_WAIT_MS: Long = 250
