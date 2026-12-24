@@ -73,9 +73,9 @@ class SongFileWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val files = HuddleGraph.files(applicationContext)
         val shown = foreground(sending, 0)
         val step = if (sending) {
-            files.upload(fileId) { done, parts -> if (shown) foreground(sending, done * PERCENT / parts.coerceAtLeast(1)) }
+            files.upload(fileId, null) { done, parts -> if (shown) foreground(sending, done * PERCENT / parts.coerceAtLeast(1)) }
         } else {
-            files.receive(fileId) { got, records -> if (shown) foreground(sending, got * PERCENT / records.coerceAtLeast(1)) }
+            files.receive(fileId, null) { got, records -> if (shown) foreground(sending, got * PERCENT / records.coerceAtLeast(1)) }
         }
         return when (step) {
             // Failed for good is an end too: a download queued after this job still runs (Grok review).

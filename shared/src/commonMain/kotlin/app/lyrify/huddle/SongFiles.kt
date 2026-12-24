@@ -156,8 +156,8 @@ interface FileServer {
 }
 
 /**
- * A friend's song file as the screens ask for it: Android's SongFiles in :app, [NoSongFiles] on the iPhone until U2h
- * and I2d bring its transfers. It grows with the screens that read it (U2c part 2).
+ * A friend's song file as the screens ask for it: [SongFiles], or [NoSongFiles] on the iPhone until U2h plugs its own in.
+ * It grows with the screens that read it (U2c part 2).
  */
 interface SongFilesPort {
     /** "Get <name>'s copy": asks [friendId]'s phone for its copy of [song]; false when that did not go. */

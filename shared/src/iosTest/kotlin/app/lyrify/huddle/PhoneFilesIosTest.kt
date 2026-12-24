@@ -12,6 +12,7 @@ import app.lyrify.library.TagsRead
 import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.Settings
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -26,7 +27,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okio.ByteString.Companion.toByteString
+import okio.FileHandle
 import okio.FileSystem
+import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
 import platform.posix.chmod
@@ -74,14 +77,14 @@ class PhoneFilesIosTest {
 
     /** The runs of [phone]'s uploads and downloads, as they are asked for. */
     private val runs = Channel<Pair<String, Boolean>>(Channel.UNLIMITED)
-    private val jobs = SongFileJobs(scope, MutableStateFlow(FileNetwork.WIFI), MutableStateFlow(true), log = {}) { fileId, sending, _ ->
+    private val jobs = SongFileJobs(scope, MutableStateFlow(FileNetwork.WIFI), MutableStateFlow(true), log = {}) { fileId, sending, _, _ ->
         runs.send(fileId to sending)
         FileStep.DONE
     }
 
-    private fun phone(folder: Path = documents, settings: Settings = Settings()): IosPhoneFiles {
+    private fun phone(folder: Path = documents, settings: Settings = Settings(), disk: FileSystem = files): IosPhoneFiles {
         val source = FolderSource(files, folder, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend", files)
+        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend", disk)
     }
 
     private fun IosPhoneFiles.arriving(keep: Boolean = true, waitMs: Long = 5_000) = arrival(arrived.toString(), song.size.toLong(), keep, waitMs, window = 2)
@@ -131,7 +134,7 @@ class PhoneFilesIosTest {
         )
 
         assertEquals("kjb-docs:/Wren - Paper Lantern.mp3", saved)
-        assertEquals(listOf("chosen $saved with []", "moved $saved with [Wren - Paper Lantern.mp3]"), heard)
+        assertEquals(listOf("chosen $saved with [.Wren - Paper Lantern.mp3.part]", "moved $saved with [Wren - Paper Lantern.mp3]"), heard)
         assertContentEquals(bytes, read(documents / "Wren - Paper Lantern.mp3"))
         assertTrue(files.exists(part), "the part is SongFiles' to delete")
         assertEquals(listOf(saved), withTimeout(10.seconds) { library.state.first { it is LibraryState.Ready && it.library.songs.isNotEmpty() } as LibraryState.Ready }.library.songs.map { it.ref.path }, "listed without KJB coming back to the front")
@@ -153,11 +156,16 @@ class PhoneFilesIosTest {
     }
 
     @Test
-    fun `a save cut short takes the name it wrote down again while that is empty or not there`() = runBlocking {
+    fun `a title with its accents put together and one with them apart are one name to the disk`() = runBlocking {
+        assertEquals("kjb-docs:/Wren - Caf\u00E9 Lantern.mp3", phone().save(part, lantern.copy(title = "Caf\u00E9 Lantern"), "mp3"))
+        assertEquals("kjb-docs:/Wren - Cafe\u0301 Lantern (2).mp3", phone().save(part, lantern.copy(title = "Cafe\u0301 Lantern"), "mp3"))
+        assertEquals(2, names().size)
+    }
+
+    @Test
+    fun `a save cut short takes the name it wrote down again while no file has it`() = runBlocking {
         val at = "kjb-docs:/Wren - Paper Lantern.mp3"
-        assertEquals(at, phone().save(part, lantern, "mp3", at = at), "never made")
-        files.write(documents / "Wren - Paper Lantern.mp3") {}
-        assertEquals(at, phone().save(part, lantern, "mp3", at = at), "made and still empty")
+        assertEquals(at, phone().save(part, lantern, "mp3", at = at))
         assertContentEquals(bytes, read(documents / "Wren - Paper Lantern.mp3"))
         assertEquals("kjb-docs:/Wren - Paper Lantern (2).mp3", phone().save(part, lantern, "mp3", at = at), "a song by now")
 
@@ -181,13 +189,44 @@ class PhoneFilesIosTest {
     fun `a save that fails leaves nothing behind`() = runBlocking {
         assertNull(phone().save(container / "gone.mp3", lantern, "mp3"))
         assertEquals(emptyList(), names())
-        chmod(documents.toString(), 0x140u) // 0500
+        // 0500: no name can be taken in it. The simulator is no root, which would save all the same and fail this.
+        chmod(documents.toString(), 0x140u)
         try {
             assertNull(phone().save(part, lantern, "mp3"))
         } finally {
             chmod(documents.toString(), 0x1C0u) // 0700
         }
         assertEquals(emptyList(), names())
+    }
+
+    @Test
+    fun `a save whose last step fails leaves nothing behind`() = runBlocking {
+        val hidden = documents / ".Wren - Paper Lantern.mp3.part"
+        assertNull(phone().save(part, lantern, "mp3", chosen = { files.delete(hidden, mustExist = true); true }))
+        assertEquals(emptyList(), names())
+    }
+
+    @Test
+    fun `a file that takes the name as a song is saved stays and the song gets the next one`() = runBlocking {
+        val chosen = mutableListOf<String>()
+        val saved = phone().save(part, lantern, "mp3", chosen = {
+            if (chosen.isEmpty()) write("Wren - Paper Lantern.mp3", ByteArray(0))
+            chosen.add(it)
+        })
+        assertEquals("kjb-docs:/Wren - Paper Lantern (2).mp3", saved)
+        assertEquals(listOf("kjb-docs:/Wren - Paper Lantern.mp3", saved), chosen, "each written down before it is taken")
+        assertContentEquals(ByteArray(0), read(documents / "Wren - Paper Lantern.mp3"))
+        assertContentEquals(bytes, read(documents / "Wren - Paper Lantern (2).mp3"))
+        assertEquals(2, names().size)
+    }
+
+    @Test
+    fun `what a save cut short left goes as KJB starts and nothing else does`() = runBlocking {
+        for (left in listOf(".Wren - Paper Lantern.mp3.part", ".Tide Bell.mp3.part", ".Auk - Ember Gate.lrc.part")) write(left, bytes)
+        write("Tide Bell.mp3", byteArrayOf(1))
+        val kept = listOf(".hidden", "Harbour.part", "Quiet Pier.mp3").onEach { write(it, ByteArray(0)) }
+        phone().clearCutShort()
+        assertEquals((kept + "Tide Bell.mp3").sorted(), names())
     }
 
     @Test
@@ -273,6 +312,8 @@ class PhoneFilesIosTest {
     fun `the disk has room for a small song and none for one larger than it`() {
         assertTrue(phone().room(1))
         assertFalse(phone().room(Long.MAX_VALUE / 2))
+        val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
+        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend").room(1), "not known is not none")
         assertTrue(phone().canSave())
     }
 
@@ -313,7 +354,9 @@ class PhoneFilesIosTest {
 
     @Test
     fun `a record that does not come is an error and so is one of a song that will not come`() = runBlocking {
-        assertFailsWith<IOException> { phone().arriving(waitMs = 50).bytes(0, 10) }
+        // Not in this test's own scope, which would wait for a read that never ends.
+        val late = scope.async(Dispatchers.IO) { runCatching { phone().arriving(waitMs = 50).bytes(0, 10) } }
+        assertTrue(withTimeout(10.seconds) { late.await() }.exceptionOrNull() is IOException)
         val arrival = phone().arriving(waitMs = 60_000)
         val seen = arrival.moved.value
         val read = async(Dispatchers.IO) { runCatching { arrival.bytes(0, 10) } }
@@ -322,6 +365,29 @@ class PhoneFilesIosTest {
         assertTrue(withTimeout(10.seconds) { read.await() }.exceptionOrNull() is IOException)
         arrival.put(0)
         assertFalse(arrival.has(0))
+    }
+
+    @Test
+    fun `a run a full disk stopped is tried again and its song arrives whole`() = runBlocking {
+        val full = MutableStateFlow(true)
+        val arrival = phone(disk = object : ForwardingFileSystem(files) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
+                if (full.value) throw IOException("no space left") else super.openReadWrite(file, mustCreate, mustExist)
+        }).arriving()
+        val begun = Channel<Unit>(Channel.UNLIMITED)
+        val here = CompletableDeferred<Unit>()
+        val jobs = SongFileJobs(scope, MutableStateFlow(FileNetwork.WIFI), MutableStateFlow(true), log = {}, retryMs = 50) { _, _, _, _ ->
+            begun.send(Unit)
+            (0 until arrival.records).forEach { arrival.put(it) }
+            here.complete(Unit)
+            FileStep.DONE
+        }
+        jobs.receive("F1", wifiOnly = false, follow = false)
+        withTimeout(10.seconds) { repeat(2) { begun.receive() } }
+        assertFalse(here.isCompleted)
+        full.value = false
+        withTimeout(10.seconds) { here.await() }
+        assertContentEquals(song, read(arrived))
     }
 
     @Test
