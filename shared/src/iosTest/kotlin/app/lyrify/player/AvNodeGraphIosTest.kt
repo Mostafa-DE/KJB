@@ -364,9 +364,13 @@ class AvNodeGraphIosTest {
 
     @Test
     fun `a read right after a stop and a play sees no render`() {
+        load("first-48-mono.wav")
+        engine.setPlayWhenReady(true)
+        assertNull(graph.lastRender(0), "the render before the first play")
+        engine.setPlayWhenReady(false)
+
         load("first-48-mono.wav", "second-48-mono.wav")
         engine.setPlayWhenReady(true)
-        assertNull(graph.lastRender(0))
         output.render(3)
         val first = assertNotNull(graph.lastRender(0), "nothing rendered")
         assertTrue(first.frame > 0, "$first")
@@ -615,31 +619,53 @@ class AvNodeGraphIosTest {
         assertTrue(abs(on - 94 * 512 * 44_100L / 48_000) <= 512, "$on frames on")
     }
 
+    /**
+     * What came out of first-48-mono.wav from its first sample on, played at [rate] and at [last] from 2,048 frames before its
+     * end, then [after] its last frame was rendered.
+     */
+    private fun heardPastItsEnd(rate: Float, last: Float, keepPitch: Boolean, after: () -> Unit = {}): List<Float> {
+        renderedBy(512)
+        graph.setRate(rate, 1f, keepPitch)
+        val frames = assertNotNull(graph.open(path("first-48-mono.wav"))).frames
+        graph.schedule(0, path("first-48-mono.wav"), 0) {}
+        graph.play(0, null)
+        output.render()
+        fun past(): Long = assertNotNull(graph.lastRender(0)).frame - frames
+        fun renderTo(left: Long) = assertTrue((0..100).any { (past() >= -left).also { there -> if (!there) output.render() } }, "never $left from its end")
+        renderTo(2_048)
+        graph.setRate(last, 1f, keepPitch)
+        renderTo(0)
+        // The speed unit's own part of the path, less what was rendered past the end.
+        val held = (graph.pathDelayUs - graph.ioBufferUs - AVAudioSession.sharedInstance().outputLatency * 1e6) * 48_000 / 1e6 - past() / last
+        val end = output.span.last
+        after()
+        output.render(64)
+        val heard = output.left.drop(output.span.first)
+        assertTrue(output.span.last - end > held - 600, "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, not some $held")
+        return heard
+    }
+
     @Test
     fun `a slot stopped right after its song's last frame is heard to its end all the same`() {
-        val song = path("first-48-mono.wav")
-        for ((rate, last) in listOf(1f to 1f, 1.04f to 1.04f, 2f to 1f)) {
-            val (whole, stopped) = listOf(false, true).map { stop ->
-                renderedBy(512)
-                graph.setRate(rate, 1f, keepPitch = true)
-                val frames = assertNotNull(graph.open(song)).frames
-                graph.schedule(0, song, 0) {}
-                graph.play(0, null)
-                output.render()
-                fun renderTo(frame: Long) = assertTrue((0..100).any { (assertNotNull(graph.lastRender(0)).frame >= frame).also { there -> if (!there) output.render() } }, "never at $frame")
-                renderTo(frames - 2_048)
-                graph.setRate(last, 1f, keepPitch = true)
-                renderTo(frames)
-                val heard = output.span.last
-                if (stop) graph.stop(0)
-                output.render(64)
-                assertTrue(output.span.last - heard > 1_000, "at $rate then $last the path held only ${output.span.last - heard} samples")
-                output.left.drop(output.span.first)
-            }
-            assertEquals(whole.size, stopped.size, "at $rate then $last")
-            val off = whole.zip(stopped).indexOfFirst { (a, b) -> abs(a - b) > 1e-3f }
-            assertEquals(-1, off, "at $rate then $last of ${whole.size} samples")
+        for (keepPitch in listOf(true, false)) for ((rate, last) in listOf(1f to 1f, 1.04f to 1.04f, 2f to 1f)) {
+            val whole = heardPastItsEnd(rate, last, keepPitch)
+            val stopped = heardPastItsEnd(rate, last, keepPitch) { graph.stop(0) }
+            assertEquals(whole.size, stopped.size, "at $rate then $last, pitch kept $keepPitch")
+            assertEquals(-1, whole.zip(stopped).indexOfFirst { (a, b) -> abs(a - b) > 1e-3f }, "at $rate then $last, pitch kept $keepPitch")
         }
+    }
+
+    @Test
+    fun `a song of another rate started right after a stop leaves the end of the one before whole`() {
+        val whole = heardPastItsEnd(1f, 1f, keepPitch = true).dropLastWhile { abs(it) <= OfflineOutput.HEARD }
+        val both = heardPastItsEnd(1f, 1f, keepPitch = true) {
+            graph.stop(0)
+            assertNotNull(graph.open(path("first-44-stereo.wav")))
+            graph.schedule(0, path("first-44-stereo.wav"), 0) {}
+            graph.play(0, null)
+        }
+        assertEquals(-1, whole.zip(both).indexOfFirst { (a, b) -> abs(a - b) > 1e-3f }, "of ${whole.size} samples")
+        assertTrue(both.drop(whole.size).count { abs(it) > OfflineOutput.HEARD } > 10_000, "the next song was not heard")
     }
 
     @Test
