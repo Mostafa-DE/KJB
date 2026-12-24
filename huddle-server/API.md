@@ -224,6 +224,9 @@ for again) sent with that token as `wake` makes the server send their phone one 
 data `{"w": "1"}` and nothing else, collapse key `kjb`, kept by Firebase 1 day for a card and 10 minutes for a
 signal. The phone syncs and shows what came itself. The server stores no token.
 
+The same message holds an iPhone's part, which Firebase gives to iPhones only: an alert iOS shows itself, always
+"KJB: Your friends sent something. Open KJB to see it.", with `apns-collapse-id` `kjb` and the same day or 10 minutes.
+
 - `wake` is 100 to 4,096 characters of `A-Z a-z 0-9 _ : -`; anything else, or a `wake` with a `play`, `now`, `camp`
   or `profile`, gets `400 bad_request` with `field: "wake"` and nothing is sent.
 - The answer gains `wake`, what came of it. The message is stored whatever it says:

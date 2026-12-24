@@ -139,7 +139,8 @@ gets covers from the Cover Art Archive and archive.org.
 - KJB uses Google's Firebase to wake your phone when a friend sends you something. Google delivers an empty wake-up and
   sees that one came, never from whom or what: KJB then fetches the message from its own server, locked. Your
   friends' KJB knows your phone's Firebase address, locked, and gets a new one when a friend leaves. Without Google
-  Play services there are no wake-ups; KJB gets what came when you open it.
+  Play services there are no wake-ups; KJB gets what came when you open it. On iPhone, Apple's push service delivers the
+  wake-up. It sees that one came, never from whom or what.
 - When a friend taps Get your copy on a song, your phone sends them its copy at once, the same way. Turn on Settings >
   Huddle > Ask me before sending to choose each time.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from

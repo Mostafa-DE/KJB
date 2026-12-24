@@ -53,12 +53,12 @@ describe("wake-ups", () => {
       {
         path: "/v1/projects/kjb-test/messages:send",
         authorization: "Bearer access-1",
-        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "86400s", collapseKey: "kjb" } } },
+        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "86400s", collapseKey: "kjb" }, apns: expect.any(Object) } },
       },
       {
         path: "/v1/projects/kjb-test/messages:send",
         authorization: "Bearer access-1",
-        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "600s", collapseKey: "kjb" } } },
+        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "600s", collapseKey: "kjb" }, apns: expect.any(Object) } },
       },
     ])
   })
