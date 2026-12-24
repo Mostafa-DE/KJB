@@ -448,7 +448,7 @@ class SharedWritesTest {
             "huddle/HuddleStore.kt",
             "dupes/DuplicatesStore.kt",
             "library/Playlists.kt",
-            "library/search/RecentSearches.kt",
+            "library/search/RecentSearchesStore.kt",
             "models/ModelStore.kt",
             "overnight/AiRunLog.kt",
             "overnight/AiWorker.kt",
