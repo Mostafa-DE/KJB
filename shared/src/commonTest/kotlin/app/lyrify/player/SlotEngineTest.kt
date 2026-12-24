@@ -106,6 +106,7 @@ class SlotEngineTest {
     private val items = songs.mapIndexed { at, song -> Projected(at + 1L, song) }
     private val graph = FakeNodeGraph().apply { songs.forEach { formats[it.path] = SongFormat(48_000, frames(180)) } }
     private val heard = mutableListOf<String>()
+    private val logged = mutableListOf<String>()
     private var following = false
 
     /** The owner at the queue's end ([SlotListener.onEnded]): it parks at the first song, paused, as Android's parkAtEnd. */
@@ -143,6 +144,7 @@ class SlotEngineTest {
                 heard += "error $error next $next"
             }
         },
+        log = { logged += it },
     ) { following }
 
     /** [seconds] of a song at 48 kHz, in frames. */
@@ -412,6 +414,36 @@ class SlotEngineTest {
     }
 
     @Test
+    fun `the tick ends a song by the speed now and from a seek and at its own sample rate`() {
+        graph.pathDelayUs = 75_000
+        following = true
+        // 175 ms of the song, in its own frames.
+        fun endsPast(end: Long, past: Long) {
+            graph.render(0, end + past, atNs = graph.nowNs + 1)
+            engine.tick()
+            assertTrue(engine.isPlaying, "ended early")
+            graph.render(0, end + past + 1, atNs = graph.nowNs + 1)
+            engine.tick()
+            assertFalse(engine.isPlaying, "not ended")
+            engine.setPlayWhenReady(false)
+        }
+        engine.setSpeed(2f, 1f, keepPitch = true)
+        playing(items.take(1))
+        graph.render(0, frames(179), atNs = graph.nowNs + 1)
+        engine.tick()
+        engine.setSpeed(1f, 1f, keepPitch = true)
+        endsPast(frames(180), past = 8_400)
+
+        playing(items.take(1))
+        engine.seek(0, 179_900)
+        endsPast(4_800, past = 8_400)
+
+        graph.formats[songs[0].path] = SongFormat(44_100, 180L * 44_100)
+        playing(items.take(1))
+        endsPast(180L * 44_100, past = 7_717)
+    }
+
+    @Test
     fun `three songs none of whose dones comes all play and the queue parks`() {
         playing(items.take(3))
         for ((at, slot) in listOf(0, 1, 0).withIndex()) {
@@ -441,15 +473,18 @@ class SlotEngineTest {
         assertEquals(listOf("playing false", "ended"), heard.takeLast(2))
         assertEquals(1, heard.count { it == "ended" })
         assertEquals(180_000L, engine.positionMs)
+        assertEquals(listOf("no done for song 2, ended by the tick"), logged)
 
         engine.setPlayWhenReady(false)
         heard.clear()
+        logged.clear()
         lastSongPast(16_800)
         graph.finish(0)
         graph.deliver()
         graph.render(0, frames(180) + 16_801, atNs = graph.nowNs + 1)
         engine.tick()
         assertEquals(1, heard.count { it == "ended" })
+        assertEquals(emptyList(), logged)
     }
 
     @Test
