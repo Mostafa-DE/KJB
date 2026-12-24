@@ -94,6 +94,12 @@ interface SlotListener {
 private const val NEXT_AHEAD_MS: Long = 5_000
 
 /**
+ * How long after its end was heard a song whose done has not come ends by itself: more than the path's delay was off
+ * offline (6 ms at most), so nothing of it is cut and a done on time comes first, and less than a tick.
+ */
+private const val END_MARGIN_US: Long = 100_000
+
+/**
  * The iPhone's player over [graph] (design 6.3): the songs [loaded] as the queue bridge hands them, the song playing on a
  * slot and the next one on the other slot, started on the sample after the boundary, gapless whatever its format. A queue
  * edit never touches the slot playing, since AVAudioPlayerNode can take back only all of a slot's segments, never one
@@ -169,9 +175,7 @@ class SlotEngine(
             entry(::promoteIfStarted)
             val segment = current ?: return heldMs
             val render = rendered(segment) ?: return heldMs
-            val sampleRate = segment.format.sampleRate
-            val heard = render.frame - (graph.pathDelayUs * sampleRate * rate.toDouble() / 1_000_000).toLong()
-            return (segment.fromFrame + heard).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / sampleRate
+            return heard(segment, render, graph.pathDelayUs).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / segment.format.sampleRate
         }
 
     override fun load(items: List<Projected>, index: Int, positionMs: Long) = entry {
@@ -250,7 +254,10 @@ class SlotEngine(
         graph.setRate(speed, pitch, keepPitch)
     }
 
-    /** Tells a change of [isPlaying], and schedules the next song once the one playing is [NEXT_AHEAD_MS] from its end. */
+    /**
+     * Tells a change of [isPlaying], schedules the next song once the one playing is [NEXT_AHEAD_MS] from its end, and ends
+     * a song heard to its end whose done has not come: AVAudioPlayerNode's was seen missing for 10 s.
+     */
     fun tick() = entry {
         val playing = isPlaying
         if (playing != sounded) {
@@ -258,8 +265,9 @@ class SlotEngine(
             tell { onPlayingChanged(playing) }
         }
         val segment = current ?: return@entry
-        if (rendered(segment) == null) return@entry
+        val render = rendered(segment) ?: return@entry
         failedInARow = 0
+        if (heard(segment, render, graph.pathDelayUs + END_MARGIN_US) > segment.format.frames) return@entry ended(segment)
         lookAhead()
     }
 
@@ -297,6 +305,10 @@ class SlotEngine(
     /** [segment]'s slot's last render when it is of the slot's last play and past the segment's start. */
     private fun rendered(segment: Segment): Render? =
         graph.lastRender(segment.slot)?.takeIf { playWhenReady && it.hostNs > playedAtNs[segment.slot] && it.frame >= 0 }
+
+    /** The frame of its song [segment] was at [agoUs] before [render], at [rate]. */
+    private fun heard(segment: Segment, render: Render, agoUs: Long): Long =
+        segment.fromFrame + render.frame - (agoUs * segment.format.sampleRate * rate.toDouble() / 1_000_000).toLong()
 
     /** The song after the one playing for the repeat mode: the same one for Repeat one, the first after the last for Repeat all. */
     private fun nextIndex(): Int = when {

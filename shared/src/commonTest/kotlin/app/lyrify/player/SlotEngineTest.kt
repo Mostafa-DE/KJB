@@ -390,9 +390,9 @@ class SlotEngineTest {
         graph.pathDelayUs = 75_000
         engine.setSpeed(2f, 1f, keepPitch = true)
         playing(items.take(2), index = 1)
-        graph.render(0, frames(179), atNs = 1_000)
+        graph.render(0, frames(179), atNs = graph.nowNs + 1)
         engine.tick()
-        graph.render(0, frames(180) + past, atNs = 2_000)
+        graph.render(0, frames(180) + past, atNs = graph.nowNs + 1)
         engine.tick()
     }
 
@@ -402,7 +402,7 @@ class SlotEngineTest {
         lastSongPast(16_800)
         assertTrue(engine.isPlaying)
         assertEquals(1, engine.index)
-        graph.render(0, frames(180) + 16_801, atNs = 3_000)
+        graph.render(0, frames(180) + 16_801, atNs = graph.nowNs + 1)
         engine.tick()
         assertEquals(listOf("started 2 lap false natural false", "playing true", "playing false", "ended", "started 1 lap false natural false"), heard)
         assertEquals("stop 0", graph.calls.last())
@@ -416,7 +416,7 @@ class SlotEngineTest {
         following = true
         lastSongPast(16_800)
         graph.finish(0)
-        graph.render(0, frames(180) + 16_801, atNs = 3_000)
+        graph.render(0, frames(180) + 16_801, atNs = graph.nowNs + 1)
         engine.tick()
         graph.deliver()
         engine.tick()
@@ -429,7 +429,7 @@ class SlotEngineTest {
         lastSongPast(16_800)
         graph.finish(0)
         graph.deliver()
-        graph.render(0, frames(180) + 16_801, atNs = 4_000)
+        graph.render(0, frames(180) + 16_801, atNs = graph.nowNs + 1)
         engine.tick()
         assertEquals(1, heard.count { it == "ended" })
     }
@@ -444,7 +444,7 @@ class SlotEngineTest {
         for ((at, again) in since.withIndex()) {
             lastSongPast(16_800)
             graph.finish(0)
-            graph.render(0, frames(180) + 16_801, atNs = 3_000)
+            graph.render(0, frames(180) + 16_801, atNs = graph.nowNs + 1)
             engine.tick()
             assertFalse(engine.playWhenReady, "$at")
             again()

@@ -585,6 +585,23 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `a slot's render goes on counting its song's frames after its segment's end`() {
+        val format = assertNotNull(graph.open(path("second-44-stereo.wav")))
+        graph.schedule(0, path("second-44-stereo.wav"), 0) {}
+        graph.play(0, null)
+        output.render((format.frames * 48_000 / 44_100 / 512).toInt() + 12)
+        val past = assertNotNull(graph.lastRender(0)).frame
+        assertTrue(past > format.frames, "at $past of ${format.frames}")
+        // One second on, the end of any path is behind it.
+        repeat(94) {
+            output.render()
+            mainUntil(within = 0.milliseconds, turns = 0) { false }
+        }
+        val on = assertNotNull(graph.lastRender(0)).frame - past
+        assertTrue(abs(on - 94 * 512 * 44_100L / 48_000) <= 512, "$on frames on")
+    }
+
+    @Test
     fun `a song shorter than a render plays and the next one after it`() {
         FileSystem.SYSTEM.createDirectories(folder)
         wav(folder / "short.wav", 48_000, List(200) { 0.5 })
