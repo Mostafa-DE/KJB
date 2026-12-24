@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -65,11 +64,9 @@ import app.lyrify.sharedui.nowbar_play
 import app.lyrify.sharedui.nowbar_play_in
 import app.lyrify.sharedui.player_no_album
 import app.lyrify.sharedui.player_no_artist
-import app.lyrify.sinceBootNanos
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
 import kotlin.native.HiddenFromObjC
-import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -247,17 +244,12 @@ private fun BarFor(shows: NowBarShows, ledger: LedgerState, other: OtherPlayback
             val orb = nowOrb(shows.track, ledger)
             val packageName = shows.track.packageName
             val app = shows.track.app ?: stringResource(Res.string.nowbar_other_app)
-            val clock by produceState(sinceBootNanos() / 1_000_000, shows.playing) {
-                while (shows.playing) {
-                    value = sinceBootNanos() / 1_000_000
-                    delay(RING_TICK_MS)
-                }
-            }
+            val clock = rememberClockState(shows.playing, RING_TICK_MS)
             BarRow(
                 cover = orb.cover,
                 status = orb.status,
                 // The clock read where the ring is drawn: a tick redraws the ring, not the bar.
-                ring = { other?.let { ringShare(sessionPosition(it.positionMs, it.reportedAt, it.speed, it.playing, clock, it.durationMs), it.durationMs) } ?: 0f },
+                ring = { other?.let { ringShare(sessionPosition(it.positionMs, it.reportedAt, it.speed, it.playing, clock.value, it.durationMs), it.durationMs) } ?: 0f },
                 title = orb.title,
                 line = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

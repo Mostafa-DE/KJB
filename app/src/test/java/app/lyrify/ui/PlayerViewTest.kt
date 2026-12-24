@@ -452,6 +452,49 @@ class PlayerViewTest {
     }
 
     @Test
+    fun theRingOfAnotherAppsSongStopsWakingTheAppOnceItIsStoppedAndGoesOnWhenItComesBack() {
+        // U3b-4: its clock was a plain `delay`, which went on twice a second in the background.
+        val ticks = mutableListOf<State<*>>()
+        val writes = Snapshot.registerGlobalWriteObserver { if (it is State<*> && it.value is Long) ticks += it }
+        fun later(ms: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        try {
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                Shell {
+                    NowBar(
+                        NowBarShows.Companion(OtherNow("Harbour Glass", cover = null, paths = emptyList(), app = "Example Player", packageName = null), playing = true),
+                        LedgerState(), OtherPlayback(playing = true, positionMs = 0, reportedAt = SystemClock.elapsedRealtime(), speed = 1f, durationMs = 200_000),
+                        onOpen = {}, onPlayPause = null, tour = Modifier,
+                    )
+                }
+            }
+            later(600)
+            ticks.clear()
+            later(1_200)
+            assertTrue("it ticks while the app is started", ticks.isNotEmpty())
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            later(600)
+            ticks.clear()
+            later(2_000)
+            assertEquals("ticks while the app is stopped", 0, ticks.size)
+            val back = SystemClock.elapsedRealtime()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            later(600)
+            val ring = ticks.last()
+            assertTrue("the ring is at the time KJB came back", ring.value as Long >= back)
+            ticks.clear()
+            later(1_200)
+            assertTrue("and goes on", ring in ticks)
+        } finally {
+            writes.dispose()
+        }
+    }
+
+    @Test
     fun aSwipeOnTheNowBarStillOpensThePlayerWhenTheShellRecomposesUnderTheFinger() {
         // Council u2, round 2 (Grok): each recomposition of the shell hands the bar a new onOpen, which restarted the
         // gesture, so a swipe made while a friend started playing (or anything else changed) did nothing.
