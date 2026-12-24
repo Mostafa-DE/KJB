@@ -24,28 +24,32 @@ object TrackNames {
     /** Requests of one lookup at most, each asked again while LRCLIB is busy: two per query, one per loose search. */
     const val MAX_REQUESTS: Int = 2 * (MAX_QUERIES + MAX_ARTIST_QUERIES) + MAX_LOOSE_QUERIES
 
+    /** Android's `\s` and `\w`, spelled out: on the iPhone they are ASCII's alone, as `\d` is, so digits are `\p{Nd}`. */
+    private const val SPACE: String = """[\s\p{Z}]"""
+    private const val WORD: String = """\w\p{L}\p{M}\p{Nd}\p{Nl}\p{Pc}"""
+
     private val CONTROL = Regex("""\p{Cc}""")
     private val FORMAT = Regex("""\p{Cf}""")
-    private val SPACES = Regex("""\s+""")
+    private val SPACES = Regex("""$SPACE+""")
     private val DOUBLE_QUOTES = Regex("""["“”„«»]""")
     private val SINGLE_QUOTED = Regex("""^['‘’](.+)['‘’]$""")
     private val LEADING_TAGS = Regex("""^(?:\s*(?:\[[^\[\]]*]|【[^【】]*】))+\s*""")
     private val GROUP = Regex("""\s*[(\[【]([^()\[\]【】]*)[)\]】]""")
     private val TRAILING_PART = Regex("""^(.+?)\s+[-–—|]\s+([^-–—|]+)$""")
-    private val HANDLE = Regex("""(?<!\w)@[\w.]+""")
+    private val HANDLE = Regex("""(?<![$WORD])@[$WORD.]+""")
     /**
      * In a title tag: "04. ", "7) ", "12_", "04 - ", "05- " and "05-Title" (a leading zero). Never "05 Lanterns",
      * "2-Step"-like names, "1979" or "1-555-010-0199": a tag's number may be part of the song's name.
      */
-    private val TRACK_NUMBER = Regex("""^(?:\d{1,3}(?:\.\s+|[)_]\s*|\s+[-–—]\s+|-\s+)|0\d-(?=\p{L}))(?=\S)""")
+    private val TRACK_NUMBER = Regex("""^(?:\p{Nd}{1,3}(?:\.\s+|[)_]\s*|\s+[-–—]\s+|-\s+)|0\p{Nd}-(?=\p{L}))(?=\S)""")
 
     /** In a file name, also "04 " (a leading zero) and "5-Title": file names number their tracks far more often. */
-    private val FILE_TRACK_NUMBER = Regex("""^(?:\d{1,3}(?:\.\s+|[)_]\s*|\s+[-–—]\s+|-(?:\s+|(?=\p{L})))|0\d\s+)(?=\S)""")
+    private val FILE_TRACK_NUMBER = Regex("""^(?:\p{Nd}{1,3}(?:\.\s+|[)_]\s*|\s+[-–—]\s+|-(?:\s+|(?=\p{L})))|0\p{Nd}\s+)(?=\S)""")
     private val ARTIST_TITLE = Regex("""\s+[-–—]\s+""")
     private val TOPIC = Regex("""\s+[-–—]\s+topic$""", RegexOption.IGNORE_CASE)
     private val VEVO = Regex("""(?<=\S)\s*vevo$""", RegexOption.IGNORE_CASE)
-    private val FEAT_GROUP = Regex("""\s*[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s[^()\[\]]*[)\]]""", RegexOption.IGNORE_CASE)
-    private val FEAT_TAIL = Regex("""\s+(?:feat\.?|ft\.?|featuring)\s.*$""", RegexOption.IGNORE_CASE)
+    private val FEAT_GROUP = Regex("""$SPACE*[(\[]$SPACE*(?:feat\.?|ft\.?|featuring|with)$SPACE[^()\[\]]*[)\]]""", RegexOption.IGNORE_CASE)
+    private val FEAT_TAIL = Regex("""$SPACE+(?:feat\.?|ft\.?|featuring)$SPACE.*$""", RegexOption.IGNORE_CASE)
     private val COMBINING = Regex("""\p{M}+""")
     private val NOT_ALPHANUMERIC = Regex("""[^\p{L}\p{N}]+""")
     private val LETTER = Regex("""\p{L}""")
@@ -59,9 +63,9 @@ object TrackNames {
 
     /** Bracket contents and " - suffixes" that are never part of the song's name. */
     private val JUNK = Regex(
-        """^(?:official\b.*|.*\b(?:video|videoclip|audio|visuali[sz]er|lyrics?|hd|hq|[48]k|\d{3,4}p|m/?v|clip)\b.*""" +
-            """|(?:mp3|m4a|aac|ogg|opus|flac)?[\s_-]*\d{2,3}\s*k(?:bps)?|(?:free )?download|www\..+""" +
-            """|.+\.(?:com|net|org|ru|ir|info|me|to|cc|io|fm|tv)|@[\w.]+)$""",
+        """^(?:official\b.*|.*\b(?:video|videoclip|audio|visuali[sz]er|lyrics?|hd|hq|[48]k|\p{Nd}{3,4}p|m/?v|clip)\b.*""" +
+            """|(?:mp3|m4a|aac|ogg|opus|flac)?[\s_-]*\p{Nd}{2,3}\s*k(?:bps)?|(?:free )?download|www\..+""" +
+            """|.+\.(?:com|net|org|ru|ir|info|me|to|cc|io|fm|tv)|@[$WORD.]+)$""",
         RegexOption.IGNORE_CASE,
     )
 

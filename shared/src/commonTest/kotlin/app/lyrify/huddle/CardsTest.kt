@@ -2,6 +2,8 @@ package app.lyrify.huddle
 
 import app.lyrify.SecureRandom
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Song
+import app.lyrify.library.song
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -1312,5 +1314,19 @@ class CardsTest {
         val (none, noneTried) = ladder { _, _ -> fits + 1 }
         assertNull(none)
         assertEquals(listOf(128, 96).flatMap { px -> listOf(85, 70, 55, 40).map { px to it } }, noneTried)
+    }
+
+    @Test
+    fun `a friend's song is found across other spaces and digits as Android finds it`() {
+        fun match(file: String, card: String): Pair<Song, Match> {
+            val song = song("Music/01.mp3", title = file, album = "Harbour Glass", durationMs = 201_000)
+            return song to CardMatcher(listOf(song)).match(lantern.copy(title = card))
+        }
+        val (remaster, asPlain) = match("Paper Lantern \u0662\u0660\u0661\u0665 Remastered", "Paper Lantern")
+        assertEquals(Match.Found(remaster), asPlain)
+        val (plain, asRemaster) = match("Paper Lantern", "Paper Lantern Remastered \u06f2\u06f0\u06f1\u06f5")
+        assertEquals(Match.Found(plain), asRemaster)
+        val (live, asLive) = match("Paper Lantern - Live", "Paper Lantern\u3000-\u3000Live\u3000- Remastered 2015")
+        assertEquals(Match.Found(live), asLive)
     }
 }

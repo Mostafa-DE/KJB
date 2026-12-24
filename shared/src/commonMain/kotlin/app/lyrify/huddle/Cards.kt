@@ -1333,13 +1333,13 @@ class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), 
         const val VIDEO_LENGTH_MS: Long = 90_000
 
         /** A remaster said at the end of a title with no brackets or dash: "Remaster", "2015 Remastered", "Remastered 2015". */
-        val BARE_REMASTER = Regex("""\s+(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:\d{4}|version|edition))*$""", RegexOption.IGNORE_CASE)
+        val BARE_REMASTER = Regex("""\s+(?:\p{Nd}{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:\p{Nd}{4}|version|edition))*$""", RegexOption.IGNORE_CASE)
 
         /** A remaster or an edition, in brackets or after a dash: "(2015 Remaster)", "- Deluxe Edition", "[Expanded Edition]". */
         val EDITION = Regex("""\s*[(\[][^()\[\]]*\b(?:remaster(?:ed)?|deluxe|edition)\b[^()\[\]]*[)\]]|\s+[-–—]\s+[^-–—]*\b(?:remaster(?:ed)?|deluxe|edition)\b[^-–—]*$""", RegexOption.IGNORE_CASE)
 
         /** A live recording, said in brackets or after a dash ("(Live)", "- Live at Harbour Hall"): only another live one is it. */
-        val LIVE = Regex("""[(\[][^()\[\]]*\b(?:live|unplugged)\b[^()\[\]]*[)\]]|\s[-–—]\s.*\b(?:live|unplugged)\b""", RegexOption.IGNORE_CASE)
+        val LIVE = Regex("""[(\[][^()\[\]]*\b(?:live|unplugged)\b[^()\[\]]*[)\]]|[\s\p{Z}][-–—][\s\p{Z}].*\b(?:live|unplugged)\b""", RegexOption.IGNORE_CASE)
 
         /**
          * Whether [found] is [song] but for a remaster or an edition, or what a video adds ([edition]): the same title,

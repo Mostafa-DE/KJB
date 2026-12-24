@@ -15,6 +15,8 @@ import org.junit.runner.RunWith
  * Names with other spaces, digits and letters than ASCII's, as an Android phone reads them. Only a device can say: its
  * patterns are ICU's, whose `\s`, `\d` and `\w` are Unicode's, while the host's JVM has ASCII's. The same names as
  * :shared's TrackNamesTextTest and CardsTest, so a friend's iPhone finds the same song.
+ * Left apart, as `\b` differs: a word like "live" with a hidden format character (U+200F) or a rare letter-like sign (a
+ * circled letter, a Roman numeral sign) right after it counts on the iPhone alone.
  */
 @RunWith(AndroidJUnit4::class)
 class TrackNamesDeviceTest {
