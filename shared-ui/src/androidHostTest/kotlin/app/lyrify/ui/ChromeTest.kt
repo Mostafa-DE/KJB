@@ -41,6 +41,8 @@ import app.lyrify.library.NoFavourites
 import app.lyrify.library.NoPlaylists
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.search.NoLyricsSearch
+import app.lyrify.library.search.RecentSearches
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
@@ -52,6 +54,7 @@ import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
+import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -632,7 +635,7 @@ class ChromeTest {
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, otherPlayers = false, songSheets = false, suggestions = false,
+            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false,
         )
 
@@ -647,6 +650,10 @@ class ChromeTest {
         override val playlists = NoPlaylists
         override val plays = NoPlays
         override val playsWritten = MutableStateFlow(0)
+        override val recentSearches: RecentSearches get() = error("ChromeTest searches nothing")
+        override val lyricsSearch = NoLyricsSearch
+        override fun refreshLyrics() = error("ChromeTest searches nothing")
+        override val interactions = NoInteractions
         override val favourites = object : FavouritesPort by NoFavourites {
             override val songs: Flow<List<SongRef>> = hearts
 

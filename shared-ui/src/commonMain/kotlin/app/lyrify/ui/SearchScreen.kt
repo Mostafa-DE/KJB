@@ -1,10 +1,10 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
-import android.content.Context
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,11 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -64,13 +60,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.lyrify.Lyrify
-import app.lyrify.R
 import app.lyrify.library.Album
 import app.lyrify.library.Artist
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
-import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
@@ -83,7 +76,6 @@ import app.lyrify.library.search.Hit
 import app.lyrify.library.search.LibraryHits
 import app.lyrify.library.search.LyricHit
 import app.lyrify.library.search.Match
-import app.lyrify.library.search.SearchGraph
 import app.lyrify.library.search.SearchIndex
 import app.lyrify.library.search.ranked
 import app.lyrify.library.search.searchQueue
@@ -91,8 +83,30 @@ import app.lyrify.library.search.searchSource
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.SongList
-import app.lyrify.stats.PlaysQuery
-import app.lyrify.stats.StatsGraph
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.check_back
+import app.lyrify.sharedui.lib_songs
+import app.lyrify.sharedui.search_all_title
+import app.lyrify.sharedui.search_clear
+import app.lyrify.sharedui.search_field_hint
+import app.lyrify.sharedui.search_field_hint_names
+import app.lyrify.sharedui.search_folder_line
+import app.lyrify.sharedui.search_group_albums
+import app.lyrify.sharedui.search_group_artists
+import app.lyrify.sharedui.search_group_folders
+import app.lyrify.sharedui.search_group_lyrics
+import app.lyrify.sharedui.search_group_playlists
+import app.lyrify.sharedui.search_group_songs
+import app.lyrify.sharedui.search_no_matches
+import app.lyrify.sharedui.search_open
+import app.lyrify.sharedui.search_play
+import app.lyrify.sharedui.search_reading_lyrics
+import app.lyrify.sharedui.search_recent
+import app.lyrify.sharedui.search_recent_none
+import app.lyrify.sharedui.search_recent_remove
+import app.lyrify.sharedui.search_results
+import app.lyrify.sharedui.search_shuffle
+import app.lyrify.sharedui.search_view_all
 import app.lyrify.stats.sinceOf
 import app.lyrify.stats.Target
 import app.lyrify.stats.TargetKind
@@ -102,17 +116,23 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
+import kotlin.time.Clock
 
 // Search's pages: the field with recent searches or results, and "View all" of one group.
 
 /** A list Search finds by its name: a built-in list or one of the user's playlists, the [page] it opens, how many [songs]. */
-data class ListRow(val page: Page, val name: String, val songs: Int, @DrawableRes val icon: Int)
+@HiddenFromObjC
+data class ListRow(val page: Page, val name: String, val songs: Int, val icon: Int)
 
 /**
  * What a search for [query] found, each group ranked. [lyrics] is null while the lyrics are still being searched, else
  * the songs read so far (the first [SEARCH_PREVIEW], or the pages "View all" read), and [lyricsCount] how many there are.
  */
+@HiddenFromObjC
 data class SearchResults(
     val query: String,
     val songs: List<Hit<Song>> = emptyList(),
@@ -140,6 +160,7 @@ data class SearchResults(
  * What the interaction log (stats/Interactions.kt) notes a result or page as: an album, artist, folder or playlist by its
  * key; none for anything else (a built-in list, Tools' pages).
  */
+@HiddenFromObjC
 fun targetOf(page: Page): Target? = when (page) {
     is Page.Album -> Target(TargetKind.ALBUM, page.key)
     is Page.Artist -> Target(TargetKind.ARTIST, page.name)
@@ -149,18 +170,22 @@ fun targetOf(page: Page): Target? = when (page) {
 }
 
 /** How many results a group shows before "View all". */
+@HiddenFromObjC
 const val SEARCH_PREVIEW: Int = 4
 
 /** A group of results with its [count]; "View all" shows when it has more than [SEARCH_PREVIEW]. */
+@HiddenFromObjC
 data class ResultGroup(val group: SearchGroup, val count: Int) {
     val viewAll: Boolean get() = count > SEARCH_PREVIEW
 }
 
 /** The groups with results, in the order they show: Songs, Artists, Albums, Folders, Playlists, In lyrics. */
+@HiddenFromObjC
 fun resultGroups(results: SearchResults): List<ResultGroup> =
     SearchGroup.entries.map { ResultGroup(it, results.count(it)) }.filter { it.count > 0 }
 
 /** How many of [group]'s results show: the first [SEARCH_PREVIEW], or every one in "View all" ([all]). */
+@HiddenFromObjC
 fun shownCount(results: SearchResults, group: SearchGroup, all: Boolean): Int =
     results.count(group).let { if (all) it else minOf(it, SEARCH_PREVIEW) }
 
@@ -172,8 +197,8 @@ fun shownCount(results: SearchResults, group: SearchGroup, all: Boolean): Int =
  */
 @Composable
 fun SearchPage() {
+    val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
-    val context = LocalContext.current
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -193,12 +218,12 @@ fun SearchPage() {
             resultList.scrollToItem(0)
         }
     }
-    val recent = remember(context) { SearchGraph.recent(context) }
-    val interactions = remember(context) { StatsGraph.interactions(context) }
+    val recent = remember(graph) { graph.recentSearches }
+    val interactions = remember(graph) { graph.interactions }
     val searches by recent.state.collectAsStateWithLifecycle()
     // The lyrics index looks again when Search opens and after lyrics were written or removed.
-    val ledger = LocalLyrics.current.ledger
-    LaunchedEffect(ledger) { SearchGraph.refreshLyrics() }
+    val ledger by LocalLedger.current
+    LaunchedEffect(ledger) { graph.refreshLyrics() }
     val results = rememberSearchResults(query.text)
     val commit = { result: Target? ->
         recent.add(query.text)
@@ -221,7 +246,7 @@ fun SearchPage() {
                 RecentSearches(searches, recentList, onPick = { query = TextFieldValue(it, TextRange(it.length)) }, onRemove = { recent.remove(it); interactions.forget(it) }, modifier)
             } else {
                 val play = rememberPlay(commit)
-                val reading by remember(context) { SearchGraph.lyrics(context).building }.collectAsStateWithLifecycle()
+                val reading by remember(graph) { graph.lyricsSearch.building }.collectAsStateWithLifecycle()
                 val reduced = LocalReducedMotion.current
                 LazyColumn(state = resultList, modifier = modifier, contentPadding = PaddingValues(bottom = 16.dp)) {
                     if (results == null || ui == null) return@LazyColumn
@@ -229,7 +254,7 @@ fun SearchPage() {
                     // Not "0 results" while this query's lyrics are still searched.
                     if (groups.isNotEmpty() || results.lyrics != null) item(key = "count", contentType = "count") { Box(rowMotion(reduced)) { ResultCount(groups.sumOf { it.count }) } }
                     if (groups.isEmpty() && results.lyrics != null) {
-                        item(key = "none", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.search_no_matches), rowMotion(reduced)) }
+                        item(key = "none", contentType = "empty") { EmptyState(EmptyArt.Icon(glyph(Glyph.SEARCH_OFF)), stringResource(Res.string.search_no_matches), rowMotion(reduced)) }
                     }
                     groups.forEach { group ->
                         item(key = "group ${group.group}", contentType = "group") {
@@ -240,7 +265,7 @@ fun SearchPage() {
                                 }
                             }
                         }
-                        resultRows(results, group.group, all = false, ui, reduced, onSong = { play(results, it) }, onMore = sheets::openSong) {
+                        resultRows(results, group.group, all = false, ui, reduced, onSong = { play(results, it) }, onMore = if (graph.features.songSheets) sheets::openSong else null) {
                             commit(targetOf(it))
                             nav.open(it)
                         }
@@ -250,25 +275,25 @@ fun SearchPage() {
             }
         }
     }
-    ui?.let { SongSheetsHost(sheets, it) }
+    ui?.let { graph.SongSheetsSlot(sheets, it) {} }
 }
 
 /** "View all" of one group of results for the page's words: every result, with Shuffle and Play over songs. */
 @Composable
 fun SearchAllPage(page: Page.SearchAll) {
+    val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val results = rememberSearchResults(page.query, lyricPages = list.takeIf { page.group == SearchGroup.LYRICS })
-    val recent = remember(context) { SearchGraph.recent(context) }
-    val interactions = remember(context) { StatsGraph.interactions(context) }
-    val commands = remember(context) { Lyrify.playback(context) }
+    val recent = remember(graph) { graph.recentSearches }
+    val interactions = remember(graph) { graph.interactions }
+    val commands = remember(graph) { graph.player }
     val play = rememberPlay { song ->
         recent.add(page.query)
         interactions.searched(page.query, song)
     }
-    val title = stringResource(R.string.search_all_title, groupLabel(page.group), page.query.trim())
+    val title = stringResource(Res.string.search_all_title, groupLabel(page.group), page.query.trim())
     val ui = rememberLibraryUi()
     val sheets = rememberSongSheets()
     PageFrame(
@@ -277,7 +302,7 @@ fun SearchAllPage(page: Page.SearchAll) {
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 under = under,
                 backdrop = backdrop,
-                navigation = { ChromeIconButton(R.drawable.ic_arrow_back, stringResource(R.string.check_back), { nav.back() }) },
+                navigation = { ChromeIconButton(glyph(Glyph.ARROW_BACK), stringResource(Res.string.check_back), { nav.back() }) },
             )
         },
     ) { padding ->
@@ -297,7 +322,7 @@ fun SearchAllPage(page: Page.SearchAll) {
                         val source = searchSource(page.query)
                         // In lyrics has read only the pages shown: Shuffle and Play read every song found.
                         fun every(start: (List<SongRef>) -> Unit) {
-                            if (page.group == SearchGroup.LYRICS) scope.launch { start(lyricSongs(context, page.query).map { it.ref }) } else start(songs.map { it.ref })
+                            if (page.group == SearchGroup.LYRICS) scope.launch { start(lyricSongs(graph, page.query).map { it.ref }) } else start(songs.map { it.ref })
                         }
                         SongsHeader(
                             count = results.count(page.group),
@@ -307,13 +332,13 @@ fun SearchAllPage(page: Page.SearchAll) {
                     }
                 }
             }
-            resultRows(results, page.group, all = true, ui, reduced, onSong = { play(results, it) }, onMore = sheets::openSong) {
+            resultRows(results, page.group, all = true, ui, reduced, onSong = { play(results, it) }, onMore = if (graph.features.songSheets) sheets::openSong else null) {
                 interactions.searched(page.query, targetOf(it))
                 nav.open(it)
             }
         }
     }
-    ui?.let { SongSheetsHost(sheets, it) }
+    ui?.let { graph.SongSheetsSlot(sheets, it) {} }
 }
 
 /**
@@ -324,11 +349,11 @@ fun SearchAllPage(page: Page.SearchAll) {
  */
 @Composable
 private fun rememberSearchResults(query: String, lyricPages: LazyListState? = null): SearchResults? {
-    val context = LocalContext.current
-    val state by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val playlists by remember(context) { LibraryGraph.playlists(context).state }.collectAsStateWithLifecycle(null)
-    val settings by remember(context) { Lyrify.settings(context).settings }.collectAsStateWithLifecycle(null)
-    val lyrics = remember(context) { SearchGraph.lyrics(context) }
+    val graph = LocalUiGraph.current
+    val state by remember(graph) { graph.library }.collectAsStateWithLifecycle()
+    val playlists by remember(graph) { graph.playlists.state }.collectAsStateWithLifecycle(null)
+    val settings by remember(graph) { graph.settings.settings }.collectAsStateWithLifecycle(null)
+    val lyrics = remember(graph) { graph.lyricsSearch }
     val version by lyrics.version.collectAsStateWithLifecycle()
     val library = (state as? LibraryState.Ready)?.library
     val shown = settings?.library ?: LibrarySettings()
@@ -337,10 +362,10 @@ private fun rememberSearchResults(query: String, lyricPages: LazyListState? = nu
         value = library?.let { withContext(Dispatchers.Default) { it to SearchIndex.kept(it, shown) } }
     }
     // The built-in lists' counts follow each play logged and the day turning, as Library's do.
-    val written by remember(context) { StatsGraph.counter(context).written }.collectAsStateWithLifecycle()
+    val written by remember(graph) { graph.playsWritten }.collectAsStateWithLifecycle()
     val today = rememberToday()
     val lists by produceState(emptyList<ListRow>(), library, playlists, names, shown, written, today) {
-        value = library?.let { listRows(it, playlists ?: PlaylistsState(), names, Lyrify.plays(context), shown) }.orEmpty()
+        value = library?.let { listRows(it, playlists ?: PlaylistsState(), names, graph, shown) }.orEmpty()
     }
     val results by produceState<SearchResults?>(null, query, index, lists, version) {
         val (searched, byName) = index?.takeIf { query.isNotBlank() } ?: run {
@@ -380,40 +405,41 @@ private fun rememberSearchResults(query: String, lyricPages: LazyListState? = nu
  * library or the playlists changed), so it does not blink. New words wait for their own: the last words' lyric rows never
  * show under them or join their queue.
  */
+@HiddenFromObjC
 fun namedResults(query: String, found: LibraryHits, lists: List<Hit<ListRow>>, before: SearchResults?): SearchResults {
     val kept = before?.takeIf { it.query == query }
     return SearchResults(query, found.songs, found.artists, found.albums, found.folders, lists, kept?.lyrics, kept?.lyricsCount ?: 0)
 }
 
 /** Every song In lyrics finds for [query], for Shuffle and Play in its "View all", whose list reads only the pages shown. */
-private suspend fun lyricSongs(context: Context, query: String): List<Song> {
-    val library = (LibraryGraph.repository(context).state.value as? LibraryState.Ready)?.library ?: return emptyList()
-    val settings = Lyrify.settings(context).settings.first().library
-    return withContext(Dispatchers.Default) { SearchGraph.lyrics(context).find(query, library, settings).map { it.song } }
+private suspend fun lyricSongs(graph: UiGraph, query: String): List<Song> {
+    val library = (graph.library.value as? LibraryState.Ready)?.library ?: return emptyList()
+    val settings = graph.settings.settings.first().library
+    return withContext(Dispatchers.Default) { graph.lyricsSearch.find(query, library, settings).map { it.song } }
 }
 
 /**
  * The built-in lists, then the user's playlists, each with how many of its songs the library shows (a built-in list over
- * the period it was left on, [settings]). Off the main thread.
+ * the period it was left on, [settings]), those by plays only where plays are kept. Off the main thread.
  */
-private suspend fun listRows(library: Library, playlists: PlaylistsState, names: Map<BuiltInList, String>, plays: PlaysQuery, settings: LibrarySettings): List<ListRow> =
+private suspend fun listRows(library: Library, playlists: PlaylistsState, names: Map<BuiltInList, String>, graph: UiGraph, settings: LibrarySettings): List<ListRow> =
     withContext(Dispatchers.Default) {
         val counts = mapOf(
             BuiltInList.FAVOURITES to library.listed(playlists.favouriteSongs).size,
-            BuiltInList.MOST_PLAYED to mostPlayed(plays, library, sinceOf(settings.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size,
-            BuiltInList.RECENTLY_PLAYED to recentlyPlayed(plays, library, sinceOf(settings.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size,
-            BuiltInList.RECENTLY_ADDED to recentlyAdded(library, sinceOf(settings.periodOf(SongList.RECENTLY_ADDED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size,
-            BuiltInList.NOT_PLAYED to notPlayed(plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size,
+            BuiltInList.MOST_PLAYED to mostPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
+            BuiltInList.RECENTLY_PLAYED to recentlyPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
+            BuiltInList.RECENTLY_ADDED to recentlyAdded(library, sinceOf(settings.periodOf(SongList.RECENTLY_ADDED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
+            BuiltInList.NOT_PLAYED to notPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
         )
         val icons = mapOf(
-            BuiltInList.FAVOURITES to R.drawable.ic_queue_music,
-            BuiltInList.MOST_PLAYED to R.drawable.ic_bar_chart,
-            BuiltInList.RECENTLY_PLAYED to R.drawable.ic_history,
-            BuiltInList.RECENTLY_ADDED to R.drawable.ic_schedule,
-            BuiltInList.NOT_PLAYED to R.drawable.ic_timer_off,
+            BuiltInList.FAVOURITES to glyph(Glyph.QUEUE_MUSIC),
+            BuiltInList.MOST_PLAYED to glyph(Glyph.BAR_CHART),
+            BuiltInList.RECENTLY_PLAYED to glyph(Glyph.HISTORY),
+            BuiltInList.RECENTLY_ADDED to glyph(Glyph.SCHEDULE),
+            BuiltInList.NOT_PLAYED to glyph(Glyph.TIMER_OFF),
         )
-        BuiltInList.entries.map { ListRow(Page.BuiltIn(it), names.getValue(it), counts.getValue(it), icons.getValue(it)) } +
-            playlists.playlists.map { ListRow(Page.Playlist(it.id), it.name, library.listed(it.songs).size, R.drawable.ic_queue_music) }
+        BuiltInList.entries.filter { graph.features.playCounts || it !in LISTS_BY_PLAYS }.map { ListRow(Page.BuiltIn(it), names.getValue(it), counts.getValue(it), icons.getValue(it)) } +
+            playlists.playlists.map { ListRow(Page.Playlist(it.id), it.name, library.listed(it.songs).size, glyph(Glyph.QUEUE_MUSIC)) }
     }
 
 @Composable
@@ -425,8 +451,8 @@ private fun builtInNames(): Map<BuiltInList, String> = BuiltInList.entries.assoc
  */
 @Composable
 private fun rememberPlay(onCommit: (Target) -> Unit): (SearchResults, Song) -> Unit {
-    val context = LocalContext.current
-    val commands = remember(context) { Lyrify.playback(context) }
+    val graph = LocalUiGraph.current
+    val commands = remember(graph) { graph.player }
     return { results, song ->
         onCommit(Target(TargetKind.SONG, song.path))
         val queue = results.queue
@@ -445,19 +471,19 @@ private fun LazyListScope.resultRows(
     ui: LibraryUi,
     reduced: Boolean,
     onSong: (Song) -> Unit,
-    onMore: (SongRef) -> Unit,
+    onMore: ((SongRef) -> Unit)?,
     onOpen: (Page) -> Unit,
 ) {
     val count = shownCount(results, group, all)
     when (group) {
         SearchGroup.SONGS -> items(results.songs.take(count), key = { "song ${it.item.path}" }, contentType = { "song" }) { hit ->
             val song = hit.item
-            SongRow(song, ui, selecting = false, selected = false, onTap = { onSong(song) }, onLongPress = null, onMore = { onMore(song.ref) }, modifier = rowMotion(reduced), shownTitle = highlighted(hit.text, hit.match))
+            SongRow(song, ui, selecting = false, selected = false, onTap = { onSong(song) }, onLongPress = null, onMore = if (onMore != null) ({ onMore(song.ref) }) else null, modifier = rowMotion(reduced), shownTitle = highlighted(hit.text, hit.match))
         }
         SearchGroup.ARTISTS -> items(results.artists.take(count), key = { "artist ${it.item.name}" }, contentType = { "result" }) { hit ->
             val songs = hit.item.songs.size
             Box(rowMotion(reduced)) {
-                NavResult(highlighted(hit.text, hit.match), pluralStringResource(R.plurals.search_songs, songs, formatCount(songs)), { onOpen(Page.Artist(hit.item.name)) }, FavouriteTarget.artist(hit.item.name)) {
+                NavResult(highlighted(hit.text, hit.match), pluralStringResource(Res.plurals.lib_songs, songs, formatCount(songs)), { onOpen(Page.Artist(hit.item.name)) }, FavouriteTarget.artist(hit.item.name)) {
                     SongCover(SongArt(hit.item.songs.first().path), shape = CircleShape)
                 }
             }
@@ -471,22 +497,22 @@ private fun LazyListScope.resultRows(
         }
         SearchGroup.FOLDERS -> items(results.folders.take(count), key = { "folder ${it.item.path}" }, contentType = { "result" }) { hit ->
             val songs = hit.item.allSongs.size
-            val line = stringResource(R.string.search_folder_line, pluralStringResource(R.plurals.search_songs, songs, formatCount(songs)), hit.item.path)
-            Box(rowMotion(reduced)) { NavResult(highlighted(hit.text, hit.match), line, { onOpen(Page.Folder(hit.item.path)) }) { IconTile(R.drawable.ic_folder_open) } }
+            val line = stringResource(Res.string.search_folder_line, pluralStringResource(Res.plurals.lib_songs, songs, formatCount(songs)), hit.item.path)
+            Box(rowMotion(reduced)) { NavResult(highlighted(hit.text, hit.match), line, { onOpen(Page.Folder(hit.item.path)) }) { IconTile(glyph(Glyph.FOLDER_OPEN)) } }
         }
         SearchGroup.PLAYLISTS -> items(results.lists.take(count), key = { "list ${it.item.page}" }, contentType = { "result" }) { hit ->
             val songs = hit.item.songs
             // The user's playlists; the built-in lists have no heart of their own.
             val favourite = (hit.item.page as? Page.Playlist)?.let { FavouriteTarget.playlist(it.id) }
             Box(rowMotion(reduced)) {
-                NavResult(highlighted(hit.text, hit.match), pluralStringResource(R.plurals.search_songs, songs, formatCount(songs)), { onOpen(hit.item.page) }, favourite) {
+                NavResult(highlighted(hit.text, hit.match), pluralStringResource(Res.plurals.lib_songs, songs, formatCount(songs)), { onOpen(hit.item.page) }, favourite) {
                     IconTile(hit.item.icon)
                 }
             }
         }
         SearchGroup.LYRICS -> items(results.lyrics.orEmpty().take(count), key = { "lyrics ${it.song.path}" }, contentType = { "song" }) { hit ->
             val song = hit.song
-            SongRow(song, ui, selecting = false, selected = false, onTap = { onSong(song) }, onLongPress = null, onMore = { onMore(song.ref) }, modifier = rowMotion(reduced), line = highlighted(hit.line, hit.match))
+            SongRow(song, ui, selecting = false, selected = false, onTap = { onSong(song) }, onLongPress = null, onMore = if (onMore != null) ({ onMore(song.ref) }) else null, modifier = rowMotion(reduced), line = highlighted(hit.line, hit.match))
         }
     }
 }
@@ -503,13 +529,13 @@ private fun SearchBar(query: TextFieldValue, onQuery: (TextFieldValue) -> Unit, 
             LyrifySearchField(
                 value = query,
                 onValueChange = onQuery,
-                placeholder = stringResource(R.string.search_field_hint),
+                placeholder = stringResource(if (LocalUiGraph.current.features.lyricsSearch) Res.string.search_field_hint else Res.string.search_field_hint_names),
                 focus = focus,
                 onSearch = onSearch,
                 modifier = Modifier.weight(1f),
             ) {
                 if (query.text.isNotEmpty()) {
-                    ChromeIconButton(R.drawable.ic_close, stringResource(R.string.search_clear), {
+                    ChromeIconButton(glyph(Glyph.CLOSE), stringResource(Res.string.search_clear), {
                         onQuery(TextFieldValue())
                         focus.requestFocus()
                     }, glass = false, size = 36.dp)
@@ -525,14 +551,14 @@ private fun RecentSearches(searches: List<String>?, state: LazyListState, onPick
     val reduced = LocalReducedMotion.current
     LazyColumn(state = state, modifier = modifier, contentPadding = PaddingValues(bottom = 16.dp)) {
         item(key = "title", contentType = "title") {
-            SectionTitle(stringResource(R.string.search_recent), rowMotion(reduced).padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 8.dp, bottom = 8.dp))
+            SectionTitle(stringResource(Res.string.search_recent), rowMotion(reduced).padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 8.dp, bottom = 8.dp))
         }
         when {
             // Still being read: nothing rather than "Nothing yet".
             searches == null -> Unit
             searches.isEmpty() -> item(key = "none", contentType = "empty") {
                 Text(
-                    stringResource(R.string.search_recent_none),
+                    stringResource(Res.string.search_recent_none),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = rowMotion(reduced).padding(horizontal = ScreenPadding, vertical = 8.dp),
@@ -550,10 +576,10 @@ private fun RecentSearches(searches: List<String>?, state: LazyListState, onPick
                             .heightIn(min = 52.dp)
                             .padding(horizontal = 8.dp),
                     ) {
-                        Icon(painterResource(R.drawable.ic_history), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                        Icon(painterOf(glyph(Glyph.HISTORY)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         Text(search, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    ChromeIconButton(R.drawable.ic_close, stringResource(R.string.search_recent_remove, search), { onRemove(search) }, glass = false, size = 36.dp)
+                    ChromeIconButton(glyph(Glyph.CLOSE), stringResource(Res.string.search_recent_remove, search), { onRemove(search) }, glass = false, size = 36.dp)
                 }
             }
         }
@@ -563,7 +589,7 @@ private fun RecentSearches(searches: List<String>?, state: LazyListState, onPick
 /** Said, not shown: TalkBack hears how many results there are as the words change. */
 @Composable
 private fun ResultCount(total: Int) {
-    val text = pluralStringResource(R.plurals.search_results, total, total)
+    val text = pluralStringResource(Res.plurals.search_results, total, plainNumber(total.toLong()))
     Spacer(
         Modifier.fillMaxWidth().height(1.dp).semantics {
             liveRegion = LiveRegionMode.Polite
@@ -595,7 +621,7 @@ private fun GroupHeader(group: ResultGroup, onViewAll: (() -> Unit)?) {
                 .padding(horizontal = 7.dp),
         )
         Spacer(Modifier.weight(1f))
-        if (onViewAll != null && group.viewAll) LyrifyButton(stringResource(R.string.search_view_all), onClick = onViewAll, kind = ButtonKind.GHOST, compact = true)
+        if (onViewAll != null && group.viewAll) LyrifyButton(stringResource(Res.string.search_view_all), onClick = onViewAll, kind = ButtonKind.GHOST, compact = true)
     }
 }
 
@@ -607,16 +633,16 @@ private fun SongsHeader(count: Int, onShuffle: () -> Unit, onPlay: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding, vertical = 8.dp),
     ) {
-        Text(pluralStringResource(R.plurals.search_songs, count, formatCount(count)), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        LyrifyButton(stringResource(R.string.search_shuffle), onClick = onShuffle, kind = ButtonKind.SECONDARY, enabled = count > 0, compact = true)
-        LyrifyButton(stringResource(R.string.search_play), onClick = onPlay, icon = R.drawable.ic_play_arrow_fill, enabled = count > 0, compact = true)
+        Text(pluralStringResource(Res.plurals.lib_songs, count, formatCount(count)), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        LyrifyButton(stringResource(Res.string.search_shuffle), onClick = onShuffle, kind = ButtonKind.SECONDARY, enabled = count > 0, compact = true)
+        LyrifyButton(stringResource(Res.string.search_play), onClick = onPlay, icon = glyph(Glyph.PLAY_ARROW_FILL), enabled = count > 0, compact = true)
     }
 }
 
 /** An artist, album, folder or list: its [lead], name (matched part highlighted) and one line under it; a tap opens it. */
 @Composable
 private fun NavResult(title: AnnotatedString, sub: String?, onClick: () -> Unit, favourite: FavouriteTarget? = null, lead: @Composable () -> Unit) {
-    ResultRow(title, sub, listOfNotNull(title.text, sub).joinToString(", "), stringResource(R.string.search_open), onClick, favourite, lead)
+    ResultRow(title, sub, listOfNotNull(title.text, sub).joinToString(", "), stringResource(Res.string.search_open), onClick, favourite, lead)
 }
 
 /** A result that opens its page; with [favourite] a second tap soon after the one that opened it makes that a favourite. */
@@ -643,23 +669,23 @@ private fun ResultRow(title: AnnotatedString, sub: String?, description: String,
                     Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
     }
 }
 
 /** A 48 dp tile with an icon: a folder or a list without a cover of its own. Decorative. */
 @Composable
-private fun IconTile(@DrawableRes icon: Int) {
+private fun IconTile(icon: Int) {
     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        Icon(painterOf(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
     }
 }
 
 /** While the lyrics index reads the `.lrc` files for the first time (or many changed): In lyrics is not complete yet. */
 @Composable
 private fun ReadingLyrics() {
-    Fact(R.drawable.ic_lyrics, stringResource(R.string.search_reading_lyrics), Modifier.padding(horizontal = ScreenPadding, vertical = 12.dp))
+    Fact(glyph(Glyph.LYRICS), stringResource(Res.string.search_reading_lyrics), Modifier.padding(horizontal = ScreenPadding, vertical = 12.dp))
 }
 
 /** [text] with the part that [match]ed on the brand's container. */
@@ -677,12 +703,12 @@ private fun highlighted(text: String, match: Match): AnnotatedString {
 @Composable
 private fun groupLabel(group: SearchGroup): String = stringResource(
     when (group) {
-        SearchGroup.SONGS -> R.string.search_group_songs
-        SearchGroup.ARTISTS -> R.string.search_group_artists
-        SearchGroup.ALBUMS -> R.string.search_group_albums
-        SearchGroup.FOLDERS -> R.string.search_group_folders
-        SearchGroup.PLAYLISTS -> R.string.search_group_playlists
-        SearchGroup.LYRICS -> R.string.search_group_lyrics
+        SearchGroup.SONGS -> Res.string.search_group_songs
+        SearchGroup.ARTISTS -> Res.string.search_group_artists
+        SearchGroup.ALBUMS -> Res.string.search_group_albums
+        SearchGroup.FOLDERS -> Res.string.search_group_folders
+        SearchGroup.PLAYLISTS -> Res.string.search_group_playlists
+        SearchGroup.LYRICS -> Res.string.search_group_lyrics
     },
 )
 

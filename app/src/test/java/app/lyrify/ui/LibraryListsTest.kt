@@ -667,8 +667,8 @@ class LibraryListsTest {
         val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.indexOf("BuiltInRow(BuiltInList.RECENTLY_ADDED, added)") < library.indexOf("BuiltInRow(BuiltInList.NOT_PLAYED, unplayed)"))
         assertTrue(library.contains("notPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED)"))
-        val search = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
-        assertTrue(search.contains("BuiltInList.NOT_PLAYED to notPlayed(plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED)"))
+        val search = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SearchScreen.kt").readText()
+        assertTrue(search.contains("BuiltInList.NOT_PLAYED to notPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED)"))
         // An imported playlist never takes its name.
         assertTrue(File("src/main/java/app/lyrify/ui/ImportScreens.kt").readText().contains("R.string.lib_recently_added, R.string.lib_not_played)"))
         val strings = File("src/main/res/values/strings_library.xml").readText()

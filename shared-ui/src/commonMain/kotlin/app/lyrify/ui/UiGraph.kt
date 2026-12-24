@@ -23,6 +23,8 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.search.LyricsSearch
+import app.lyrify.library.search.RecentSearches
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
@@ -31,6 +33,7 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
+import app.lyrify.stats.InteractionsPort
 import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -60,6 +63,14 @@ interface UiGraph {
     /** Each song's plays, and how many times the play log was written, for the lists sorted by plays ([rememberPlays]). */
     val plays: PlaysQuery
     val playsWritten: StateFlow<Int>
+
+    /** Search: what it searched before, the songs it finds by their lyrics, and that it looks at their lyrics again soon. */
+    val recentSearches: RecentSearches
+    val lyricsSearch: LyricsSearch
+    fun refreshLyrics()
+
+    /** What the user does besides playing, noted for Insights and Suggestions. */
+    val interactions: InteractionsPort
 
     /** Favourites, for a song's heart ([rememberHeart]). */
     val favourites: FavouritesPort
@@ -261,6 +272,8 @@ data class UiFeatures(
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played. */
     val playCounts: Boolean,
+    /** Search finds songs by their lyrics: off on the iPhone till its lyrics index (I4f). */
+    val lyricsSearch: Boolean,
     /** The song sheet, Add to and a selection's verbs: off on the iPhone till U4c brings them. */
     val songSheets: Boolean,
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's. */

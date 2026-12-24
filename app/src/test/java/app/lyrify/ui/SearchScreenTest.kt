@@ -96,10 +96,10 @@ class SearchScreenTest {
 
     @Test
     fun `song results are the library's song rows, with the song sheet, and lists go by the library's names`() {
-        val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
-        val strings = File("src/main/res/values/strings_search.xml").readText()
+        val screen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SearchScreen.kt").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_search.xml").readText()
 
-        listOf("SongRow(", "sheets::openSong", "SongSheetsHost(sheets", "stringResource(it.words)").forEach { assertTrue(it, screen.contains(it)) }
+        listOf("SongRow(", "sheets::openSong", "SongSheetsSlot(sheets", "stringResource(it.words)").forEach { assertTrue(it, screen.contains(it)) }
         assertFalse(screen.contains("private fun SongResult("))
         assertFalse(strings.contains("search_list_"))
     }
@@ -135,7 +135,7 @@ class SearchScreenTest {
         assertEquals(TextFieldValue("lantern", TextRange(0, "lantern".length)), nameField(TextFieldValue("lantern", TextRange(3)).text))
         assertEquals(TextFieldValue("", TextRange(0)), nameField(""))
         // Search's field keeps its selection, and the count of Search taps (opens) selects its words each time.
-        val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
+        val screen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SearchScreen.kt").readText()
         assertTrue(screen.contains("var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }"))
         assertTrue(screen.contains("FocusOnOpen(focus, nav.state.searchOpens, onOpen = { query = nameField(query.text) })"))
         val focusOnOpen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Sheets.kt").readText().substringAfter("fun FocusOnOpen(").substringBefore("\n}\n")
@@ -145,7 +145,7 @@ class SearchScreenTest {
     /** Lead 2026-11-23: coming back to Search keeps the results' place; only a tap on its page itself goes to the top. */
     @Test
     fun `only a tap on Search while its page shows sends its lists to the top, each list on its own`() {
-        val page = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText().substringAfter("fun SearchPage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SearchScreen.kt").readText().substringAfter("fun SearchPage(").substringBefore("\n}\n")
         assertTrue(page.contains("val reselects = nav.state.reselectsOf(DockTab.SEARCH)"))
         assertTrue(page.contains("ReselectToTop(reselects) { recentList.scrollToItem(0) }"))
         assertTrue(page.contains("ReselectToTop(reselects) { resultList.scrollToItem(0) }"))
@@ -154,14 +154,14 @@ class SearchScreenTest {
     /** Council u7 (2026-12-02): TalkBack heard "0 results" while a query's lyrics were still being searched. */
     @Test
     fun `the results count is said once there is something to count or the lyrics are searched, never 0 before`() {
-        val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
+        val screen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SearchScreen.kt").readText()
         assertTrue(screen.contains("if (groups.isNotEmpty() || results.lyrics != null) item(key = \"count\", contentType = \"count\")"))
     }
 
     /** Council u7: a play counted while View all of In lyrics was open started its list again from the first page. */
     @Test
     fun `View all of In lyrics read again for the same words reads as many rows as it showed, so it keeps its length and place`() {
-        val results = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText().substringAfter("private fun rememberSearchResults(").substringBefore("\n}\n")
+        val results = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SearchScreen.kt").readText().substringAfter("private fun rememberSearchResults(").substringBefore("\n}\n")
         // Pages of the store, read on until the hits reach the rows shown (a song gone from the library is no hit).
         assertTrue(results.contains("val shownRows = value?.lyrics?.size ?: 0"))
         assertTrue(Regex("""lyrics\.find\(query, searched, shown, from, LYRICS_PAGE\)[^\n]*\s+from \+= LYRICS_PAGE\s+[^\n]*\s+if \(read\.size < shownRows && from < total\) continue\s+value = """).containsMatchIn(results))
@@ -169,7 +169,7 @@ class SearchScreenTest {
 
     @Test
     fun `a recent search picked fills the field with the caret after its words, as an Edit tags suggestion does`() {
-        val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
+        val screen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SearchScreen.kt").readText()
         assertTrue(screen.contains("onPick = { query = TextFieldValue(it, TextRange(it.length)) }"))
     }
 

@@ -456,8 +456,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     val source = QueueSource(SourceKind.SONGS, "tab:playlists", stringResource(Res.string.library_tab_playlists))
     // The lists Built for you shows: the built-in ones, those by plays only where plays are kept, On Repeat, and the
     // Weekly mix while it is on.
-    val byPlays = setOf(BuiltInList.MOST_PLAYED, BuiltInList.RECENTLY_PLAYED, BuiltInList.NOT_PLAYED)
-    val builtIn = BuiltInList.entries.count { features.playCounts || it !in byPlays } + listOfNotNull(weekly, repeat).size
+    val builtIn = BuiltInList.entries.count { features.playCounts || it !in LISTS_BY_PLAYS } + listOfNotNull(weekly, repeat).size
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
