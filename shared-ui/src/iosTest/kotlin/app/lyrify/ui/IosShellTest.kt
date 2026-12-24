@@ -389,6 +389,7 @@ class IosShellTest {
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
         // The shell's navigator, as IosApp provides it: the sheets' Camp host reads it.
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        coverPort = IosCovers
         val offered = listOf("Start a Camp with Wren", "Send Wren a song", "Join", "Play")
         try {
             setContent {
