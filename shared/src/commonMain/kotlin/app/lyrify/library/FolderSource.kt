@@ -1,6 +1,8 @@
 package app.lyrify.library
 
 import app.lyrify.books.inAudiobooksFolder
+import app.lyrify.lyrics.LrcFormat
+import app.lyrify.lyrics.readSidecar
 import kotlinx.coroutines.flow.Flow
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileMetadata
@@ -63,27 +65,39 @@ class FolderSource(
         null
     }
 
-    /** The files listed with S-7 instead of being dropped: KJB can't play them here (A-12). Blocking. */
+    /** The files listed with S-7 instead of being dropped, relative to [root]: KJB can't play them here (A-12). Blocking. */
     fun notPlayable(): List<String> = try {
-        scan().map { it.first }.filter { it.type in NOT_PLAYABLE }.map { it.toString() }
+        scan().map { it.first }.filter { it.type in NOT_PLAYABLE }.map { it.relativeTo(root).toString() }
     } catch (e: IOException) {
         emptyList()
     }
 
     /**
-     * The file [ref] names in today's [root]; null for a ref this source did not make (an Android path in a backup), one
-     * that leads out of [root] (refs come from backups and Huddle too, and delete uses this), or a file that isn't there.
+     * The file [ref] names in today's [root], by its real path; null for a ref this source did not make (an Android path in
+     * a backup), one that leads out of [root] (refs come from backups and Huddle too, and delete uses this), a folder, or a
+     * file that isn't there.
      */
     fun fileOf(ref: SongRef): Path? {
-        val file = root / (ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return null)
+        val path = ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return null
         return try {
-            file.takeIf { files.canonicalize(it).isUnder(files.canonicalize(root)) }
+            files.canonicalize(root / path).takeIf {
+                it.toString().startsWith("${files.canonicalize(root)}${Path.DIRECTORY_SEPARATOR}") && files.metadata(it).isRegularFile
+            }
         } catch (e: IOException) {
             null
         }
     }
 
-    private fun Path.isUnder(folder: Path): Boolean = toString().startsWith(folder.toString() + Path.DIRECTORY_SEPARATOR)
+    /**
+     * The `.lrc` beside [ref]'s song, read as UTF-8 as on Android; null without one KJB reads ([fileOf], [readSidecar]), and
+     * while it cannot be read (the phone is locked), so never keep a null as "no lyrics". Blocking.
+     */
+    fun readLrc(ref: SongRef): String? = try {
+        LrcFormat.sidecarPath(ref.path)?.takeIf { fileOf(SongRef(it)) != null }
+            ?.let { readSidecar(files, root / it.removePrefix(DOCUMENTS)) }?.decodeToString()
+    } catch (_: IOException) {
+        null
+    }
 
     /** Every song file and not-playable file under [root] with its metadata, by path. Throws when a folder it enters can't be listed. */
     private fun scan(): List<Pair<Path, FileMetadata>> {

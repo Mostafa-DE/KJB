@@ -23,7 +23,7 @@ import kotlin.native.HiddenFromObjC
  * its owner does not.
  * A move of the host's own ([CampMoves.make], [end]'s) is not made: every host follows its Timeline, so none comes. Nor is
  * a held song's time to be ready told ([CampMoves.prepareFor]): the graph never says when one is, so a put-on's load stands
- * for it.
+ * for it, and till one was heard the follower's longest lead, early and never late.
  */
 @HiddenFromObjC
 class SlotFollow(
@@ -48,6 +48,9 @@ class SlotFollow(
     /** A move's time till it is heard, being measured. */
     private var sounding: Job? = null
 
+    /** The last song put on in place of a Camp song not here. */
+    private var filler: String? = null
+
     private val uid: Long? get() = engine.loaded.getOrNull(engine.index)
     private val path: String? get() = uid.let { at -> core.book.value.current?.items?.firstOrNull { it.uid == at }?.song?.path }
 
@@ -65,8 +68,9 @@ class SlotFollow(
             waitPause = engine.takeWaitPause(),
             suppressed = phone.suppressed,
             playing = playing,
-            // From its start till its first render; one that cannot be read has no length, and no start under way.
-            buffering = playWhenReady && !playing && !ended && durationMs > 0 && !engine.campHolding && !phone.suppressed,
+            // From its start till its first render; one that cannot be read has no length, and no start under way. And a filler
+            // not asked to play yet, as Android's player loads one then: the follower plays it, and puts no other on.
+            buffering = !playing && !ended && !engine.campHolding && !phone.suppressed && if (playWhenReady) durationMs > 0 else filler != null && filler == path,
             positionMs = positionMs,
             speed = engine.speed,
             durationMs = durationMs,
@@ -118,6 +122,7 @@ class SlotFollow(
             val seekTo = step.seekTo
             when {
                 song != null -> {
+                    filler = song.path.takeIf { step.filling }
                     // A host's own song playing already is carried on into the Camp's queue, never put on.
                     val adopts = hosting && !step.held && engine.isPlaying && core.book.value.current?.current?.let { it.song.path == song.path && it.uid == uid } == true
                     var adopted = false

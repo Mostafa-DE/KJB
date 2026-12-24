@@ -7,6 +7,7 @@ import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampFollower
+import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSeek
 import app.lyrify.huddle.CampSim
@@ -15,10 +16,15 @@ import app.lyrify.huddle.CampSim.Companion.camped
 import app.lyrify.huddle.CampSim.Companion.lantern
 import app.lyrify.huddle.CampSim.Companion.refs
 import app.lyrify.huddle.CampSim.Companion.wait
+import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampStep
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campPlace
+import app.lyrify.huddle.friendOf
+import app.lyrify.huddle.rebased
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -153,9 +159,9 @@ class SlotFollowTest {
             scope.runCurrent()
         }
 
-        /** The Camp's loop, as CampPart runs it. */
-        fun follows(): Job = scope.backgroundScope.launch {
-            CampDriver(camp, CampTurns(follower, sim["kit"].files, { _, _, _, _ -> null }, follow.now().playWhenReady), follow, { 0 }, sim["kit"].bootMs).run(stirred)
+        /** The Camp's loop, as CampPart runs it; [filler], this phone's song for a Camp song not on it, none it was just on. */
+        fun follows(filler: (except: String?) -> SongRef? = { null }): Job = scope.backgroundScope.launch {
+            CampDriver(camp, CampTurns(follower, sim["kit"].files, { _, _, _, except -> filler(except) }, follow.now().playWhenReady), follow, { 0 }, sim["kit"].bootMs).run(stirred)
         }
 
         /** Its own queue of the four songs, song [at] heard for 10 s. */
@@ -261,6 +267,21 @@ class SlotFollowTest {
     }
 
     @Test
+    fun `a Camp song this iPhone has not is filled with one of its own after another from a silent player`() = runTest {
+        val ferry = CardSong("Copper Ferry", "Rook Ellery", null, 600_000)
+        val now = CampNow(ferry, "h-ferry", 60_000, true, listOf(CampSong(bell, "h-bell")), queue = listOf(ferry to SongRef("/Music/Copper Ferry.mp3"), bell to refs[1]))
+        val kit = IPhone(this, camped(own = setOf("kit"), now = now))
+        kit.follows { except -> listOf(refs[2], refs[3]).first { it.path != except } }
+        wait(5_000)
+        assertTrue(kit.engine.isHeard)
+        assertTrue(kit.filled.last())
+        wait(180_000)
+        assertTrue(kit.engine.isHeard)
+        assertEquals(listOf(refs[2].path, refs[3].path), kit.heard.map { it.path }.distinct())
+        assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+    }
+
+    @Test
     fun `a listener's own Pause steps out and their Play is back in step`() = runTest {
         val kit = listening()
         kit.states.pause()
@@ -272,6 +293,55 @@ class SlotFollowTest {
         wait(15_000)
         assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
         kit.assertInStep()
+    }
+
+    @Test
+    fun `a Camp out of songs is no pause of the listener's and its last song played again is in step`() = runTest {
+        val kit = listening()
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        wait(bell.durationMs + 15_000)
+        assertTrue(kit.sim["wren"].camp.ranOutAt())
+        assertFalse(kit.engine.isHeard)
+        assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+        kit.sim["wren"].camp.control(CampAction.PREVIOUS)
+        wait(15_000)
+        assertEquals(refs[1].path, kit.playing)
+        kit.assertInStep()
+    }
+
+    /** A host on its Timeline always plays on (18.14); one on an older KJB may still pause for everyone. */
+    @Test
+    fun `an older host's pause for everyone is no pause of the listener's and its Resume is back in step`() = runTest {
+        val kit = listening()
+        val pausedAt = kit.camp.serverNow()!!
+        val paused = kit.camp.view.value.state!!.rebased(pausedAt).copy(seq = 1_000, at = pausedAt, playing = false)
+        kit.camp.received(friendOf("wren"), paused)
+        wait(5_000)
+        assertFalse(kit.engine.playWhenReady)
+        assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+        val resumedAt = kit.camp.serverNow()!!
+        kit.camp.received(friendOf("wren"), paused.copy(seq = 1_001, at = resumedAt, serverMs = resumedAt, playing = true))
+        wait(15_000)
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `a host's own song playing is carried on into the Camp's queue unbroken and a held song after it tells no load`() = runTest {
+        val kit = IPhone(this, camped(own = setOf("kit")))
+        kit.playsOwn()
+        kit.heard.clear()
+        kit.follow.apply(CampMoves(source = source, step = CampStep(play = refs[0], next = refs[1])), hosting = true)
+        wait(1_000)
+        assertEquals(source, kit.core.book.value.current?.source)
+        assertEquals(emptyList(), kit.graph.calls.filterNot { it.startsWith("rate") })
+        assertEquals(100, kit.heard.size, "heard all the while")
+        kit.follow.apply(CampMoves(source = source, step = CampStep(play = refs[1], playing = false, held = true), hold = true, prepareFor = refs[1].path), hosting = true)
+        wait(700)
+        kit.follow.apply(CampMoves(source = source, step = CampStep()), hosting = true)
+        wait(500)
+        assertEquals(refs[1].path, kit.playing)
+        assertTrue(kit.engine.isHeard)
+        assertEquals(600L, kit.follower.leadMs(CampSeek.PREPARE), "the longest, as no put-on was heard")
     }
 
     @Test
@@ -330,6 +400,32 @@ class SlotFollowTest {
     }
 
     @Test
+    fun `a catch-up seek slow to be heard makes the next one lead by more`() = runTest {
+        val kit = listening()
+        kit.graph.prepareMs = 280
+        assertEquals(120L, kit.follower.leadMs(CampSeek.IN_SONG))
+        kit.engine.seek(kit.engine.index, kit.engine.positionMs - 3_000)
+        wait(15_000)
+        assertTrue(kit.follower.leadMs(CampSeek.IN_SONG) in 170..200, "${kit.follower.leadMs(CampSeek.IN_SONG)} ms")
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `a dip begun while the gain is still low goes down from there and is no jump in loudness`() = runTest {
+        val kit = IPhone(this, camped(own = setOf("kit")))
+        kit.playsOwn()
+        kit.engine.campGain = 0.3f
+        kit.follow.apply(CampMoves(source = source, step = CampStep(seekTo = 50_000, dip = true)), hosting = false)
+        repeat(10) {
+            wait(10)
+            assertTrue(kit.engine.campGain <= 0.3f, "${kit.engine.campGain}")
+        }
+        wait(1_000)
+        assertEquals(1f, kit.engine.campGain)
+        assertTrue(kit.engine.positionMs in 50_500..51_100, "${kit.engine.positionMs}")
+    }
+
+    @Test
     fun `the host's Next is ready in silence on a member's iPhone and heard from its first note at its start`() = runTest {
         val kit = listening()
         kit.heard.clear()
@@ -342,6 +438,17 @@ class SlotFollowTest {
         assertTrue(kit.follower.leadMs(CampSeek.START) in 40..60, "the speaker's delay alone: ${kit.follower.leadMs(CampSeek.START)} ms")
         kit.assertInStep()
         assertFalse(CampCall.PAUSED in kit.called)
+    }
+
+    @Test
+    fun `a start's own time to its sound is what the next one leads by once the speaker takes longer`() = runTest {
+        val kit = listening()
+        assertEquals(40L, kit.follower.leadMs(CampSeek.START), "the put-on's")
+        kit.graph.pathDelayUs = 90_000
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        wait(12_000)
+        assertEquals(refs[1].path, kit.playing)
+        assertTrue(kit.follower.leadMs(CampSeek.START) in 90..110, "${kit.follower.leadMs(CampSeek.START)} ms")
     }
 
     @Test

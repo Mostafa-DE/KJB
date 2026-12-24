@@ -36,7 +36,10 @@ object LrcFormat {
     const val DURATION_SLACK_MS: Long = 5_000
 
     /** An LRCLIB timestamp: `[mm:ss]`, `[mm:ss.x]`, `[mm:ss.xx]` or `[mm:ss.xxx]` (also with `:` before the fraction). */
-    private val LRCLIB_STAMP = Regex("""^\s*\[(\d{1,4}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+    private val LRCLIB_STAMP = Regex("""\[(\d{1,4}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+
+    /** The longest one, "[mmmm:ss.xxx]". */
+    private const val MAX_STAMP_CHARS: Int = 13
 
     /** Samsung: a bracket at the very start of the line, then `mm:ss.SS` at the start of its content. */
     private val SAMSUNG_TAG = Regex("""^\[([^\[\]]+)]""")
@@ -57,8 +60,16 @@ object LrcFormat {
      * Timed lines of LRCLIB synced lyrics, sorted by time (stable). A line with several
      * timestamps becomes one line per timestamp; header tags and untimed text are dropped.
      */
-    fun parseLrclib(synced: String): List<LrcLine> =
-        synced.removePrefix("\uFEFF").lineSequence().flatMap(::parseLrclibLine).sortedBy { it.timeMs }.toList()
+    fun parseLrclib(synced: String): List<LrcLine> = parseLrclib(synced, ::stamp)
+
+    /**
+     * [parseLrclib] with [stamp] reading the timestamp a piece of a line starts with. A regex on Android copies all it is
+     * handed, so it never gets the line: one with 800,000 times would take an hour.
+     */
+    internal fun parseLrclib(synced: String, stamp: (piece: String) -> MatchResult?): List<LrcLine> =
+        synced.removePrefix("\uFEFF").lineSequence().flatMap { parseLrclibLine(it, stamp) }.sortedBy { it.timeMs }.toList()
+
+    internal fun stamp(piece: String): MatchResult? = LRCLIB_STAMP.matchAt(piece, 0)
 
     /** Whether LRC [text] has a timed line with words: synced lyrics, not plain ones. */
     fun timed(text: String): Boolean = parseLrclib(text).any { it.text.isNotBlank() }
@@ -72,15 +83,16 @@ object LrcFormat {
 
     private val OFFSET_TAG = Regex("""(?im)^\s*\[offset:\s*([+-]?\d{1,9})\s*]\s*$""")
 
-    private fun parseLrclibLine(line: String): List<LrcLine> {
+    private fun parseLrclibLine(line: String, stampOf: (piece: String) -> MatchResult?): List<LrcLine> {
         val times = mutableListOf<Long>()
-        var rest = line
+        var at = 0
         while (true) {
-            val stamp = LRCLIB_STAMP.find(rest) ?: break
+            val from = (at until line.length).firstOrNull { !line[it].isWhitespace() } ?: break
+            val stamp = stampOf(line.substring(from, minOf(from + MAX_STAMP_CHARS, line.length))) ?: break
             times += stamp.minutes() * MS_PER_MINUTE + stamp.seconds() * MS_PER_SECOND + fractionMs(stamp.groupValues[3])
-            rest = rest.substring(stamp.range.last + 1)
+            at = from + stamp.range.last + 1
         }
-        val text = rest.replace(UNPRINTABLE, "").trim()
+        val text = line.substring(at).replace(UNPRINTABLE, "").trim()
         return times.map { LrcLine(it, text) }
     }
 
