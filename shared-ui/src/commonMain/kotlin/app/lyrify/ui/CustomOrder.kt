@@ -232,8 +232,8 @@ fun songSorts(): List<SortSongs> {
 internal fun LibrarySettings.withoutPlays(): LibrarySettings {
     val defaults = LibrarySettings()
     val songs = songSort.needsPlays
-    val albums = albumSort == SortAlbums.PLAY_COUNT || albumSort == SortAlbums.LAST_PLAYED
-    val artists = artistSort == SortArtists.PLAY_COUNT || artistSort == SortArtists.LAST_PLAYED
+    val albums = albumSort.needsPlays
+    val artists = artistSort.needsPlays
     return copy(
         songSort = if (songs) defaults.songSort else songSort,
         songReversed = songReversed && !songs,

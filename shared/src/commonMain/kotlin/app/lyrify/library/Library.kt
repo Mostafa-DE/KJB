@@ -359,8 +359,10 @@ fun songOrder(sort: SortSongs, settings: LibrarySettings, reversed: Boolean = fa
     }
 }
 
-/** Whether [this] key needs each song's plays ([sortSongs]' plays). */
+/** Whether [this] key needs each song's plays ([sortSongs]' plays); Albums' and Artists' keys below it. */
 val SortSongs.needsPlays: Boolean get() = this == SortSongs.PLAY_COUNT || this == SortSongs.LAST_PLAYED
+val SortAlbums.needsPlays: Boolean get() = this == SortAlbums.PLAY_COUNT || this == SortAlbums.LAST_PLAYED
+val SortArtists.needsPlays: Boolean get() = this == SortArtists.PLAY_COUNT || this == SortArtists.LAST_PLAYED
 
 /**
  * [albums] by title (then artist), by artist (then title), the newest year, the latest song added, the most plays of its
