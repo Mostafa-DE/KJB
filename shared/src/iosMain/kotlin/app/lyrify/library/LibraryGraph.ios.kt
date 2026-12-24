@@ -1,4 +1,4 @@
-@file:OptIn(BetaInteropApi::class, ExperimentalForeignApi::class)
+@file:OptIn(BetaInteropApi::class, ExperimentalForeignApi::class, ExperimentalObjCRefinement::class)
 
 package app.lyrify.library
 
@@ -48,12 +48,16 @@ import platform.darwin.dispatch_semaphore_create
 import platform.darwin.dispatch_semaphore_signal
 import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_time
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 
 /**
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
- * comes to the front, as the Files app and Finder change them behind it.
+ * comes to the front, as the Files app and Finder change them behind it. Public for :shared-ui's Library tab, never in
+ * Swift's header.
  */
-internal class IosLibraryGraph(folder: Path, tags: TagReader, settings: Flow<Settings>) {
+@HiddenFromObjC
+class IosLibraryGraph(folder: Path, tags: TagReader, settings: Flow<Settings>) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
@@ -75,9 +79,14 @@ internal class IosLibraryGraph(folder: Path, tags: TagReader, settings: Flow<Set
         private val lock = SynchronizedObject()
         private var made: IosLibraryGraph? = null
 
-        /** The process's graph over [documents]. */
-        fun graph(): IosLibraryGraph = synchronized(lock) {
-            made ?: IosLibraryGraph(documents(), AvTagReader(), IosSettings.store().settings).also { made = it }
+        /** The process's graph; [folder] is read only when it is made. */
+        fun graph(folder: () -> Path = { documents() }): IosLibraryGraph = synchronized(lock) {
+            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also { made = it }
+        }
+
+        /** The graph let go, so the next [graph] makes another: for tests, as the process's lives as long as KJB. */
+        suspend fun close() {
+            synchronized(lock) { made.also { made = null } }?.close()
         }
 
         /** KJB's Documents folder, which the Files app and Finder show: songs and their .lrc files only (design 6.4). */

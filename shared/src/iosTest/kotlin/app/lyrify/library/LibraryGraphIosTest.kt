@@ -4,6 +4,7 @@ package app.lyrify.library
 
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.player.fixture
+import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.tags.TagFixtures
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -39,7 +40,9 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -93,6 +96,24 @@ class LibraryGraphIosTest {
     @Test
     fun `KJB's songs are in the app's Documents folder`() {
         assertTrue(IosLibraryGraph.documents().toString().endsWith("/Documents"), IosLibraryGraph.documents().toString())
+    }
+
+    @Test
+    fun `KJB has one library over the folder it was first given until it is let go`() = runBlocking {
+        IosSettings.close()
+        IosSettings.store { folder / "KJB" }
+        try {
+            write("Tide Bell.mp3")
+            val made = IosLibraryGraph.graph { folder }
+            assertSame(made, IosLibraryGraph.graph { folder / "another" })
+            val state = withTimeout(10.seconds) { made.repository.state.first { it is LibraryState.Ready } } as LibraryState.Ready
+            assertEquals(listOf("Tide Bell"), state.library.all.map(Song::title))
+            IosLibraryGraph.close()
+            assertNotSame(made, IosLibraryGraph.graph { folder })
+        } finally {
+            IosLibraryGraph.close()
+            IosSettings.close()
+        }
     }
 
     @Test
