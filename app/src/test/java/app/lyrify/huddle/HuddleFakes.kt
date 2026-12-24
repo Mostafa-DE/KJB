@@ -5,9 +5,11 @@ import app.lyrify.stats.PlayRow
 import app.lyrify.stats.PlaysSchema
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.file.Files
@@ -193,15 +195,25 @@ class FakeServer : HuddleServer {
     fun waiting(box: String): List<Posted> = boxes[box].orEmpty()
 }
 
-/** Huddle's state in memory; [writable] false fails every change, as a full disk would. */
+/**
+ * Huddle's state in memory; [writable] false fails every change, as a full disk would. The next [standIns] reads begin
+ * with an empty Huddle, as those of a huddle.json that cannot be read.
+ */
 class MemoryHuddle(initial: HuddleState = HuddleState()) : HuddleStorage {
-    private val flow = MutableStateFlow(initial)
+    private val held = MutableStateFlow(initial)
     var writable: Boolean = true
-    override val state: StateFlow<HuddleState> = flow
-    val now: HuddleState get() = flow.value
+    var standIns: Int = 0
+    override val state: Flow<HuddleState> = flow {
+        if (standIns > 0) {
+            standIns--
+            emit(HuddleState())
+        }
+        emitAll(held)
+    }
+    val now: HuddleState get() = held.value
 
     override suspend fun change(change: (HuddleState) -> HuddleState): Boolean {
-        if (writable) flow.value = change(flow.value)
+        if (writable) held.value = change(held.value)
         return writable
     }
 }

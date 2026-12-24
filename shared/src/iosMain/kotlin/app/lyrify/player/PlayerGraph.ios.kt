@@ -3,6 +3,7 @@ package app.lyrify.player
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,7 @@ internal class IosPlayerGraph(
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
 
-    val core = PlayerCore(OkioQueueFiles(FileSystem.SYSTEM, folder / "queues.json", folder / "playback.json", folder, scope + Dispatchers.IO, Dispatchers.IO, ::now, log), scope, ::now, log = log)
+    val core = PlayerCore(OkioQueueFiles(FileSystem.SYSTEM, folder / "queues.json", folder / "playback.json", folder, scope + Dispatchers.IO, Dispatchers.IO, ::now, ::syncFile, log), scope, ::now, log = log)
 
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing.asStateFlow()

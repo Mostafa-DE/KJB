@@ -14,7 +14,7 @@ import java.io.File
 /** The Books tab's place in Library, and its words. Made-up names only. */
 class BooksUiTest {
     private val strings: Map<String, String> by lazy {
-        val text = File("src/main/res/values/strings_books.xml").readText()
+        val text = File("src/main/res/values/strings_books.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText().substringAfter("<!-- Books:")
         Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(text).associate { it.groupValues[1] to it.groupValues[2] }
     }
 
@@ -30,15 +30,15 @@ class BooksUiTest {
 
     @Test
     fun `the player's book row shows the chapter icons and music the skip icons, TalkBack hearing chapter words in a book`() {
-        assertEquals(R.drawable.ic_chapter_previous to R.drawable.ic_chapter_next, stepIcons(book = true))
+        assertEquals(app.lyrify.sharedui.R.drawable.ic_chapter_previous to app.lyrify.sharedui.R.drawable.ic_chapter_next, stepIcons(book = true))
         assertEquals(R.drawable.ic_skip_previous_fill to R.drawable.ic_skip_next_fill, stepIcons(book = false))
         // Unit tests run in the module's folder.
-        val controls = File("src/main/java/app/lyrify/ui/PlayerControls.kt").readText()
+        val controls = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerControls.kt").readText()
         assertTrue(controls.contains("val icons = stepIcons(book != null)"))
-        assertTrue(controls.contains("RoundButton(icons.first, stringResource(R.string.book_previous_chapter)"))
-        assertTrue(controls.contains("RoundButton(icons.second, stringResource(R.string.book_next_chapter)"))
-        assertTrue(controls.contains("RoundButton(icons.first, stringResource(R.string.player_previous)"))
-        assertTrue(controls.contains("RoundButton(icons.second, stringResource(R.string.player_next)"))
+        assertTrue(controls.contains("RoundButton(icons.first, stringResource(Res.string.book_previous_chapter)"))
+        assertTrue(controls.contains("RoundButton(icons.second, stringResource(Res.string.book_next_chapter)"))
+        assertTrue(controls.contains("RoundButton(icons.first, stringResource(Res.string.player_previous)"))
+        assertTrue(controls.contains("RoundButton(icons.second, stringResource(Res.string.player_next)"))
         assertEquals("Previous chapter", strings["book_previous_chapter"])
         assertEquals("Next chapter", strings["book_next_chapter"])
     }

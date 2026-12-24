@@ -12,6 +12,8 @@ import app.lyrify.backup.JsonFields.int
 import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.ZipLimits
+import app.lyrify.data.ReadAgain
+import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeSynced
 import app.lyrify.data.writeWithRetries
@@ -27,7 +29,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -285,6 +286,12 @@ data class HuddleState(
  */
 fun playsAt(live: Message.Now, now: Long): Boolean = live.state == NowState.PLAYING && now - live.at <= LIVE_MS &&
     (live.song.durationMs <= 0 || now <= live.at + live.song.durationMs - live.positionMs + END_GRACE_MS)
+
+/** Whether [live], a friend's newest now, still shows them paused at [now] (this phone's clock): [PAUSED_KEPT_MS] at most. */
+fun pausedAt(live: Message.Now, now: Long): Boolean = live.state == NowState.PAUSED && now - live.at <= PAUSED_KEPT_MS
+
+/** A paused friend leaves Listening now this long after the pause. */
+private const val PAUSED_KEPT_MS: Long = 10 * 60_000L
 
 /** A friend's "playing" is let go this long after it was told: two heartbeats missed (SharedPlays.HEARTBEAT_MS) and a little. */
 private const val LIVE_MS: Long = 150_000
@@ -614,28 +621,34 @@ internal class OkioHuddleFiles(
     private val backupDir: Path,
     scope: CoroutineScope,
     private val clock: () -> Long,
+    sync: (Path) -> Unit,
     private val log: (String) -> Unit,
 ) : HuddleStorage {
     private val store = DataStoreFactory.create(
-        storage = OkioStorage(fileSystem, JsonFile()) { file },
+        storage = OkioStorage(SyncedMoves(fileSystem, sync), JsonFile()) { file },
         corruptionHandler = ReplaceFileCorruptionHandler { HuddleState() },
         scope = scope,
     )
 
-    /** False while `huddle.json` cannot be read (an empty Huddle stands in), so a backup leaves Huddle out, as Android's HuddleFiles. */
+    private val reads = ReadAgain()
+
+    /**
+     * False until `huddle.json` was read (an empty Huddle stands in), so a backup leaves Huddle out, as Android's HuddleFiles.
+     * True as soon as any read works, so asked after [state] was read it may not be of that read. Never false again: DataStore
+     * holds what it read.
+     */
     @Volatile
     var readable: Boolean = false
         private set
 
-    override val state: Flow<HuddleState> = store.data.onEach { readable = true }.catch { e ->
-        if (e !is IOException) throw e
-        readable = false
+    override val state: Flow<HuddleState> = reads.reading(store.data.onEach { readable = true }) { e ->
         log("huddle unreadable: ${e::class.simpleName}")
-        emit(HuddleState())
+        HuddleState()
     }
 
     override suspend fun change(change: (HuddleState) -> HuddleState): Boolean =
         writeWithRetries(onFailure = { log("huddle not written: ${it::class.simpleName}") }) { store.updateData(change) }
+            .also { if (it) reads.worked() }
 
     /** The JSON in the file, as HuddleSerializer reads and writes it on Android. */
     private inner class JsonFile : OkioSerializer<HuddleState> {

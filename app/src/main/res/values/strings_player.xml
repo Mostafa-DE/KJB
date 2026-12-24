@@ -81,8 +81,6 @@
     <string name="player_position">Position</string>
     <string name="player_shuffle_on">Shuffle, on</string>
     <string name="player_shuffle_off">Shuffle, off</string>
-    <string name="player_shuffled">Shuffle on</string>
-    <string name="player_unshuffled">Shuffle off</string>
     <string name="player_queue">Queue</string>
     <string name="player_repeat_off">Repeat off</string>
     <string name="player_repeat_all">Repeat all</string>
