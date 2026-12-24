@@ -329,12 +329,16 @@ class FolderSourceTest {
         val lock = SynchronizedObject()
         var reading = 0
         var most = 0
+        var started = 0
         val tags = TagReader { _, song, _ ->
-            synchronized(lock) { most = maxOf(most, ++reading) }
-            // Until three more are being read beside it, then a moment in which a fifth would show.
+            val place = synchronized(lock) {
+                most = maxOf(most, ++reading)
+                ++started
+            }
+            // Until four are being read together; then the first four give a fifth, which must not come, a second to start.
             runBlocking {
                 withTimeoutOrNull(20.seconds) { while (synchronized(lock) { most } < 4) delay(5.milliseconds) }
-                withTimeoutOrNull(200.milliseconds) { while (synchronized(lock) { most } < 5) delay(5.milliseconds) }
+                if (place <= 4) withTimeoutOrNull(1.seconds) { while (synchronized(lock) { most } < 5) delay(5.milliseconds) }
             }
             synchronized(lock) { reading-- }
             TagsRead.Read(song.copy(artist = "Wren"))
