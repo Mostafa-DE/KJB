@@ -1,13 +1,24 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
 package app.lyrify.player
 
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
+import kotlinx.cinterop.ExperimentalForeignApi
 import okio.FileSystem
 import okio.Path
+import platform.AVFAudio.AVAudioFile
+import platform.AVFAudio.AVAudioFormat
+import platform.AVFAudio.AVAudioMixerNode
+import platform.AVFAudio.AVAudioNode
+import platform.AVFAudio.AVAudioPlayerNode
 import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioUnitTimePitch
 import platform.AVFAudio.outputLatency
 import platform.Foundation.NSThread
+import platform.Foundation.NSURL
 import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -23,16 +34,20 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 class AvNodeGraphIosTest {
     private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-player-${Random.nextLong().toULong()}"
-    private val output = OfflineOutput()
+    private var output = OfflineOutput()
 
-    /** A song's path names its fixture; "broken" ones are in [folder]. */
-    private val fileOf: (String) -> Path? = { path -> path.substringAfterLast('/').let { if (it.startsWith("broken")) folder / it else fixture(it) } }
-    private val graph = AvNodeGraph(fileOf, output.engine)
+    /** A song's path names its fixture; "broken" and "short" ones are in [folder], "long" ones are made there. */
+    private val fileOf: (String) -> Path? = { path ->
+        path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder, it) else if (it.startsWith("broken") || it.startsWith("short")) folder / it else fixture(it) }
+    }
+    private var graph = AvNodeGraph(fileOf, output.engine)
 
     /** Each start asked of the graph: its slot and the other's node sample. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
     private val told = mutableListOf<String>()
-    private val engine = SlotEngine(
+    private var engine = slotEngine()
+
+    private fun slotEngine() = SlotEngine(
         object : NodeGraph by graph {
             override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame }
         },
@@ -50,6 +65,16 @@ class AvNodeGraphIosTest {
             }
         },
     )
+
+    /** A new graph over an output of [block] frames a render. */
+    private fun renderedBy(block: Int) {
+        output.engine.stop()
+        output = OfflineOutput(block)
+        graph = AvNodeGraph(fileOf, output.engine)
+        engine = slotEngine()
+        plays.clear()
+        told.clear()
+    }
 
     @AfterTest
     fun close() {
@@ -114,7 +139,7 @@ class AvNodeGraphIosTest {
         val heard = output.span
         assertEquals(28_800, heard.count(), 60)
         // The player's own rate converter rings for a few samples where its song starts.
-        output.assertOneTone(heard.first + 200..heard.last - 200, join = heard.first + 14_400, offAt = 0.1)
+        output.assertOneTone(heard.first + 200..heard.last - 200, joins = listOf(heard.first + 14_400), offAt = 0.1)
         assertEquals(listOf(0 to null, 1 to 14_400L), plays)
         assertEquals(output.left, output.right)
     }
@@ -125,7 +150,7 @@ class AvNodeGraphIosTest {
         playToEnd()
         val heard = output.span
         assertEquals(28_800, heard.count(), 60)
-        output.assertOneTone(heard.first + 200..heard.last - 200, join = heard.first + 14_400, offAt = 0.1)
+        output.assertOneTone(heard.first + 200..heard.last - 200, joins = listOf(heard.first + 14_400), offAt = 0.1)
         assertEquals(listOf(0 to null, 1 to 13_230L), plays)
     }
 
@@ -143,7 +168,7 @@ class AvNodeGraphIosTest {
             val heard = output.span
             assertEquals(43_200, heard.count(), 60)
             assertEquals(listOf(0 to null, 1 to starts[0], 0 to starts[1]), plays)
-            output.assertOneTone(heard.first + 200..heard.first + 28_600, join = heard.first + 14_400, offAt = 0.1)
+            output.assertOneTone(heard.first + 200..heard.first + 28_600, joins = listOf(heard.first + 14_400), offAt = 0.1)
             val wave = OfflineOutput.RATE / OfflineOutput.TONE
             val off = (output.tone(heard.first + 2_000).second - output.tone(heard.first + 30_800).second - 28_800).mod(wave)
             assertTrue(minOf(off, wave - off) < 0.2, "$names: the third song is $off samples off")
@@ -308,7 +333,7 @@ class AvNodeGraphIosTest {
         graph.play(1, null)
         output.render(2)
         assertNotNull(graph.lastRender(0), "the engine does not run again")
-        mainUntil(within = 500.milliseconds) { done.size > 1 }
+        mainUntil(within = 500.milliseconds, turns = 0) { done.size > 1 }
         assertEquals(listOf("played"), done)
     }
 
@@ -404,6 +429,7 @@ class AvNodeGraphIosTest {
             output.render(60)
             val read = assertNotNull(graph.lastRender(0)).frame / rate
             val heard = output.left.size - output.span.first
+            println("DELAY at $rate read $read heard $heard")
             val delay = graph.pathDelayUs - graph.ioBufferUs - AVAudioSession.sharedInstance().outputLatency * 1_000_000
             assertEquals((read - heard).toDouble(), delay * OfflineOutput.RATE / 1_000_000, 700.0, "at $rate")
             graph.stop(0)
@@ -412,12 +438,202 @@ class AvNodeGraphIosTest {
     }
 
     @Test
-    fun `a slot's gain scales its song`() {
+    fun `a slot's gain scales its song and one the node is connected anew for`() {
         engine.volume = 0.5f
-        load("first-48-mono.wav")
+        for ((name, level) in listOf("first-48-mono.wav" to 0.25, "first-44-stereo.flac" to 0.25, "second-48-centre.flac" to 0.25 * 0.707)) {
+            output.left.clear()
+            told.clear()
+            load(name)
+            playToEnd()
+            assertEquals(level, output.tone(output.span.first + 4_000).first, 0.015, name)
+            engine.setPlayWhenReady(false)
+        }
+    }
+
+    /** Three songs of real length: each next one is scheduled 5 s ahead by a tick, the third on the slot the first left 3 s before. */
+    private fun playLong(rates: List<Int>) {
+        load(*rates.mapIndexed { at, rate -> "long-$rate-$at.wav" }.toTypedArray())
+        engine.setPlayWhenReady(true)
+        output.render(40)
+        assertEquals(listOf<Pair<Int, Long?>>(0 to null), plays, "the next song is scheduled too early")
         playToEnd()
-        assertEquals(0.25, output.tone(output.span.first + 4_000).first, 0.005)
+        assertEquals(listOf("started 1", "started 2", "started 3", "ended"), told)
+        assertEquals(listOf(0 to null, 1 to (LONG_SECONDS * rates[0]).roundToLong(), 0 to (LONG_SECONDS * rates[1]).roundToLong()), plays)
+    }
+
+    @Test
+    fun `three songs of real length join on the exact sample`() {
+        for (rates in listOf(listOf(48_000, 48_000, 48_000), listOf(44_100, 48_000, 44_100))) {
+            output.left.clear()
+            told.clear()
+            plays.clear()
+            playLong(rates)
+            val heard = output.span
+            assertEquals(3 * LONG_FRAMES, heard.count(), 60)
+            output.assertOneTone(heard.first + 200..heard.last - 200, joins = listOf(1, 2).map { heard.first + it * LONG_FRAMES }, offAt = 0.1)
+            engine.setPlayWhenReady(false)
+        }
+    }
+
+    @Test
+    fun `three songs of real length at 1_04 join with no silent and no doubled frame`() {
+        engine.setSpeed(1.04f, 1f, keepPitch = true)
+        playLong(listOf(48_000, 48_000, 48_000))
+        val heard = output.span
+        assertEquals(3 * LONG_FRAMES / 1.04, heard.count().toDouble(), 300.0, output.heard())
+        for (song in 1..2) {
+            val join = heard.first + (song * LONG_FRAMES / 1.04).toInt()
+            output.assertOneTone(join - 6_000..join + 6_000)
+        }
+    }
+
+    @Test
+    fun `a play after the engine stopped starts at once whether its time goes on or begins again`() {
+        for (again in listOf(false, true)) for (rate in listOf(44, 48)) {
+            renderedBy(512)
+            val other = if (rate == 44) "first-48-mono.wav" else "first-44-stereo.wav"
+            val names = if (rate == 44) arrayOf("first-44-stereo.flac", "second-44-stereo.flac") else arrayOf("first-48-mono.wav", "second-48-mono.wav")
+            load(other)
+            playToEnd()
+            output.render(1_000)
+            // Connected at another rate while the engine runs.
+            load(*names)
+            engine.setPlayWhenReady(true)
+            output.render(10)
+            engine.setPlayWhenReady(false)
+            output.engine.stop()
+            if (again) output.engine.reset()
+            output.left.clear()
+            told.clear()
+            load(*names)
+            playToEnd()
+            val heard = output.span
+            val what = "at $rate, begun again $again: ${output.heard()}"
+            assertTrue(heard.first in 0 until 6_000, "first heard late $what")
+            assertEquals(28_800, heard.count(), 60)
+            output.assertOneTone(heard.first + 200..heard.last - 200)
+        }
+    }
+
+    @Test
+    fun `an engine stopped just before a segment's end never reaches done`() {
+        for (from in listOf(0L, 14_400L - 4_320)) for (restarted in listOf(false, true)) {
+            renderedBy(512)
+            var done = 0
+            val count = 14_400 - from
+            graph.schedule(0, path("first-48-mono.wav"), from) { done++ }
+            graph.play(0, null)
+            output.render()
+            while (assertNotNull(graph.lastRender(0)).frame < count - 2_400) output.render()
+            assertTrue(assertNotNull(graph.lastRender(0)).frame < count, "rendered to its end")
+            output.engine.stop()
+            if (restarted) {
+                graph.schedule(1, path("first-48-mono.wav"), 0) {}
+                graph.play(1, null)
+                output.render(2)
+                assertNotNull(graph.lastRender(1), "the engine does not run again")
+            }
+            mainUntil(within = 500.milliseconds, turns = 0) { done > 0 }
+            assertEquals(0, done, "from $from, restarted $restarted")
+        }
+    }
+
+    @Test
+    fun `songs join whatever the frames of a render`() {
+        for (block in listOf(128, 256, 1_024)) {
+            renderedBy(block)
+            load("first-48-mono.wav", "second-44-stereo.wav")
+            playToEnd()
+            output.render(64)
+            val heard = output.span
+            assertEquals(28_800, heard.count(), 60)
+            output.assertOneTone(heard.first + 200..heard.last - 200, joins = listOf(heard.first + 14_400), offAt = 0.1)
+        }
+    }
+
+    @Test
+    fun `a seek near the end joins the next song and one inside the last buffer goes on to it`() {
+        for ((ms, left) in listOf(250L to 2_400, 295L to 0)) {
+            output.left.clear()
+            told.clear()
+            load("first-48-mono.wav", "second-48-mono.wav")
+            engine.seek(0, ms)
+            playToEnd()
+            assertEquals(listOf("started 1", "started 2", "ended"), told.takeLast(3), "from $ms")
+            val heard = output.span
+            if (left > 0) assertEquals(14_400 + left, heard.count(), 60)
+            output.assertOneTone(heard.last - 14_000..heard.last - 200)
+            engine.setPlayWhenReady(false)
+            told.clear()
+            load()
+        }
+    }
+
+    @Test
+    fun `a song shorter than a render plays and the next one after it`() {
+        FileSystem.SYSTEM.createDirectories(folder)
+        wav(folder / "short.wav", 48_000, List(200) { 0.5 })
+        load("short.wav", "first-48-mono.wav")
+        playToEnd()
+        assertEquals(listOf("started 1", "started 2", "ended"), told)
+        assertTrue(output.left.count { it > 0.4f } >= 190, "the short song is not heard: ${output.heard()}")
+        output.assertOneTone(output.span.last - 14_000..output.span.last - 200)
+    }
+
+    @Test
+    fun `clocks measured`() {
+        val rig = OfflineOutput()
+        val nodes = List(2) { AVAudioPlayerNode() }
+        val mixers = List(2) { AVAudioMixerNode() }
+        val songs = AVAudioMixerNode()
+        val pitch = AVAudioUnitTimePitch()
+        val at48 = AVAudioFormat(standardFormatWithSampleRate = 48_000.0, channels = 2u)
+        (nodes + mixers + songs + pitch).forEach(rig.engine::attachNode)
+        rig.engine.connect(songs, pitch, at48)
+        rig.engine.connect(pitch, rig.engine.mainMixerNode, at48)
+        fun connect(rate: Double) = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u).let { format ->
+            mixers.forEachIndexed { bus, mixer ->
+                rig.engine.connect(mixer, songs, 0u, bus.toULong(), format)
+                rig.engine.connect(nodes[bus], mixer, format)
+            }
+        }
+        fun sample(node: AVAudioNode) = node.lastRenderTime?.let { if (it.sampleTimeValid) it.sampleTime.toString() else "invalid" }
+        fun say(what: String) = println("CLOCK $what: nodes ${nodes.map(::sample)} mixers ${mixers.map(::sample)} songs ${sample(songs)} playing ${nodes.map { it.playing }}")
+        fun rendered(what: String) {
+            say(what)
+            rig.render(); say("$what + 1")
+            rig.render(20); say("$what + 21")
+        }
+        fun play(at: Int) {
+            val file = AVAudioFile(forReading = NSURL.fileURLWithPath(fixture("first-48-mono.wav").toString()), error = null)
+            nodes[at].scheduleSegment(file, 0, 14_400u, null, null)
+            nodes[at].playAtTime(null)
+        }
+        fun start() = assertTrue(rig.engine.startAndReturnError(null))
+        connect(48_000.0)
+        start()
+        rendered("started")
+        play(0); rendered("0 plays")
+        nodes[0].stop(); rendered("0 stopped")
+        play(1); rendered("1 plays")
+        nodes[1].stop()
+        connect(44_100.0); rendered("both at 44100")
+        rig.engine.connect(nodes[1], mixers[1], AVAudioFormat(standardFormatWithSampleRate = 44_100.0, channels = 1u)); rendered("node 1 alone again")
+        rig.engine.stop(); say("engine stopped")
+        start(); rendered("engine started")
+        rig.engine.stop(); connect(48_000.0); start(); rendered("connected while stopped")
+        rig.engine.stop(); connect(44_100.0); start(); rendered("connected at 44100 while stopped")
+        rig.engine.stop(); rig.engine.reset(); say("reset")
+        start(); rendered("started after reset")
+        rig.engine.stop(); rig.engine.reset(); connect(48_000.0); start(); rendered("reset and connected")
+        rig.engine.pause(); start(); rendered("paused and started")
+        rig.engine.stop()
     }
 
     private fun assertEquals(expected: Int, actual: Int, within: Int) = assertTrue(abs(expected - actual) <= within, "expected $expected within $within, was $actual, ${output.heard()}")
+
+    private companion object {
+        /** A long song's frames as rendered, at 48 kHz. */
+        const val LONG_FRAMES = 388_800
+    }
 }
