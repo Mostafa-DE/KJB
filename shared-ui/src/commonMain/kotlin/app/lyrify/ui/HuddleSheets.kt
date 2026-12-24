@@ -386,12 +386,13 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     var asking by rememberSaveable { mutableStateOf<Int?>(null) }
     // One Get it, or No thanks, at a time: a second tap while one goes does nothing (u6).
     var getting by remember { mutableStateOf(false) }
-    LaunchedEffect(id) { if (!mine) huddle.opened(id) }
     if (kept == null || (friend == null && past == null)) {
-        // Gone meanwhile: Delete history let it go with the rest of theirs.
+        // Gone meanwhile (Delete history let it go with the rest of theirs), or it waits till its friend can be read.
         if (kept == null || state.gone(kept.friend)) LaunchedEffect(id) { onDismiss() }
         return
     }
+    // No longer New once it is on screen, not before.
+    LaunchedEffect(id) { if (!mine) huddle.opened(id) }
     val card = kept.card
     val from = friend?.shownName ?: past?.name.orEmpty()
     // Who it is from, on its face and as the queue it plays as: the friend, or you.

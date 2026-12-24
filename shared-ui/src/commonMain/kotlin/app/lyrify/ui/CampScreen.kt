@@ -1629,11 +1629,12 @@ fun CampfireButton(onClick: () -> Unit) {
  * ("Camp with <host> is playing", spec 2.5); while other music plays on for the Camp's song (4.3), "Getting <song> from
  * <host>" over how much of it came ([campGetting]), or "Playing your music" when nothing comes. Then the host's one banner
  * at a time (4.5, design 5.3): the asks to skip the Camp shows ([CampView.skipAsks]) first, as its song plays now, Keep
- * or Skip; else the first suggestion, Not now or Add, one answer each.
+ * or Skip; else the first suggestion, Not now or Add, one answer each. None on a phone without the Camp ([UiFeatures.camp]).
  */
 @Composable
 fun CampBars() {
     val graph = LocalUiGraph.current
+    if (!graph.features.camp) return
     val camp = rememberCamp()
     val view = rememberCampView()
     val incoming by remember(graph) { graph.songFiles.incoming }.collectAsStateWithLifecycle()
@@ -1901,15 +1902,16 @@ fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, onInsights:
  * The Camp in the app, once (the shell, AndroidShell.kt): what it says once as messages ("Kit is hosting now", "Auk added
  * Paper Lantern"), the Camp ending, the host's answer to a member asking to skip or to its suggestion (4.5), the sheet
  * for a song tapped in a Camp ([CampPickSheet]), and Delete mine or Keep both for another version of a Camp song once the
- * host's copy is here.
+ * host's copy is here. None of it on a phone without the Camp ([UiFeatures.camp]).
  */
 @Composable
 fun CampHost() {
+    val graph = LocalUiGraph.current
+    if (!graph.features.camp) return
     val camp = rememberCamp()
     val view = rememberCampView()
     val toasts = LocalToasts.current
     val nav = LocalNavigator.current
-    val graph = LocalUiGraph.current
     LaunchedEffect(camp) {
         camp.said.collect { said ->
             val words = when (said) {

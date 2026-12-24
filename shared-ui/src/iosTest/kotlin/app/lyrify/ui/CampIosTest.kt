@@ -131,6 +131,7 @@ class CampIosTest {
         }
         val made = Camp(campLink(offline.huddle), files, scope, ticks = { 0 }, bootMs = { 0 })
         val graph = object : UiGraph by offline {
+            override val features = offline.features.copy(camp = true)
             override val camp = made
         }
         try {

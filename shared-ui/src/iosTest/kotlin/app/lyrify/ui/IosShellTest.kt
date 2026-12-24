@@ -462,6 +462,10 @@ class IosShellTest {
             },
             HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"),
         )
+        // With the Camp on, as U3h will have it.
+        val on = object : UiGraph by graph {
+            override val features = graph.features.copy(camp = true)
+        }
         val camp = graph.camp
         val state = Message.CampState(
             "m2", now(), CAMP, seq = 1, serverMs = now(), positionMs = 0, playing = true, song = tide, hash = "h-tide", autoSend = false,
@@ -474,7 +478,7 @@ class IosShellTest {
         val dock = hasContentDescription("Library") and isSelectable()
         try {
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides on, LocalNavigationEventDispatcherOwner provides owner) {
                     IosApp(DisplaySettings.DEFAULT_DOCK)
                 }
             }
