@@ -441,7 +441,8 @@ fun MainRow(ui: PlayerUi, settings: Settings, connection: PlayerUiPort, book: Bo
 
 /**
  * The book playing in the player now; null for music. It follows the chapter playing, looked at twice a second while it
- * plays, and changes (so its callers draw again) only when the chapter does: the player is not redrawn on every tick.
+ * plays and the app is started, and changes (so its callers draw again) only when the chapter does: the player is not
+ * redrawn on every tick.
  */
 @Composable
 fun rememberBookNow(ui: PlayerUi): BookNow? {
@@ -450,11 +451,14 @@ fun rememberBookNow(ui: PlayerUi): BookNow? {
     val playing = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid) } ?: return null
     val latest by rememberUpdatedState(ui)
     fun look(): BookNow = bookNow(playing.book, playing.partIndex, latest.positionAt(sinceBootNanos() / 1_000_000), state)
-    val chapter by produceState(look().chapter, playing, state, ui) {
-        while (true) {
-            value = look().chapter
-            if (!latest.playing) break
-            delay(CHAPTER_LOOK_MS)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val chapter by produceState(look().chapter, playing, state, ui, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = look().chapter
+                if (!latest.playing) break
+                delay(CHAPTER_LOOK_MS)
+            }
         }
     }
     return remember(playing, state, chapter) { look() }
