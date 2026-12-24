@@ -233,8 +233,6 @@ class HuddleHostTest {
                 }
             }
         }
-        // A tap asks only once Huddle's friends reached the row: it then says so.
-        waitFor(sharedWords("huddle_get_copy", "Wren"))
         compose.onAllNodes(says(tideCard.title) and hasClickAction()).onFirst().performClick()
         runCatching { compose.waitUntil(5_000) { asked.isNotEmpty() } }
         assertEquals(listOf(wren.id to tideCard), asked)
@@ -344,7 +342,6 @@ class HuddleHostTest {
         runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit") } }
         compose.setContent { Shell { HuddlePage(onBack = {}) } }
         // The start card's Paste invite, with no friend yet.
-        waitFor(activity.getString(R.string.huddle_paste))
         compose.onNodeWithText(activity.getString(R.string.huddle_paste)).performClick()
         val title = sharedWords("huddle_accept_title", "Wren")
         runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() } }

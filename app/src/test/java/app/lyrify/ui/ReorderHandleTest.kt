@@ -852,13 +852,12 @@ class ReorderHandleTest {
         }
         val cards = listOf(ReadCard("c-moss", "f-wren", opened = true, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))))
         val source = cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle")
-        compose.runOnUiThread {
+        compose.runOnIdle {
             playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = false)
             playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = true)
         }
         val refs = songsOf(cards).map { it.ref }
-        compose.waitForIdleAnyTime()
-        assertEquals(listOf(refs to false, refs to true), played)
+        compose.runOnIdle { assertEquals(listOf(refs to false, refs to true), played) }
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -875,7 +874,7 @@ class ReorderHandleTest {
         val cards = (1..2).map { ReadCard("c-ember-$it", "f-auk", opened = false, songs = listOf(song("Music/Made up/Ember $it.mp3"))) }
         runBlocking { assertTrue(history.keep(cards.mapIndexed { at, card -> Received(card.id, card.friend, 1_000L - at, Card(CardKind.SONG, listOf(CardSong("Ember ${at + 1}", "Made-up Band", null, 600_000)))) }, playsFrom = 0)) }
         try {
-            compose.runOnUiThread { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+            compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
             val opened = { runBlocking { history.received("f-auk", 0, 20) }.orEmpty().filter { it.opened }.map { it.id } }
             // Bounded, so cards left New fail by the set below.
             runCatching {
@@ -905,7 +904,7 @@ class ReorderHandleTest {
             }
         }
         val cards = listOf(ReadCard("c-ember", "f-auk", opened = true, songs = listOf(song("Music/Made up/Birch Moss.mp3")), missing = listOf(ember)))
-        compose.runOnUiThread { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+        compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
         runCatching { compose.waitUntil(5_000) { toasts.current != null } }
         assertEquals(sharedPlural("huddle_cards_coming", 1), toasts.current?.toast?.text)
     }
@@ -935,6 +934,56 @@ class ReorderHandleTest {
         } finally {
             HuddleGraph.camp(activity).attach(null)
             runBlocking { history.forget("f-wren") }
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test(timeout = TIMEOUT_MS)
+    fun playNextOnAQueueTheHostsCampTakesSaysTheSongOrHowManyWereAdded() {
+        // Refused, it says so: QueueUndoTest's playNextOnAQueue tests.
+        val activity = compose.activity
+        val core = PlayerGraph.core(activity)
+        val max = Messages.CAMP_ADD_MAX
+        fun songs(name: String, count: Int) = (1..count).map { SongRef("/storage/emulated/0/Music/KJB test/$name/$name $it.mp3") }
+        val queues = listOf("Paper Lantern" to 6, "Tide Bell" to 1, "Moon Jar" to 1, "Low Water" to max + 1)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        compose.runOnUiThread {
+            core.change {
+                queues.fold(QueueBook()) { book, (name, count) -> book.play(songs(name, count), 0, QueueSource(SourceKind.FOLDER, name, "$name songs"), now = 1).book }
+                    .play(songs("Glass Kite", 2), 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), now = 2).book
+            }
+        }
+        val start = core.book.value
+        // Moon Jar's song is in the library, so the message has its title; the others' have their files' names.
+        val read = Library.of(listOf(song("Music/KJB test/Moon Jar/Moon Jar 1.mp3", title = "Jar of Moonlight")), Settings())
+        campQueue(host = true) {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val player = object : PlayerUiPort by app.player {
+                        override val library = MutableStateFlow<Library?>(read)
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { QueuePage(Page.Queues) }
+        }
+        HuddleGraph.camp(activity).attach(CampPlayerFake)
+        val before = ids()
+        try {
+            val said = listOf(sharedPlural("camp_added_songs", 6, "6"), sharedWords("camp_added", "Tide Bell 1.mp3"), sharedWords("camp_added", "Jar of Moonlight"), sharedPlural("camp_added_songs", max, "$max"))
+            queues.zip(said) { (name, _), words ->
+                toasts.current?.dismiss()
+                compose.onNodeWithText("$name songs", substring = true).performCustomAccessibilityActionWithLabel(activity.getString(R.string.lib_more))
+                settle()
+                compose.onNodeWithText(activity.getString(R.string.lib_play_next)).performClick()
+                runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); toasts.current != null } }
+                assertEquals(Toast(words, R.drawable.ic_local_fire_department), toasts.current?.toast)
+            }
+            val added = queues.flatMap { (name, count) -> (1..minOf(count, max)).map { "$name $it" } }
+            assertEquals(added, HuddleGraph.camp(activity).queue().filter { it.first.id !in before }.map { it.first.card.title })
+            assertEquals("the queue playing as it was", start, core.book.value)
+        } finally {
+            HuddleGraph.camp(activity).attach(null)
         }
     }
 
@@ -1235,7 +1284,7 @@ class ReorderHandleTest {
     @Suppress("UNCHECKED_CAST")
     private fun camp(view: CampView) {
         (Camp::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableStateFlow<CampView>).value = view
-        compose.waitForIdleAnyTime()
+        compose.waitForIdle()
     }
 
     /** The Camp lives on past the test: each one ends out of it, its Timeline gone. */

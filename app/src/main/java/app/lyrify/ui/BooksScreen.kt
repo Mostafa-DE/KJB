@@ -83,7 +83,6 @@ import app.lyrify.library.Library
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
-import app.lyrify.player.Speed
 import app.lyrify.player.marksOf
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
@@ -459,19 +458,6 @@ internal fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
             }
         }
     }
-}
-
-/** The speed of the book playing, for the speed sheet and its chip, and the change of it, kept as the book's own. */
-internal class BookSpeedUi(val speed: Speed, val set: ((Speed) -> Speed) -> Unit)
-
-/** The book playing's speed ([BookSpeedUi]); null while music plays. */
-@Composable
-internal fun rememberBookSpeed(ui: PlayerUi): BookSpeedUi? {
-    val context = LocalContext.current
-    val state = rememberBooks()
-    val book = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid)?.book } ?: return null
-    val store = remember(context) { BooksGraph.store(context) }
-    return BookSpeedUi(state.speedOf(book)) { change -> store.change { it.withSpeed(book, change(it.speedOf(book))) } }
 }
 
 /** A book card's least width: two columns on a phone held upright, more on a wide screen. */
