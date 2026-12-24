@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -77,13 +78,18 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.ListPeriod
 import app.lyrify.settings.ListSort
 import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SongList
+import app.lyrify.settings.SortAlbums
+import app.lyrify.settings.SortArtists
 import app.lyrify.settings.SortSongs
 import app.lyrify.stats.PlayStats
+import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.recapMonthOf
@@ -91,6 +97,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -311,7 +318,7 @@ class LibrarySmoothnessTest {
         listOf(false to "Sort by Title", true to "Sort by Name").forEach { (tab, chip) ->
             compose.runOnIdle { kept = true; artists = tab }
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription(chip).performClick()
+            compose.onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
             compose.waitUntil(5_000) { offered().size == 3 }
             compose.runOnIdle { kept = false }
             compose.waitForIdle()
@@ -323,13 +330,126 @@ class LibrarySmoothnessTest {
     fun namesThatMayBeTheSameAreAskedAboutOnlyWhereKjbEditsTags() {
         val app = uiGraph
         var edits by mutableStateOf(true)
-        val alike = listOf(made("Kit made-up song 1").copy(artist = "Made-up Lamps"), made("Kit made-up song 2").copy(artist = "The Made-up Lamps"))
-        tabShown({ app.features.copy(tagEditing = edits) }, Library.of(alike, Settings())) { ui, library, head -> ArtistsTab(ui, library, head, PaddingValues(0.dp), reselect = 0) }
+        var artists by mutableStateOf(false)
+        val alike = listOf(
+            made("Kit made-up song 1").copy(artist = "Made-up Lamps", album = "Paper Lamp", albumArtist = "Kit"),
+            made("Kit made-up song 2").copy(artist = "The Made-up Lamps", album = "Paper Lamps", albumArtist = "Kit"),
+        )
+        tabShown({ app.features.copy(tagEditing = edits) }, Library.of(alike, Settings())) { ui, library, head ->
+            if (artists) ArtistsTab(ui, library, head, PaddingValues(0.dp), reselect = 0) else AlbumsTab(ui, library, head, PaddingValues(0.dp), reselect = 0)
+        }
         fun asked() = compose.onAllNodesWithText("2 may be the same").fetchSemanticsNodes().size
-        compose.waitUntil(5_000) { asked() == 1 }
-        compose.runOnIdle { edits = false }
-        compose.waitForIdle()
-        assertEquals(0, asked())
+        listOf(false, true).forEach { tab ->
+            compose.runOnIdle { edits = true; artists = tab }
+            compose.waitUntil(5_000) { asked() == 1 }
+            compose.runOnIdle { edits = false }
+            compose.waitForIdle()
+            assertEquals(if (tab) "Artists" else "Albums", 0, asked())
+        }
+    }
+
+    @Test
+    fun aListLeftSortedByPlaysOpensInItsDefaultOrderWherePlaysAreNotKept() {
+        val app = uiGraph
+        var kept by mutableStateOf(true)
+        val year = SongList.GENRE to ListSort(SortSongs.YEAR, reversed = true)
+        val left = LibrarySettings(
+            songSort = SortSongs.LAST_PLAYED, songReversed = true, albumSort = SortAlbums.PLAY_COUNT, albumReversed = true, artistSort = SortArtists.LAST_PLAYED, artistReversed = true,
+            listSorts = mapOf(SongList.FOLDER to ListSort(SortSongs.PLAY_COUNT, reversed = true), year),
+        )
+        var read: LibrarySettings? = null
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                val graph = remember(kept) {
+                    object : UiGraph by app {
+                        override val features = app.features.copy(playCounts = kept)
+                        override val settings = object : SettingsStore {
+                            override val settings = flowOf(Settings(library = left))
+                            override suspend fun update(change: (Settings) -> Settings) = false
+                        }
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph) {
+                    rememberLibraryUi()?.let { ui ->
+                        read = ui.settings.library
+                        ListSortSheet(SongList.FOLDER, rememberListSort(ui, SongList.FOLDER).first, "File name", onSort = {}, onDismiss = {})
+                    }
+                }
+            }
+        }
+        fun ways() = listOf("lib_way_most", "lib_way_fewest", "lib_way_a_z", "lib_way_z_a").filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { ways() == listOf("lib_way_most", "lib_way_fewest") }
+        assertEquals(left, read)
+        compose.runOnIdle { kept = false }
+        compose.waitUntil(5_000) { ways() == listOf("lib_way_a_z", "lib_way_z_a") }
+        assertEquals(LibrarySettings(listSorts = mapOf(year)), read)
+    }
+
+    @Test
+    fun turningATabsDefaultSortRoundWherePlaysAreNotKeptStoresThatSort() {
+        val app = uiGraph
+        val five = Library.of(songs, Settings())
+        val stored = MutableStateFlow(Settings(library = LibrarySettings(songSort = SortSongs.LAST_PLAYED, albumSort = SortAlbums.PLAY_COUNT, artistSort = SortArtists.LAST_PLAYED)))
+        val graph = object : UiGraph by app {
+            override val features = app.features.copy(playCounts = false)
+            override val library = MutableStateFlow(LibraryState.Ready(five))
+            override val settings = object : SettingsStore {
+                override val settings = stored
+                override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value) }
+            }
+        }
+        var tab by mutableStateOf(LibraryTab.SONGS)
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                CompositionLocalProvider(LocalUiGraph provides graph) {
+                    val ui = rememberLibraryUi()
+                    val head = remember { LibraryHead(LibraryTab.SONGS, recap = null, friends = false, huddle = mutableStateOf(null), inbox = mutableStateOf(null)) }
+                    when {
+                        tab == LibraryTab.SONGS -> LibraryPage()
+                        ui == null -> Unit
+                        tab == LibraryTab.ALBUMS -> AlbumsTab(ui, five, head, PaddingValues(0.dp), reselect = 0)
+                        else -> ArtistsTab(ui, five, head, PaddingValues(0.dp), reselect = 0)
+                    }
+                }
+            }
+        }
+        listOf<Triple<LibraryTab, String, (LibrarySettings) -> Pair<Any, Boolean>>>(
+            Triple(LibraryTab.SONGS, "Sort by Title") { it.songSort to it.songReversed },
+            Triple(LibraryTab.ALBUMS, "Sort by Title") { it.albumSort to it.albumReversed },
+            Triple(LibraryTab.ARTISTS, "Sort by Name") { it.artistSort to it.artistReversed },
+        ).forEach { (shown, chip, sort) ->
+            compose.runOnIdle { tab = shown }
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Z to A").fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodesWithText("Z to A").onFirst().performClick()
+            val first: Any = if (shown == LibraryTab.SONGS) SortSongs.TITLE else if (shown == LibraryTab.ALBUMS) SortAlbums.TITLE else SortArtists.NAME
+            compose.waitUntil(10_000) { sort(stored.value.library) == first to true }
+        }
+    }
+
+    @Test
+    fun aPlayCountedWhileAListSortedByPlaysIsOpenMovesItsSong() {
+        val app = uiGraph
+        val (one, two) = songs
+        var counted = mapOf(one.path to 2, two.path to 1)
+        val written = MutableStateFlow(0)
+        val graph = object : UiGraph by app {
+            override val plays = object : PlaysQuery by app.plays {
+                override suspend fun everySong() = counted.mapValues { (path, count) -> SongPlays(SongRef(path), count, lastPlayedAt = null, heardMs = 0) }
+            }
+            override val playsWritten = written
+        }
+        var shown: List<Song>? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalUiGraph provides graph) { shown = rememberInOrder(listOf(one, two), ListSort(SortSongs.PLAY_COUNT), LibrarySettings()) { it } }
+        }
+        compose.waitUntil(5_000) { shown == listOf(one, two) }
+        compose.runOnUiThread {
+            counted = counted + (two.path to 3)
+            written.value++
+        }
+        compose.waitUntil(5_000) { shown == listOf(two, one) }
     }
 
     @Test
