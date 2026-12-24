@@ -16,7 +16,7 @@ class ArrivalRecords(private val size: Long, private val keep: Boolean, private 
     val records: Int = FileSeal.records(size)
 
     /** On disk ([keep]), or fetched once (a window): the records this file has had. */
-    private val here = BooleanArray(records) { whole || (kept != null && kept.size == records) }
+    private val here = BooleanArray(records) { whole || (kept != null && kept.size == records && kept[it].toInt() == 1) }
 
     /** A window's records in memory. */
     private val held = HashMap<Int, ByteArray>()
@@ -53,6 +53,7 @@ class ArrivalRecords(private val size: Long, private val keep: Boolean, private 
         if (!keep) {
             held[record] = plain
             // Behind the player, or past the window: gone again.
+            held.keys.removeAll { it < cursor || it >= cursor + window }
             mostHeld = maxOf(mostHeld, held.size)
         }
         here[record] = true
@@ -70,7 +71,7 @@ class ArrivalRecords(private val size: Long, private val keep: Boolean, private 
     fun runEnd(first: Int): Int {
         if (first in wanted) return first
         val partEnd = minOf(records, (first / FileSeal.PART_RECORDS + 1) * FileSeal.PART_RECORDS) - 1
-        val end = partEnd
+        val end = if (readers > 0) minOf(partEnd, first + READ_RUN - 1) else partEnd
         var last = first
         while (last < end && !has(last + 1) && fits(last + 1)) last++
         return last
@@ -88,6 +89,7 @@ class ArrivalRecords(private val size: Long, private val keep: Boolean, private 
 
     /** The record to fetch next: one the player waits for, then from where it reads on (and, for a file kept, the rest). */
     fun next(): Int? {
+        wanted.firstOrNull { !has(it) }?.let { return it }
         return if (keep) {
             (cursor until records).firstOrNull { !here[it] } ?: (0 until cursor).firstOrNull { !here[it] }
         } else {

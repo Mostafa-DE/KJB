@@ -58,8 +58,8 @@ actual fun newCollator(): Collator = java.text.Collator.getInstance()
 internal actual fun syncFile(path: Path) = Unit
 
 internal actual fun readIfThere(path: Path): ByteArray? = try {
-    okio.FileSystem.SYSTEM.read(path) { readByteArray() }
-} catch (_: okio.FileNotFoundException) {
+    Files.readAllBytes(path.toNioPath())
+} catch (_: NoSuchFileException) {
     null
 }
 

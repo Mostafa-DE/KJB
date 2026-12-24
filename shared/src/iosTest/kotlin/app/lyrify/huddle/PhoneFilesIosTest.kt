@@ -3,6 +3,7 @@
 package app.lyrify.huddle
 
 import app.lyrify.data.LyricsStatus
+import app.lyrify.data.writeSynced
 import app.lyrify.library.FolderSource
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
@@ -101,12 +102,28 @@ class PhoneFilesIosTest {
     private fun key(content: ByteArray) = "bytes:${content.size}:${content.toByteString().sha256().hex()}"
 
     @Test
+    fun `the book a part and its map are marked readable while locked before anything is in them`() {
+        val marked = mutableListOf<String>()
+        val kept = UnlockedFiles { marked += "${it.name} ${files.metadata(it).size}" }
+        val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
+        val arrival = IosPhoneFiles(container, documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", kept).arriving()
+
+        arrival.put(0)
+        arrival.keepMap()
+        writeSynced(kept, container / "huddle-files.json.new", bytes)
+        arrival.close()
+
+        assertEquals(listOf("F1.mp3 0", "F1.mp3.got 0", "huddle-files.json.new 0"), marked)
+        assertContentEquals(bytes, read(container / "huddle-files.json.new"))
+    }
+
+    @Test
     fun `a received song is saved in Documents under its artist and title and its path is no container's`() = runBlocking {
         val heard = mutableListOf<String>()
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
         val library = repository(source)
         withTimeout(10.seconds) { library.state.first { it is LibraryState.Ready } }
-        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), jobs, "Song from a friend")
+        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), jobs, "Song from a friend", files)
 
         val saved = phone.save(
             part,
@@ -296,7 +313,7 @@ class PhoneFilesIosTest {
         assertTrue(phone().room(1))
         assertFalse(phone().room(Long.MAX_VALUE / 2))
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend").room(1), "not known is not none")
+        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", files).room(1), "not known is not none")
         assertTrue(phone().canSave())
     }
 
@@ -471,8 +488,12 @@ class PhoneFilesIosTest {
         val sent = CardLyrics("[00:10.00]Tide bell", LyricsStatus.SYNCED)
         phone().lyrics("kjb-docs:/Tide Bell.mp3", lantern, sent)
         assertContentEquals("mine".encodeToByteArray(), read(mine))
+        write("Quiet Pier.mp3", bytes)
+        val empty = write("Quiet Pier.lrc", ByteArray(0))
+        phone().lyrics("kjb-docs:/Quiet Pier.mp3", lantern, sent)
+        assertContentEquals(ByteArray(0), read(empty), "an empty one too")
         phone().lyrics("kjb-docs:/Low Sun.mp3", lantern, CardLyrics("no times", LyricsStatus.SYNCED))
         phone().lyrics("kjb-docs:/Gone.mp3", lantern, sent)
-        assertEquals(listOf("Low Sun.mp3", "Tide Bell.lrc", "Tide Bell.mp3"), names())
+        assertEquals(listOf("Low Sun.mp3", "Quiet Pier.lrc", "Quiet Pier.mp3", "Tide Bell.lrc", "Tide Bell.mp3"), names())
     }
 }

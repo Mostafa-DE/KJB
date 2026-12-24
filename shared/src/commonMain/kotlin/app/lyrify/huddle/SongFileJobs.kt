@@ -28,7 +28,7 @@ internal enum class FileNetwork { NONE, METERED, WIFI }
  * way is finished, and the run goes on from there. A run to be tried again waits a minute, then twice as long each time, up
  * to an hour. [AT_ONCE] move bytes at a time, uploads and downloads together, nearly in the order they were asked for, as each
  * runner gets in line on its own. One that only waits, for an answer or for a part not uploaded yet, gives its place back and
- * gets in line again ([Turn]). A Camp's song is not among them, as [SongFiles.fetch] runs its own download.
+ * gets in line again ([Turn]). A Camp's download is not among them, as [SongFiles.fetch] runs it.
  */
 internal class SongFileJobs(
     private val scope: CoroutineScope,
@@ -37,7 +37,7 @@ internal class SongFileJobs(
     private val log: (String) -> Unit,
     /** The first wait before a run is tried again. */
     private val retryMs: Long = RETRY_MS,
-    /** One run of a file ([SongFiles.upload], [SongFiles.receive]) in its turn, which calls `between` after each part. */
+    /** One run of a file ([SongFiles.upload], [SongFiles.receive]) in its turn, which calls `between` where it may stop. */
     private val run: suspend (fileId: String, sending: Boolean, turn: FileTurn, between: suspend () -> Unit) -> FileStep,
 ) {
     private data class Transfer(val fileId: String, val sending: Boolean)
@@ -131,7 +131,7 @@ internal class SongFileJobs(
             if (over) return
             if (step == FileStep.RETRY) {
                 delay(wait)
-                wait = retryMs
+                wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
             }
         }
     }
@@ -140,7 +140,7 @@ internal class SongFileJobs(
     private suspend fun attempt(transfer: Transfer, runner: Runner, turn: Turn): FileStep? = try {
         coroutineScope {
             var left = false
-            val work = async { run(transfer.fileId, transfer.sending, turn) { } }
+            val work = async { run(transfer.fileId, transfer.sending, turn) { open.first { it } } }
             val watch = launch {
                 combine(network, runner.wifiOnly) { network, wifiOnly -> network.takes(wifiOnly) }.first { !it }
                 left = true
@@ -166,7 +166,7 @@ internal class SongFileJobs(
         FileStep.FAILED
     }
 
-    private fun FileNetwork.takes(wifiOnly: Boolean): Boolean = this == FileNetwork.WIFI || this == FileNetwork.METERED
+    private fun FileNetwork.takes(wifiOnly: Boolean): Boolean = this == FileNetwork.WIFI || (this == FileNetwork.METERED && !wifiOnly)
 
     /** One run's place among the [AT_ONCE], for one coroutine at a time. */
     private inner class Turn : FileTurn {
@@ -190,7 +190,7 @@ internal class SongFileJobs(
     }
 
     private companion object {
-        const val AT_ONCE = 4
+        const val AT_ONCE = 3
         const val RETRY_MS: Long = 60_000
         const val RETRY_MAX_MS: Long = 60 * 60_000
     }

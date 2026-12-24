@@ -58,7 +58,8 @@ internal class IosPhoneFiles(
     private val jobs: SongFileJobs,
     /** The name of a song with no title and no artist. */
     private val noName: String,
-    private val files: FileSystem = FileSystem.SYSTEM,
+    /** Where songs, parts and their maps are made ([UnlockedFiles]). */
+    private val files: FileSystem,
 ) : FilePhone {
     private val keys = ContentKeys()
 
@@ -193,7 +194,7 @@ internal class IosPhoneFiles(
 
     /** A save's [hidden] copy deleted; none once it moved to its name. */
     private fun letGo(hidden: Path) = try {
-        files.delete(hidden)
+        files.delete(hidden, mustExist = false)
     } catch (e: IOException) {
         phoneLog("song file: a hidden copy not deleted (${e::class.simpleName})")
     }

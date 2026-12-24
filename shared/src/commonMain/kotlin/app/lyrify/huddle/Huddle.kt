@@ -417,6 +417,12 @@ class Huddle(
         storage.change { state -> state.copy(outbox = state.outbox.filterNot { it.id == messageId }) }
     }
 
+    /** The card [messageId] goes now, its Undo over (the iPhone's KJB leaving the front); false when the server did not answer. */
+    suspend fun sendNow(messageId: String): Boolean = one.withLock {
+        if (now().outbox.none { it.id == messageId }) return@withLock true
+        storage.change { state -> state.copy(outbox = state.outbox.map { if (it.id == messageId) it.copy(notBefore = it.at) else it }) } && flushNow()
+    }
+
     /** Posts what waits to go and is due; false when the server did not answer. */
     suspend fun flush(): Boolean = one.withLock { flushNow() }
 
