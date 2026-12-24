@@ -25,7 +25,6 @@ import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
-import okio.Sink
 import okio.Source
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -315,7 +314,7 @@ class OkioSettingsFilesTest {
     fun `a change that leaves the settings as they are writes no file so one that cannot be written does not fail it`() = runBlocking {
         write(file, SettingsJson.encode(asked(Settings())))
         val unwritable = object : ForwardingFileSystem(files) {
-            override fun sink(file: Path, mustCreate: Boolean): Sink = throw IOException("made up")
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle = throw IOException("made up")
         }
         val store = store(fileSystem = unwritable)
         assertTrue(store.update { it.copy() })
