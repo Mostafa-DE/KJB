@@ -351,6 +351,17 @@ class SlotFollowTest {
     }
 
     @Test
+    fun `a catch-up seek slow to be heard makes the next one lead by more`() = runTest {
+        val kit = listening()
+        kit.graph.prepareMs = 280
+        assertEquals(120L, kit.follower.leadMs(CampSeek.IN_SONG))
+        kit.engine.seek(kit.engine.index, kit.engine.positionMs - 3_000)
+        wait(15_000)
+        assertTrue(kit.follower.leadMs(CampSeek.IN_SONG) in 170..200, "${kit.follower.leadMs(CampSeek.IN_SONG)} ms")
+        kit.assertInStep()
+    }
+
+    @Test
     fun `a dip begun while the gain is still low goes down from there and is no jump in loudness`() = runTest {
         val kit = IPhone(this, camped(own = setOf("kit")))
         kit.playsOwn()
