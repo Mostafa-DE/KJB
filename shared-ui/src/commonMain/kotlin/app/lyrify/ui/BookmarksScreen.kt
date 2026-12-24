@@ -139,7 +139,7 @@ fun BookmarksPage(onBack: () -> Unit) {
                 else -> {
                     val reduced = LocalReducedMotion.current
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 16.dp)) {
-                        // A card per group: its cover, title and author or artist (a heading for TalkBack), then its list.
+                        // A card per group: its cover, title and author or artist (a heading for TalkBack and VoiceOver), then its list.
                         items(shown, key = { "group ${it.key}" }, contentType = { "group" }) { group ->
                             val cover = group.book?.parts?.first()?.ref ?: group.marks.first().song
                             val title = group.book?.title ?: group.song?.let(ui::title) ?: cover.path.substringAfterLast('/')
@@ -259,7 +259,7 @@ fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark) -> Unit)
     val graph = LocalUiGraph.current
     val extras = remember(graph) { graph.extras }
     val toasts = LocalToasts.current
-    // The toast outlives the sheet or page the bookmark was removed in: it runs in the activity's scope, not theirs.
+    // The toast outlives the sheet or page the bookmark was removed in: it runs in the scope of the screens' lifecycle, not theirs.
     val scope = LocalLifecycleOwner.current.lifecycleScope
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
     marks.forEach { at ->
@@ -287,7 +287,7 @@ fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark) -> Unit)
     }
 }
 
-/** A bookmark: its time and note (a folder book's [part] under it), one TalkBack stop that plays it; the pencil and ×. */
+/** A bookmark: its time and note (a folder book's [part] under it), one stop for TalkBack and VoiceOver that plays it; the pencil and ×. */
 @Composable
 private fun BookmarkRow(mark: Bookmark, part: String?, onPlay: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit) {
     val colors = MaterialTheme.colorScheme
