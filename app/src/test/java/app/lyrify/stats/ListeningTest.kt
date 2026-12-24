@@ -13,6 +13,7 @@ import app.lyrify.settings.ListPeriod
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.toKotlinTimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -425,7 +426,7 @@ class ListeningTest {
             *(1..4).map { play(salt, thirtyDays - it * HOUR) }.toTypedArray(),
             *(1..3).map { play(salt, midnight - it * DAY, heardMs = 20_000, counted = false) }.toTypedArray(),
         )
-        val repeat = stats.onRepeat(lateToday, berlin)
+        val repeat = stats.onRepeat(lateToday, berlin.toKotlinTimeZone())
         assertEquals(listOf(alder.ref to 5, birch.ref to 3), repeat.songs.map { it.song to it.count })
         assertTrue(repeat.played)
         // It shows from 5 songs.
@@ -436,12 +437,12 @@ class ListeningTest {
     fun `On Repeat holds 25 songs at most, shows from 5, and knows when nothing was played lately`() = runBlocking {
         val many = (1..30).map { song("Music/Loose/Repeat $it.mp3", id = 100L + it) }
         val plays = many.flatMapIndexed { i, song -> (0..(3 + i % 4)).map { k -> play(song, midnight - (k + 1) * DAY - i * 60_000) } }
-        val repeat = PlayStats(FakePlayLog(plays), { Library.of(many, Settings()) }, Dispatchers.Unconfined).onRepeat(lateToday, berlin)
+        val repeat = PlayStats(FakePlayLog(plays), { Library.of(many, Settings()) }, Dispatchers.Unconfined).onRepeat(lateToday, berlin.toKotlinTimeZone())
         assertEquals(25, repeat.songs.size)
         assertTrue(repeat.ready)
         assertEquals(repeat.songs.sortedByDescending { it.count }.map { it.count }, repeat.songs.map { it.count })
-        assertEquals(OnRepeat(emptyList(), played = true), stats(play(ember, midnight - DAY)).onRepeat(lateToday, berlin))
-        assertEquals(OnRepeat(emptyList(), played = false), stats(play(ember, thirtyDays - DAY)).onRepeat(lateToday, berlin))
+        assertEquals(OnRepeat(emptyList(), played = true), stats(play(ember, midnight - DAY)).onRepeat(lateToday, berlin.toKotlinTimeZone()))
+        assertEquals(OnRepeat(emptyList(), played = false), stats(play(ember, thirtyDays - DAY)).onRepeat(lateToday, berlin.toKotlinTimeZone()))
     }
 
     @Test
