@@ -120,15 +120,6 @@ import kotlinx.coroutines.launch
 // its pinned buttons; a queue's list reorders by dragging its handle and loses a song by a swipe to the start; "Remove
 // from queue" is the visible twin.
 
-/** Queues (the queue playing, then Recent), or one queue's page; [root]: Queues as the bar's own item (KJB 3.1). */
-@Composable
-fun QueuePage(page: Page.QueuePages, root: Boolean = false) {
-    when (page) {
-        Page.Queues -> QueuesPage(root)
-        is Page.Queue -> OneQueuePage(page.id)
-    }
-}
-
 /**
  * The first row a queue's list (the Queue sheet's, a queue's page's) shows as it opens, so the song at [index] is in
  * view with the song before it above it; while it is among the first two, the list opens at its top, its [head] rows
@@ -210,7 +201,7 @@ private fun plainName(context: Context, queue: Queue): String =
  * This phone's copy of its Camp queue (a host's or a member's) shows as the Camp queue ([CampQueue], u3 fix 2) under Play or Pause, or Rejoin.
  */
 @Composable
-private fun OneQueuePage(id: String) {
+internal fun OneQueuePage(id: String) {
     // The rows sit on the page colour (.qpage .qin).
     val pageSurface = MaterialTheme.colorScheme.background
     val nav = LocalNavigator.current
