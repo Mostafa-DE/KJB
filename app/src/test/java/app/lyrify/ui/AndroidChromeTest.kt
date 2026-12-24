@@ -334,7 +334,7 @@ class AndroidChromeTest {
         assertEquals(2, Regex("fun ChromeIconButton\\(").findAll(chrome).count())
         val story = java.io.File("src/main/java/app/lyrify/ui/ListeningScreen.kt").readText().substringAfter("private fun StoryButton(").substringBefore("\n}\n")
         assertTrue(story, "ChromeIconButton(stringResource(R.string.insights_story_play_yours), onClick) {" in story)
-        val glyph = java.io.File("src/main/res/drawable/ic_huddle.xml").readText()
+        val glyph = java.io.File("../shared-ui/src/androidMain/res/drawable/ic_huddle.xml").readText()
         assertTrue(glyph, """android:viewportWidth="24"""" in glyph && """android:name="friends"""" in glyph && """android:name="note"""" in glyph)
         // The note, the bars and the plus are cut out of the pill's own colour, a chip's at rest.
         assertTrue(button, "val ground = colors.surfaceContainerHigh" in button && "!selected -> colors.surfaceContainerHigh" in chip)
