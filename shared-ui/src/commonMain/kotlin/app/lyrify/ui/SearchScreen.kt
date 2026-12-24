@@ -114,6 +114,7 @@ import app.lyrify.stats.Target
 import app.lyrify.stats.TargetKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -223,7 +224,7 @@ fun SearchPage() {
     val recent = remember(graph) { graph.recentSearches }
     val interactions = remember(graph) { graph.interactions }
     val searches by recent.state.collectAsStateWithLifecycle()
-    // The lyrics index looks again when Search opens and after lyrics were written or removed.
+    // The lyrics index, where there is one, looks again when Search opens and after lyrics were written or removed.
     val ledger by LocalLedger.current
     LaunchedEffect(ledger) { if (graph.features.lyricsSearch) graph.refreshLyrics() }
     val results = rememberSearchResults(query.text)
@@ -363,8 +364,8 @@ private fun rememberSearchResults(query: String, lyricPages: LazyListState? = nu
     val index by produceState<Pair<Library, SearchIndex>?>(null, library, shown.showFileNames) {
         value = library?.let { withContext(Dispatchers.Default) { it to SearchIndex.kept(it, shown) } }
     }
-    // The built-in lists' counts follow each play logged and the day turning, as Library's do.
-    val written by remember(graph) { graph.playsWritten }.collectAsStateWithLifecycle()
+    // The built-in lists' counts follow the day turning and, where plays are kept, each one logged, as Library's do.
+    val written by remember(graph) { if (graph.features.playCounts) graph.playsWritten else MutableStateFlow(0) }.collectAsStateWithLifecycle()
     val today = rememberToday()
     val lists by produceState(emptyList<ListRow>(), library, playlists, names, shown, written, today) {
         value = library?.let { listRows(it, playlists ?: PlaylistsState(), names, graph, shown) }.orEmpty()
