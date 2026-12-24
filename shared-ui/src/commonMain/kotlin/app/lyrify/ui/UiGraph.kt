@@ -94,6 +94,12 @@ interface UiGraph {
     @Composable
     fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap?
 
+    /**
+     * About one song in how many Smart shuffle now makes a suggestion, for its message; asked only as Shuffle turns to it
+     * ([PlayerUiPort.cycleShuffle]).
+     */
+    suspend fun smartShuffleOneIn(): Int
+
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
 

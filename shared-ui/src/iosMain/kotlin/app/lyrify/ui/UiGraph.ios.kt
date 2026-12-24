@@ -89,6 +89,9 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = null
 
+    /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
+    override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
+
     /** None till U2h: Huddle is off on the iPhone; U2h keeps the answer for the iPhone's matcher. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit
 

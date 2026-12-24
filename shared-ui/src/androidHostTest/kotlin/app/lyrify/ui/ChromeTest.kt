@@ -665,6 +665,8 @@ class ChromeTest {
         @Composable
         override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = error("ChromeTest shows no other app")
 
+        override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
+
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
     }
 

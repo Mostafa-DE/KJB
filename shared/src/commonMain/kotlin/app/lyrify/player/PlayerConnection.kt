@@ -110,6 +110,9 @@ interface PlayerUiPort : PlaybackCommands {
     /** A queue just moved to Recent. */
     val toRecent: SharedFlow<Unit>
 
+    /** The live Camp's id, null outside one: its own queue keeps the Camp's order and plays as Repeat off ([onLiveCamp]). */
+    val liveCamp: StateFlow<String?>
+
     /** Returns once the queues are read and nothing is loaded ([PlayerCore.awaitNothingLoaded]). */
     suspend fun awaitNothingLoaded()
 
@@ -133,7 +136,7 @@ interface PlayerUiPort : PlaybackCommands {
     /** Repeat: off, all, one, and round again. The live Camp's queue plays as Repeat off, so a tap there keeps the mode. */
     fun cycleRepeat(): Repeat
 
-    /** The Shuffle button on the queue playing: Off, Shuffle, Smart shuffle, and round again; the step it is on now. */
+    /** The Shuffle button on the queue playing: Off, Shuffle, Smart shuffle (where the phone has suggestions), and round again; the step it is on now. */
     fun cycleShuffle(): ShuffleStep
 
     /** Smart shuffle's Undo: plain Shuffle again. */

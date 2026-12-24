@@ -295,11 +295,12 @@ class BookStartTest {
     fun `the chapter buttons, a chapter's tap and the cover's swipe all go to another part through toChapter (BC1)`() {
         // Unit tests run in the module's folder.
         val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
-        assertTrue(books.contains("if (place.partIndex == now.partIndex) connection.seekTo(place.positionMs) else connection.toChapter(now, index)"))
+        val controls = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerControls.kt").readText()
+        assertTrue(controls.contains("if (place.partIndex == now.partIndex) connection.seekTo(place.positionMs) else connection.toChapter(now, index)"))
         val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
         assertTrue(connection.contains("core.switch { it.toChapter(book, index, library(), core.now()) }"))
         // The chapter buttons and the cover's swipe step through goToChapter, a chapter's tap too.
-        assertTrue(books.contains("if (target != null) goToChapter(connection, fresh, target) else if (!forward) connection.seekTo(0)"))
+        assertTrue(controls.contains("if (target != null) goToChapter(connection, fresh, target) else if (!forward) connection.seekTo(0)"))
         assertTrue(books.contains("goToChapter(connection, now, index)"))
         // The swipe's cover shows the part the very same step plays.
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
