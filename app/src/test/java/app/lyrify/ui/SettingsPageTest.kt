@@ -15,7 +15,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import app.lyrify.models.NpuChip
+import app.lyrify.models.NpuChips
 import app.lyrify.player.StartWhenConnected
 import app.lyrify.settings.AudioSettings
 import app.lyrify.settings.DockTab
@@ -169,7 +169,7 @@ class SettingsPageTest {
         settings = settings,
         onChange = {},
         grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
-        ai = AiState(NpuChip.entries.first(), newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+        ai = AiState(NpuChips.ALL.first(), newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
         aiActions = AiActions({}, {}, {}, {}, { "" }),
         backup = BackupActions({}, {}, {}, {}, lost = false, startFresh = {}),
         versionName = "4.6",
