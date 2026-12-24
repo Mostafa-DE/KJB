@@ -2,6 +2,9 @@
 // commonMain, in the packages they had in :app, so a move is a path change. No Compose here (:shared-ui has it), and no JDK
 // or Android imports in commonMain (SharedSourceRulesTest). AGP 9 lets no module apply both KMP and
 // com.android.application, hence the Android-KMP library plugin.
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kotlin.multiplatform.library)
@@ -85,6 +88,21 @@ tasks.withType<Test>().configureEach {
 }
 
 // What the first iOS runs print about Apple's providers (HuddleCryptoIosTest, HuddleCryptoTest) reaches CI's log only so.
-tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach {
+// A test process that ended by itself leaves no word in the test's output, only macOS's crash report.
+val iosCrashReport by tasks.registering {
+    val reports = File(System.getProperty("user.home"), "Library/Logs/DiagnosticReports")
+    doLast {
+        reports.listFiles { file -> file.name.startsWith("test.kexe") && System.currentTimeMillis() - file.lastModified() < 3_600_000 }
+            ?.forEach { println("${it.name}\n${it.readText().take(20_000)}") }
+    }
+}
+
+tasks.withType<KotlinNativeTest>().configureEach {
+    finalizedBy(iosCrashReport)
     testLogging.showStandardStreams = true
+    testLogging.exceptionFormat = TestExceptionFormat.FULL
+    // The player's audio fixtures (AvNodeGraphIosTest): simctl hands the test process what SIMCTL_CHILD_ names.
+    val player = layout.projectDirectory.dir("src/iosTest/resources/player")
+    inputs.dir(player).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("playerFixtures")
+    environment("SIMCTL_CHILD_KJB_PLAYER_FIXTURES", player.asFile.path)
 }

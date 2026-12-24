@@ -208,7 +208,7 @@ class LockLyricsTest {
         val items = listOf(QueueItem(uid = 1, song = SongRef("/storage/emulated/0/Audiobooks/Quiet Orchard.m4b")))
         val book = Queue("b", QueueSource(SourceKind.BOOK, "/storage/emulated/0/Audiobooks/Quiet Orchard.m4b", "Quiet Orchard"), items)
         val music = Queue("m", QueueSource(SourceKind.OPENED, "opened", ""), items)
-        assertEquals(LockSkip(R.drawable.ic_replay_30, -30_000) to LockSkip(R.drawable.ic_forward_30, 30_000), lockSkips(book))
+        assertEquals(LockSkip(R.drawable.ic_replay_30, -30_000) to LockSkip(app.lyrify.sharedui.R.drawable.ic_forward_30, 30_000), lockSkips(book))
         assertEquals(LockSkip(R.drawable.ic_skip_previous_fill) to LockSkip(R.drawable.ic_skip_next_fill), lockSkips(music))
         assertEquals(lockSkips(music), lockSkips(null))
         // The book's jumps are book mode's own, whatever the music's Skip amounts.

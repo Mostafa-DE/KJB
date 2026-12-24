@@ -52,7 +52,7 @@ kotlin {
             implementation(libs.jetbrains.compose.ui)
             implementation(libs.jetbrains.compose.material3)
             api(libs.jetbrains.compose.components.resources)
-            // Also lifecycleScope (HuddleInvite.kt), from its api edge to lifecycle-runtime.
+            // Also lifecycleScope (HuddleInvite.kt), Lifecycle and repeatOnLifecycle (PlayerControls.kt), from its api edge to lifecycle-runtime.
             implementation(libs.jetbrains.lifecycle.runtime.compose)
         }
         iosMain.dependencies {

@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaZoneId
 import java.text.Collator
 import java.time.DayOfWeek
 import java.time.Instant
@@ -179,12 +181,13 @@ class PlayStats(
      * On Repeat from Insights' copy of the plays heard here, as a period's Most played counts them: the days before
      * today's in [zone], so it is the same all day.
      */
-    override suspend fun onRepeat(now: Long, zone: ZoneId): OnRepeat {
+    override suspend fun onRepeat(now: Long, zone: TimeZone): OnRepeat {
+        val days = zone.toJavaZoneId()
         val heard = logs()?.plays.orEmpty()
         return withContext(compute) {
-            val today = dateOf(now, zone)
-            val from = startOf(today.minusDays(ON_REPEAT_DAYS), zone)
-            val until = startOf(today, zone)
+            val today = dateOf(now, days)
+            val from = startOf(today.minusDays(ON_REPEAT_DAYS), days)
+            val until = startOf(today, days)
             val played = listeningOf(songPlaysOf(heard.filter { it.startedAt in from until until }), library()).songs.filterNot { it.item.isPodcast }
             OnRepeat(played.filter { it.plays >= ON_REPEAT_MIN_PLAYS }.take(ON_REPEAT_MAX).map(::songPlays), played.any { it.plays > 0 })
         }

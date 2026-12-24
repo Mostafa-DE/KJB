@@ -7,8 +7,6 @@ import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
-import app.lyrify.stats.PlaysQuery
-import app.lyrify.stats.SongPlays
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -141,51 +139,6 @@ object PlaylistsJson {
     private const val KEY_KEY: String = "key"
 }
 
-/** Playlists and Favourites: `playlists.json` in the app ([PlaylistsRepository]), a fake in other features' tests. */
-interface PlaylistStore : FavouritesPort {
-    /** The playlists and Favourites now and after every change; empty while the file cannot be read. */
-    val state: Flow<PlaylistsState>
-
-    /** A new playlist named [name] (trimmed) holding [songs]; null when the name is blank or it could not be stored. */
-    suspend fun create(name: String, songs: List<SongRef> = emptyList()): Playlist?
-
-    // Each change below is false when it could not be stored, and then nothing changed. One on a playlist that is gone
-    // changes nothing.
-
-    suspend fun rename(id: String, name: String): Boolean
-
-    suspend fun add(id: String, songs: List<SongRef>): Boolean
-
-    suspend fun removeAt(id: String, positions: Set<Int>): Boolean
-
-    suspend fun delete(id: String): Boolean
-
-    /** A drag or TalkBack's Move in the playlist's custom order: the songs shown, in their new order ([PlaylistsState.arrange]). */
-    suspend fun arrange(id: String, order: List<SongRef>): Boolean
-
-    /** The same in Favourites' songs ([PlaylistsState.arrangeFavourites]). */
-    suspend fun arrangeFavourites(order: List<SongRef>): Boolean
-
-    /** Undo: [playlist] as it was before a change, or back after a delete. */
-    suspend fun put(playlist: Playlist): Boolean
-
-    /** Undo: [change] made to the playlist [id] as it is now, in one write, so the changes made since stay. */
-    suspend fun edit(id: String, change: (Playlist) -> Playlist): Boolean
-
-    /** After songs were moved to the trash: they leave every playlist and Favourites. */
-    suspend fun forget(paths: Set<String>): Boolean
-
-    /** A restore (backup/): [change] made to the whole state in one write, so a backup's playlists land together or not at all. */
-    suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean
-
-    /**
-     * A backup (backup/): the state as stored; null while the file cannot be read. After a start over it is the empty
-     * state: the backup leaves it out while the store's started-over note is there (AppBackupStores.playlists), which its
-     * writes keep.
-     */
-    suspend fun stored(): PlaylistsState?
-}
-
 /**
  * Reads and writes [PlaylistsState]. A file that is not playlists at all is first copied to [backupDir] as
  * `playlists-corrupt-<epochMillis>.json` (the [MAX_BACKUPS] newest copies are kept) with a [StartedOver] note, and
@@ -315,44 +268,4 @@ class PlaylistsRepository internal constructor(
 
     private suspend fun write(change: (PlaylistsState) -> PlaylistsState): Boolean =
         writeWithRetries(onFailure = { log("playlists not written: ${it.javaClass.simpleName}") }) { store.updateData(change) }
-}
-
-/** The Songs tab's "This month" run of its Recently added order: the last 30 days, today one of them. */
-const val RECENTLY_ADDED_DAYS: Long = 30
-
-/**
- * "Recently added": the library's songs MediaStore added from [since] on (wall-clock millis, where its period chip
- * starts), the newest first; for all time (null) the whole library, songs without a date last.
- */
-fun recentlyAdded(library: Library, since: Long?): List<Song> =
-    library.songs.filter { song -> since == null || song.addedAt?.let { it >= since } == true }.sortedByDescending { it.addedAt }
-
-/** How many songs "Most played" holds: its top 50, in any period. */
-const val PLAYED_LIST_SIZE: Int = 50
-
-/**
- * How many songs "Recently played" holds: its latest 500, so its chips show their own songs (the latest 50 would be
- * the same in every period of a few weeks), while years of plays stay a quick list.
- */
-const val RECENTLY_PLAYED_SIZE: Int = 500
-
-/** "Most played": the [PLAYED_LIST_SIZE] songs played most since [since] (null: all time), the most first; those gone or hidden left out. */
-suspend fun mostPlayed(plays: PlaysQuery, library: Library, since: Long?): List<Song> = library.listed(plays.mostPlayed(PLAYED_LIST_SIZE, since).map { it.song })
-
-/** "Recently played": the [RECENTLY_PLAYED_SIZE] songs played last since [since] (null: all time), the latest first; those gone or hidden left out. */
-suspend fun recentlyPlayed(plays: PlaysQuery, library: Library, since: Long?): List<Song> =
-    library.listed(plays.recentlyPlayed(RECENTLY_PLAYED_SIZE, since).map { it.song })
-
-/**
- * "Not played": the library's songs without a play Most played counts since [since] (null: ever), podcast episodes aside
- * as there, each with its plays of all time as Most played counts them (null: never played); those never played first,
- * the newest added first (songs without a date last), then those played longest ago.
- */
-suspend fun notPlayed(plays: PlaysQuery, library: Library, since: Long?): List<Pair<Song, SongPlays?>> {
-    // Every song Most played counts, not only its top 50.
-    val ever = plays.mostPlayed(Int.MAX_VALUE).associateBy { it.song.path }
-    val played = if (since == null) ever.keys else plays.mostPlayed(Int.MAX_VALUE, since).mapTo(HashSet()) { it.song.path }
-    return library.songs.filter { !it.isPodcast && it.path !in played }
-        .map { it to ever[it.path] }
-        .sortedWith(compareBy<Pair<Song, SongPlays?>, Long?>(nullsFirst()) { it.second?.lastPlayedAt }.thenByDescending { it.first.addedAt ?: Long.MIN_VALUE })
 }

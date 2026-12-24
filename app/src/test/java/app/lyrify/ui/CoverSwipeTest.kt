@@ -204,7 +204,7 @@ class CoverSwipeTest {
         assertTrue(player.contains("animationSpec = if (context.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null) snap() else tween("))
         // Read ahead from the shell, the player open or not (the Now bar is not drawn under the player).
         assertTrue(player.contains("coversAhead(it, versions)"))
-        assertTrue("PrewarmCover" !in File("src/main/java/app/lyrify/ui/NowBar.kt").readText())
+        assertTrue("PrewarmCover" !in File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/NowBar.kt").readText())
     }
 
     // In a book (BK1): the swipe is the player's chapter Previous and Next, as its buttons are

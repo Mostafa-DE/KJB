@@ -1661,6 +1661,36 @@ class HuddleTest {
     }
 
     @Test
+    fun `a song the server refused for a friend is never told them as stopped, the one they were sent before is`() = runTest {
+        val (juniper, _) = phone("Juniper")
+        val (_, wren) = friends(phone("Wren").first, juniper)
+        val (toWren) = nowsTo(wren)
+        juniper.listening(NowState.PLAYING, 0, now) { lantern to false }
+        advanceTimeBy(1_000)
+        server.refusing = setOf("send")
+        juniper.listening(NowState.PLAYING, 0, now + 1_000) { bell to false }
+        advanceTimeBy(1_000)
+        server.refusing = emptySet()
+        juniper.listenPrivately(HuddleState.FOREVER)
+        advanceTimeBy(Huddle.HOUR_MS)
+        assertEquals(listOf(NowState.PLAYING to lantern, NowState.STOPPED to lantern), toWren)
+    }
+
+    @Test
+    fun `a friend whose first song from you the server refused hears nothing as you turn on Listen privately`() = runTest {
+        val (juniper, _) = phone("Juniper")
+        val (_, wren) = friends(phone("Wren").first, juniper)
+        val (toWren) = nowsTo(wren)
+        server.refusing = setOf("send")
+        juniper.listening(NowState.PLAYING, 0, now) { bell to false }
+        advanceTimeBy(1_000)
+        server.refusing = emptySet()
+        juniper.listenPrivately(HuddleState.FOREVER)
+        advanceTimeBy(Huddle.HOUR_MS)
+        assertEquals(emptyList<Pair<NowState, CardSong>>(), toWren)
+    }
+
+    @Test
     fun `a stop without an answer goes with the next word while the friend may still see the song, and once`() = runTest {
         for (state in listOf(NowState.PLAYING, NowState.PAUSED)) {
             val (juniper, _) = phone("Juniper")
