@@ -118,10 +118,12 @@ class SlotEngineTest {
             running = false
         }
 
-        /** The phone stops it (a call, a new output): it tells no render till the next play. */
+        /** The phone stops it (a call, a new output): what was scheduled is gone, and it tells no render till the next play. */
         fun stopItself() {
             running = false
             renders.clear()
+            held.clear()
+            on.clear()
         }
 
         override fun keepBuffers(paths: Set<String>) {
@@ -884,6 +886,10 @@ class SlotEngineTest {
         assertEquals(-1, engine.index)
         assertFalse(engine.isPlaying)
         assertEquals(listOf("stop 0"), graph.calls)
+        assertFalse(engine.playWhenReady)
+        assertTrue(engine.pausedAtEnd)
+        assertTrue(engine.rest())
+        assertFalse(engine.running)
     }
 
     @Test
@@ -1671,9 +1677,19 @@ class SlotEngineTest {
         engine.load(emptyList(), -1, 0)
         assertFalse(engine.campHolding)
         assertEquals(emptyList(), graph.scheduled(0))
+        assertFalse(engine.playWhenReady)
+        assertTrue(engine.pausedAtEnd, "no one's Pause")
+        assertTrue(engine.rest())
+        assertFalse(engine.running)
         graph.calls.clear()
         engine.load(items, 1, 0)
+        assertEquals(emptyList(), graph.calls)
+        engine.setPlayWhenReady(true)
         assertEquals("play 0 now", graph.calls.last())
+        // Paused by the person already: still theirs.
+        engine.setPlayWhenReady(false)
+        engine.load(emptyList(), -1, 0)
+        assertFalse(engine.pausedAtEnd)
     }
 
     @Test
@@ -1763,13 +1779,45 @@ class SlotEngineTest {
     @Test
     fun `a start held at a song's end plays the next song when let go`() {
         atSongEnd()
+        engine.rest()
+        graph.calls.clear()
         engine.campHold(true)
-        assertEquals(emptyList(), plays)
+        assertEquals(listOf("start"), graph.calls)
+        assertTrue(engine.running)
         assertEquals(0, engine.index)
+        graph.calls.clear()
         engine.campHold(false)
         assertEquals(1, engine.index)
-        assertEquals(listOf("schedule 0 02 from 0"), graph.scheduled(0))
-        assertEquals(listOf("play 0 now"), plays)
+        assertEquals(listOf("schedule 0 02 from 0", "play 0 now"), graph.calls)
+    }
+
+    @Test
+    fun `a hold with no song to schedule keeps the graph running but for a call`() {
+        following = true
+        fun assertRunsHeld(why: String) {
+            graph.running = false
+            engine.campHold(true)
+            assertTrue(engine.running, why)
+            graph.stopItself()
+            engine.setPlayWhenReady(true)
+            assertTrue(engine.running, why)
+            assertTrue(engine.campHolding, why)
+            assertEquals(emptyList(), plays, why)
+            assertEquals(emptyList(), graph.scheduled(0), why)
+            engine.setPlayWhenReady(false)
+            graph.running = false
+            engine.suppressed = true
+            engine.campHold(true)
+            assertFalse(engine.running, why)
+            engine.setPlayWhenReady(false)
+            engine.suppressed = false
+        }
+        assertRunsHeld("nothing loaded")
+        engine.load(items, 0, 180_000)
+        assertRunsHeld("at the last frame")
+        graph.formats -= songs[1].path
+        engine.load(items, 1, 0)
+        assertRunsHeld("cannot be read")
     }
 
     @Test

@@ -320,6 +320,25 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a configuration change or a call while a start is held at a song's end leaves it held and let go the next song plays`() {
+        engine.setPauseAtEndOfItems(true)
+        for (change in listOf<() -> Unit>(::configurationChanges, { call(); callEnds() })) {
+            playing()
+            graph.finish(0)
+            graph.deliver()
+            assertTrue(engine.atItemEnd)
+            engine.campHold(true)
+            change()
+            after(PhoneStates.SETTLE_MS)
+            assertTrue(engine.campHolding)
+            assertTrue(engine.running)
+            graph.calls.clear()
+            engine.campHold(false)
+            assertEquals(listOf("schedule 0 02 from 0", "play 0 now"), graph.calls)
+        }
+    }
+
+    @Test
     fun `a configuration change in the background holds the task till KJB plays again or the session goes`() {
         playing()
         states.inFront(false)
