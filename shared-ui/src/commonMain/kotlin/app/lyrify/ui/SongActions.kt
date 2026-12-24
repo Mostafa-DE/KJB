@@ -505,7 +505,7 @@ fun rememberSongActions(): SongActions {
     val graph = LocalUiGraph.current
     val camp = rememberCamp()
     val playNext = rememberUpdatedState(rememberPlayNextTo())
-    return remember(graph, camp) { SongActions(graph.player, app.lyrify.library.NoPlaylists) { songs -> camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs) } }
+    return remember(graph, camp) { SongActions(graph.player, uiGraph.playlists) { songs -> camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs) } }
 }
 
 /** Shows what [outcome] says, with Undo when it has one; an Undo that could not be stored says so. */
