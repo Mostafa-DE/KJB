@@ -296,10 +296,42 @@ class SlotFollowTest {
         wait(5_000)
         assertTrue(kit.engine.isHeard)
         assertTrue(kit.filled.last())
-        wait(180_000)
+        wait(100_000)
+        assertEquals(listOf(refs[2].path), kit.heard.map { it.path }.distinct(), "the same one all the while")
+        wait(80_000)
         assertTrue(kit.engine.isHeard)
         assertEquals(listOf(refs[2].path, refs[3].path), kit.heard.map { it.path }.distinct())
         assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+    }
+
+    @Test
+    fun `a song put on and not asked to play yet reads as loading as on Android`() = runTest {
+        val kit = IPhone(this, camped(own = setOf("kit")))
+        fun puts(step: CampStep): CampPlayerNow {
+            kit.follow.apply(CampMoves(source = source, step = step), hosting = false)
+            runCurrent()
+            return kit.follow.now().also { assertFalse(it.playWhenReady) }
+        }
+        assertTrue(puts(CampStep(play = refs[2], filling = true)).buffering, "a filler")
+        assertTrue(puts(CampStep(play = refs[0], next = refs[1])).buffering, "the Camp's song")
+        kit.free = false
+        assertFalse(puts(CampStep(next = refs[1])).buffering, "one the phone refused to play")
+        assertFalse(puts(CampStep(play = refs[1], playing = false)).buffering, "one put on in a paused Camp")
+    }
+
+    @Test
+    fun `a Camp that moved on to another song while the listener paused comes back in over its fade from the first note`() = runTest {
+        val kit = listening()
+        kit.states.pause()
+        wait(2_000)
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        wait(5_000)
+        kit.heard.clear()
+        kit.camp.rejoin()
+        wait(5_000)
+        assertEquals(refs[1].path, kit.heard.first().path)
+        assertTrue(kit.heard.first().gain < 0.5f, "${kit.heard.first()}")
+        kit.assertInStep()
     }
 
     @Test
