@@ -111,6 +111,9 @@ interface FilePhone {
     /** The upload of [fileId] as a background job. */
     fun sendLater(fileId: String)
 
+    /** A live Camp needs the upload of [fileId]: on the iPhone it goes past the line ([SongFileJobs.send]); Android has none. */
+    fun sendFirst(fileId: String) {}
+
     /** Settings > Huddle > "Download received songs on Wi-Fi only". */
     suspend fun wifiOnly(): Boolean
 
@@ -167,8 +170,8 @@ interface FileTurn {
     fun leave()
 
     /**
-     * In line for a place again; nothing for a run that has one. Cancelled once a Camp needs the song: the run goes on
-     * without a place then.
+     * In line for a place again; nothing for a run that has one. Cancelled once a Camp needs the song or the player reads
+     * it: the run goes on without a place then.
      */
     suspend fun take()
 
@@ -480,6 +483,9 @@ class SongFiles(
     /** The files a Camp's [fetch] waits for: a job's run of one goes on without its [FileTurn], so it holds up no Camp. */
     private val wanted = MutableStateFlow<List<String>>(emptyList())
 
+    /** The files the player opened ([source]), a Camp's that is over too: a run of one waits for no place either. */
+    private val opened = MutableStateFlow<Set<String>>(emptySet())
+
     /** One send per song's audio at a time (u6): a second waits, then finds the first's file in the book and is granted it. */
     private val sending = ConcurrentMap<String, Mutex>()
 
@@ -644,6 +650,7 @@ class SongFiles(
                             book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting - went.toSet() + unsent.filter { card -> card.campId != null }, asked = it.asked - unsent.map { card -> card.friendId }.toSet()) else it })
                         } != null || unsent.isEmpty()
                         withContext(Dispatchers.IO) { phone.sendLater(made.file) }
+                        if (campId != null) phone.sendFirst(made.file)
                         // Neither gone nor kept for the upload (Grok review): no send, so the Camp sends it again.
                         if (kept) SendAnswer.SENT else SendAnswer.NO_ANSWER
                     }
@@ -686,6 +693,7 @@ class SongFiles(
                 FileGrant.FULL, FileGrant.NO_ANSWER -> left += friend
             }
         }
+        if (now.any { (_, card, file) -> card.campId != null && !file.done }) phone.sendFirst(sent.fileId)
         for ((friend, card, file) in now) {
             // One that could not go: a Camp's waits with the upload (c5), its friend no longer waited for, as [send]'s (Grok
             // review); once it is uploaded, or not kept for it either, a new file for them (Grok review).
@@ -1368,12 +1376,12 @@ class SongFiles(
 
     /**
      * [turn] taken again by a run that holds [fileId]'s lock, which a Camp's own run waits for: once a Camp needs the song it
-     * goes on without a turn, as the Camp's would.
+     * goes on without a turn, as the Camp's would, and so once the player reads it.
      */
     private suspend fun takeAgain(turn: FileTurn, fileId: String, arrival: SongArrival) = coroutineScope {
         val taking = launch { turn.take() }
         val camp = launch {
-            combine(wanted, arrival.moved) { wanted, _ -> fileId in wanted || campLive(fileId) || arrival.failed }.first { it }
+            combine(wanted, opened, arrival.moved) { wanted, opened, _ -> fileId in wanted || fileId in opened || campLive(fileId) || arrival.failed }.first { it }
             taking.cancel()
         }
         taking.join()
@@ -1947,6 +1955,7 @@ class SongFiles(
 
     /** The song file [fileId] as the player reads it: arriving, or saved; null for none. */
     fun source(fileId: String): RecordSource? {
+        opened.update { it + fileId }
         streams[fileId]?.let { return it.second }
         arrivals[fileId]?.let { arrival ->
             // One whose run stopped (a stalled upload, c5) goes on as the Camp reads it, not at its job's backoff (council).

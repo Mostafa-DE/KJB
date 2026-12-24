@@ -28,7 +28,8 @@ internal enum class FileNetwork { NONE, METERED, WIFI }
  * way is finished, and the run goes on from there. A run to be tried again waits a minute, then twice as long each time, up
  * to an hour. [AT_ONCE] move bytes at a time, uploads and downloads together, nearly in the order they were asked for, as each
  * runner gets in line on its own. One that only waits, for an answer or for a part not uploaded yet, gives its place back and
- * gets in line again ([Turn]). A Camp's download is not among them, as [SongFiles.fetch] runs it.
+ * gets in line again ([Turn]). A Camp's files are not among them: its download is run by [SongFiles.fetch], and its upload
+ * goes past the line ([send]).
  */
 internal class SongFileJobs(
     private val scope: CoroutineScope,
@@ -42,8 +43,11 @@ internal class SongFileJobs(
 ) {
     private data class Transfer(val fileId: String, val sending: Boolean)
 
-    private class Runner(wifiOnly: Boolean) {
+    private class Runner(wifiOnly: Boolean, first: Boolean) {
         val wifiOnly = MutableStateFlow(wifiOnly)
+
+        /** A Camp needs it: it takes no place among the [AT_ONCE], also when it is asked for again without the Camp. */
+        val first = MutableStateFlow(first)
         var job: Job? = null
 
         /** Its run under way began on Wi-Fi only. */
@@ -73,11 +77,15 @@ internal class SongFileJobs(
      */
     fun receive(fileId: String, wifiOnly: Boolean, follow: Boolean) = ask(Transfer(fileId, sending = false), wifiOnly, follow)
 
-    /** [fileId]'s upload, on any network: one waiting starts again now, one running goes on. */
-    fun send(fileId: String) = ask(Transfer(fileId, sending = true), wifiOnly = false, follow = false)
+    /**
+     * [fileId]'s upload, on any network: one waiting starts again now, one running goes on. [first]: with no place among the
+     * [AT_ONCE], one in line for it too.
+     */
+    fun send(fileId: String, first: Boolean = false) = ask(Transfer(fileId, sending = true), wifiOnly = false, follow = false, first)
 
-    private fun ask(transfer: Transfer, wifiOnly: Boolean, follow: Boolean) = synchronized(lock) {
+    private fun ask(transfer: Transfer, wifiOnly: Boolean, follow: Boolean, first: Boolean = false) = synchronized(lock) {
         val now = runners[transfer]
+        if (first) now?.first?.value = true
         if (now?.running == true) {
             if (wifiOnly && now.beganOnWifi) now.wifiOnly.value = true
             if (follow || (wifiOnly && !now.wifiOnly.value)) now.next = wifiOnly else now.wifiOnly.value = wifiOnly
@@ -85,7 +93,7 @@ internal class SongFileJobs(
             now.wifiOnly.value = wifiOnly
         } else {
             now?.job?.cancel()
-            val runner = Runner(wifiOnly)
+            val runner = Runner(wifiOnly, first || now?.first?.value == true)
             runners[transfer] = runner
             runner.job = scope.launch {
                 try {
@@ -102,7 +110,7 @@ internal class SongFileJobs(
         while (true) {
             combine(network, open, runner.wifiOnly) { network, open, wifiOnly -> open && network.takes(wifiOnly) }.first { it }
             synchronized(lock) { runner.queued = true }
-            val turn = Turn()
+            val turn = Turn(runner.first)
             val step = try {
                 turn.take()
                 synchronized(lock) {
@@ -168,8 +176,8 @@ internal class SongFileJobs(
 
     private fun FileNetwork.takes(wifiOnly: Boolean): Boolean = this == FileNetwork.WIFI || (this == FileNetwork.METERED && !wifiOnly)
 
-    /** One run's place among the [AT_ONCE], for one coroutine at a time. */
-    private inner class Turn : FileTurn {
+    /** One run's place among the [AT_ONCE], for one coroutine at a time; none for one that goes [first]. */
+    private inner class Turn(private val first: StateFlow<Boolean>) : FileTurn {
         private var held = false
 
         override fun leave() {
@@ -180,9 +188,19 @@ internal class SongFileJobs(
         }
 
         override suspend fun take() {
-            if (!held) {
-                turns.acquire()
-                held = true
+            if (!held && !first.value) {
+                coroutineScope {
+                    val taking = launch {
+                        turns.acquire()
+                        held = true
+                    }
+                    val past = launch {
+                        first.first { it }
+                        taking.cancel()
+                    }
+                    taking.join()
+                    past.cancel()
+                }
             }
             // KJB may have left the front meanwhile; no other could go on then either.
             open.first { it }

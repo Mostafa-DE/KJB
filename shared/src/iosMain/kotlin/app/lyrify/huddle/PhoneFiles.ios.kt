@@ -137,6 +137,8 @@ internal class IosPhoneFiles(
 
     override fun sendLater(fileId: String) = jobs.send(fileId)
 
+    override fun sendFirst(fileId: String) = jobs.send(fileId, first = true)
+
     override suspend fun wifiOnly(): Boolean = settings.first().huddle.wifiOnly
 
     override suspend fun askFirst(): Boolean = settings.first().huddle.askFirst
