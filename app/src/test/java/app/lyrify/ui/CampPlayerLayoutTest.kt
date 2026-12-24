@@ -52,6 +52,7 @@ import app.lyrify.huddle.ClockSample
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.sync.Mutex
@@ -247,6 +248,9 @@ class CampPlayerLayoutTest {
     private val state = Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, true, lantern, "h-lantern", members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk")))
     private val hosting = CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state, ownQueue = true)
     private val member = CampView(CampPhase.LISTENING, "camp-1", "f-kit", "Kit", state)
+
+    /** [member] with Wren let control: "You and others" shows once Huddle's state, with its friends, reached the screen. */
+    private val memberInControl = member.copy(state = state.copy(members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren", controls = true)))
 
     private fun ui(path: String): PlayerUi {
         val book = QueueBook().play(listOf(SongRef(path)), 0, QueueSource(SourceKind.CAMP, "camp-1", "Kit"), now = 1).book
@@ -2359,9 +2363,12 @@ class CampPlayerLayoutTest {
             compose.onNodeWithContentDescription(sharedWords("camp_react")).performClick()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertExists()
             friends(kit.copy(level = Messages.LYRICS_LEVEL - 1))
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag(CAMP_PICKER_TAG).fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithContentDescription(sharedWords("camp_react_close")).assertDoesNotExist()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
             friends(kit)
+            // The button is back, whichever of the two it says.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_react")) or hasContentDescription(sharedWords("camp_react_close"))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription(sharedWords("camp_react")).assertExists()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
         } finally {
@@ -3052,19 +3059,21 @@ class CampPlayerLayoutTest {
 
     /**
      * The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. The
-     * app's start of them, once as they are made, drops a Camp's temporary copies and rows with no time (at = 0), so they
-     * are set once it ran.
+     * app's start of them, once as they are made, drops a Camp's temporary copies and rows with no time (at = 0), and
+     * the end of a Camp left before drops temporary copies too, so they are set once both ran.
      */
     private fun incoming(files: Map<String, IncomingFile>) {
         val graph = HuddleGraph.files(compose.activity)
-        compose.waitUntil("the start of the app's song files", 30_000) {
+        val ending = SongFiles::class.java.getDeclaredField("ending").apply { isAccessible = true }
+        compose.waitUntil("the start of the app's song files and the end of the last Camp's", 30_000) {
             shadowOf(Looper.getMainLooper()).idle()
-            HuddleGraph.filesStart?.isCompleted == true
+            HuddleGraph.filesStart?.isCompleted == true && (ending.get(graph) as Job?)?.isCompleted != false
         }
         val unread = SongFiles::class.java.getDeclaredField("unstarted").apply { isAccessible = true }.getBoolean(graph)
         assertFalse("the song files' start ended without having read their book: it would run again and drop these", unread || HuddleGraph.filesStart!!.isCancelled)
         runBlocking { graph.putIncoming(files.values.toList()) }
         compose.waitForIdleAnyTime()
+        assertEquals("the song files set, still there", files.keys, graph.incoming.value.keys)
     }
 
     /** Sense audit M-7: a live Camp plays at its own speed and never moves to or loops a part (PlaybackExtras.kt). */
@@ -3610,8 +3619,7 @@ class CampPlayerLayoutTest {
         inTheAppsCamp(listOf(friend)) { moments ->
             camp(hosting)
             compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
-            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
+            picksAuk()
             compose.onNode(hasText(sharedWords("camp_pass_to", "Auk")) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(5_000) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -3658,12 +3666,18 @@ class CampPlayerLayoutTest {
         runBlocking { camp.received(who, Message.CampSignal("m-join", 0, "camp-1", CampSignalType.JOIN)) }
     }
 
+    /** Auk picked on the sheet shown, once Huddle's friends reached it: after its first frame. */
+    private fun picksAuk() {
+        val auk = hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
+        compose.waitUntil(10_000) { compose.onAllNodes(auk).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(auk).performScrollTo().performClick()
+    }
+
     /** The End sheet's Pass the mic to Auk: no toast, neither handed nor kept, once the IO thread had its moment. */
     private fun passTheMicSaysNothing() {
         val activity = compose.activity
         compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
+        picksAuk()
         compose.onNode(hasText(sharedWords("camp_pass_to", "Auk")) and hasClickAction()).performScrollTo().performClick()
         saysNothing()
     }
@@ -3684,8 +3698,9 @@ class CampPlayerLayoutTest {
         val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
         var sheet by mutableStateOf<CampSheet?>(CampSheet.Settings)
         inTheAppsCamp(listOf(kit)) { moments ->
-            camp(member)
+            camp(memberInControl)
             compose.setContent { Shell(1f) { CampSheetsHost(sheet) { sheet = it } } }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(sharedWords("camp_control_you_others"))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText(sharedWords("camp_leave_camp")) and hasClickAction()).performScrollTo().performClick()
             compose.runOnIdle { assertEquals(CampSheet.Leave, sheet) }
             val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleStorage
@@ -3744,6 +3759,8 @@ class CampPlayerLayoutTest {
         inTheAppsCamp(listOf(kit)) {
             player()
             camp(member)
+            // Its social side shows once Huddle's friends reached the row.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_suggest_song"))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_leave)).performClick()
             compose.waitForIdle()
             compose.onNodeWithText(sharedWords("camp_say_goodbye")).assertExists()
@@ -3786,8 +3803,7 @@ class CampPlayerLayoutTest {
             camp(hosting)
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
             compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
-            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
+            picksAuk()
             compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(10_000) { noted.next.isNotEmpty() }
             assertTrue(noted.next.single().path.endsWith(TITLE))
@@ -4110,8 +4126,10 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.CAMP_LEVEL)
         inTheAppsCamp(listOf(kit)) {
-            camp(member)
+            camp(memberInControl)
             compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+            // With no friends read yet there is no Say Hi either.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_control_you_others"))).fetchSemanticsNodes().isNotEmpty() }
             said(CampMoment.Joined("camp-1", "s-auk"))
             compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription("Auk's in 🤘"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText(sharedWords("camp_say_hi")), useUnmergedTree = true).assertDoesNotExist()
@@ -4265,8 +4283,7 @@ class CampPlayerLayoutTest {
             val said = (1..2).map {
                 toasts.current?.dismiss()
                 compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
-                compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
+                picksAuk()
                 compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
                 compose.waitUntil(10_000) {
                     shadowOf(Looper.getMainLooper()).idle()
