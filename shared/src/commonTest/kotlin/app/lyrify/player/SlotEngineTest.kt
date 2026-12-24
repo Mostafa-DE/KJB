@@ -51,6 +51,15 @@ class SlotEngineTest {
         /** The node sample a slot played now starts on. */
         var nodeNow = 0L
 
+        /** How long after its schedule a slot can sound: played sooner, it starts that late. */
+        var prepareMs = 0L
+        private var rate = 1f
+        private val on = mutableSetOf<Int>()
+
+        /** Per slot, the frames of its last segment, and when that was scheduled. */
+        private val lengths = mutableMapOf<Int, Long>()
+        private val scheduledNs = mutableMapOf<Int, Long>()
+
         private fun name(path: String) = path.substringAfterLast('/').take(2)
 
         override fun open(path: String): SongFormat? {
@@ -62,16 +71,20 @@ class SlotEngineTest {
             val call = "schedule $slot ${name(path)} from $fromFrame"
             calls += call
             held += Triple(slot, call, done)
+            lengths[slot] = (formats[path]?.frames ?: 0) - fromFrame
+            scheduledNs[slot] = nowNs
         }
 
         override fun play(slot: Int, atNodeFrame: Long?): Long {
             calls += "play $slot ${atNodeFrame?.let { "at node $it" } ?: "now"}"
             running = !refuses
+            on += slot
             return (atNodeFrame ?: nodeNow).also { starts[slot] = it }
         }
 
         override fun stop(slot: Int) {
             calls += "stop $slot"
+            on -= slot
             held.removeAll { it.first == slot }
         }
 
@@ -81,6 +94,7 @@ class SlotEngineTest {
 
         override fun setRate(rate: Float, pitch: Float, keepPitch: Boolean) {
             calls += "rate $rate $pitch $keepPitch"
+            this.rate = rate
         }
 
         override fun lastRender(slot: Int): Render? = renders[slot]
@@ -128,6 +142,23 @@ class SlotEngineTest {
             val at = held.indexOfFirst { it.first == slot }
             assertTrue(at >= 0, "nothing scheduled on slot $slot")
             posted += held.removeAt(at).third
+        }
+
+        /** [ms] on, at 48 kHz and the rate set: each slot playing rendered them, and a segment then at its end is told. */
+        fun advance(ms: Long) {
+            nowNs += ms * 1_000_000
+            if (!running) return
+            nodeNow += (ms * 48 * rate).toLong()
+            on.forEach { slot ->
+                if (nowNs < scheduledNs.getValue(slot) + prepareMs * 1_000_000) {
+                    starts[slot] = maxOf(starts.getValue(slot), nodeNow)
+                    return@forEach
+                }
+                val frame = nodeNow - starts.getValue(slot)
+                renders[slot] = Render(frame, nodeNow, nowNs)
+                if (frame >= lengths.getValue(slot) && scheduled(slot).isNotEmpty()) finish(slot)
+            }
+            deliver()
         }
 
         /** The completions posted run on the main thread. */

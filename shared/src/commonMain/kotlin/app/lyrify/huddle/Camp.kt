@@ -5544,7 +5544,7 @@ class Camp(
  */
 private const val SEEK_OVER_MS: Long = 400
 const val SPEED_FROM_MS: Long = 50
-private const val CORRECT_FROM_MS: Long = 60
+internal const val CORRECT_FROM_MS: Long = 60
 private const val FASTER_FROM_MS: Long = 150
 private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f

@@ -40,7 +40,7 @@ class QueuePlaceTest {
     private val picked = QueueSource(SourceKind.PICKED, "picked:1", "")
 
     /** `queues.json` and `playback.json` in memory, kept across a restart and read back as [QueueFiles] reads them. */
-    private class Files : QueueStorage {
+    internal class Files : QueueStorage {
         var book = QueueBook()
         var place: PlaybackPlace? = null
 

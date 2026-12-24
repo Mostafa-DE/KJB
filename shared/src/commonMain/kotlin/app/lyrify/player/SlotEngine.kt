@@ -141,6 +141,13 @@ class SlotEngine(
 
     private var items: List<Projected> = emptyList()
     private var current: Segment? = null
+        set(value) {
+            field = value
+            value?.let { opened = it }
+        }
+
+    /** The song last scheduled, kept through a pause. */
+    private var opened: Segment? = null
     private var next: Segment? = null
 
     /** The song playing scheduled for a held start on a graph that renders: let go, only its slot starts. */
@@ -193,6 +200,23 @@ class SlotEngine(
             entry(::promoteIfStarted)
             return current?.let { rendered(it) } != null
         }
+
+    /** Whether the song sounds from the speaker since the last start: [isPlaying], and [positionMs] moves. */
+    val isHeard: Boolean
+        get() {
+            entry(::promoteIfStarted)
+            val segment = current ?: return false
+            return rendered(segment)?.let { heard(segment, it, graph.pathDelayUs) > segment.fromFrame } == true
+        }
+
+    /** The song's length as its file has it; 0 till it was opened to play. */
+    val durationMs: Long
+        get() {
+            entry(::promoteIfStarted)
+            return opened?.takeIf { it.uid == currentUid() }?.let { it.format.frames * 1000 / it.format.sampleRate } ?: 0
+        }
+
+    val speed: Float get() = rate
 
     var volume: Float = 1f
         set(value) {
@@ -539,6 +563,7 @@ class SlotEngine(
         val item = items.getOrNull(currentIndex) ?: return
         val format = graph.open(item.song.path)
         if (format == null) {
+            opened = null
             failedInARow++
             val at = nextIndex()
             tell { onError(SlotError.UNREADABLE, at) }
