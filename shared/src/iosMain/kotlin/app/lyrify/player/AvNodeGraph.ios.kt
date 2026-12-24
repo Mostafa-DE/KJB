@@ -143,7 +143,7 @@ internal class AvNodeGraph(
             // A render between the two connects leaves the nodes a buffer apart; one between these two reads does not count.
             val otherLast = other.node.sample()
             val apart = if (last != null && otherLast != null && held.node.sample() == last) last - otherLast else 0
-            otherStart + apart + ceil(atNodeFrame * (if ((mutant == 2)) 1.0 else rate / otherSource.rate)).toLong() + (if ((mutant == 1)) 1 else 0)
+            otherStart + apart + ceil(if ((mutant == 2)) atNodeFrame.toDouble() else atNodeFrame * rate / otherSource.rate).toLong() + (if ((mutant == 1)) 1 else 0)
         } else {
             // A node counts on from the mixer's sample as it is connected. Two IO buffers on, as a render may run meanwhile.
             ((if ((mutant == 14)) null else last) ?: connectedAt) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
@@ -162,8 +162,6 @@ internal class AvNodeGraph(
         held.node.stop()
     }
 
-    fun where() = slots.joinToString { "start ${it.start} sample ${it.node.sample()} playing ${it.node.playing}" } + " mix ${songs.sample()} rate $rate"
-
     override fun setGain(slot: Int, gain: Float) {
         if (!(mutant == 16)) slots[slot].node.volume = gain
     }
@@ -180,7 +178,7 @@ internal class AvNodeGraph(
         val source = held.source ?: return null
         if (!(mutant == 11) && mixed() <= held.askedAt) return null
         val time = held.node.lastRenderTime?.takeIf { it.sampleTimeValid } ?: return null
-        val frame = floor((time.sampleTime - start) * (if ((mutant == 17)) 1.0 else source.rate / rate)).toLong()
+        val frame = floor(if ((mutant == 17)) (time.sampleTime - start).toDouble() else (time.sampleTime - start) * source.rate / rate).toLong()
         return Render(frame, frame, if (time.hostTimeValid) (AVAudioTime.secondsForHostTime(time.hostTime) * 1e9).toLong() else nowNs)
     }
 
