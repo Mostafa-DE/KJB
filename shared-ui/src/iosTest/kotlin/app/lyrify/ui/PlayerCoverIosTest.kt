@@ -3,6 +3,8 @@ package app.lyrify.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -37,6 +39,7 @@ import app.lyrify.player.SongsTabSource
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
+import kotlin.math.abs
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,6 +60,7 @@ class PlayerCoverIosTest {
     private var shown by mutableStateOf<Song?>(song)
     private var book by mutableStateOf<BookNow?>(null)
     private var chapters = 0
+    private var ground = Color.Unspecified
 
     @BeforeTest
     fun covers() {
@@ -69,7 +73,8 @@ class PlayerCoverIosTest {
         val ui = PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, shown, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = Library.of(listOf(song), Settings()))
         CompositionLocalProvider(LocalNavigator provides nav) {
             LyrifyTheme {
-                Box {
+                ground = MaterialTheme.colorScheme.background
+                Box(Modifier.fillMaxSize().background(ground)) {
                     Backdrop(song.path, null)
                     Column { TitleAndLinks(ui, LibrarySettings(), book, onChapters = { chapters++ }) }
                 }
@@ -99,7 +104,8 @@ class PlayerCoverIosTest {
             val glow = page[page.width / 4, page.height / 4]
             assertTrue(glow.red > glow.green + 0.2f, "the glow is $glow")
             val below = page[page.width / 4, page.height * 9 / 10]
-            assertTrue(below.red < below.green + 0.05f, "below it is $below")
+            val off = maxOf(abs(below.red - ground.red), abs(below.green - ground.green), abs(below.blue - ground.blue))
+            assertTrue(off < 0.01f, "below it is $below, the page is $ground")
         } finally {
             appCovers = IosCovers
         }
