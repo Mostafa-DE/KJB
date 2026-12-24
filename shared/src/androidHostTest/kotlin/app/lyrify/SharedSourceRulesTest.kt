@@ -147,6 +147,17 @@ class SharedSourceRulesTest {
     }
 
     @Test
+    fun `a pattern that names letters or symbols is asked through regexText`() {
+        val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main")).filter { namesLetters(it.readText()) }
+            .map { "${it.name}: ask its \\p{..} pattern through regexText or String.cut (Platform.kt)" }
+        assertEquals(emptyList<String>(), found)
+        assertTrue(namesLetters("val WORD = Regex(\"[^\\\\p{L}]\")\nval a = WORD.find(text)"))
+        assertTrue(namesLetters("val HIDDEN = Regex(\"\\\\P{Cf}\")"))
+        assertEquals(false, namesLetters("val WORD = Regex(\"\\\\p{L}\")\nval a = text.cut(WORD)"))
+        assertEquals(false, namesLetters("val YEAR = Regex(\"\\\\p{Nd}{4}[\\\\p{Z}]\") // \\\\p{L}"))
+    }
+
+    @Test
     fun `every source set the iPhone compiles is read, Android's are not`() {
         listOf("commonMain", "commonTest", "appleMain", "iosArm64Main", "iosTest", "androidMain", "androidHostTest").forEach { folder.newFolder(it).resolve("$it.kt").createNewFile() }
         assertEquals(listOf("appleMain.kt", "commonMain.kt", "commonTest.kt", "iosArm64Main.kt", "iosTest.kt"), iosSources(folder.root).map { it.name })
@@ -160,6 +171,12 @@ class SharedSourceRulesTest {
         assertTrue("run from the shared module: no source set in ${src.absolutePath}", sets.isNotEmpty())
         return sets.flatMap { set -> set.walkTopDown().filter { it.isFile && it.extension == "kt" } }
     }
+
+    /**
+     * Whether [text] has a pattern by a kind of character (but digits and spaces) and never asks one through regexText or
+     * cut: the iPhone's Regex takes an emoji for a letter (Platform.kt). By file, so a second pattern in it is not seen.
+     */
+    private fun namesLetters(text: String): Boolean = codeOf(text).let { CATEGORY.containsMatchIn(it) && !REGEX_TEXT.containsMatchIn(it) }
 
     /** The patterns [text] breaks; a bare `@Volatile` is the JVM's unless the file imports Kotlin's common one. */
     private fun broken(text: String, imports: Regex = IMPORTS): List<String> {
@@ -220,6 +237,9 @@ class SharedSourceRulesTest {
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")
         val COMMON_VOLATILE = Regex("""(?m)^\s*import\s+kotlin\.concurrent\.Volatile\b""")
+
+        val CATEGORY = Regex("""\\[pP]\{(?!Nd}|Z})""")
+        val REGEX_TEXT = Regex("""\bregexText\(|\.cut\(""")
 
         /** A declaration with the annotations and modifiers before it, and its name. */
         val DECLARATION = Regex(

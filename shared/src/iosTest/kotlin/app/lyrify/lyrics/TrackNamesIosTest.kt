@@ -1,7 +1,9 @@
 package app.lyrify.lyrics
 
 import app.lyrify.cut
+import app.lyrify.library.ArtistSplitter
 import app.lyrify.regexText
+import app.lyrify.settings.ArtistSplit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -16,6 +18,7 @@ class TrackNamesIosTest {
     @Test
     fun aRareKanjiBeforeAMarkIsALetter() {
         assertEquals("\uD840\uDC0B@home", TrackNames.cleanTitle("\uD840\uDC0B@home"))
+        assertEquals(listOf("\uD840\uDC0Bfeat. Auk"), ArtistSplitter(ArtistSplit()).names("\uD840\uDC0Bfeat. Auk"))
     }
 
     /** Why [regexText] is there: once this fails, Kotlin's own patterns read them right and it can go. */

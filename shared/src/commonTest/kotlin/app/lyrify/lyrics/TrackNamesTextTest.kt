@@ -71,6 +71,8 @@ class TrackNamesTextTest {
         assertEquals(null, TrackNames.fileTitle("\uD83E\uDD0D.mp3"))
         assertEquals("\uD840\uDC0B", TrackNames.fileTitle("05-\uD840\uDC0B.mp3"))
         assertEquals(listOf("Paper Lantern"), TrackNames.looseQueries("Paper \uD83E\uDDE1 Lantern", null))
+        // The same patterns in a lyrics line: the kanji stays, a hidden tag character goes.
+        assertEquals(listOf(LrcLine(1_000, "\uD840\uDC0B \uD83E\uDD0D")), LrcFormat.parseLrclib("[00:01.00]\uD840\uDC0B \uD83E\uDD0D\uDB40\uDC67"))
     }
 
     @Test

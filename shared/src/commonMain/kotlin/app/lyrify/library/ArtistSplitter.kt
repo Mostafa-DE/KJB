@@ -1,5 +1,6 @@
 package app.lyrify.library
 
+import app.lyrify.regexText
 import app.lyrify.settings.ArtistSplit
 
 /**
@@ -120,7 +121,7 @@ class ArtistSplitter(rules: ArtistSplit) {
     }
 
     /** Where [text] holds a never-split name, in order and apart. */
-    private fun exceptions(text: String): List<IntRange> = exception?.findAll(text)?.map { it.range }?.toList().orEmpty()
+    private fun exceptions(text: String): List<IntRange> = exception?.findAll(regexText(text))?.map { it.range }?.toList().orEmpty()
 
     /** Text cut out of a tag at [range]: a separator, which [splits] it, or a bracketed credit's closing bracket, dropped. */
     private class Cut(val range: IntRange, val splits: Boolean)
@@ -133,7 +134,7 @@ class ArtistSplitter(rules: ArtistSplit) {
         val separator = separator ?: return emptyList()
         val kept = exceptions(text)
         val cuts = ArrayList<Cut>()
-        for (match in separator.findAll(text)) {
+        for (match in separator.findAll(regexText(text))) {
             if (kept.any { it.first <= match.range.last && match.range.first <= it.last }) continue
             cuts += Cut(match.range, splits = true)
             // Marks alone make a pattern with no bracket group to ask for.
@@ -173,7 +174,7 @@ class ArtistSplitter(rules: ArtistSplit) {
         fun separatorPattern(separators: List<String>): Regex? {
             val (words, marks) = separators.map(String::trim).filter(String::isNotEmpty).distinct().partition { it.any(Char::isLetterOrDigit) }
             val wordForms = words.map(::wordPattern).sortedByDescending { it.length }
-            val markForms = marks.sortedByDescending { it.length }.map(Regex::escape)
+            val markForms = marks.sortedByDescending { it.length }.map { Regex.escape(regexText(it)) }
             val parts = listOfNotNull(
                 wordForms.takeIf { it.isNotEmpty() }?.joinToString("|", prefix = """(?:([(\[])\s*)?(?:""", postfix = ")"),
                 markForms.takeIf { it.isNotEmpty() }?.joinToString("|"),
@@ -187,7 +188,7 @@ class ArtistSplitter(rules: ArtistSplit) {
          */
         fun wordPattern(word: String): String {
             val stem = word.removeSuffix(".").trim()
-            val body = stem.split(Regex("""\s+""")).joinToString("""\s+""", transform = Regex::escape)
+            val body = stem.split(Regex("""\s+""")).joinToString("""\s+""", transform = { Regex.escape(regexText(it)) })
             val start = if (stem.first().isLetterOrDigit()) WORD_START else ""
             val end = if (stem.last().isLetterOrDigit()) """(?:\.|$WORD_END)""" else ""
             return start + body + end
@@ -196,7 +197,7 @@ class ArtistSplitter(rules: ArtistSplit) {
         /** Any one of [exceptions] as a whole name, the longest first. */
         fun exceptionPattern(exceptions: List<String>): Regex? = exceptions.map(String::trim).filter(String::isNotEmpty).distinct()
             .sortedByDescending { it.length }
-            .map { name -> (if (name.first().isLetterOrDigit()) WORD_START else "") + Regex.escape(name) + (if (name.last().isLetterOrDigit()) WORD_END else "") }
+            .map { name -> (if (name.first().isLetterOrDigit()) WORD_START else "") + Regex.escape(regexText(name)) + (if (name.last().isLetterOrDigit()) WORD_END else "") }
             .takeIf { it.isNotEmpty() }
             ?.let { Regex(it.joinToString("|"), RegexOption.IGNORE_CASE) }
     }
