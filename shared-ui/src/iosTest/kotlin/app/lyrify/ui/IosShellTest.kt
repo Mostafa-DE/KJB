@@ -168,7 +168,6 @@ class IosShellTest {
         assertTrue(read)
         assertNull(matcher)
     }
-}
 
     @Test
     fun huddleOpensFromAHeaderOnItsNameStepAndANameShowsTheEmptyHuddleWithNoCampToStart() = runComposeUiTest {

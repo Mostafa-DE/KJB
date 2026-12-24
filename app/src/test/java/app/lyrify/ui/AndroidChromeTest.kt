@@ -197,11 +197,11 @@ class AndroidChromeTest {
         val ui = uiSources().associate { it.name to it.readText() }
         val uses = ui.mapValues { (_, text) -> Regex("MainTopBar\\(").findAll(text).count() }.filterValues { it > 0 } - "Chrome.kt"
         // KJB 3.1: Queues, Favourites, Downloads and Books are roots too when the user puts them on the bar; Insights in
-        // 3.2 (changed on purpose, IN1).
+        // 3.2 (changed on purpose, IN1). Changed on purpose (U2h-a): the iPhone's roots show their header until their screens come.
         assertEquals(
             mapOf(
                 "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueueScreens.kt" to 1, "CollectionScreens.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
-                "ListeningScreen.kt" to 1, "HuddleScreen.kt" to 1,
+                "ListeningScreen.kt" to 1, "HuddleScreen.kt" to 1, "MainViewController.kt" to 1,
             ),
             uses,
         )
@@ -351,8 +351,9 @@ class AndroidChromeTest {
         assertTrue("fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int = EQ_MS.size, gap: Color? = null)" in parts)
         // One state for the bar's dot and every header: the shell's, never a second clock that could disagree with the bar.
         assertTrue(button, "val live = LocalDockBar.current.huddleLive?.value ?: HuddleLive()" in button)
-        val ui = uiSources().map { it.readText() }
-        assertEquals(1, ui.sumOf { text -> Regex("(?<!fun )rememberHuddleLive\\(\\)").findAll(text).count() })
+        // Changed on purpose (U2h-a): once in each shell, Android's and the iPhone's.
+        val reads = uiSources().associate { it.name to Regex("(?<!fun )rememberHuddleLive\\(\\)").findAll(it.readText()).count() }.filterValues { it > 0 }
+        assertEquals(mapOf("AndroidShell.kt" to 1, "MainViewController.kt" to 1), reads)
         val shell = java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText()
         assertTrue("LocalDockBar provides DockBar(items, dot, offers, huddleLive)" in shell && "live = huddleLive.value.playing.isNotEmpty()" in shell)
         assertNull(DockBar().huddleLive)
