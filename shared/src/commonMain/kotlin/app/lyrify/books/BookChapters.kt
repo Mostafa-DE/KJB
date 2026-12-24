@@ -117,7 +117,12 @@ internal fun quickTimeChapters(file: PayloadFile): List<Chapter> {
  * a 32-bit count, then each one's start in units of 100 ns and its title in UTF-8 after its length in a byte. No ends. None
  * when the list is cut short; at most [BookState.MAX_CHAPTERS].
  */
-internal fun neroChapters(file: PayloadFile): List<Chapter> = emptyList()
+internal fun neroChapters(file: PayloadFile): List<Chapter> {
+    val boxes = Mp4Boxes(file)
+    val moov = boxes.children(0, file.size()).firstOrNull { it.type == MOOV } ?: return emptyList()
+    val udta = boxes.children(moov).firstOrNull { it.type == UDTA } ?: return emptyList()
+    return boxes.children(udta).firstOrNull { it.type == CHPL }?.let(boxes::neroList).orEmpty()
+}
 
 /** A track as [quickTimeChapters] needs it: its id, the ids its `tref/chap` names, its `mdia` box, and whether it is [sound]. */
 private class Mp4Track(val id: Long?, val chapters: List<Long>, val media: Mp4Box?, val sound: Boolean)
@@ -127,7 +132,10 @@ private class Mp4Box(val type: Int, val start: Long, val end: Long) {
     val size: Long get() = end - start
 }
 
-/** [quickTimeChapters]'s reads: box headers inside their parent and the file, at most [MAX_BOXES] of them; tables capped. */
+/**
+ * The reads of [quickTimeChapters] and [neroChapters]: box headers inside their parent and the file, at most [MAX_BOXES] of
+ * them; tables capped.
+ */
 private class Mp4Boxes(private val file: PayloadFile) {
     private val length = file.size()
     private var headersLeft = MAX_BOXES
@@ -183,6 +191,20 @@ private class Mp4Boxes(private val file: PayloadFile) {
             val (start, duration) = times[at]
             // At most MAX_CHAPTERS samples of at most 2^32 ticks each: in milliseconds, far inside a Long.
             Chapter(start * 1_000 / timescale, (start + duration) * 1_000 / timescale, text.takeIf(String::isNotEmpty))
+        }
+    }
+
+    /** The chapters a `chpl` lists; none unless it holds every one it counts, up to [BookState.MAX_CHAPTERS]. */
+    fun neroList(chpl: Mp4Box): List<Chapter> {
+        val count = body(chpl, 5, 4)?.int(0)?.coerceIn(0, BookState.MAX_CHAPTERS) ?: return emptyList()
+        val list = body(chpl, 9, minOf(chpl.size - 9, count * MAX_NERO_BYTES).toInt()) ?: return emptyList()
+        var at = 0
+        return List(count) {
+            val title = at + 9
+            if (title > list.size) return emptyList()
+            val end = title + (list[title - 1].toInt() and 0xFF)
+            if (end > list.size) return emptyList()
+            Chapter(list.long(at) / 10_000, 0, list.decodeToString(title, end)).also { at = end }
         }
     }
 
@@ -301,6 +323,9 @@ private class Mp4Boxes(private val file: PayloadFile) {
 
         /** A title's bytes read, past [BookState.MAX_TITLE] characters in any encoding. */
         const val MAX_TEXT_BYTES: Int = 1_024
+
+        /** A `chpl`'s largest chapter: its start, its title's length and 255 bytes of title. */
+        const val MAX_NERO_BYTES: Long = 8L + 1 + 255
     }
 }
 
@@ -331,6 +356,8 @@ private val TRAK = fourcc("trak")
 private val TKHD = fourcc("tkhd")
 private val TREF = fourcc("tref")
 private val CHAP = fourcc("chap")
+private val UDTA = fourcc("udta")
+private val CHPL = fourcc("chpl")
 private val MDIA = fourcc("mdia")
 private val MDHD = fourcc("mdhd")
 private val HDLR = fourcc("hdlr")
