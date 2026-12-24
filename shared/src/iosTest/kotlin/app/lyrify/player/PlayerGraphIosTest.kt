@@ -46,6 +46,9 @@ class PlayerGraphIosTest {
         setPlayWhenReady(true)
     }
 
+    /** The place `playback.json` holds; null before there is one. */
+    private fun storedMs(): Long? = (folder / "playback.json").takeIf(FileSystem.SYSTEM::exists)?.let { PlaybackJson.decode(FileSystem.SYSTEM.read(it) { readUtf8() })?.positionMs }
+
     @AfterTest
     fun close() {
         closed()
@@ -86,13 +89,24 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a pause before the first tick stores its place too`() {
+        val player = player()
+        player.playBoth()
+        output.render(20)
+        player.setPlayWhenReady(false)
+        val at = player.engine.positionMs
+        assertTrue(at > 50, "paused at $at ms")
+        until("the place stored") { storedMs() == at }
+    }
+
+    @Test
     fun `a new player goes on from the song and place the one before it paused at`() {
         val first = player()
         first.playBoth()
         until("in the second song") { first.engine.index == 1 && first.engine.positionMs > 50 }
         first.setPlayWhenReady(false)
         val at = first.engine.positionMs
-        until("the place stored") { first.core.place.value?.positionMs == at && FileSystem.SYSTEM.exists(folder / "playback.json") }
+        until("the place stored") { storedMs() == at }
         closed()
 
         val second = player()

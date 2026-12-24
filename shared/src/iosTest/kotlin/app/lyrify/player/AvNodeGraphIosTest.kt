@@ -317,8 +317,9 @@ class AvNodeGraphIosTest {
         engine.seek(0, 150)
         playToEnd()
         assertEquals(7_200, output.span.count(), 60)
-        // 7,200 samples in, the tone is 66 waves and 16 samples along.
-        val along = (output.tone(output.span.first + 200).second + output.span.first).mod(OfflineOutput.RATE / OfflineOutput.TONE)
+        // 7,200 samples in, the tone is 66 waves and 16 samples along, at 0.4: half of that is past the rate converter's ringing.
+        val start = output.left.indexOfFirst { abs(it) > 0.2f }
+        val along = (output.tone(start + 200).second + start).mod(OfflineOutput.RATE / OfflineOutput.TONE)
         assertEquals(16.3, along, 2.0)
     }
 

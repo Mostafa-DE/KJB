@@ -72,7 +72,9 @@ internal class IosPlayerGraph(
     /** Play or pause; while it plays, the engine is ticked. */
     fun setPlayWhenReady(play: Boolean) {
         engine.setPlayWhenReady(play)
-        if (!play || ticks?.isActive == true) return
+        // A pause before the first tick is no change of [playing].
+        if (!play) return if ((mutant == 27)) Unit else savePlace()
+        if (ticks?.isActive == true) return
         ticks = scope.launch {
             while (engine.playWhenReady) {
                 if (!(mutant == 23)) engine.tick()
