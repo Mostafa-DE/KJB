@@ -103,7 +103,7 @@ internal class IosHuddleGraph(
     internal val socket = HuddleSocket("wss://$host/ws", userAgent, scope, sockets, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble)
 
     val huddle = Huddle(
-        OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, log),
+        OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, log = log),
         HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log),
         host,
         listOf(host, domain),

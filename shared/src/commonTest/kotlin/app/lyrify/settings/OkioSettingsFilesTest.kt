@@ -1,12 +1,6 @@
 package app.lyrify.settings
 
-import kotlin.random.Random
-import kotlin.test.AfterTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
+import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +24,13 @@ import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
 import okio.Source
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /**
  * The iPhone's settings.json ([OkioSettingsFiles]), held to what SettingsRepository and SettingsSerializer do on Android
@@ -50,8 +51,8 @@ class OkioSettingsFilesTest {
         files.deleteRecursively(folder)
     }
 
-    private fun store(at: Path = file, scope: CoroutineScope = this.scope, fileSystem: FileSystem = files) =
-        OkioSettingsFiles(fileSystem, at, folder, scope, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+    private fun store(at: Path = file, scope: CoroutineScope = this.scope, fileSystem: FileSystem = files, sync: (Path) -> Unit = ::syncFile) =
+        OkioSettingsFiles(fileSystem, at, folder, scope, clock = { 1_800_000_000_000L }, sync) { line -> log.update { it + line } }
 
     /** The file as a phone locked since its restart has it: no read of it works while [refuses] throws; each is told to [asked]. */
     private inner class Locked(private val asked: () -> Unit = {}, var refuses: (() -> Throwable)?) : ForwardingFileSystem(files) {
@@ -182,6 +183,30 @@ class OkioSettingsFilesTest {
         val store = store(scope = backgroundScope, fileSystem = Locked { IllegalStateException("a bug") })
         assertIs<IllegalStateException>(runCatching { store.settings.first() }.exceptionOrNull())
         assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `each write of settings_json is on storage before it takes the old one's place`() = runBlocking {
+        val did = MutableStateFlow<List<String>>(emptyList())
+        val moves = object : ForwardingFileSystem(files) {
+            override fun atomicMove(source: Path, target: Path) {
+                did.update { it + "move ${source.name} ${target.name}" }
+                super.atomicMove(source, target)
+            }
+        }
+        val store = store(fileSystem = moves, sync = { path -> did.update { it + "sync ${path.name} ${files.read(path) { readUtf8() }}" } })
+        assertTrue(store.update { asked(Settings()) })
+        assertEquals(listOf("sync settings.json.tmp ${SettingsJson.encode(asked(Settings()))}", "move settings.json.tmp settings.json"), did.value)
+    }
+
+    @Test
+    fun `a write of settings_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+        write(file, ANDROID_SETTINGS)
+        val store = store(fileSystem = files, sync = { throw IOException("not synced") })
+        assertFalse(store.update { asked(Settings()) })
+        assertEquals(4, logged.count { it == "settings not written: IOException" })
+        assertEquals(ANDROID_SETTINGS, files.read(file) { readUtf8() })
+        assertEquals(listOf("settings.json"), files.list(checkNotNull(file.parent)).map { it.name })
     }
 
     @Test

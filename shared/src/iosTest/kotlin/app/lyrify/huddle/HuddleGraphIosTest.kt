@@ -9,9 +9,11 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -113,6 +115,37 @@ class HuddleGraphIosTest {
         assertEquals("Wren", graph().huddle.state.first().name)
         assertTrue(FileSystem.SYSTEM.exists(folder / "huddle" / "huddle.json"))
         assertEquals(listOf(true, false), listOf(folder / "huddle", folder).map(::excluded), "only huddle.json's folder is left out of backups")
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a huddle_json not to be read yet is asked nothing for and nothing is lost and its friends show once it can be read`() = runBlocking {
+        val kit = Friend("f-kit", "Kit", "out-kit", "in-kit", "ok", "ik", "join-kit", addedAt = 1)
+        val text = HuddleJson.encode(HuddleState(name = "Wren", self = "s-wren", level = Messages.LEVEL, friends = listOf(kit)))
+        val file = folder / "huddle" / "huddle.json"
+        FileSystem.SYSTEM.createDirectories(checkNotNull(file.parent))
+        FileSystem.SYSTEM.write(file) { writeUtf8(text) }
+        FileSystem.SYSTEM.createDirectories(folder / "huddle-photos")
+        FileSystem.SYSTEM.write(folder / "huddle-photos" / "f-kit.jpg") { write(ByteArray(64)) }
+        // As the phone has it before its first unlock after a restart: there, but not to be read.
+        chmod(file.toString(), 0u)
+        val huddle = graph().huddle
+        val shown = MutableStateFlow<HuddleState?>(null)
+        val screen = launch(Dispatchers.Default) { huddle.state.collect { shown.value = it } }
+        assertEquals(emptyList(), withTimeoutOrNull(5_000) { shown.first { it != null } }?.friends)
+        assertTrue(huddle.sync())
+        assertFalse(huddle.setPush("token-wren"))
+        assertEquals(emptyList(), asked)
+        assertTrue(FileSystem.SYSTEM.exists(folder / "huddle-photos" / "f-kit.jpg"))
+
+        chmod(file.toString(), 0x180u) // 0600
+        assertEquals(text, FileSystem.SYSTEM.read(file) { readUtf8() })
+        assertFalse(huddle.sync(), "Kit's mailbox is asked, offline")
+        assertTrue(asked.isNotEmpty())
+        assertEquals(listOf(kit), withTimeoutOrNull(10_000) { shown.first { it?.friends?.isNotEmpty() == true } }?.friends)
+        assertTrue(huddle.setPush("token-wren"))
+        assertEquals(listOf(kit), HuddleJson.decode(FileSystem.SYSTEM.read(file) { readUtf8() }).friends)
+        screen.cancel()
     }
 
     @Test

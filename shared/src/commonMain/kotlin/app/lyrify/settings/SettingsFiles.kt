@@ -5,17 +5,13 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.core.okio.OkioSerializer
 import androidx.datastore.core.okio.OkioStorage
+import app.lyrify.data.ReadAgain
+import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeWithRetries
+import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.retryWhen
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.withTimeoutOrNull
 import okio.BufferedSink
 import okio.BufferedSource
 import okio.FileSystem
@@ -35,38 +31,25 @@ internal class OkioSettingsFiles(
     private val backupDir: Path,
     scope: CoroutineScope,
     private val clock: () -> Long,
+    sync: (Path) -> Unit = ::syncFile,
     private val log: (String) -> Unit,
 ) : SettingsStore {
     private val store = DataStoreFactory.create(
-        storage = OkioStorage(fileSystem, JsonFile()) { file },
+        storage = OkioStorage(SyncedMoves(fileSystem, sync), JsonFile()) { file },
         corruptionHandler = ReplaceFileCorruptionHandler { Settings() },
         scope = scope,
     )
 
-    /** Counts the changes stored: the file can be read then, so [settings] waits no longer. */
-    private val stored = MutableStateFlow(0)
+    private val reads = ReadAgain()
 
-    /** Read again after a failed read for as long as it is collected: an iPhone woken before its first unlock cannot yet. */
-    override val settings: Flow<Settings> = flow {
-        var seen = stored.value
-        emitAll(
-            store.data.retryWhen { e, failures ->
-                if (e !is IOException) return@retryWhen false
-                if (failures == 0L) {
-                    log("settings unreadable: ${e::class.simpleName}, using the defaults")
-                    emit(Settings())
-                }
-                val wait = (FIRST_WAIT_MS shl failures.coerceAtMost(5).toInt()).coerceAtMost(MAX_WAIT_MS)
-                withTimeoutOrNull(wait) { stored.first { it != seen } }
-                seen = stored.value
-                true
-            },
-        )
+    override val settings: Flow<Settings> = reads.reading(store.data) { e ->
+        log("settings unreadable: ${e::class.simpleName}, using the defaults")
+        Settings()
     }
 
     override suspend fun update(change: (Settings) -> Settings): Boolean =
         writeWithRetries(onFailure = { log("settings not written: ${it::class.simpleName}") }) { store.updateData(change) }
-            .also { if (it) stored.update { count -> count + 1 } }
+            .also { if (it) reads.worked() }
 
     /** The JSON in the file, as SettingsSerializer reads and writes it on Android. */
     private inner class JsonFile : OkioSerializer<Settings> {
@@ -81,10 +64,5 @@ internal class OkioSettingsFiles(
         override suspend fun writeTo(t: Settings, sink: BufferedSink) {
             sink.write(SettingsJson.encode(t).encodeToByteArray())
         }
-    }
-
-    private companion object {
-        const val FIRST_WAIT_MS: Long = 1_000
-        const val MAX_WAIT_MS: Long = 30_000
     }
 }

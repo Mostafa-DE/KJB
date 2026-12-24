@@ -32,7 +32,7 @@ object IosSettings {
         val (store, _) = made ?: folder().let { kjb ->
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             // Left in iCloud backups on purpose: the settings hold no key, and people expect them back on a new iPhone.
-            OkioSettingsFiles(FileSystem.SYSTEM, kjb / "datastore" / "settings.json", kjb, scope, { Clock.System.now().toEpochMilliseconds() }, phoneLog) to scope
+            OkioSettingsFiles(FileSystem.SYSTEM, kjb / "datastore" / "settings.json", kjb, scope, { Clock.System.now().toEpochMilliseconds() }, log = phoneLog) to scope
         }.also { made = it }
         store
     }

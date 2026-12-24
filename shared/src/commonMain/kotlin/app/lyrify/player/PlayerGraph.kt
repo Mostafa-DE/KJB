@@ -7,9 +7,11 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.core.okio.OkioSerializer
 import androidx.datastore.core.okio.OkioStorage
+import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeSynced
 import app.lyrify.data.writeWithRetries
+import app.lyrify.syncFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -65,10 +67,11 @@ internal class OkioQueueFiles(
     scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val clock: () -> Long,
+    sync: (Path) -> Unit = ::syncFile,
     private val log: (String) -> Unit,
 ) : QueueStorage {
     private val store = DataStoreFactory.create(
-        storage = OkioStorage(fileSystem, JsonFile()) { file },
+        storage = OkioStorage(SyncedMoves(fileSystem, sync), JsonFile()) { file },
         corruptionHandler = ReplaceFileCorruptionHandler { QueueBook() },
         scope = scope,
     )
