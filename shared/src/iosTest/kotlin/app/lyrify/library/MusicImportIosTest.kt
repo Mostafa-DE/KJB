@@ -79,6 +79,17 @@ class MusicImportIosTest {
         assertTrue(NSFileManager.defaultManager.fileExistsAtPath(checkNotNull(song.path)))
     }
 
+    @Test
+    fun `a name with a backslash that Finder put in is made safe before the scan and nothing is replaced`() = runBlocking {
+        listOf("AC\\DC.mp3", "AC\\DC.lrc", "AC_DC.mp3", "Wren\\Auk/Tide\\Bell.flac", ".hid\\den.mp3").forEach { write("library/$it") }
+        graph.repository.refresh()
+
+        assertEquals(listOf("kjb-docs:/AC_DC (2).mp3", "kjb-docs:/AC_DC.mp3", "kjb-docs:/Wren_Auk/Tide_Bell.flac"), listed(3).map { it.path })
+        fun text(name: String): String = FileSystem.SYSTEM.read(temporary / "library" / name) { readUtf8() }
+        assertEquals(listOf("library/AC\\DC.mp3", "library/AC\\DC.lrc", "library/AC_DC.mp3"), listOf("AC_DC (2).mp3", "AC_DC (2).lrc", "AC_DC.mp3").map(::text))
+        assertTrue(NSFileManager.defaultManager.fileExistsAtPath("$temporary/library/.hid\\den.mp3"))
+    }
+
     /** The tags and length of what [MusicImport.export] makes of [name], and the file. */
     private suspend fun exported(name: String): Pair<Song, Path> {
         val to = temporary / "library/$name.m4a"

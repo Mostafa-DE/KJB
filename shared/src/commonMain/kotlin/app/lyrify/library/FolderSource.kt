@@ -281,7 +281,7 @@ class FolderSource(
         private const val SHORT_MS: Long = 250
         private const val MANY_HUNG: Int = 8
 
-        private const val APP_DATA: String = "Application Support"
+        const val APP_DATA: String = "Application Support"
 
         /** Can't be an Android path, which always starts with "/". */
         private const val DOCUMENTS: String = "kjb-docs:/"

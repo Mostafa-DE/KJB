@@ -38,6 +38,8 @@ import platform.AVFoundation.stringValue
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileType
+import platform.Foundation.NSFileTypeDirectory
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDomainMask
@@ -66,7 +68,40 @@ internal class IosLibraryGraph(val folder: Path, tags: TagReader, settings: Flow
         },
     )
 
-    val repository = LibraryRepository(source, settings, scope, log = phoneLog)
+    val repository = LibraryRepository(
+        object : LibrarySource by source {
+            override fun stamp(): String? {
+                renameBackslashes(folder.toString(), top = true)
+                return source.stamp()
+            }
+        },
+        settings,
+        scope,
+        log = phoneLog,
+    )
+
+    /**
+     * Gives what Finder put into the folder at [path] with a backslash in its name one both phones can have, as Okio can't
+     * name such a file, so the scan would leave it out. A song and its .lrc stay together, and nothing is ever replaced.
+     */
+    private fun renameBackslashes(path: String, top: Boolean) {
+        val manager = NSFileManager.defaultManager
+        fun isFolder(at: String): Boolean = manager.attributesOfItemAtPath(at, null)?.get(NSFileType) == NSFileTypeDirectory
+        val names = manager.contentsOfDirectoryAtPath(path, null).orEmpty().map { it as String }
+            .filterNot { it.startsWith('.') || (top && it.equals(FolderSource.APP_DATA, ignoreCase = true)) }
+        val (folders, others) = names.partition { isFolder("$path/$it") }
+        folders.forEach { renameBackslashes("$path/$it", top = false) }
+        (folders.map { it to "" } + others.map { name -> name.substringBeforeLast('.') to name.removePrefix(name.substringBeforeLast('.')) })
+            .filter { (stem, type) -> '\\' in stem && '\\' !in type }
+            .groupBy({ it.first }, { it.second })
+            .forEach { (stem, types) ->
+                val base = FileNames.safe(stem, "Song")
+                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
+                    .first { name -> types.none { manager.fileExistsAtPath("$path/$name$it") } }
+                // Refuses when something has the name by now; then the next scan tries again.
+                types.forEach { manager.moveItemAtPath("$path/$stem$it", "$path/$name$it", null) }
+            }
+    }
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()
