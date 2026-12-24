@@ -22,7 +22,7 @@ internal fun rememberAndroidUiGraph(toasts: ToastState): UiGraph {
 /**
  * waitForIdle, for a helper that also runs with no content set: there it blocks Robolectric's main thread 2 s for a root only
  * that thread could make (ui-test's ComposeRootRegistry, b/356129837), and runOnIdle with it, so only the looper's work is
- * run. Once content is set (told as setContent itself tells it) it is waitForIdle.
+ * run. Once the activity's first view is the ComposeView that setContent adds, it is waitForIdle.
  */
 internal fun AndroidComposeTestRule<*, out ComponentActivity>.waitForIdleAnyTime() {
     if (activity.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) is ComposeView) waitForIdle() else shadowOf(Looper.getMainLooper()).idle()
