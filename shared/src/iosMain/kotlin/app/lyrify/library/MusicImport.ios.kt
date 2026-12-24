@@ -37,6 +37,9 @@ import platform.MediaPlayer.MPMediaLibrary
 import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusAuthorized
 import platform.MediaPlayer.MPMediaQuery
 import platform.UniformTypeIdentifiers.UTType
+import platform.UniformTypeIdentifiers.UTTypeImage
+import platform.UniformTypeIdentifiers.UTTypeSourceCode
+import platform.UniformTypeIdentifiers.UTTypeText
 import kotlin.coroutines.resume
 
 /** A song of the Music app. */
@@ -117,8 +120,9 @@ internal class MusicImport(private val library: IosLibraryGraph) {
                     // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
                     child.startsWith('.') && child.endsWith(".icloud") -> child.removeSurrounding(".", ".icloud").let { real ->
                         val file = Picked(path, real, folders + name) { to -> download(NSURL.fileURLWithPath("$path/$real")); copy("$path/$real", to) }
-                        // With a type iOS doesn't know it may be a folder, whose songs can't be seen from here.
-                        if (file.type in FolderSource.READ || UTType.typeWithFilenameExtension(file.type)?.isDynamic() == false) listOf(file) else emptyList<Picked>().also { unread += real }
+                        // What isn't plainly a picture or a text may be a folder, whose songs can't be seen from here: R.E.M has source code's type.
+                        val plain = UTType.typeWithFilenameExtension(file.type)?.run { conformsToType(UTTypeImage) || conformsToType(UTTypeText) && !conformsToType(UTTypeSourceCode) }
+                        if (file.type in FolderSource.READ || plain == true) listOf(file) else emptyList<Picked>().also { unread += real }
                     }
                     child.startsWith('.') -> emptyList()
                     else -> list("$path/$child", folders + name, unread)
@@ -130,6 +134,7 @@ internal class MusicImport(private val library: IosLibraryGraph) {
     }
 
     private fun copy(from: String, to: Path) {
+        if (manager.attributesOfItemAtPath(from, null)?.get(NSFileType) != NSFileTypeRegular) throw IOException("no file") // a folder from iCloud named as a song is
         if (!manager.copyItemAtPath(from, to.toString(), null)) throw IOException("not copied")
         // A copy keeps the file's own date; the library's "added" is today.
         manager.setAttributes(mapOf<Any?, Any?>(NSFileCreationDate to NSDate()), to.toString(), null)

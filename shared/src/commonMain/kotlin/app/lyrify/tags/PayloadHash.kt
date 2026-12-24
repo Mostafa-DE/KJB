@@ -491,6 +491,6 @@ object PayloadHash {
 internal interface PayloadFile : Closeable {
     fun size(): Long
 
-    /** Up to [length] bytes from [at] into [into] at [offset]: how many it read, or -1 at the end of the file. */
+    /** Up to [length] bytes from [at] into [into] at [offset]: how many it read, or -1 at the end of the file. 0 reads as a broken file, as it would be asked again forever. */
     fun read(at: Long, into: ByteArray, offset: Int, length: Int): Int
 }
