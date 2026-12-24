@@ -241,7 +241,7 @@ fun SongMenuSheet(
                                             val library = ui?.library
                                             // An .m4a with chapters, a podcast or a long lone file: Mark as book is suggested, never done by
                                             // itself (books/Books.kt). The chapters are read once the sheet is open.
-                                            val chaptered by produceState(false, song?.path, library) {
+                                            val chaptered by produceState(false, song?.path, library, hasChapters != null) {
                                                 if (song != null && library != null && hasChapters != null && readsChaptersFor(song, library)) value = hasChapters(song)
                                             }
                                             val looks = remember(song, library, chaptered) { song != null && library != null && looksLikeBook(song, library, chaptered) }

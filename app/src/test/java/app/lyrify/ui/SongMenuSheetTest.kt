@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -39,6 +40,10 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.stats.FakePlayLog
+import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlayStats
+import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -50,6 +55,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
@@ -224,7 +230,45 @@ class SongMenuSheetTest {
         val sheets = SongSheets(OpenSheet.Info(lantern.ref))
         compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
         compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(text(R.string.stats_not_played)).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText(sharedWords("lib_info_last_played")).assertExists()
+        compose.onNode(hasText(sharedWords("lib_info_plays")) and hasText(text(R.string.stats_not_played))).assertExists()
+        compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(text(R.string.stats_never))).assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun songInfoCountsTheSongsPlaysAndSaysWhenTheLastWas() {
+        val yesterday = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
+        val log = FakePlayLog(List(3) { LoggedPlay(lantern.ref, yesterday - TimeUnit.DAYS.toMillis(it.toLong()), 200_000, counted = true) })
+        // The plays' figures are made once per process, over the log and library of their time: made here over this log.
+        val made = StatsGraph::class.java.getDeclaredField("stats").apply { isAccessible = true }
+        val before = made.get(StatsGraph)
+        made.set(StatsGraph, PlayStats(log, library = { (ui.state as LibraryState.Ready).library }))
+        try {
+            val sheets = SongSheets(OpenSheet.Info(lantern.ref))
+            compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
+            val times = compose.activity.resources.getQuantityString(R.plurals.stats_played_times, 3, "3")
+            compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(times).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(sharedWords("lib_info_plays")) and hasText(times)).assertExists()
+            compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(text(R.string.stats_yesterday))).assertExists()
+        } finally {
+            made.set(StatsGraph, before)
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun songInfoWritesTheFileTypeTheSameInAnyPhoneLanguage() {
+        val glass = bell.copy(ref = SongRef("/storage/emulated/0/Music/KJB test/Road Trip/Harbour Glass.aiff"), title = "Harbour Glass")
+        val songs = LibraryUi(LibraryState.Ready(Library.of(listOf(glass), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        val before = Locale.getDefault()
+        try {
+            // Turkish upper-cases "i" to a dotted "İ".
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val sheets = SongSheets(OpenSheet.Info(glass.ref))
+            compose.setContent { Shell { SongSheetsHost(sheets, songs) } }
+            compose.waitForIdle()
+            compose.onNode(hasText(sharedWords("lib_info_format")) and hasText("AIFF", substring = true)).assertExists()
+        } finally {
+            Locale.setDefault(before)
+        }
     }
 
     /** A made-up queue playing Paper Lantern, then Tide Bell, which Autoplay put there; none while the queues are not [read]. */
