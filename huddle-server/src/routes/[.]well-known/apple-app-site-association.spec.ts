@@ -27,11 +27,12 @@ describe("GET /.well-known/apple-app-site-association", () => {
   })
 
   it.each(["app.lyrify.kjb", "abcde12345.app.lyrify.kjb", "ABCDE12345.", 'ABCDE12345.app"x'])(
-    "is not there with an App ID not of Apple's shape, and the log says so without it: %s",
+    "is not there with an App ID not of Apple's shape, and the log says so once, without it: %s",
     (id) => {
       const errors = vi.spyOn(console, "error").mockImplementation(() => {})
       vi.stubEnv("HUDDLE_APPLE_APP_ID", id)
 
+      expect(handleAppleAppSiteAssociation().status).toBe(404)
       expect(handleAppleAppSiteAssociation().status).toBe(404)
       expect(errors.mock.calls).toEqual([
         ["huddle: HUDDLE_APPLE_APP_ID is not <Team ID>.<bundle ID>; invite links do not open KJB on an iPhone"],

@@ -22,6 +22,18 @@ const UNREGISTERED = {
   },
 }
 
+/** The iPhone's part of every wake-up; until when Apple keeps it is asked on its own. */
+const IPHONE_ALERT = {
+  headers: { "apns-priority": "10", "apns-expiration": expect.stringMatching(/^\d+$/), "apns-collapse-id": "kjb" },
+  payload: {
+    aps: {
+      alert: { title: "KJB", body: "Your friends sent something. Open KJB to see it." },
+      sound: "default",
+      "mutable-content": 1,
+    },
+  },
+}
+
 let fcm: Awaited<ReturnType<typeof fakeFcm>>
 
 beforeEach(async () => {
@@ -53,12 +65,12 @@ describe("wake-ups", () => {
       {
         path: "/v1/projects/kjb-test/messages:send",
         authorization: "Bearer access-1",
-        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "86400s", collapseKey: "kjb" }, apns: expect.any(Object) } },
+        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "86400s", collapseKey: "kjb" }, apns: IPHONE_ALERT } },
       },
       {
         path: "/v1/projects/kjb-test/messages:send",
         authorization: "Bearer access-1",
-        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "600s", collapseKey: "kjb" }, apns: expect.any(Object) } },
+        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "600s", collapseKey: "kjb" }, apns: IPHONE_ALERT } },
       },
     ])
   })
@@ -76,16 +88,7 @@ describe("wake-ups", () => {
     ])
     // iOS shows the alert itself, as KJB does not run then: the same words whatever came, so Google and Apple learn nothing.
     for (const message of messages)
-      expect(message.apns).toEqual({
-        headers: { "apns-priority": "10", "apns-expiration": expect.stringMatching(/^\d+$/), "apns-collapse-id": "kjb" },
-        payload: {
-          aps: {
-            alert: { title: "KJB", body: "Your friends sent something. Open KJB to see it." },
-            sound: "default",
-            "mutable-content": 1,
-          },
-        },
-      })
+      expect(message.apns).toEqual(IPHONE_ALERT)
     const kept = messages.map((message) => Number((message.apns as { headers: Record<string, string> }).headers["apns-expiration"]))
     for (const [i, seconds] of [86_400, 600].entries()) {
       expect(kept[i]).toBeGreaterThanOrEqual(before + seconds)

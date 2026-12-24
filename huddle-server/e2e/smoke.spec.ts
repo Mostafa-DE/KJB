@@ -45,17 +45,23 @@ async function post(path: string, body: unknown) {
   return { status: response.status, headers: response.headers, body: await response.json() }
 }
 
-beforeAll(async () => {
-  server = spawn(process.execPath, ["node_modules/srvx/bin/srvx.mjs", "--prod", "-s", "../client", "dist/server/server.js"], {
-    env: { ...process.env, PORT: String(PORT), NODE_ENV: "production", HUDDLE_APPLE_APP_ID: "ABCDE12345.app.lyrify.kjb" },
+/** Starts the built server on `port` with KJB's `appId`, and waits until it answers. */
+async function startServer(port: number, appId?: string) {
+  const started = spawn(process.execPath, ["node_modules/srvx/bin/srvx.mjs", "--prod", "-s", "../client", "dist/server/server.js"], {
+    env: { ...process.env, PORT: String(port), NODE_ENV: "production", HUDDLE_APPLE_APP_ID: appId },
     stdio: "inherit",
   })
   for (let tries = 0; tries < 100; tries++) {
-    const up = await fetch(`${BASE}/health`).then((response) => response.ok, () => false)
-    if (up) return
+    const up = await fetch(`http://127.0.0.1:${port}/health`).then((response) => response.ok, () => false)
+    if (up) return started
     await new Promise((resolve) => setTimeout(resolve, 200))
   }
+  started.kill()
   throw new Error("the built server did not start")
+}
+
+beforeAll(async () => {
+  server = await startServer(PORT, "ABCDE12345.app.lyrify.kjb")
 })
 
 afterAll(async () => {
@@ -100,6 +106,20 @@ describe("the built server", () => {
       ])
     },
   )
+
+  it("serves no apple-app-site-association while the App ID is not set", async () => {
+    const bare = await startServer(PORT + 2000)
+    try {
+      const response = await fetch(`http://127.0.0.1:${PORT + 2000}/.well-known/apple-app-site-association`)
+
+      expect(response.status).toBe(404)
+      expect(await response.text()).toBe("")
+    } finally {
+      const exited = new Promise((resolve) => bare.once("exit", resolve))
+      bare.kill()
+      await exited
+    }
+  })
 
   it("serves the invite page with its security headers", async () => {
     const response = await fetch(`${BASE}/i`)
