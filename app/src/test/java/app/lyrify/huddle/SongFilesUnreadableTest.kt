@@ -402,15 +402,15 @@ class SongFilesUnreadableTest {
         val files = started(wren, backgroundScope, asTaken(wren) { taking.complete(Unit); go.await() }) { book -> if (away.get()) throw IOException("out of reach") else book.readBytes() }
         files.received(kit, card)
         files.received(kit, ask(0).copy(fileId = "older"))
+        files.received(kit, ask(1))
         away.set(false)
         taking.await()
         // The newer ask for a song stands for the older one.
         files.received(kit, ask(0).copy(id = "a1", fileId = "newer"))
         go.complete(Unit)
-        assertTrue("the last one stands", soon { files.asks.value.any { it.fileId == "newer" } })
-        assertEquals(listOf("newer"), files.asks.value.map { it.fileId })
+        assertTrue("the last one stands, behind those that waited", soon { files.asks.value.map { it.fileId } == listOf("file-1", "newer") })
         files.received(kit, ask(2))
-        assertEquals("with none waiting, taken at once", listOf("newer", "file-2"), files.asks.value.map { it.fileId })
+        assertEquals("with none waiting, taken at once", listOf("file-1", "newer", "file-2"), files.asks.value.map { it.fileId })
     }
 
     @Test
