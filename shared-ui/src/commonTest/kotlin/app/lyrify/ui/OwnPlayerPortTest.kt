@@ -76,7 +76,7 @@ class OwnPlayerPortTest {
         liveCamp = liveCamp,
         opened = flowOf(emptyMap()),
         names = { book -> book.queues.associate { it.id to (it.name ?: it.source.name) } },
-        ticks = { 1_000 },
+        ticks = { 3_000 },
         suggests = suggests,
     ) {
         val asked = mutableListOf<String>()
@@ -214,7 +214,7 @@ class OwnPlayerPortTest {
         port.seekBy(-10_000)
         port.seekBy(30_000)
         port.seekBy(900_000)
-        assertEquals(listOf("play", "pause", "seek 0", "seek 35000", "seek 240000"), port.asked)
+        assertEquals(listOf("play", "pause", "seek 0", "seek 37000", "seek 240000"), port.asked)
     }
 
     @Test
