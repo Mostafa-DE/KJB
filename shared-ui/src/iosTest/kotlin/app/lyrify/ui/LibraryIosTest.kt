@@ -169,6 +169,20 @@ class LibraryIosTest {
     }
 
     @Test
+    fun theSongPickerSaysWhenTheLibraryCantBeRead() = runComposeUiTest {
+        val graph = object : UiGraph by IosUiGraph {
+            override val library = MutableStateFlow(LibraryState.Unreadable)
+        }
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                LyrifyTheme { SongPickerScreen(LedgerState(), onDismiss = {}) {} }
+            }
+        }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Can't read your songs").fetchSemanticsNodes().size == 1 }
+    }
+
+    @Test
     fun aHandleDraggedPastARowStoresTheNewOrder() = runComposeUiTest {
         val songs = listOf("Paper Lantern", "Tide Bell", "Low Water").map { title ->
             Song(SongRef("Music/$title.mp3"), title, "Kit", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")

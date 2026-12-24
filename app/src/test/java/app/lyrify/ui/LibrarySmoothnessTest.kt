@@ -385,6 +385,49 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun turningATabsDefaultSortRoundWherePlaysAreNotKeptStoresThatSort() {
+        val app = uiGraph
+        val five = Library.of(songs, Settings())
+        val stored = MutableStateFlow(Settings(library = LibrarySettings(songSort = SortSongs.LAST_PLAYED, albumSort = SortAlbums.PLAY_COUNT, artistSort = SortArtists.LAST_PLAYED)))
+        val graph = object : UiGraph by app {
+            override val features = app.features.copy(playCounts = false)
+            override val library = MutableStateFlow(LibraryState.Ready(five))
+            override val settings = object : SettingsStore {
+                override val settings = stored
+                override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value) }
+            }
+        }
+        var tab by mutableStateOf(LibraryTab.SONGS)
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                CompositionLocalProvider(LocalUiGraph provides graph) {
+                    val ui = rememberLibraryUi()
+                    val head = remember { LibraryHead(LibraryTab.SONGS, recap = null, friends = false, huddle = mutableStateOf(null), inbox = mutableStateOf(null)) }
+                    when {
+                        tab == LibraryTab.SONGS -> LibraryPage()
+                        ui == null -> Unit
+                        tab == LibraryTab.ALBUMS -> AlbumsTab(ui, five, head, PaddingValues(0.dp), reselect = 0)
+                        else -> ArtistsTab(ui, five, head, PaddingValues(0.dp), reselect = 0)
+                    }
+                }
+            }
+        }
+        listOf<Triple<LibraryTab, String, (LibrarySettings) -> Pair<Any, Boolean>>>(
+            Triple(LibraryTab.SONGS, "Sort by Title") { it.songSort to it.songReversed },
+            Triple(LibraryTab.ALBUMS, "Sort by Title") { it.albumSort to it.albumReversed },
+            Triple(LibraryTab.ARTISTS, "Sort by Name") { it.artistSort to it.artistReversed },
+        ).forEach { (shown, chip, sort) ->
+            compose.runOnIdle { tab = shown }
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodesWithContentDescription(chip).onFirst().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Z to A").fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodesWithText("Z to A").onFirst().performClick()
+            val first: Any = if (shown == LibraryTab.SONGS) SortSongs.TITLE else if (shown == LibraryTab.ALBUMS) SortAlbums.TITLE else SortArtists.NAME
+            compose.waitUntil(10_000) { sort(stored.value.library) == first to true }
+        }
+    }
+
+    @Test
     fun aPlayCountedWhileAListSortedByPlaysIsOpenMovesItsSong() {
         val app = uiGraph
         val (one, two) = songs

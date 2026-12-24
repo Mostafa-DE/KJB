@@ -226,7 +226,8 @@ fun songSorts(): List<SortSongs> {
 
 /**
  * These settings for a phone that keeps no plays ([UiFeatures.playCounts]): a list left sorted by plays, as a backup of a
- * phone that keeps them can bring, has its default sort ([rememberLibraryUi]).
+ * phone that keeps them can bring, has its default sort ([rememberLibraryUi]). A tab's way round is stored with its key,
+ * so the sort by plays goes once the user turns the default round.
  */
 internal fun LibrarySettings.withoutPlays(): LibrarySettings {
     val defaults = LibrarySettings()

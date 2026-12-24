@@ -127,7 +127,7 @@ fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Padd
             onSelect = { sort -> if (sort != order) change { it.copy(library = it.library.copy(albumSort = sort, albumReversed = false)) } },
             onDismiss = { sorting = false },
         ) {
-            SortWayChips(order.ways, reversed) { way -> change { it.copy(library = it.library.copy(albumReversed = way)) } }
+            SortWayChips(order.ways, reversed) { way -> change { it.copy(library = it.library.copy(albumSort = order, albumReversed = way)) } }
         }
     }
 }
@@ -192,7 +192,7 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
             onSelect = { sort -> if (sort != order) change { it.copy(library = it.library.copy(artistSort = sort, artistReversed = false)) } },
             onDismiss = { sorting = false },
         ) {
-            SortWayChips(order.ways, reversed) { way -> change { it.copy(library = it.library.copy(artistReversed = way)) } }
+            SortWayChips(order.ways, reversed) { way -> change { it.copy(library = it.library.copy(artistSort = order, artistReversed = way)) } }
         }
     }
 }
