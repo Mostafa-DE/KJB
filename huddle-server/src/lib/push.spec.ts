@@ -5,7 +5,7 @@ import { messages } from "@/db/schema"
 import { enforceRate } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { handleSendMessage } from "@/routes/api/v1/messages/send"
-import { advanceClock, call, randomId, randomIp, sealed } from "@/tests/api"
+import { advanceClock, apiRequest, call, randomId, randomIp, sealed } from "@/tests/api"
 import { fakeFcm, pushToken } from "@/tests/fcm"
 
 const MINUTE_MS = 60 * 1000
@@ -91,6 +91,21 @@ describe("wake-ups", () => {
       expect(kept[i]).toBeGreaterThanOrEqual(before + seconds)
       expect(kept[i]).toBeLessThanOrEqual(after + seconds)
     }
+  })
+
+  it("answers KJB 4.6.0, and has Firebase wake its phones, byte for byte as before the iPhone's part", async () => {
+    const wake = pushToken()
+    const response = await handleSendMessage(apiRequest({ mailbox: randomId(), kind: "card", data: sealed(200), wake }))
+    const text = await response.text()
+    const { id, sentAt, expiresAt } = JSON.parse(text)
+
+    expect(response.status).toBe(201)
+    expect([...response.headers]).toEqual([["cache-control", "no-store"], ["content-type", "application/json"]])
+    expect(text).toBe(`{"id":"${id}","sentAt":${sentAt},"expiresAt":${expiresAt},"wake":"sent"}`)
+    const { apns: _apns, ...message } = (fcm.sends[0].body as { message: Record<string, unknown> }).message
+    expect(JSON.stringify({ message })).toBe(
+      `{"message":{"token":"${wake}","data":{"w":"1"},"android":{"priority":"HIGH","ttl":"86400s","collapseKey":"kjb"}}}`,
+    )
   })
 
   it("signs its own RS256 token for the service account, an hour long, and exchanges it at token_uri", async () => {
