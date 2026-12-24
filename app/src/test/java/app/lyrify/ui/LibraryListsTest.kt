@@ -635,7 +635,7 @@ class LibraryListsTest {
 
     @Test
     fun `a list with chips hands the songs its search leaves to its hero line, header and frame, and stores the chip picked (the page's wiring, read from its source)`() {
-        // No Compose renderer on the JVM: the period lists are ListeningTest's and PlaylistsTest's, the search findInList's above.
+        // No Compose renderer on the JVM: the period lists are ListeningTest's and BuiltInListsTest's, the search findInList's above.
         val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         // The songs shown are those the search leaves of the chip's list.
         assertTrue(page.contains("findInList("))
@@ -655,7 +655,7 @@ class LibraryListsTest {
 
     @Test
     fun `Not played is a list with chips like the others, with its own songs, queue and empty words, in Library and Search after Recently added (the wiring, read from the source)`() {
-        // Its songs are notPlayed's (PlaylistsTest, ListeningTest), the page's head, chips and search the other lists' own.
+        // Its songs are notPlayed's (BuiltInListsTest, ListeningTest), the page's head, chips and search the other lists' own.
         val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         assertTrue(page.contains("BuiltInList.NOT_PLAYED -> withContext(Dispatchers.Default) { notPlayed(plays, library, since) }"))
         assertTrue(page.contains("BuiltInList.NOT_PLAYED -> SourceKind.NOT_PLAYED"))

@@ -10,12 +10,15 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.w3c.dom.Element
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Every string of :shared-ui has words in each language KJB ships, and one that :app keeps a copy of reads through
@@ -44,6 +47,17 @@ class StringsParityTest {
         assertEquals(2, folders.count { it == "values" })
         assertEquals(listOf("ar", "sr", "ar"), listOf("values-ar-v31", "values-b+sr+Latn", "values-ar-dark", "values-night", "values-v31", "values-sw600dp").mapNotNull { LANGUAGE.matchEntire(it)?.groupValues?.get(1) })
         assertEquals(emptyList<String>(), folders.mapNotNull { LANGUAGE.matchEntire(it)?.groupValues?.get(1) }.filterNot { it in setOf("en", "ar", "sv") })
+    }
+
+    @Test
+    fun `no shared string holds what only Android's resources take out, quotation marks around it and backslashes before a mark`() {
+        val files = File("../shared-ui/src/commonMain/composeResources").walk().filter { it.extension == "xml" && it.parentFile.name.startsWith("values") }.toList()
+        val values = files.flatMap { file ->
+            val all = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file).getElementsByTagName("*")
+            (0 until all.length).map { all.item(it) as Element }.filter { it.tagName == "string" || it.tagName == "item" }.map { "${file.name}: ${it.textContent}" to it.textContent }
+        }
+        assertTrue(values.size > 724)
+        assertEquals(emptyList<String>(), values.filter { (_, value) -> value.trim(' ', '"') != value || BACKSLASH in value }.map { it.first })
     }
 
     /** The whole set in [language], where getString writes 1234 as [digits] and -5 as [minusFive] (ThemeIosTest asks the iPhone the same). */
@@ -105,6 +119,8 @@ class StringsParityTest {
         /** Every plural form of English and Arabic, a grouped number and one below zero. */
         val NUMBERS = listOf(0L, 1L, 2L, 3L, 11L, 100L, 1_234L, -5L)
         val PLACE = Regex("""%(?:(\d+)\$)?[+,]?([ds])""")
+        /** A backslash compose resources would show: only a character's code and a new line are read as Android reads them. */
+        val BACKSLASH = Regex("""\\(?!u[0-9a-fA-F]{4}|n)""")
         val NAMES = listOf("Wren", "Auk", "Kit", "Rook")
         /**
          * A resource folder of one language, with any qualifiers after it: values-ar, values-sv-rSE, values-ar-v31,

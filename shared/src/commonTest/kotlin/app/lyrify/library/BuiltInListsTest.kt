@@ -94,13 +94,13 @@ class BuiltInListsTest {
         val undated = listOf("Elm", "Fir").map { song("Music/$it.mp3") }
         val library = Library.of((songs + undated).reversed(), Settings())
         val plays = object : PlaysQuery by NoPlays {
-            override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> = listOf("Dune", "Birch").map { SongPlays(SongRef("${VOLUME}Music/$it.mp3"), 1, NOW, 0) }
+            override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> = listOf("Dune", "Birch").map { SongPlays(SongRef("${VOLUME}Music/$it.mp3"), 1, NOW - DAY, 0) }
         }
 
         assertEquals(songs + undated, recentlyAdded(library, null))
         assertEquals(songs, recentlyAdded(library, NOW - DAY))
         assertEquals(songs + undated, notPlayed(NoPlays, library, null).map { it.first })
-        // Played last at the same moment, on another day than the period's.
+        // Played last at the same moment, on the day before the period's.
         val earlier = object : PlaysQuery by NoPlays {
             override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> = if (since == null) plays.mostPlayed(limit) else emptyList()
         }
