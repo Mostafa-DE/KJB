@@ -655,6 +655,31 @@ class QueueStoreTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun `late queues bring no second copy of a live Camp's queue and theirs only when this run made none`() = runTest {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val kept = book().play(folderSongs, 0, camp, 100).book
+        for (followed in listOf(true, false)) {
+            val files = Files().apply {
+                book = kept
+                reads = false
+            }
+            val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime }, copy = { it.from(camp) })
+            advanceTimeBy(1_000)
+            if (followed) core.campWrite { it.play(folderSongs.take(1), 0, camp, currentTime) } else core.switch { it.play(folderSongs, 0, folderSource, currentTime) }
+            val made = core.book.value.current!!
+            files.reads = true
+            advanceTimeBy(31_000)
+
+            val book = core.book.value
+            assertEquals(made.id to made.items, book.currentId to book.current!!.items)
+            assertEquals(listOf(if (followed) made.items.map { it.song } else folderSongs), book.queues.filter { it.from(camp) }.map { queue -> queue.items.map { it.song } })
+            assertEquals(book().queues.size + if (followed) 1 else 2, book.queues.size)
+            assertEquals(book, files.book)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun `the kept queue playing is the one playing again when only a waiting queue was made meanwhile`() = runTest {
         val files = Files().apply {
             book = book()

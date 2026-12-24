@@ -347,6 +347,8 @@ class QueueWritesTest {
             "QueueBook.campNext(String, SongRef)" to { follower(hosted) { it.campNext(copy, songs[0])!! } },
             "QueueBook.adopt(QueueSource, long)" to { follower(away) { it.adopt(camp, currentTime)!!.book } },
             "QueueBook.campLeft(List, QueueSource, long)" to { follower(away) { it.campLeft(songs, camp, currentTime) } },
+            // Queues read late (PlayerCore.readLater, its one caller) come in beside what this run made. A kept copy of the Camp queue: QueueStoreTest.
+            "QueueBook.over(QueueBook, long)" to { allow(hosted) { assertTrue(core.change { it.over(QueueBook().play(songs, 0, songsTab, currentTime).book, currentTime) }) } },
             // The player's place in the copy, as it plays: a song's own end, Next and Previous ([at]), a seek ([place]).
             "QueueBook.at(long, long)" to { allow(hosted) { assertTrue(core.change { it.at(next.uid, currentTime) }) } },
             "QueueBook.place(int, long, Long)" to { allow(hosted) { assertTrue(core.change { it.place(1, 30_000) }) } },
