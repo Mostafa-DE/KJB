@@ -104,8 +104,8 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                         }
                                         is Page.Huddle -> HuddlePage { nav.back() }
                                         is Page.HuddlePages -> HuddleHistoryPage(page)
-                                        // Empty until U4c and U3e bring the pages Library's and Playlists' rows open; Back leaves them.
-                                        else -> Unit
+                                        // Till U4c brings the pages Library's and Playlists' rows open: an empty one with Back.
+                                        else -> PageFrame(topBar = { under, backdrop -> BackTopBar("", under, backdrop) { nav.back() } }) {}
                                     }
                                 }
                             }
