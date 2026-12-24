@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -22,8 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -32,7 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import app.lyrify.R
 import app.lyrify.library.Folder
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -40,9 +39,25 @@ import app.lyrify.library.hiddenSongs
 import app.lyrify.library.hiding
 import app.lyrify.library.skipping
 import app.lyrify.library.unhiding
+import app.lyrify.newCollator
 import app.lyrify.settings.SettingsStore
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.lib_hidden_empty
+import app.lyrify.sharedui.lib_hidden_empty_title
+import app.lyrify.sharedui.lib_hidden_sentence
+import app.lyrify.sharedui.lib_hide_folder
+import app.lyrify.sharedui.lib_more_folder
+import app.lyrify.sharedui.lib_skip_sentence
+import app.lyrify.sharedui.lib_songs
+import app.lyrify.sharedui.lib_unhide
+import app.lyrify.sharedui.lib_unhide_song
+import app.lyrify.sharedui.set_hidden
+import app.lyrify.sharedui.set_skip
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.launch
-import java.text.Collator
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 // What leaves the library but stays on the phone (features 2026-11-15, item 6): Hide in the song sheet and the selection's
 // More (SongSheetsHost.kt), Hide folder on the Folders tab, Settings > Folders to skip and Settings > Hidden songs with
@@ -104,12 +119,12 @@ fun FoldersToSkipPage() {
     val change = rememberSettingsChange()
     val skipped = ui.settings.library.foldersToSkip
     val folders = remember(ui.library, skipped) { skipChoices(ui.library?.all.orEmpty(), skipped) }
-    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.set_skip), under, backdrop) { nav.back() } }) { padding ->
+    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(Res.string.set_skip), under, backdrop) { nav.back() } }) { padding ->
         val reduced = LocalReducedMotion.current
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item(key = "sentence", contentType = "sentence") {
                 Text(
-                    stringResource(R.string.lib_skip_sentence),
+                    stringResource(Res.string.lib_skip_sentence),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = rowMotion(reduced).padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 12.dp),
@@ -120,12 +135,12 @@ fun FoldersToSkipPage() {
                     folders.forEachIndexed { at, (folder, count) ->
                         val on = skipped.any { it.trim('/').equals(folder, ignoreCase = true) }
                         GroupedRow(
-                            if (on) R.drawable.ic_folder_off else R.drawable.ic_folder_open,
+                            if (on) glyph(Glyph.FOLDER_OFF) else glyph(Glyph.FOLDER_OPEN),
                             folder,
                             tile = MaterialTheme.colorScheme.surfaceContainerHighest,
                             onTile = MaterialTheme.colorScheme.onSurfaceVariant,
                             first = at == 0,
-                            supporting = { Text(pluralStringResource(R.plurals.lib_songs, count, count)) },
+                            supporting = { Text(pluralStringResource(Res.plurals.lib_songs, count, plainNumber(count.toLong()))) },
                             modifier = Modifier.toggleable(on, role = Role.Switch) { skip ->
                                 change { current ->
                                     val others = current.library.foldersToSkip.filterNot { it.trim('/').equals(folder, ignoreCase = true) }
@@ -145,13 +160,14 @@ fun FoldersToSkipPage() {
  * The folders "Folders to skip" offers, each with how many of [all] songs are in it or below: every folder of the
  * Folders tree, by path, skipped ones too (so they can come back), and any other folder [skipped].
  */
-internal fun skipChoices(all: List<Song>, skipped: List<String>): List<Pair<String, Int>> {
+@HiddenFromObjC
+fun skipChoices(all: List<Song>, skipped: List<String>): List<Pair<String, Int>> {
     // A song counts in its folder and in each folder above it.
     val counts = all.flatMap { song ->
         val names = song.folder.split('/').filter(String::isNotEmpty)
         names.indices.map { last -> names.subList(0, last + 1).joinToString("/") }
     }.groupingBy { it }.eachCount()
-    return (counts.keys + skipped.map { it.trim('/') }).distinctBy { it.lowercase() }.sortedWith(compareBy(Collator.getInstance()) { it }).map { it to (counts[it] ?: 0) }
+    return (counts.keys + skipped.map { it.trim('/') }).distinctBy { it.lowercase() }.sortedWith(compareBy(Comparator(newCollator()::compare)) { it }).map { it to (counts[it] ?: 0) }
 }
 
 /**
@@ -168,12 +184,12 @@ fun HiddenSongsPage() {
     val settings = rememberSettingsStore()
     val hidden = ui.settings.library.hiddenSongs
     val songs = remember(ui.library, hidden) { ui.library?.let { hiddenSongs(it, hidden) }.orEmpty() }
-    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.set_hidden), under, backdrop) { nav.back() } }) { padding ->
+    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(Res.string.set_hidden), under, backdrop) { nav.back() } }) { padding ->
         val reduced = LocalReducedMotion.current
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item(key = "sentence", contentType = "sentence") {
                 Text(
-                    stringResource(R.string.lib_hidden_sentence),
+                    stringResource(Res.string.lib_hidden_sentence),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = rowMotion(reduced).padding(start = ScreenPadding + 4.dp, end = ScreenPadding, top = 4.dp, bottom = 12.dp),
@@ -181,7 +197,7 @@ fun HiddenSongsPage() {
             }
             if (ui.library != null && songs.isEmpty()) {
                 item(key = "empty", contentType = "empty") {
-                    EmptyState(EmptyArt.Icon(R.drawable.ic_visibility), stringResource(R.string.lib_hidden_empty_title), rowMotion(reduced), text = stringResource(R.string.lib_hidden_empty))
+                    EmptyState(EmptyArt.Icon(glyph(Glyph.VISIBILITY)), stringResource(Res.string.lib_hidden_empty_title), rowMotion(reduced), text = stringResource(Res.string.lib_hidden_empty))
                 }
             }
             items(songs, key = { "hidden ${it.first.path}" }, contentType = { "row" }) { (kept, song) ->
@@ -199,13 +215,13 @@ fun HiddenSongsPage() {
  * songs left out of Insights with a [switch] in the button's place, the row one stop that switches it ([onClick]).
  */
 @Composable
-internal fun HiddenRow(
+fun HiddenRow(
     song: Song,
     title: String,
     modifier: Modifier,
     line: String? = song.artist,
-    action: String = stringResource(R.string.lib_unhide),
-    words: String = stringResource(R.string.lib_unhide_song, title),
+    action: String = stringResource(Res.string.lib_unhide),
+    words: String = stringResource(Res.string.lib_unhide_song, title),
     switch: Boolean? = null,
     onClick: () -> Unit,
 ) {
@@ -251,10 +267,10 @@ fun FolderMenu(folder: Folder, onHidden: () -> Unit = {}, more: @Composable (clo
     val settings = rememberSettingsStore()
     var open by remember { mutableStateOf(false) }
     Box {
-        ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.lib_more_folder), { open = true }, glass = false)
+        ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.lib_more_folder), { open = true }, glass = false)
         LyrifyMenu(expanded = open, onDismiss = { open = false }) {
             more { open = false }
-            MenuRow(stringResource(R.string.lib_hide_folder), R.drawable.ic_visibility_off, onClick = {
+            MenuRow(stringResource(Res.string.lib_hide_folder), glyph(Glyph.VISIBILITY_OFF), onClick = {
                 open = false
                 scope.launch {
                     val outcome = actions.hideFolder(folder.path, settings)

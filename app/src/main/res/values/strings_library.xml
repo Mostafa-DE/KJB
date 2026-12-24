@@ -127,7 +127,6 @@
     </plurals>
     <string name="lib_gone_title">Not on your phone</string>
     <string name="lib_gone">It was moved, renamed or deleted.</string>
-    <string name="lib_skip_sentence">Songs in a skipped folder stay on your phone but leave your library.</string>
 
     <!-- Collection pages -->
     <string name="lib_favourite_song">Favourite this song</string>

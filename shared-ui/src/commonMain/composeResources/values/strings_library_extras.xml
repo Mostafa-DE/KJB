@@ -149,4 +149,14 @@
     <string name="lib_hidden">Hidden</string>
     <string name="lib_not_played">Not played</string>
     <string name="lib_shown_again">Back in your library</string>
+
+    <!-- Hidden songs and Hide folder (features 2026-11-15, item 6). -->
+    <string name="lib_unhide">Unhide</string>
+    <string name="lib_unhide_song">Unhide %1$s</string>
+    <string name="lib_hide_folder">Hide folder</string>
+    <string name="lib_more_folder">More for this folder</string>
+    <string name="set_hidden">Hidden songs</string>
+    <string name="lib_hidden_sentence">Hidden songs stay on your phone and keep their plays, but no list, search, shuffle or stats shows them.</string>
+    <string name="lib_hidden_empty_title">No hidden songs</string>
+    <string name="lib_hidden_empty">Hide a song from its ⋯ menu and it waits here until you unhide it.</string>
 </resources>

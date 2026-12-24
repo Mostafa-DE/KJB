@@ -542,7 +542,7 @@ class LibraryListsTest {
         ends(ledger, "Text(artist, ", "SongLength(entry.durationMs, Modifier.padding(start = 8.dp))")
         assertTrue(ledger.contains("lengthWords(entry.durationMs).ifEmpty { null }"))
         // Hidden songs and those kept out of suggestions, the phone's trash, Duplicates' groups.
-        ends(body("LibraryHiding.kt", "internal fun HiddenRow("), "line?.let { Text(it, ", "SongLength(song.durationMs)")
+        ends(uiSources().single { it.name == "LibraryHiding.kt" }.readText().substringAfter("\nfun HiddenRow(").substringBefore("\n}\n"), "line?.let { Text(it, ", "SongLength(song.durationMs)")
         ends(body("TrashScreen.kt", "private fun TrashRow("), "Text(facts, ", "SongLength(song.file.durationMs, Modifier.padding(start = 8.dp))")
         val group = body("DuplicatesScreen.kt", "private fun GroupCard(")
         ends(group, "Text(artist, ", "SongLength(keep.durationMs, Modifier.padding(start = 8.dp))")

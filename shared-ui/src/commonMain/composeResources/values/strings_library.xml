@@ -39,4 +39,5 @@
     <string name="lib_removed_from_queue">Removed from queue</string>
     <string name="lib_renamed">Renamed</string>
     <string name="lib_playlist_deleted">Playlist deleted</string>
+    <string name="lib_skip_sentence">Songs in a skipped folder stay on your phone but leave your library.</string>
 </resources>

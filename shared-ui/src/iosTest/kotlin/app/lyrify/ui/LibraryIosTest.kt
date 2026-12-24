@@ -81,4 +81,25 @@ class LibraryIosTest {
         onNodeWithText("Undo").performClick()
         waitUntil(timeoutMillis = 10_000) { undone == 1 }
     }
+
+    @Test
+    fun foldersToSkipListsASkippedFolderAndItsSwitchTakesItOut() {
+        own.start("""{"library":{"foldersToSkip":["Music/Night Ferry"]}}""")
+        runComposeUiTest {
+            setContent {
+                CompositionLocalProvider(
+                    LocalToasts provides rememberToastState(null),
+                    LocalUiGraph provides IosUiGraph,
+                    LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
+                    LocalLedger provides remember { mutableStateOf(LedgerState()) },
+                ) {
+                    LyrifyTheme { FoldersToSkipPage() }
+                }
+            }
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Music/Night Ferry").fetchSemanticsNodes().size == 1 }
+            onNodeWithText("0 songs").assertExists()
+            onNodeWithText("Music/Night Ferry").performClick()
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Music/Night Ferry").fetchSemanticsNodes().isEmpty() }
+        }
+    }
 }

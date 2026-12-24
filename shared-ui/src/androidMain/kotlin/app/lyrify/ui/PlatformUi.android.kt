@@ -191,6 +191,7 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.HISTORY -> R.drawable.ic_history
     Glyph.SWAP_HORIZ -> R.drawable.ic_swap_horiz
     Glyph.VISIBILITY_OFF -> R.drawable.ic_visibility_off
+    Glyph.FOLDER_OFF -> R.drawable.ic_folder_off
     Glyph.CHECKLIST -> R.drawable.ic_checklist
     Glyph.MERGE -> R.drawable.ic_merge
     Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
