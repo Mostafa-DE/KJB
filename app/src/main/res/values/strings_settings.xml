@@ -10,8 +10,6 @@
     <string name="set_skips_value">Back %1$d s · Forward %2$d s</string>
 
     <!-- Library -->
-    <string name="set_tab_up">Move %1$s up</string>
-    <string name="set_tab_down">Move %1$s down</string>
     <string name="library_tab_songs">Songs</string>
     <string name="library_tab_albums">Albums</string>
     <string name="library_tab_artists">Artists</string>

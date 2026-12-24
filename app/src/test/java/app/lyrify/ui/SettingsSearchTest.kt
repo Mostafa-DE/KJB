@@ -49,7 +49,7 @@ class SettingsSearchTest {
             listOf(Page.BottomBar(SettingItem.BAR_HIDE), Page.WidgetSettings(SettingItem.WIDGET_TRANSPARENCY), Page.WidgetSettings(SettingItem.WIDGET_COVER)),
             SettingItem.entries.mapNotNull { item -> item.page?.invoke(item) },
         )
-        val bar = File("src/main/java/app/lyrify/ui/BottomBarScreen.kt").readText()
+        val bar = uiSources().single { it.name == "BottomBarScreen.kt" }.readText()
         val widget = File("src/main/java/app/lyrify/ui/WidgetSettingsScreen.kt").readText()
         assertTrue(bar.contains("SettingItem.BAR_HIDE"))
         assertTrue(widget.contains("SettingItem.WIDGET_COVER"))
