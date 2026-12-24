@@ -913,19 +913,23 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `a stop after a while of play is none of the four in a row that pause`() {
+    fun `a stop after a while of play is none of the four in a row that pause and forgets those before it`() {
         playing()
+        repeat(2) {
+            configurationChanges()
+            after(PhoneStates.SETTLE_MS)
+        }
         after(PhoneStates.PLAYED_MS)
         repeat(4) {
             configurationChanges()
             after(PhoneStates.SETTLE_MS)
         }
-        assertEquals(4, starts.size)
+        assertEquals(6, starts.size)
         assertTrue(engine.playWhenReady && engine.running)
         configurationChanges()
         after(1_000)
         assertPaused(PausedBy.PHONE)
-        assertEquals(4, starts.size)
+        assertEquals(6, starts.size)
     }
 
     @Test
