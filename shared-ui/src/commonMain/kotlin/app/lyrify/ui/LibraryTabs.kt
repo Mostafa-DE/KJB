@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.lyrify.library.Artist
 import app.lyrify.library.Library
+import app.lyrify.library.needsPlays
 import app.lyrify.library.sortAlbums
 import app.lyrify.library.sortArtists
 import app.lyrify.player.QueueSource
@@ -45,6 +48,8 @@ import app.lyrify.sharedui.library_tab_albums
 import app.lyrify.sharedui.library_tab_artists
 import app.lyrify.sharedui.library_tab_folders
 import app.lyrify.sharedui.library_tab_genres
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -59,7 +64,7 @@ fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Padd
     val graph = LocalUiGraph.current
     val order = ui.settings.library.albumSort
     val reversed = ui.settings.library.albumReversed
-    val plays = rememberPlays(order == SortAlbums.PLAY_COUNT || order == SortAlbums.LAST_PLAYED)
+    val plays = rememberPlays(order.needsPlays)
     val sorted = rememberSorted(plays, library, order, reversed) { sortAlbums(library.albums, order, reversed, it) }
     val albums = sorted.orEmpty()
     val songs = remember(albums, library) { albums.flatMap { it.songs } + library.unknownAlbum }
@@ -122,7 +127,7 @@ fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Padd
     if (sorting) {
         SortSheet(
             stringResource(Res.string.lib_sort_albums),
-            SortAlbums.entries.filter { graph.features.playCounts || it != SortAlbums.PLAY_COUNT && it != SortAlbums.LAST_PLAYED }.map { it to stringResource(it.words) },
+            SortAlbums.entries.filter { graph.features.playCounts || !it.needsPlays }.map { it to stringResource(it.words) },
             order,
             onSelect = { sort -> change { if (sort == it.library.albumSort) it else it.copy(library = it.library.copy(albumSort = sort, albumReversed = false)) } },
             onDismiss = { sorting = false },
@@ -141,7 +146,7 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
     val graph = LocalUiGraph.current
     val order = ui.settings.library.artistSort
     val reversed = ui.settings.library.artistReversed
-    val plays = rememberPlays(order == SortArtists.PLAY_COUNT || order == SortArtists.LAST_PLAYED)
+    val plays = rememberPlays(order.needsPlays)
     val sorted = rememberSorted(plays, library, order, reversed) { sortArtists(library.artists, order, reversed, it) }
     val artists = sorted.orEmpty()
     val songs = remember(artists) { artists.flatMap { it.songs }.distinctBy { it.path } }
@@ -187,7 +192,7 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
     if (sorting) {
         SortSheet(
             stringResource(Res.string.lib_sort_artists),
-            SortArtists.entries.filter { graph.features.playCounts || it != SortArtists.PLAY_COUNT && it != SortArtists.LAST_PLAYED }.map { it to stringResource(it.words) },
+            SortArtists.entries.filter { graph.features.playCounts || !it.needsPlays }.map { it to stringResource(it.words) },
             order,
             onSelect = { sort -> change { if (sort == it.library.artistSort) it else it.copy(library = it.library.copy(artistSort = sort, artistReversed = false)) } },
             onDismiss = { sorting = false },
@@ -248,6 +253,7 @@ fun GenresTab(library: Library, head: LibraryHead?, padding: PaddingValues, rese
 }
 
 /** The month's recap card ([UiGraph.RecapCard]) as the first row of Library's [tab] list while [head] has it there. */
+@HiddenFromObjC
 fun LazyListScope.recapCard(tab: LibraryTab, head: LibraryHead) {
     val month = head.recap?.takeIf { tab == head.opensOn } ?: return
     item(key = "recap", contentType = "recap") {
@@ -256,6 +262,7 @@ fun LazyListScope.recapCard(tab: LibraryTab, head: LibraryHead) {
 }
 
 /** The recap card as the first row of Library's [tab] grid (Albums, Books), whose sides are the grid's. */
+@HiddenFromObjC
 fun LazyGridScope.recapCard(tab: LibraryTab, head: LibraryHead) {
     val month = head.recap?.takeIf { tab == head.opensOn } ?: return
     item(key = "recap", span = { GridItemSpan(maxLineSpan) }, contentType = "recap") {
