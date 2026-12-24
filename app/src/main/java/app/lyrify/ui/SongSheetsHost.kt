@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.books.BooksGraph
 import app.lyrify.books.Media3Chapters
 import app.lyrify.cut.CutFormats
 import app.lyrify.dupes.Confirmation
@@ -210,7 +211,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         SheetRow.BOOK -> {
                             sheets.close()
                             val book = library.bookOf(song.path)
-                            scope.launch { toasts.markBooks(context, resources, marked = book == null) { it.toggled(song, book) } }
+                            scope.launch { toasts.markBooks(BooksGraph.store(context), marked = book == null) { it.toggled(song, book) } }
                         }
                         SheetRow.NOT_NOW, SheetRow.NEVER -> hold(song.ref, never = row == SheetRow.NEVER, step.place)
                         SheetRow.MORE_LIKE -> {

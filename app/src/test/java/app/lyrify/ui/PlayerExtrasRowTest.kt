@@ -23,10 +23,14 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -42,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import app.lyrify.R
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookNow
+import app.lyrify.books.BookPlace
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
@@ -52,6 +57,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
@@ -94,7 +100,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 import java.time.Duration
+import kotlin.io.path.createTempDirectory
 
 /**
  * The solo player's extras under the artist line (the owner on 4.5: four stacked rows squeezed the lyrics card; design
@@ -637,6 +645,49 @@ class PlayerExtrasRowTest {
         compose.onNodeWithText(chip(3)).performClick()
         compose.waitForIdle()
         compose.onAllNodesWithContentDescription(sharedWords("book_heard")).assertCountEquals(2)
+    }
+
+    @Test
+    fun aBookInLibrarysBooksTabPlaysFromItsPlaceAndNotABookKeepsItsToastAndUndoOnceTheSheetIsGone() {
+        // The play asks the session's controller: here the service binds to nothing (ReorderHandleTest), else media3 gets a null name.
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        fun waitFor(condition: () -> Boolean) = compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            condition()
+        }
+        val books = BooksGraph.store(compose.activity)
+        waitFor { books.ready.value }
+        val before = books.state.value
+        val folder = createTempDirectory("kjb-books").toFile()
+        try {
+            // A device test's file (tools/make_book_fixtures.py): the tab has its three chapters read for its card.
+            val file = File("src/androidTest/assets/books/lantern-qt-only.m4b").copyTo(File(folder, "Lantern Tale.m4b"))
+            val tale = song("Audiobooks/Lantern Tale.m4b", durationMs = 12_000).copy(ref = SongRef(file.path))
+            val book = Library.of(listOf(seed, tale), Settings()).books.single()
+            player(listOf(seed, tale), seed, { LibraryPage() }) { QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
+            val core = PlayerGraph.core(compose.activity)
+            val tab = hasText(sharedWords("library_tab_books"))
+            waitFor { compose.onAllNodes(tab).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(tab).performScrollTo().performClick()
+            waitFor { books.state.value.entryOf(book)?.chapters?.size == 3 }
+            compose.runOnUiThread { books.change { it.withPlace(book, BookPlace(0, 5_000), now = 2) } }
+            // The Continue row, then its card.
+            val cards = hasContentDescription(sharedWords("book_chapter_of", plainNumber(2), plainNumber(3)), substring = true)
+            waitFor { compose.onAllNodes(cards).fetchSemanticsNodes().size == 2 }
+            compose.onAllNodes(cards).onFirst().performClick()
+            waitFor { core.book.value.current?.current?.song?.path == tale.path }
+            assertEquals(5_000L, core.book.value.current?.positionMs)
+            compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
+            waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(sharedWords("book_not")).performClick()
+            waitFor { tale.path in books.state.value.marks.notSongs && compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isEmpty() }
+            waitFor { toasts.current?.toast?.text == sharedWords("book_unmarked") }
+            compose.runOnUiThread { toasts.current?.dismiss(acted = true) }
+            waitFor { books.state.value.marks == before.marks }
+        } finally {
+            compose.runOnUiThread { books.change { before } }
+            folder.deleteRecursively()
+        }
     }
 
     @Test

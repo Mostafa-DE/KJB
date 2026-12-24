@@ -7,7 +7,6 @@ import android.content.res.Resources
 import android.media.MediaRouter2
 import android.os.Build
 import android.provider.Settings as SystemSettings
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
@@ -17,6 +16,7 @@ import androidx.compose.ui.unit.Dp
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
 import app.lyrify.downloads.Downloads
@@ -102,6 +102,8 @@ class AndroidUiGraph(
 
     override val books: BookStore get() = BooksGraph.store(context)
 
+    override fun readChapters(book: Book) = BooksGraph.chapters(context).ensure(book)
+
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
 
     @Composable
@@ -168,9 +170,6 @@ class AndroidUiGraph(
 
     @Composable
     override fun rememberOnRepeatLine(library: Library): String = onRepeatLine(rememberOnRepeat(library))
-
-    @Composable
-    override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = app.lyrify.ui.BooksTab(library, padding, reselect, inLibrary = true, head)
 
     @Composable
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit {

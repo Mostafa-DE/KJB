@@ -2,8 +2,20 @@
 <resources>
     <string name="book_source">Book · %1$s</string>
     <string name="library_tab_books">Books</string>
-    <!-- The song sheet's book row. -->
+    <!-- The Books tab, its cards and their sheet. -->
+    <string name="books_continue">Continue</string>
+    <string name="books_more">More</string>
+    <string name="book_not_started">Not started</string>
+    <string name="book_finished">Finished</string>
+    <string name="book_left">%1$s left</string>
+    <string name="book_hours_minutes">%1$s h %2$s m</string>
+    <string name="book_minutes">%1$s m</string>
+    <string name="book_start_over">Start over</string>
+    <string name="book_mark_finished">Mark finished</string>
+    <!-- The song sheet's and a folder menu's book row. -->
     <string name="book_mark">Mark as book</string>
     <string name="book_not">Not a book</string>
+    <string name="book_marked">Marked as book</string>
+    <string name="book_unmarked">Back to music</string>
     <string name="book_looks_like">This looks like a book.</string>
 </resources>

@@ -2,7 +2,6 @@
 
 package app.lyrify.ui
 
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
@@ -10,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -82,8 +82,11 @@ interface UiGraph {
     /** The player's extras: speeds, the part repeating, bookmarks and the sleep timer (PlayerChips.kt). */
     val extras: PlayerExtras
 
-    /** The books, for the speed and the chapter of the one playing ([rememberBookSpeed], [rememberBookNow]). */
+    /** The books: the Books tab, and the speed and the chapter of the one playing ([rememberBookSpeed], [rememberBookNow]). */
     val books: BookStore
+
+    /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab. */
+    fun readChapters(book: Book)
 
     /** The output music plays on, for its own "My speaker is late" (Camp settings). */
     val output: StateFlow<OutputKey>
@@ -158,10 +161,6 @@ interface UiGraph {
     /** The line under On Repeat in Playlists; "" while it is worked out. */
     @Composable
     fun rememberOnRepeatLine(library: Library): String
-
-    /** Library's Books tab: asked only while [UiFeatures.books] is on; a slot till U3d. */
-    @Composable
-    fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?)
 
     /**
      * Export all and Import, the rows of Playlists' "⋯", each closing the menu: placed on the page, not in the menu, so the
@@ -272,7 +271,7 @@ data class UiFeatures(
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
-    /** The Books tab: off on the iPhone till U3d. */
+    /** The Books tab: off on the iPhone till U3h, whose player plays them. */
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
     val newPlaylists: Boolean,

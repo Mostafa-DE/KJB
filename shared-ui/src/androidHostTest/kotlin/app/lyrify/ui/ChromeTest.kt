@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
@@ -27,6 +26,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -736,8 +736,7 @@ class ChromeTest {
         @Composable
         override fun rememberOnRepeatLine(library: Library): String = error("ChromeTest shows no Library")
 
-        @Composable
-        override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = error("ChromeTest shows no Library")
+        override fun readChapters(book: Book) = error("ChromeTest shows no Library")
 
         @Composable
         override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")

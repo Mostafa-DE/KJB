@@ -1,7 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import android.content.Context
-import android.content.res.Resources
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -32,15 +32,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -53,11 +48,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import app.lyrify.R
 import app.lyrify.books.Book
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStatus
-import app.lyrify.books.BooksGraph
+import app.lyrify.books.BookStore
 import app.lyrify.books.bookSource
 import app.lyrify.books.bookStatus
 import app.lyrify.books.booksInOrder
@@ -65,24 +59,47 @@ import app.lyrify.books.continueBook
 import app.lyrify.books.hoursAndMinutes
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
-import app.lyrify.player.PlayerConnection
-import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.marksOf
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.book_chapter_of
+import app.lyrify.sharedui.book_finished
+import app.lyrify.sharedui.book_hours_minutes
+import app.lyrify.sharedui.book_left
+import app.lyrify.sharedui.book_mark
+import app.lyrify.sharedui.book_mark_finished
+import app.lyrify.sharedui.book_marked
+import app.lyrify.sharedui.book_minutes
+import app.lyrify.sharedui.book_not
+import app.lyrify.sharedui.book_not_started
+import app.lyrify.sharedui.book_start_over
+import app.lyrify.sharedui.book_unmarked
+import app.lyrify.sharedui.bookmarks_title
+import app.lyrify.sharedui.books_continue
+import app.lyrify.sharedui.books_more
+import app.lyrify.sharedui.lib_after
+import app.lyrify.sharedui.library_tab_books
+import app.lyrify.sharedui.player_play
+import app.lyrify.sharedui.player_undo
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
 
 // Audiobook mode on screen (features 2026-11-15, item 13): "Mark as book" and "Not a book" in the song and folder menus,
 // and the Books tab with its Continue row and cards. The player's book parts are in PlayerControls.kt and PlayerSheets.kt.
 
 // The menus
 
-/** A book row of the song or folder menu acted on: [change] to `books.json`, then its toast, whose Undo puts the marks back. */
-internal suspend fun ToastState.markBooks(context: Context, resources: Resources, marked: Boolean, change: (BookState) -> BookState) {
-    val store = BooksGraph.store(context)
+/** A book row of the song or folder menu acted on: [change] to the books in [store], then its toast, whose Undo puts the marks back. */
+@HiddenFromObjC
+suspend fun ToastState.markBooks(store: BookStore, marked: Boolean, change: (BookState) -> BookState) {
     val before = store.state.value.marks
     store.change(change)
-    val undo = show(Toast(resources.getString(if (marked) R.string.book_marked else R.string.book_unmarked), R.drawable.ic_auto_stories, action = resources.getString(R.string.player_undo)))
+    val undo = show(Toast(getString(if (marked) Res.string.book_marked else Res.string.book_unmarked), glyph(Glyph.AUTO_STORIES), action = getString(Res.string.player_undo)))
     if (undo) store.change { it.copy(marks = before) }
 }
 
@@ -91,33 +108,25 @@ internal suspend fun ToastState.markBooks(context: Context, resources: Resources
  * book; [close] shuts the menu.
  */
 @Composable
-internal fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) {
-    val context = LocalContext.current
-    val resources = LocalResources.current
+fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) {
+    val graph = LocalUiGraph.current
     val toasts = LocalToasts.current
-    // The toast and its Undo outlive the menu: they run in the activity's scope, not the menu's.
+    // The toast and its Undo outlive the menu: they run in the scope of the screens' lifecycle, not the menu's.
     val scope = LocalLifecycleOwner.current.lifecycleScope
     val holdsBook = remember(folder, library) { folder.songs.any { library.bookOf(it.path) != null } }
-    MenuRow(stringResource(if (holdsBook) R.string.book_not else R.string.book_mark), R.drawable.ic_auto_stories, onClick = {
+    MenuRow(stringResource(if (holdsBook) Res.string.book_not else Res.string.book_mark), glyph(Glyph.AUTO_STORIES), onClick = {
         close()
         val own = folder.songs.map { it.path }
-        scope.launch { toasts.markBooks(context, resources, marked = !holdsBook) { it.toggledFolder(folder.path, own, holdsBook) } }
+        scope.launch { toasts.markBooks(graph.books, marked = !holdsBook) { it.toggledFolder(folder.path, own, holdsBook) } }
     })
 }
 
 // The Books tab
 
-/** `books.json` as it is now, for the screens. */
-@Composable
-private fun rememberBooks(): BookState {
-    val context = LocalContext.current
-    return remember(context) { BooksGraph.store(context).state }.collectAsStateWithLifecycle().value
-}
-
 /** [book] plays from where it stands ("Continue", a tap on its card), and the player opens. */
-private fun play(connection: PlayerConnection, book: Book, state: BookState, nav: Navigator) {
+private fun play(player: PlayerUiPort, book: Book, state: BookState, nav: Navigator) {
     val place = state.placeOf(book)
-    connection.playFrom(book.parts.map { it.ref }, place.partIndex, place.positionMs, bookSource(book))
+    player.playFrom(book.parts.map { it.ref }, place.partIndex, place.positionMs, bookSource(book))
     nav.show(FullScreen.Player)
 }
 
@@ -138,13 +147,12 @@ fun BooksPage() {
  */
 @Composable
 internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, inLibrary: Boolean, head: LibraryHead?) {
-    val context = LocalContext.current
+    val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
-    val state = rememberBooks()
-    val chapters = remember(context) { BooksGraph.chapters(context) }
-    val connection = remember(context) { PlayerGraph.connection(context) }
+    val state = remember(graph) { graph.books }.state.collectAsStateWithLifecycle().value
+    val player = remember(graph) { graph.player }
     // The single files' chapters, read once each for their cards.
-    LaunchedEffect(library) { library.books.forEach(chapters::ensure) }
+    LaunchedEffect(library) { library.books.forEach(graph::readChapters) }
     val books = remember(library, state) { booksInOrder(library.books, state) }
     val going = remember(library, state) { continueBook(library.books, state) }
     var acting by remember { mutableStateOf<Book?>(null) }
@@ -169,17 +177,17 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
             }
             if (going != null) {
                 item(key = "continue heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
-                    Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.books_continue)) }
+                    Box(rowMotion(reduced)) { BooksHeading(stringResource(Res.string.books_continue)) }
                 }
                 item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
-                    ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { play(connection, going, state, nav) }
+                    ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { play(player, going, state, nav) }
                 }
             }
             item(key = "books heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
-                Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.library_tab_books)) }
+                Box(rowMotion(reduced)) { BooksHeading(stringResource(Res.string.library_tab_books)) }
             }
             items(books, key = { "book ${it.id}" }, contentType = { "book" }) { book ->
-                BookCard(book, bookStatus(book, state), rowMotion(reduced), onLongPress = { acting = book }) { play(connection, book, state, nav) }
+                BookCard(book, bookStatus(book, state), rowMotion(reduced), onLongPress = { acting = book }) { play(player, book, state, nav) }
             }
         }
     }
@@ -196,7 +204,7 @@ private fun BooksHeading(text: String) {
 @Composable
 private fun ContinueCard(book: Book, status: BookStatus, modifier: Modifier, onPlay: () -> Unit) {
     val words = listOfNotNull(book.title, statusWords(status)).joinToString(", ")
-    val action = stringResource(R.string.books_continue)
+    val action = stringResource(Res.string.books_continue)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -225,8 +233,8 @@ private fun ContinueCard(book: Book, status: BookStatus, modifier: Modifier, onP
 @Composable
 private fun BookCard(book: Book, status: BookStatus, modifier: Modifier, onLongPress: () -> Unit, onPlay: () -> Unit) {
     val words = listOfNotNull(book.title, book.author, statusWords(status)).joinToString(", ")
-    val play = stringResource(R.string.player_play)
-    val more = stringResource(R.string.books_more)
+    val play = stringResource(Res.string.player_play)
+    val more = stringResource(Res.string.books_more)
     Column(
         modifier
             .clip(RoundedCornerShape(22.dp))
@@ -251,24 +259,24 @@ private fun StatusLines(status: BookStatus) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val style = MaterialTheme.typography.bodySmall.tabular()
     when (status) {
-        is BookStatus.NotStarted -> Text(stringResource(R.string.lib_after, stringResource(R.string.book_not_started), duration(status.totalMs)), style = style, color = quiet, maxLines = 1)
-        BookStatus.Finished -> Text(stringResource(R.string.book_finished), style = style, color = quiet, maxLines = 1)
+        is BookStatus.NotStarted -> Text(stringResource(Res.string.lib_after, stringResource(Res.string.book_not_started), duration(status.totalMs)), style = style, color = quiet, maxLines = 1)
+        BookStatus.Finished -> Text(stringResource(Res.string.book_finished), style = style, color = quiet, maxLines = 1)
         is BookStatus.Listening -> {
-            status.chapter?.let { Text(stringResource(R.string.book_chapter_of, it, status.chapters), style = style, color = quiet, maxLines = 1) }
+            status.chapter?.let { Text(stringResource(Res.string.book_chapter_of, plainNumber(it.toLong()), plainNumber(status.chapters.toLong())), style = style, color = quiet, maxLines = 1) }
             ThinProgress(status.progress)
-            Text(stringResource(R.string.book_left, duration(status.leftMs)), style = style, color = quiet, maxLines = 1)
+            Text(stringResource(Res.string.book_left, duration(status.leftMs)), style = style, color = quiet, maxLines = 1)
         }
     }
 }
 
-/** What TalkBack reads for a book's state, one line. */
+/** What TalkBack and VoiceOver read for a book's state, one line. */
 @Composable
 private fun statusWords(status: BookStatus): String = when (status) {
-    is BookStatus.NotStarted -> stringResource(R.string.lib_after, stringResource(R.string.book_not_started), duration(status.totalMs))
-    BookStatus.Finished -> stringResource(R.string.book_finished)
+    is BookStatus.NotStarted -> stringResource(Res.string.lib_after, stringResource(Res.string.book_not_started), duration(status.totalMs))
+    BookStatus.Finished -> stringResource(Res.string.book_finished)
     is BookStatus.Listening -> listOfNotNull(
-        status.chapter?.let { stringResource(R.string.book_chapter_of, it, status.chapters) },
-        stringResource(R.string.book_left, duration(status.leftMs)),
+        status.chapter?.let { stringResource(Res.string.book_chapter_of, plainNumber(it.toLong()), plainNumber(status.chapters.toLong())) },
+        stringResource(Res.string.book_left, duration(status.leftMs)),
     ).joinToString(", ")
 }
 
@@ -276,7 +284,7 @@ private fun statusWords(status: BookStatus): String = when (status) {
 @Composable
 private fun duration(ms: Long): String {
     val (hours, minutes) = hoursAndMinutes(ms)
-    return if (hours > 0) stringResource(R.string.book_hours_minutes, hours, minutes) else stringResource(R.string.book_minutes, minutes)
+    return if (hours > 0) stringResource(Res.string.book_hours_minutes, plainNumber(hours.toLong()), plainNumber(minutes.toLong())) else stringResource(Res.string.book_minutes, plainNumber(minutes.toLong()))
 }
 
 @Composable
@@ -290,36 +298,36 @@ private fun ThinProgress(share: Float) {
 /** A long press on a card: Start over, Mark finished, Not a book, then the book's bookmarks, each playing it from there. */
 @Composable
 private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit) {
-    val context = LocalContext.current
+    val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
-    val resources = LocalResources.current
     val toasts = LocalToasts.current
-    val scope = rememberCoroutineScope()
-    val store = remember(context) { BooksGraph.store(context) }
-    val marks = remember(context) { PlayerGraph.extras(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
+    // The toast and its Undo outlive the sheet, as BookFolderRow's outlive the menu.
+    val scope = LocalLifecycleOwner.current.lifecycleScope
+    val store = remember(graph) { graph.books }
+    val marks = remember(graph) { graph.extras }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
         if (bookStatus(book, state) !is BookStatus.NotStarted) {
-            SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
+            SheetAction(glyph(Glyph.REPLAY), stringResource(Res.string.book_start_over)) {
                 store.change { it.startOver(book) }
                 onDismiss()
             }
         }
         if (state.entryOf(book)?.finished != true) {
-            SheetAction(R.drawable.ic_check, stringResource(R.string.book_mark_finished)) {
+            SheetAction(glyph(Glyph.CHECK), stringResource(Res.string.book_mark_finished)) {
                 store.change { it.markFinished(book) }
                 onDismiss()
             }
         }
-        SheetAction(R.drawable.ic_auto_stories, stringResource(R.string.book_not)) {
+        SheetAction(glyph(Glyph.AUTO_STORIES), stringResource(Res.string.book_not)) {
             onDismiss()
-            scope.launch { toasts.markBooks(context, resources, marked = false) { it.notABook(book) } }
+            scope.launch { toasts.markBooks(store, marked = false) { it.notABook(book) } }
         }
         if (marks.isNotEmpty()) {
-            SectionTitle(stringResource(R.string.bookmarks_title), Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
+            SectionTitle(stringResource(Res.string.bookmarks_title), Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
             BookmarkList(marks, book) { at ->
                 onDismiss()
-                PlayerGraph.connection(context).jumpTo(at.song, at.mark.positionMs)
+                graph.player.jumpTo(at.song, at.mark.positionMs)
                 nav.show(FullScreen.Player)
             }
         }
@@ -342,7 +350,7 @@ private fun SheetAction(icon: Int, text: String, selected: Boolean = false, trai
             .heightIn(min = 52.dp)
             .padding(horizontal = 8.dp),
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = if (selected) brand.onHighlightContainer else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Icon(painterOf(icon), contentDescription = null, tint = if (selected) brand.onHighlightContainer else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
         Text(text, style = MaterialTheme.typography.bodyLarge, color = if (selected) brand.onHighlightContainer else MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
         trailing?.invoke()
     }

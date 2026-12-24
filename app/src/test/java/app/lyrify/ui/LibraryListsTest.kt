@@ -473,7 +473,7 @@ class LibraryListsTest {
         val handle = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText().substringAfter("fun QueueHandle(").substringBefore("\n}\n")
         assertTrue(handle.substringBefore("contentDescription = label").substringAfterLast("Box(").contains(".size(48.dp)"))
         // Books keep where they stand, and no length.
-        val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
+        val books = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/BooksScreen.kt").readText()
         assertTrue(books.contains("StatusLines(status)"))
         assertFalse(books.contains("SongLength("))
     }
