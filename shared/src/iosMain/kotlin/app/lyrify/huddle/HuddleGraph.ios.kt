@@ -83,18 +83,21 @@ import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
+import platform.posix.CLOCK_UPTIME_RAW
 import platform.posix.QOS_CLASS_UTILITY
+import platform.posix.clock_gettime_nsec_np
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.random.Random
 import kotlin.time.Clock
 
 /**
- * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches: no Camp yet (design I2c-D1); Android's SharedPlays and matcher come with the items that
- * bring plays and Camp. Its files are in [folder] (I2c-D3): plays.db with the started-over notes, and huddle-photos;
- * huddle.json, which holds the keys, and the song files' book, parts and Camp copies (I2d) in a folder of their own that
- * iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with
- * DataStore's next write, which puts a new file in its place. Songs received are saved into [documents], [library]'s folder.
+ * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per
+ * process ([graph]), made as KJB launches; its Camp isn't plugged into Huddle yet ([camp]); Android's SharedPlays and
+ * matcher come with the items that bring plays and Camp. Its files are in [folder] (I2c-D3): plays.db with the
+ * started-over notes, and huddle-photos; huddle.json, which holds the keys, and the song files' book, parts and Camp
+ * copies (I2d) in a folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The
+ * folder carries the mark: a file's would go with DataStore's next write, which puts a new file in its place. Songs
+ * received are saved into [documents], [library]'s folder.
  */
 internal class IosHuddleGraph(
     val folder: Path,
@@ -198,6 +201,24 @@ internal class IosHuddleGraph(
         scope.launch { songs.start() }
         scope.launch { settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
     }
+
+    /**
+     * The Camp as Android's HuddleGraph makes it, with what an iPhone adds as KJB comes back from a freeze (state table F-26).
+     * Not plugged into Huddle: it hears no invite till U2h-b plugs it in. [scope] is a SupervisorJob, so work that fails there
+     * ends nothing of the Camp.
+     */
+    val camp = Camp(
+        campLink(huddle),
+        files,
+        scope,
+        // The clock that stands while the phone sleeps, and the one that counts its sleep, as the clock samples' (F-23).
+        ticks = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW.toUInt()).toLong() },
+        bootMs = { sinceBootNanos() / 1_000_000 },
+        log = log,
+        keeps = { settings.first().camp.keep },
+        resumeGapMs = RESUME_GAP_MS,
+        dropSocket = socket::networkChanged,
+    )
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
@@ -309,7 +330,10 @@ internal class IosHuddleGraph(
                     else -> FileNetwork.WIFI
                 }
                 // Not the first path, the one KJB started on, nor a lost or unchanged one.
-                if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) socket.networkChanged()
+                if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) {
+                    socket.networkChanged()
+                    camp.networkChanged()
+                }
                 last = path
             }
             nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
@@ -392,6 +416,7 @@ internal class IosHuddleGraph(
 
         /** Android's huddle_file_name. */
         private const val NO_NAME = "Song from a friend"
+        private const val RESUME_GAP_MS: Long = 5_000
         private const val RETRY_MS: Long = 60_000
         private const val RETRY_MAX_MS: Long = 60 * 60_000
     }

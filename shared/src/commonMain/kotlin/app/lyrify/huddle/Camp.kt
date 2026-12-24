@@ -2352,6 +2352,9 @@ class Camp(
     /** How long ([bootMs]) the host's member set has stood unchanged, for Rule D's step 0 (state table 2c). */
     internal suspend fun membersSteadyMs(): Long = lock.withLock { bootMs() - membersAt }
 
+    /** Whether [friendId] is in this host's Camp now, so a [leave] that was refused was not for their going. */
+    suspend fun has(friendId: String): Boolean = lock.withLock { joined.any { it.friendId == friendId } }
+
     /** Whether the host's Camp is [idle] now, for Rule D at the cap (state table 2c). */
     internal suspend fun idleNow(): Boolean = lock.withLock { idle() }
 

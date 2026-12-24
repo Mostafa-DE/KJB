@@ -202,6 +202,7 @@ import app.lyrify.sharedui.camp_members_keep
 import app.lyrify.sharedui.camp_members_keep_text
 import app.lyrify.sharedui.camp_no_adding
 import app.lyrify.sharedui.camp_not_handed
+import app.lyrify.sharedui.camp_not_handed_yet
 import app.lyrify.sharedui.camp_not_invited
 import app.lyrify.sharedui.camp_not_now
 import app.lyrify.sharedui.camp_not_started
@@ -493,11 +494,16 @@ fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 close()
                 lifecycle.launch {
                     // One who left a moment ago is handed nothing: the Camp stays yours, and the toast says so, with the info icon (fx17).
-                    // Nothing said while the Camp's End is on its way, or once it ended: nothing was handed, nor kept.
+                    // Nothing said while the Camp's End is on its way, or once it ended: nothing was handed, nor kept. One still in
+                    // it can't take it now: an iPhone just back from a freeze, or its hand-over to another under way.
                     if (camp.leave(friend.id, bye)) {
                         toasts.show(Toast(getString(Res.string.camp_handed, friend.shownName), glyph(Glyph.LOGOUT)))
                     } else {
-                        if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.state?.ended != true }) toasts.show(Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO)))
+                        when {
+                            camp.view.value.let { it.phase != CampPhase.HOSTING || it.state?.ended == true } -> Unit
+                            camp.has(friend.id) -> toasts.show(Toast(getString(Res.string.camp_not_handed_yet, friend.shownName), glyph(Glyph.INFO)))
+                            else -> toasts.show(Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO)))
+                        }
                     }
                 }
             },
