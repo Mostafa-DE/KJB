@@ -25,9 +25,10 @@ class VectorIconsTest {
     /** Unit tests run in the module's folder. */
     private val drawables = File("src/main/res/drawable")
     private val debugDrawables = File("src/debug/res/drawable")
+    private val sharedDrawables = File("../shared-ui/src/androidMain/res/drawable")
 
     private val vectors: List<Pair<String, Element>> by lazy {
-        listOf("" to drawables, "debug/" to debugDrawables).flatMap { (prefix, folder) ->
+        listOf("" to drawables, "debug/" to debugDrawables, "shared/" to sharedDrawables).flatMap { (prefix, folder) ->
             val files = folder.listFiles { file -> file.name.startsWith("ic_") && file.name.endsWith(".xml") }.orEmpty().sortedBy { it.name }
             files.map { prefix + it.name to parse(it) }.filter { it.second.tagName == "vector" }
         }
@@ -202,7 +203,7 @@ class VectorIconsTest {
         assertEquals(app.lyrify.sharedui.R.drawable.ic_queues, DockTab.QUEUES.icon)
         assertEquals(app.lyrify.sharedui.R.drawable.ic_queue_music, DockTab.PLAYLISTS.icon)
         // The player's Queue button, the Queue sheet and every queue page.
-        assertTrue(Regex("""PlayerButton\.QUEUE -> RoundButton\(R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("PlayerControls.kt")))
+        assertTrue(Regex("""PlayerButton\.QUEUE -> RoundButton\(glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("PlayerControls.kt")))
         assertFalse("ic_queue_music" in ui.getValue("QueueScreens.kt"))
         // Playlists' row for Queues, Add to's queues, a new queue's name, and the toasts of songs added to a queue.
         assertTrue(Regex("""R\.string\.lib_queues\), [^\n]*Tile\(R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("LibraryScreen.kt")))
@@ -217,8 +218,8 @@ class VectorIconsTest {
 
     @Test
     fun `the chapter icons are the skip arrow and KJB's book as the skip icons are drawn, Previous the mirror of Next`() {
-        val next = parse(File(drawables, "ic_chapter_next.xml"))
-        val previous = parse(File(drawables, "ic_chapter_previous.xml"))
+        val next = parse(File(sharedDrawables, "ic_chapter_next.xml"))
+        val previous = parse(File(sharedDrawables, "ic_chapter_previous.xml"))
         listOf(next, previous).forEach { vector ->
             assertEquals("24dp", vector.attr("width"))
             assertEquals("24dp", vector.attr("height"))

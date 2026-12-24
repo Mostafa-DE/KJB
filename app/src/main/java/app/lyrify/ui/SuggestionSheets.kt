@@ -92,14 +92,6 @@ internal fun ReasonLine(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** The mark on the corner of the Shuffle button while Smart shuffle is on: the compass on a small disc. */
-@Composable
-internal fun SuggestionBadge(modifier: Modifier = Modifier) {
-    Box(contentAlignment = Alignment.Center, modifier = modifier.size(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)) {
-        Icon(painterResource(R.drawable.ic_explore), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.size(12.dp))
-    }
-}
-
 /** The month [month] in words ("October"), with its year when it is not this year's. */
 private fun monthWords(context: Context, month: YearMonth): String =
     DateUtils.formatDateTime(context, month.atDay(MID_MONTH).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_MONTH_DAY)
