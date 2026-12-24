@@ -45,12 +45,13 @@ import kotlin.math.floor
 import kotlin.math.log2
 
 /**
- * [NodeGraph] over AVAudioEngine: two player nodes into a mixer, then time pitch, varispeed, the equalizer (flat until
+ * [NodeGraph] over AVAudioEngine: two player nodes, each through a mixer of its own, into one mixer, then time pitch, varispeed, the equalizer (flat until
  * EqProfiles come, I3-D7), Apple's peak limiter and the output. Segments are read from their files as they play. Main
  * thread only.
  *
- * Both nodes are connected at one [rate], in stereo: the song's when nothing else plays, and a next song of another rate is
- * converted by its node. Nodes of one rate share a clock, so a start is exact; a node of another rate counts up to a
+ * Both nodes are connected at one [rate]: the song's when nothing else plays, and a next song of another rate is converted by
+ * its node. A node drops the channels it is not connected with, a surround song's centre too, so it is connected in all of
+ * the song's and its mixer folds them down to stereo; mono comes as stereo, as a mixer would play it 3 dB down. Nodes of one rate share a clock, so a start is exact; a node of another rate counts up to a
  * sample too many each render while it waits, and lands early. A slot's times here count its song's frames from its last
  * play, so its node time is its player time.
  */
@@ -66,7 +67,7 @@ internal class AvNodeGraph(
         val rate: Double = file.processingFormat.sampleRate
     }
 
-    private class Slot(val node: AVAudioPlayerNode) {
+    private class Slot(val node: AVAudioPlayerNode, val mixer: AVAudioMixerNode) {
         var source: Source? = null
 
         /** Bumped by every stop: a done of before is dropped. */
@@ -79,7 +80,7 @@ internal class AvNodeGraph(
         var askedAt = 0L
     }
 
-    private val slots = List(2) { Slot(AVAudioPlayerNode()) }
+    private val slots = List(2) { Slot(AVAudioPlayerNode(), AVAudioMixerNode()) }
     private val songs = AVAudioMixerNode()
     private val timePitch = AVAudioUnitTimePitch()
     private val varispeed = checkNotNull(AVAudioUnitVarispeed.new())
@@ -101,7 +102,7 @@ internal class AvNodeGraph(
 
     init {
         val chain = listOf(songs, timePitch, varispeed, equalizer, limiter)
-        (slots.map { it.node } + chain).forEach(engine::attachNode)
+        (slots.flatMap { listOf(it.node, it.mixer) } + chain).forEach(engine::attachNode)
         (chain + engine.mainMixerNode).zipWithNext { from, to -> engine.connect(from, to, stereo(MIX_RATE)) }
         connect(MIX_RATE)
     }
@@ -116,6 +117,9 @@ internal class AvNodeGraph(
         opened = null
         if (source.rate != rate && slots[1 - slot].source == null) connect(source.rate)
         val held = slots[slot]
+        val format = source.file.processingFormat.channelLayout?.takeIf { source.file.processingFormat.channelCount > 2u }
+            ?.let { AVAudioFormat(standardFormatWithSampleRate = rate, channelLayout = it) } ?: stereo(rate)
+        if (held.node.outputFormatForBus(0u) != format) engine.connect(held.node, held.mixer, format)
         held.source = source
         val generation = held.generation
         val count = source.frames - fromFrame
@@ -133,7 +137,8 @@ internal class AvNodeGraph(
         if (!running()) return 0
         val other = slots[1 - slot]
         val now = mixed()
-        val last = if (now > connectedAt) held.node.sample() else null
+        // The nodes share a clock: the other's tells the time while this one has not rendered since it was connected.
+        val last = if (now > connectedAt) held.node.sample() ?: other.node.sample() else null
         val otherStart = other.start
         val otherSource = other.source
         val start = if (atNodeFrame != null && otherStart != null && otherSource != null) {
@@ -209,7 +214,10 @@ internal class AvNodeGraph(
     private fun connect(rate: Double) {
         connectedAt = mixed()
         this.rate = rate
-        slots.forEachIndexed { bus, slot -> engine.connect(slot.node, songs, 0u, bus.toULong(), stereo(rate)) }
+        slots.forEachIndexed { bus, slot ->
+            engine.connect(slot.mixer, songs, 0u, bus.toULong(), stereo(rate))
+            engine.connect(slot.node, slot.mixer, stereo(rate))
+        }
     }
 
     /** Whether the engine runs, started if it did not. */
