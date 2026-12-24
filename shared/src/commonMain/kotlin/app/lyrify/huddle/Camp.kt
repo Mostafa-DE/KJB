@@ -2173,6 +2173,7 @@ class Camp(
             this.line = line
             goLive()
         }
+        player?.asked()
         if (!now.playing && !now.away) player?.control(CampAction.PLAY, null)
         log("camp: started, ${friends.size} invited")
         friends.forEach { friend -> link.post(friend.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = now.song, startedAt = serverNow, join = settings.join) } }
@@ -2225,6 +2226,7 @@ class Camp(
             goLive()
             invite
         }
+        player?.asked()
         return link.post(invite.hostId) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.JOIN) } != null
     }
 
@@ -2629,6 +2631,11 @@ class Camp(
      * to the Camp's place (paused with it, when it is paused for everyone), and the members are told.
      */
     suspend fun rejoin() {
+        player?.asked()
+        back()
+    }
+
+    private suspend fun back() {
         gapCheck()
         val (campId, told, place) = lock.withLock {
             val v = _view.value
@@ -3391,7 +3398,7 @@ class Camp(
     suspend fun played() {
         val v = _view.value
         when {
-            v.away == StepOut.PAUSED -> rejoin()
+            v.away == StepOut.PAUSED -> back()
             v.phase == CampPhase.HOSTING && v.ownQueue && pausedAll -> player?.control(CampAction.PAUSE, null)
         }
     }

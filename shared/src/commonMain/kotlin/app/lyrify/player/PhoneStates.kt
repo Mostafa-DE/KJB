@@ -237,6 +237,7 @@ class PhoneStates(
     /** The output changed: the device before went away ([lost]), or another one came or was chosen. */
     fun outputChanged(lost: Boolean) {
         output = phone.output
+        camp?.rerouted()
         if (!lost || !held && !engine.playWhenReady && (front || !holds)) return
         held = false
         resumes = false

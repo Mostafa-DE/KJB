@@ -419,17 +419,20 @@ class SlotEngine(
     val restInMs: Long
         get() = (graph.pathDelayUs + END_MARGIN_US) / 1000 + if (pauseAtEnd && atItemEnd) CampFollower.STEP_MS else 0
 
+    private var awake = false
+
     /**
      * The graph kept running with nothing to sound, for a live Camp's hold in the background: iOS then keeps KJB going, and
      * [rest] is refused. False when it did not start.
      */
     fun stayAwake(on: Boolean): Boolean {
-        return false
+        awake = on && (graph.running || graph.start())
+        return awake
     }
 
     /** The graph rests till the next play; false, and it does not, while it is asked to play or a live Camp holds or waits at a song's end. */
     fun rest(): Boolean {
-        if (playWhenReady || campWaits && atItemEnd) return false
+        if (playWhenReady || awake || campWaits && atItemEnd) return false
         if (graph.running) graph.rest()
         return true
     }

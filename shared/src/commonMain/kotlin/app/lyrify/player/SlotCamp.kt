@@ -2,22 +2,42 @@
 
 package app.lyrify.player
 
+import app.lyrify.backup.SongMatcher
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampCopy
+import app.lyrify.huddle.CampFiles
+import app.lyrify.huddle.CampFollower
 import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPlayer
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Messages
+import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
+import app.lyrify.huddle.filler
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -57,41 +77,197 @@ class SlotCamp(
     /** The clock that stands while the phone sleeps. */
     awakeNs: () -> Long,
 ) : CampPlayer, CampHold, PlayerCamp {
-    val following = false
-    override val liveCamp: StateFlow<String?> = MutableStateFlow(null)
-    override val speed: StateFlow<Speed?> = MutableStateFlow(null)
+    private val follower = CampFollower(awakeNs)
+    private val stirred = MutableStateFlow(0L)
+    private var driver: CampDriver? = null
 
-    fun connect() = Unit
+    /** The follower drives the player: a song that fails is left to it, and the queue's end does not park it. */
+    var following = false
+        private set
 
-    fun stir() = Unit
+    override val liveCamp: StateFlow<String?> = camp.view.map { view -> view.campId?.takeIf { view.phase in Camp.LIVE } }.stateIn(scope, SharingStarted.Eagerly, null)
 
-    override val holds: Boolean get() = false
+    private val _speed = MutableStateFlow<Speed?>(null)
+    override val speed: StateFlow<Speed?> = _speed.asStateFlow()
 
-    override fun front(on: Boolean) = Unit
+    /** The title index of the library it was made from ([SongMatcher.nearest]). */
+    @Volatile
+    private var matcher: Pair<Library, SongMatcher>? = null
 
-    override fun rerouted() = Unit
+    private var front = true
 
-    override fun start(): Boolean = false
+    /** In the background with no hold's silence on: iOS may have suspended KJB. */
+    private var asleep = false
 
-    override fun stop() = Unit
+    private val side = object : CampSide {
+        override suspend fun played() = camp.played()
+
+        override suspend fun paused() = camp.paused()
+
+        override suspend fun stepOut(why: StepOut) = camp.stepOut(why)
+
+        override fun filling(on: Boolean) = camp.filling(on)
+
+        override val files: CampFiles get() = camp.files
+
+        override suspend fun decoded(hash: String, durationMs: Long) = camp.decoded(hash, durationMs)
+
+        override fun prepares(ms: Long, seekMs: Long) = camp.prepares(ms, seekMs)
+    }
+
+    /** Once the player is made. */
+    fun connect() {
+        // As on Android, with the source: a member's copy made its own is off the Camp at once.
+        scope.launch {
+            core.book.map { book -> book.current?.let { queue -> Triple(queue.id, queue.source, queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path }) } }
+                .distinctUntilChanged().drop(1).collect { stir() }
+        }
+        scope.launch {
+            merge(camp.view, stirred).map { holds }.distinctUntilChanged().dropWhile { !it }.collect { if (it) phone().holdBegan() else phone().holdEnded() }
+        }
+        scope.launch { camp.view.map { it.phase in Camp.LIVE }.distinctUntilChanged().collectLatest { if (it) follow() } }
+        camp.attach(this)
+    }
+
+    private suspend fun follow() {
+        val states = phone()
+        val hands = SlotFollow(engine, core, states, side, follower, scope, states::campPlay, states::campPause, ::speedTo, { following = it }, bootMs)
+        try {
+            CampDriver(camp, CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady), hands, lateMs, bootMs).also {
+                it.front(front)
+                driver = it
+            }.run(stirred)
+        } finally {
+            driver = null
+            following = false
+            speedTo(null)
+        }
+    }
+
+    /** The player moved by itself or as asked (a song started, it played or stopped, it ended, a song failed): the follower steps at once. */
+    fun stir() {
+        stirred.value++
+    }
+
+    private fun speedTo(speed: Speed?) {
+        if (_speed.value == speed) return
+        _speed.value = speed
+        engine.setSpeed(speed?.speed ?: 1f, 1f, keepPitch = true)
+    }
+
+    /** As Android's: other music of this phone's for a Camp song not here yet, never the one at [except]. */
+    private fun fillerFor(song: CardSong, left: Long, view: CampView, except: String?): SongRef? {
+        val lib = library.value ?: return null
+        val genres = view.copies.values.mapNotNullTo(HashSet()) { lib.song(it.path)?.genre }
+        return filler(song, left, lib.songs.filter { lib.bookOf(it.path) == null && it.path != except }, genres)?.ref
+    }
+
+    // CampHold
+
+    /** A hold that reached its cap ends the Camp here ([CampDriver]), and so itself. */
+    override val holds: Boolean get() = camp.view.value.phase in Camp.LIVE && !engine.sounds
+
+    override fun front(on: Boolean) {
+        front = on
+        driver?.front(on)
+        if (!on) {
+            asleep = true
+            return
+        }
+        engine.stayAwake(false)
+        if (!asleep) engine.rest() else if (!engine.sounds) scope.launch { camp.resumed() }
+        asleep = false
+    }
+
+    override fun rerouted() = follower.rerouted()
+
+    override fun start(): Boolean = engine.stayAwake(true).also { if (it) asleep = false }
+
+    override fun stop() {
+        engine.stayAwake(false)
+        if (!front) asleep = true
+    }
 
     override val spareMs: Long get() = PhoneStates.TASK_SPARE_MS
 
     override suspend fun callOutlived() = Unit
 
-    override suspend fun playing(): CampNow? = null
+    // CampPlayer
 
-    override suspend fun copy(song: CardSong, hash: String): CampCopy? = null
+    override fun asked() {
+        scope.launch {
+            phone().askedForCamp()
+            stir()
+        }
+    }
 
-    override suspend fun campSong(song: SongRef): CampSong? = null
+    override suspend fun playing(): CampNow? {
+        val lib = library.value ?: return null
+        val loved = favourites.first().mapTo(HashSet()) { it.path }
+        return withContext(scope.coroutineContext[ContinuationInterceptor]!!) {
+            val queue = core.book.value.current ?: return@withContext null
+            val at = campStart(queue, lib, queue.index) ?: return@withContext null
+            val item = queue.items[at]
+            val song = campMusic(queue, lib, item.uid) ?: return@withContext null
+            // A podcast or a book plays: the Camp starts from the music after it.
+            val away = at != queue.index
+            val loaded = engine.loaded.getOrNull(engine.index) == item.uid
+            val music = queue.items.mapNotNull { queued -> lib.song(queued.song.path)?.takeIf(::music)?.let { queued.uid to it } }
+            val mine = music.indexOfFirst { it.first == item.uid }
+            val from = (mine - Timeline.CAMP_BEFORE_MAX).coerceAtLeast(0)
+            val now = CampNow(
+                song = campCard(song, if (loaded) engine.durationMs else 0),
+                hash = "",
+                positionMs = when {
+                    away -> 0
+                    loaded -> (engine.positionMs - if (engine.isPlaying) lateMs() else 0).coerceAtLeast(0)
+                    else -> queue.positionMs
+                },
+                playing = engine.playWhenReady || away,
+                next = emptyList(),
+                readMs = bootMs(),
+                buffering = engine.sounds && !engine.isPlaying && !phone().suppressed,
+                favourite = song.path in loved,
+                held = phone().suppressed,
+                queue = music.drop(from).take(Timeline.CAMP_QUEUE_MAX).map { Messages.song(it.second) to it.second.ref },
+                at = mine - from,
+                away = away,
+            )
+            // Read last: the hashes take a while, and the place is of now.
+            val hash = hashOf(song) ?: return@withContext null
+            now.copy(hash = hash, next = music.drop(mine + 1).take(Messages.CAMP_NEXT_MAX).mapNotNull { (_, next) -> hashOf(next)?.let { CampSong(Messages.song(next), it, favourite = next.path in loved) } })
+        }
+    }
 
-    override fun control(action: CampAction, positionMs: Long?) = Unit
+    override suspend fun copy(song: CardSong, hash: String): CampCopy? {
+        val lib = library.value ?: return null
+        val made = matcher?.takeIf { it.first === lib } ?: (lib to SongMatcher(lib.songs, preferred)).also { matcher = it }
+        val near = made.second.nearest(song.title, song.artist.orEmpty(), song.durationMs) ?: return CampCopy()
+        return if (hashOf(near) == hash) CampCopy(same = near.ref) else CampCopy(other = near.ref)
+    }
 
-    override fun endWith(songs: List<SongRef>) = Unit
+    override suspend fun campSong(song: SongRef): CampSong? {
+        val found = library.value?.song(song.path) ?: return null
+        return CampSong(Messages.song(found), hashOf(found) ?: return null, favourite = favourites.first().any { it.path == found.path })
+    }
 
-    override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+    /** A Camp started while paused plays. */
+    override fun control(action: CampAction, positionMs: Long?) {
+        if (action == CampAction.PLAY) scope.launch { phone().play() }
+    }
 
+    override fun endWith(songs: List<SongRef>) {
+        scope.launch { core.edit { book -> book.playNext(campPlaysOn(songs, book.current?.current?.song?.path), pickedSource(""), core.now())?.let { it.book to Unit } } }
+    }
+
+    override fun keep(campId: String, hostName: String, songs: List<SongRef>) {
+        scope.launch { core.campWrite { Switched(it.campLeft(songs, QueueSource(SourceKind.CAMP, campId, hostName), core.now()), toRecent = false) } }
+    }
+
+    /** Release 1 on the iPhone suggests nothing. */
     override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
+
+    // Asked of a host on its own queue alone.
 
     override fun waitingMove(): Pair<Long, Long?>? = null
 
