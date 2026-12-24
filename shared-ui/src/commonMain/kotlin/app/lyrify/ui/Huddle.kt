@@ -34,7 +34,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
@@ -53,6 +56,7 @@ import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.Want
 import app.lyrify.huddle.campPlace
+import app.lyrify.huddle.pausedAt
 import app.lyrify.huddle.playsAt
 import app.lyrify.library.Song
 import app.lyrify.newCollator
@@ -121,7 +125,7 @@ data class FriendNow(val friend: Friend, val play: FriendPlay?, val playing: Boo
 /**
  * Every friend as [FriendNow], the one place every screen reads what friends play: the friends row, the page, their
  * song's sheet, the player, the Now bar and the bar's dot. Playing only while their newest now ([HuddleState.live]) says
- * so ([playsAt]); paused for [PAUSED_KEPT_MS] after the pause; stopped, or past those, as their latest play. Those
+ * so ([playsAt]); paused for 10 minutes after the pause ([pausedAt]); stopped, or past those, as their latest play. Those
  * playing first, the song begun last first, then everyone else, paused or not, by their latest play, the newest first
  * (user 2026-11-23), then those who never shared one, by name. A friend listening in this phone's [camp] (its host, or a
  * member the Camp's state lists as listening, as Who's in the Camp shows them) plays the Camp's song with it, even without
@@ -136,7 +140,7 @@ fun friendsNow(state: HuddleState, now: Long, camp: CampView = CampView(), serve
     return state.friends.map { friend ->
         val live = state.live[friend.id]
         val playing = live != null && playsAt(live, now)
-        val paused = live != null && live.state == NowState.PAUSED && now - live.at <= PAUSED_KEPT_MS
+        val paused = live != null && pausedAt(live, now)
         val camped = place?.takeIf { !playing && friend.id in listening }
         FriendNow(
             friend,
@@ -277,9 +281,6 @@ fun haveOf(match: Match?, some: Pair<Int, Int>?, file: FileStage? = null): Have 
     else -> Have.NONE
 }
 
-/** A paused friend leaves Listening now this long after the pause. */
-private const val PAUSED_KEPT_MS: Long = 10 * 60_000L
-
 /** How often the times and "Playing now" are worked out again; what friends play comes as it changes. */
 private const val TICK_MS: Long = Huddle.FAST_MS
 
@@ -322,15 +323,18 @@ fun whenSent(at: Long, now: Long): String = if (isToday(at)) clockTime(at) else 
 
 /**
  * The wall clock, worked out again every [everyMs]; read only where it shows, so only that redraws. It stops while its
- * layer is hidden (a kept dock root that is not showing) and catches up as it comes back.
+ * layer is hidden (a kept dock root that is not showing) or the app is stopped, and catches up as it comes back.
  */
 @Composable
 fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
     val shown = LocalLayerHeaded.current
-    return produceState(Clock.System.now().toEpochMilliseconds(), everyMs, shown) {
-        while (shown) {
-            value = Clock.System.now().toEpochMilliseconds()
-            delay(everyMs)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(Clock.System.now().toEpochMilliseconds(), everyMs, shown, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (shown) {
+                value = Clock.System.now().toEpochMilliseconds()
+                delay(everyMs)
+            }
         }
     }
 }

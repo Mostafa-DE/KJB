@@ -42,6 +42,9 @@ internal expect fun reducedMotion(): Boolean
 @Composable
 internal expect fun glassBlur(): Boolean
 
+/** Whether the phone draws a blur at all ([Backdrop]): Android 11 does not. */
+internal expect val blurs: Boolean
+
 /** A back swipe as the phone reports it: how far ([progress], 0 to 1) and whether it started at the left edge. */
 @HiddenFromObjC
 data class BackProgress(val progress: Float, val fromLeft: Boolean)
@@ -73,12 +76,14 @@ internal enum class Glyph {
     BLUETOOTH, DRAG_INDICATOR, HEADPHONES, LOCAL_FIRE_DEPARTMENT, LOGOUT, PERSON, SKIP_NEXT_FILL, STOP_CIRCLE,
     ADD_REACTION, EXPAND_LESS, EXPAND_MORE, MAIL, SETTINGS,
     ALBUM, CHECK_CIRCLE, EDIT, HISTORY, SWAP_HORIZ, VISIBILITY_OFF, FOLDER_OFF,
-    CHECKLIST, MERGE, PLAYLIST_REMOVE, QUEUE_PLAY_NEXT, GRAPHIC_EQ,
-    FOLDER_FILL, SCHEDULE, TIMER_OFF,
-    CATEGORY, CALENDAR_MONTH, FLAG,
+    CHECKLIST,
     CHAPTER_NEXT, CHAPTER_PREVIOUS, EXPLORE, FORMAT_LIST_NUMBERED, FORWARD_5, FORWARD_10, FORWARD_15, FORWARD_30,
     REPEAT, REPEAT_ONE, REPLAY_5, REPLAY_10, REPLAY_15, REPLAY_30, SKIP_PREVIOUS_FILL,
-    SNOOZE, SPEED,
+    MERGE, PLAYLIST_REMOVE, QUEUE_PLAY_NEXT,
+    DESCRIPTION,
+    GRAPHIC_EQ, SNOOZE, SPEED,
+    BLOCK, BOOKMARK, BOOKMARK_ADD, CATEGORY, CONTENT_CUT, EQUALIZER, RING_VOLUME, SCHEDULE, SELL, SPEAKER,
+    TIMER_OFF, FOLDER_FILL, CALENDAR_MONTH, FLAG,
 }
 
 /**

@@ -118,4 +118,40 @@
     <string name="lib_your_playlists">Your playlists</string>
     <string name="suggest_on_repeat">On Repeat</string>
     <string name="suggest_weekly">Weekly mix</string>
+    <!-- The song sheet, an album's and an artist's, Song info, the selection's More and the trash question. -->
+    <string name="cut_row">Cut</string>
+    <plurals name="dupes_trash_title">
+        <item quantity="one">Move %1$s song to trash?</item>
+        <item quantity="other">Move %1$s songs to trash?</item>
+    </plurals>
+    <string name="dupes_trash_confirm">Move to trash</string>
+    <string name="edit_rename_artist">Rename artist</string>
+    <string name="edit_merge_with">Merge with…</string>
+    <string name="lib_edit_album">Edit album</string>
+    <string name="lib_play_next">Play next</string>
+    <string name="lib_add_to">Add to…</string>
+    <string name="lib_favourite">Favourite</string>
+    <string name="lib_on">On</string>
+    <string name="lib_lyrics">Lyrics</string>
+    <string name="lib_song_info">Song info</string>
+    <string name="lib_edit_tags">Edit tags</string>
+    <string name="lib_remove_from_queue">Remove from queue</string>
+    <string name="lib_remove_from_playlist">Remove from playlist</string>
+    <string name="lib_move_to_trash">Move to trash</string>
+    <string name="lib_trash_text">They leave your music app, its playlists and queues. You can restore them in Tools, Trash for about 30 days.</string>
+    <string name="lib_info_title">Title</string>
+    <string name="lib_info_artist">Artist</string>
+    <string name="lib_info_album">Album</string>
+    <string name="lib_info_album_artist">Album artist</string>
+    <string name="lib_info_genre">Genre</string>
+    <string name="lib_info_track">Track</string>
+    <string name="lib_disc">Disc %1$s</string>
+    <string name="lib_info_length">Length</string>
+    <string name="lib_info_file">File</string>
+    <string name="lib_info_format">Format</string>
+    <string name="lib_kbps">%1$s kbps</string>
+    <string name="lib_info_plays">Plays</string>
+    <string name="lib_info_last_played">Last played</string>
+    <string name="lib_info_added">Added</string>
+    <string name="lib_not_looked_up">Not looked up yet</string>
 </resources>

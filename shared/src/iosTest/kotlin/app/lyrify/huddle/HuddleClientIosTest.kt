@@ -211,16 +211,18 @@ class HuddleClientIosTest {
                     call.respondBytesWriter(contentLength = 10) {
                         writeByte(1)
                         flush()
-                        delay(2_000)
+                        delay(5_000)
                     }
                 }
             }
-            route("/cut") { handle { cut(call, HttpStatusCode.OK) } }
+            route("/cut") { handle { cut(call, HttpStatusCode.OK) { answered.await() } } }
         }
     }) { port ->
         val closed = serve({}) { it }
-        // G2: readMs alone bounds the wait, with connectMs above the server's 2 s.
-        val answers = listOf(ask(port, "/late", connectMs = 5_000, readMs = 300), ask(port, "/stall", readMs = 300), ask(port, "/x", url = "http://127.0.0.1:$closed/x", readMs = 300), ask(port, "/cut", readMs = 300)).map { request ->
+        // G2: readMs alone bounds the wait, with connectMs above the server's 2 s. The two that must not time out get 5 s,
+        // and /cut is cut once its status is here, so a slow runner changes neither.
+        val cutOff = ask(port, "/cut", readMs = 5_000) { answered.complete(Unit); true }
+        val answers = listOf(ask(port, "/late", connectMs = 5_000, readMs = 300), ask(port, "/stall", readMs = 1_000), ask(port, "/x", url = "http://127.0.0.1:$closed/x", readMs = 5_000), cutOff).map { request ->
             KtorHttp().exchange(request) as HttpAnswer.Failed
         }
         assertEquals(listOf(true to null, true to 200, false to null, false to 200), answers.map { it.timedOut to it.status })
@@ -280,12 +282,13 @@ class HuddleClientIosTest {
     private val seen = mutableListOf<Seen>()
     private val started = CompletableDeferred<Unit>()
     private val dropped = CompletableDeferred<Unit>()
+    private val answered = CompletableDeferred<Unit>()
 
-    /** [status] with 100 bytes said and [first] of them sent, then the connection cut. */
-    private suspend fun cut(call: ApplicationCall, status: HttpStatusCode, first: Boolean = true) = call.respondBytesWriter(status = status, contentLength = 100) {
+    /** [status] with 100 bytes said and [first] of them sent, then the connection cut after [wait]. */
+    private suspend fun cut(call: ApplicationCall, status: HttpStatusCode, first: Boolean = true, wait: suspend () -> Unit = { delay(100) }) = call.respondBytesWriter(status = status, contentLength = 100) {
         if (first) writeByte(1)
         flush()
-        delay(100)
+        wait()
         error("cut")
     }
 
