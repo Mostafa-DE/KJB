@@ -139,7 +139,7 @@ class PlayerViewTest {
         val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
         assertTrue(holding.await(10, TimeUnit.SECONDS))
         try {
-            compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_cover, TITLE)).performClick()
+            compose.onNodeWithContentDescription(sharedWords("player_cover", TITLE)).performClick()
             compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
             compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_show_cover, TITLE)).assertExists()
         } finally {
@@ -164,7 +164,7 @@ class PlayerViewTest {
         val firstHeld = CountDownLatch(1)
         val writer = thread { runBlocking { store.update { first.countDown(); firstHeld.await(); it } } }
         assertTrue(first.await(10, TimeUnit.SECONDS))
-        val cover = compose.activity.getString(R.string.player_cover, TITLE)
+        val cover = sharedWords("player_cover", TITLE)
         val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
         // Another writer between the two turns' writes: the settings rest on the first turn's side until it lets go.
         val second = CountDownLatch(1)
@@ -487,7 +487,7 @@ class PlayerViewTest {
         load()
         val store = Lyrify.settings(compose.activity)
         compose.setContent { Shell { PlayerView(Settings()) } }
-        val cover = compose.activity.getString(R.string.player_cover, TITLE)
+        val cover = sharedWords("player_cover", TITLE)
         val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
         val holding = CountDownLatch(1)
         val held = CountDownLatch(1)

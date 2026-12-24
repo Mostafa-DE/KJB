@@ -107,7 +107,7 @@ class PlatformUiTest {
         val icons = File("src/androidMain/res/drawable").listFiles().orEmpty()
         assertEquals(icons.map { it.nameWithoutExtension }.sorted(), Glyph.entries.map { compose.activity.resources.getResourceEntryName(glyph(it)) }.sorted())
         val kept = icons.filter { File("../app/src/main/res/drawable", it.name).isFile }
-        assertEquals(80, kept.size)
+        assertEquals(82, kept.size)
         kept.forEach { assertEquals(it.name, File("../app/src/main/res/drawable", it.name).readText(), it.readText()) }
         Glyph.entries.forEach { which ->
             assertEquals(which.name, "ic_${which.name.lowercase()}", compose.activity.resources.getResourceEntryName(glyph(which)))

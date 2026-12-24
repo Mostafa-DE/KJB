@@ -284,7 +284,7 @@ internal fun rememberWhyThis(ui: PlayerUi): WhyThis {
     val mood = ui.queue.mood != null
     val keeping = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { it.queueId == ui.queue.id }
     val lost = keeping?.chips == true
-    val shown = remember { mutableStateOf(false) }
+    val shown = remember(ui.item.uid) { mutableStateOf(false) }
     val song = ui.song
     if (shown.value && song != null) {
         val before = ui.queue.items.getOrNull(ui.queue.items.indexOfFirst { it.uid == ui.item.uid } - 1)
@@ -316,7 +316,7 @@ internal fun rememberWhyThis(ui: PlayerUi): WhyThis {
 
             // Before the song is known there is no drawer to open, and none opens later by itself.
             override fun open() {
-                shown.value = true
+                shown.value = known
             }
         }
     }

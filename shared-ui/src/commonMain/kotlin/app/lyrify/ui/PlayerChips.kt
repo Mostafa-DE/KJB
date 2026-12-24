@@ -108,7 +108,7 @@ import org.jetbrains.compose.resources.stringResource
 
 // The player's extras on the player itself (milestone P2): the chips row (speed, A-B, and the sleep timer while it runs;
 // its row is in the player's "⋯" since 3.1), the A and B handles above the progress bar, and the bar's bookmark ticks
-// and part. Their sheets and actions are :app's: PlayerSheets.kt, and SuggestionSheets.kt for Why this?.
+// and part. Their sheets and actions are in PlayerSheets.kt.
 
 // What the chips say
 
@@ -116,7 +116,7 @@ import org.jetbrains.compose.resources.stringResource
 @HiddenFromObjC
 fun speedNumber(speed: Float): String {
     // A float times 100 is exact as a double, so a half rounds up as written.
-    val hundredths = floor(speed.toDouble() * 100).toLong()
+    val hundredths = floor(speed.toDouble() * 100 + 0.5).toLong()
     val part = (hundredths % 100).toString().padStart(2, '0').trimEnd('0')
     return if (part.isEmpty()) "${hundredths / 100}" else "${hundredths / 100}.$part"
 }
@@ -227,26 +227,27 @@ fun ExtrasChips(ui: PlayerUi, extras: PlayerExtras, camp: Boolean, onSpeed: () -
     val state = extras.state.collectAsStateWithLifecycle().value
     // Keep this mood (4.2): one chip, "Not feeling it?" after early skips in a row; its words open its drawer, its cross stops it.
     val mood = why != null && ui.queue.mood != null
-    val lost = false
+    val lost = why?.lost == true
     // Never beside the mood's chip (the owner on 4.5).
-    val pill = !camp && !mood && ui.song != null && ui.queue.suggests(ui.item)
+    val pill = !camp && why != null && !mood && ui.song != null && ui.queue.suggests(ui.item)
     val timer = extras.sleep.collectAsStateWithLifecycle().value
     val path = ui.path()
-    // A book's own speed.
-    val speed = state.speedOf(path)
+    // A book's own speed (BooksScreen.kt).
+    val speed = rememberBookSpeed(ui)?.speed ?: state.speedOf(path)
     val part = partShown(state.part, path) && !camp
     val reduced = LocalReducedMotion.current
     // The timer that just ended stays in its chip while the chip goes.
     val kept = remember { Kept(timer) }
     if (timer != null) kept.value = timer
     // The row opens its room and each chip pops in and out on its own, so the title and the bar never jump.
-    AnimatedVisibility(speed.shows || part || timer != null || mood || pill, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
+    AnimatedVisibility(speed.shows && !camp || part || timer != null || mood || pill, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
         ChipsRow {
             AnimatedVisibility(pill, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                SuggestedPill(ui.item.suggested) { }
+                SuggestedPill(ui.item.suggested) { why?.open() }
             }
             AnimatedVisibility(mood, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 Box {
+                    // Before the song is known there is no drawer to open, and none opens later by itself.
                     LyrifyChip(selected = true, onClick = { why?.open() }, role = Role.Button, icon = glyph(Glyph.GRAPHIC_EQ)) {
                         Text(stringResource(if (lost) Res.string.suggest_mood_lost else Res.string.suggest_keep_mood))
                         Icon(painterOf(glyph(Glyph.CLOSE)), contentDescription = null, modifier = Modifier.size(16.dp))
@@ -257,12 +258,12 @@ fun ExtrasChips(ui: PlayerUi, extras: PlayerExtras, camp: Boolean, onSpeed: () -
                         Modifier
                             .align(Alignment.CenterEnd)
                             .size(TOUCH)
-                            .clickable(interactionSource = null, indication = null, role = Role.Button) { Unit }
+                            .clickable(interactionSource = null, indication = null, role = Role.Button) { graph.player.keepMood(false) }
                             .semantics { contentDescription = stop },
                     )
                 }
             }
-            AnimatedVisibility(speed.shows, enter = chipIn(reduced), exit = chipOut(reduced)) {
+            AnimatedVisibility(speed.shows && !camp, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 val number = speedNumber(speed.speed)
                 val text = chipPitch(speed)?.let { stringResource(Res.string.speed_value_pitch, number, it) } ?: stringResource(Res.string.speed_value, number)
                 LyrifyChip(selected = true, onClick = onSpeed, role = Role.Button, icon = glyph(Glyph.SPEED)) { Text(text, style = MaterialTheme.typography.labelLarge.tabular()) }

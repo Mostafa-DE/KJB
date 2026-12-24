@@ -266,7 +266,7 @@ class CampScreenTest {
         assertEquals(CampWait.NO_ROOM, campWaitWords(streamed, emptyMap(), mapOf("file-1" to "h-lantern"), member()))
         assertEquals("a song file still arriving waits", CampWait.DOWNLOAD, campWaitWords(streamed, emptyMap(), mapOf("file-2" to "h-bell"), member()))
         // The heart and More (CampRow) and the cover's double tap all say it with the same words.
-        for ((file, start) in listOf("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt" to "fun CampRow(", "src/main/java/app/lyrify/ui/PlayerScreen.kt" to "internal fun CoverFace(")) {
+        for ((file, start) in listOf("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt" to "fun CampRow(", "../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt" to "fun CoverFace(")) {
             val body = File(file).readText().substringAfter(start).substringBefore("\n}\n")
             assertTrue(file, body.contains("val reason = campWaitWords(ui.item.song, incoming, streaming, "))
         }
@@ -292,8 +292,8 @@ class CampScreenTest {
         // The download icon only while it downloads; the reasons it is not saved get the info icon, the heart's and the cover's alike.
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().substringAfter("fun CampRow(").substringBefore("\n}\n")
         assertTrue(row.contains("Toast(wait, if (reason == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO))"))
-        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
-        assertTrue(cover.contains("FavouriteTarget.Unavailable(wait, if (reason == CampWait.DOWNLOAD) R.drawable.ic_download else R.drawable.ic_info, "))
+        val cover = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun CoverFace(").substringBefore("\n}\n")
+        assertTrue(cover.contains("FavouriteTarget.Unavailable(wait, if (reason == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO), "))
     }
 
     /** Sense audit M-11: only a friend on 4.4 sees or joins an open Camp (ss1), as camp_invite_none says. */
@@ -339,7 +339,7 @@ class CampScreenTest {
         // The heart, More and the cover's double tap offer Save for it (CampSaveAsk).
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().substringAfter("fun CampRow(").substringBefore("\n}\n")
         assertEquals(2, Regex("reason == CampWait.SAVE_ASK").findAll(row).count())
-        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
+        val cover = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun CoverFace(").substringBefore("\n}\n")
         assertTrue(cover.contains("ask = { saving = true }.takeIf { reason == CampWait.SAVE_ASK }"))
     }
 
@@ -355,10 +355,9 @@ class CampScreenTest {
 
     @Test
     fun `the player's title line has no Share or Send, and every friend's face in a Camp leaves Camp members out`() {
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
-        val title = player.substringAfter("internal fun TitleAndLinks(").substringBefore("\n}\n")
-        assertFalse(title.contains("R.drawable.ic_share"))
-        assertFalse(title.contains("R.drawable.ic_send"))
+        val title = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun TitleAndLinks(").substringBefore("\n}\n")
+        assertFalse(title.contains("Glyph."))
+        assertFalse(title.contains("R.drawable."))
         // fx5 (items 1 and 14): the pill, the cover's faces and the Now bar's face.
         val everywhere = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText()
         assertEquals(3, Regex("friendsOn\\(state, now, title, artist, campMemberIds\\(rememberCampView\\(\\), state\\)\\)").findAll(everywhere).count())
@@ -393,7 +392,7 @@ class CampScreenTest {
     @Test
     fun `the cover's double tap acts on this phone's own copy, and while a Camp song still arrives says why instead`() {
         // fx5 (the lead, after r3): it favourited the temporary kjbfile:// address. The same choice as the Camp's heart.
-        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
+        val cover = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun CoverFace(").substringBefore("\n}\n")
         assertTrue(cover.contains("campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable("))
         // The app's double taps say the reason, with no favourite kept.
         assertTrue(File("src/main/java/app/lyrify/ui/SongActions.kt").readText().contains("is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason, target.icon))"))

@@ -54,6 +54,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.player.PlayerUi
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nowbar_in_app
 import app.lyrify.sharedui.nowbar_open_other
@@ -92,6 +94,25 @@ interface OwnNowSource {
     val progress: Float
 
     fun playPause()
+}
+
+/**
+ * KJB's own song for the Now bar: as every surface names it (`displayTitle`), and its cover, by the library's MediaStore
+ * id when it has one, so it is read with one MediaStore call (PW3). How far it is goes to the ring alone
+ * ([OwnNowSource.progress]), so this stays one value while the song plays.
+ */
+@HiddenFromObjC
+fun ownNow(ui: PlayerUi?, settings: LibrarySettings): OwnNow? {
+    if (ui == null) return null
+    val path = ui.item.song.path
+    return OwnNow(
+        title = shownTitle(ui, settings),
+        artist = ui.named?.artist,
+        album = ui.named?.album,
+        cover = SongArt(path),
+        playing = ui.playing,
+        path = path,
+    )
 }
 
 /** Until milestone P1: KJB's own player has nothing loaded. */

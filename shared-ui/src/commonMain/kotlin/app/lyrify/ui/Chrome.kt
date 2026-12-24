@@ -879,6 +879,10 @@ interface CoverPort {
     /** [model]'s cover (a [SongArt] at its version, or a bitmap) filling [modifier], cropped, over the default cover; nothing while it loads or when there is none. */
     @Composable
     fun Cover(model: Any, at: CoverAt, modifier: Modifier)
+
+    /** Whether [art]'s small cover ([CoverAt.BACKDROP]) is in memory now, so the player's glow shows it at once ([Backdrop]). */
+    @Composable
+    fun backdropReady(art: SongArt): Boolean
 }
 
 /**
