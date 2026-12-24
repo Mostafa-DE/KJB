@@ -2556,7 +2556,7 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         var social by mutableStateOf(false)
         compose.setContent {
-            Shell(1f) {
+            Shell(1f, reading(flowOf(Settings()))) {
                 var more by remember { mutableStateOf(true) }
                 Box(Modifier.size(312.dp, 640.dp)) { CampReactionPicker(hosting, social, open = true, more, { more = it }, {}, Modifier) }
             }
@@ -2625,7 +2625,7 @@ class CampPlayerLayoutTest {
         // 4.5 (design 5.1): the picker never runs past its foot; its rows scroll inside it, the phrases across too.
         val activity = compose.activity
         compose.setContent {
-            Shell(2f) {
+            Shell(2f, reading(flowOf(Settings()))) {
                 Box(Modifier.size(360.dp, 600.dp)) { CampPickerLayer(hosting, social = true, open = true, {}, top = 100, foot = 700) }
             }
         }
