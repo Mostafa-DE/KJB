@@ -27,6 +27,7 @@ import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
@@ -43,10 +44,10 @@ class SongActionsTest {
     private val bell = song("Music/Harbour Glass/02 Tide Bell.mp3", id = 12)
     private val water = song("Music/Night Ferry/01 Low Water.mp3", id = 13)
 
-    /** playlists.json in memory: every change as PlaylistsState makes it; [fail] makes every write fail. */
-    private class MemoryPlaylists(var now: PlaylistsState = PlaylistsState(), var fail: Boolean = false) : PlaylistStore {
+    /** playlists.json in memory: every change as PlaylistsState makes it; [fail] makes every write fail, [unread] every read. */
+    private class MemoryPlaylists(var now: PlaylistsState = PlaylistsState(), var fail: Boolean = false, var unread: Boolean = false) : PlaylistStore {
         private var ids = 0
-        override val state: Flow<PlaylistsState> = MutableStateFlow(now)
+        override val state: Flow<PlaylistsState> = flow { emit(if (unread) PlaylistsState.UNREADABLE else now) }
         override val songs: Flow<List<SongRef>> = state.map { it.favouriteSongs }
         override val collections: Flow<List<FavouriteCollection>> = state.map { it.favouriteCollections }
 
@@ -55,7 +56,7 @@ class SongActionsTest {
             true
         }
 
-        override suspend fun stored(): PlaylistsState = now
+        override suspend fun stored(): PlaylistsState? = now.takeUnless { unread }
 
         override suspend fun setSongs(songs: List<SongRef>, favourite: Boolean) = write { it.favourite(songs, favourite) }
 
@@ -708,6 +709,28 @@ class SongActionsTest {
         assertEquals(emptyList<SongRef>(), store.now.favouriteSongs)
         removed.undo?.invoke()
         assertEquals(listOf(lantern.ref), store.now.favouriteSongs)
+    }
+
+    @Test
+    fun `after a failed read, which shows no hearts, Undo takes off only what the tap put on`() = runBlocking {
+        val album = FavouriteCollection(CollectionKind.ALBUM, """["Kit Calloway","Harbour Glass"]""")
+        val store = MemoryPlaylists(PlaylistsState(favouriteSongs = listOf(lantern.ref), favouriteCollections = listOf(album)))
+        val actions = SongActions(NoPlayback, store)
+
+        val both = actions.favourite(listOf(lantern.ref, bell.ref), PlaylistsState.UNREADABLE.favouriteSongs)
+        assertEquals(Said.Favourites(added = true), both.said)
+        both.undo?.invoke()
+        assertEquals(listOf(lantern.ref), store.now.favouriteSongs)
+
+        assertNull(actions.favourite(listOf(lantern.ref), PlaylistsState.UNREADABLE.favouriteSongs).undo)
+        assertNull(actions.favourite(album, on = true).undo)
+        assertEquals(listOf(album), store.now.favouriteCollections)
+
+        // Not even read right before the change: nobody knows what it changed.
+        store.unread = true
+        assertNull(actions.favourite(listOf(lantern.ref, water.ref), PlaylistsState.UNREADABLE.favouriteSongs).undo)
+        assertNull(actions.favourite(album, on = true).undo)
+        assertEquals(setOf(lantern.path, water.path), store.now.favouriteSongs.map { it.path }.toSet())
     }
 
     @Test

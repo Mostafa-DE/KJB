@@ -38,6 +38,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -45,6 +47,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
@@ -709,18 +712,42 @@ class AppShellTest {
     }
 
     @Test
+    fun aDoubleTapOnASongInTheRealShellMakesItAFavouriteAndSaysSo() {
+        val playlists = LibraryGraph.playlists(compose.activity.application)
+        val lantern = song("Music/Paper Lantern.mp3").ref
+        fun kept() = runBlocking { playlists.state.first() }.favouriteSongs.any { it.path == lantern.path }
+        assertFalse(kept())
+        try {
+            showShell(Tour(), track = null)
+            val row = hasContentDescription("Paper Lantern, Wren", substring = true)
+            compose.waitUntil("the song shows", 5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(row).performTouchInput { doubleClick() }
+            val said = hasText("Added to Favourites")
+            compose.waitUntil("the favourite is said", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(said).assertExists()
+            assertTrue(kept())
+        } finally {
+            runBlocking { playlists.setSongs(listOf(lantern), favourite = false) }
+        }
+    }
+
+    @Test
     fun aSongThatStartsDrawsNoLibraryTabAgain() {
         // The shell reads the song KJB plays, and passes Library the tour's marks each time it draws.
         val core = PlayerGraph.core(compose.activity)
         compose.waitUntil("the queues are read", 30_000) { Shadows.shadowOf(Looper.getMainLooper()).idle().let { core.ready.value } }
         val before = core.book.value
         val lantern = song("Music/Paper Lantern.mp3").path
-        showShell(Tour(), track = null)
         val row = SemanticsMatcher("Paper Lantern's row") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Paper Lantern, Wren") } == true }
-        compose.waitUntil("Library's song shows", 10_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitForIdle()
+        val names = arrayOf("app.lyrify.ui.AppShell", "app.lyrify.ui.LibraryPage", "app.lyrify.ui.SongsTab")
+        val first = composed(*names) {
+            showShell(Tour(), track = null)
+            compose.waitUntil("Library's song shows", 10_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+        }
+        assertTrue("each name is a composable's: $first", names.all { first.getValue(it) > 0 })
         try {
-            val drawn = composed("app.lyrify.ui.AppShell", "app.lyrify.ui.LibraryPage", "app.lyrify.ui.SongsTab") {
+            val drawn = composed(*names) {
                 compose.onNode(row).performClick()
                 compose.waitUntil("KJB plays it", 10_000) { Shadows.shadowOf(Looper.getMainLooper()).idle().let { PlayerGraph.connection(compose.activity).ui.value?.item?.song?.path == lantern } }
                 compose.waitForIdle()

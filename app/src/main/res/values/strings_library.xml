@@ -19,7 +19,6 @@
     </plurals>
     <!-- Two facts on one line, "2 albums · 14 songs". -->
     <string name="lib_after">%1$s · %2$s</string>
-    <!-- After a name, " · 3:26". -->
 
     <!-- Sorting -->
     <string name="lib_sort_title">Title</string>
