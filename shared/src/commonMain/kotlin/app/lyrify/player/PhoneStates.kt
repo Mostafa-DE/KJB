@@ -20,6 +20,9 @@ interface Phone {
     /** The session given back: other apps may go on. */
     fun deactivate()
 
+    /** Whether another app's sound, or a call's, plays that KJB's own would stop. Asking takes nothing. */
+    val othersSound: Boolean
+
     val output: OutputKey
 
     fun beginTask()
