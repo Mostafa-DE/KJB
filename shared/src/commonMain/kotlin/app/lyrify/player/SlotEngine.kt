@@ -330,7 +330,7 @@ class SlotEngine(
         failedInARow = 0
         if (heard(segment, render, graph.pathDelayUs + END_MARGIN_US) > segment.format.frames) {
             log("no done for song ${segment.uid}, ended by the tick")
-            // Cuts nothing whatever the path holds: a stop ends the slot alone, and what it rendered plays out.
+            // The stop cuts nothing: it ends the slot alone, and what the slot rendered plays out.
             return@entry ended(segment)
         }
         lookAhead()

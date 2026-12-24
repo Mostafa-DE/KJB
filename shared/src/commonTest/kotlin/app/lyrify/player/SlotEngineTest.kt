@@ -475,6 +475,7 @@ class SlotEngineTest {
             engine.tick()
         }
         assertEquals(listOf("started 2 lap false natural true", "started 3 lap false natural true", "playing false", "ended", "started 1 lap false natural false"), heard.drop(2))
+        assertEquals(listOf("no done for song 3, ended by the tick"), logged)
         assertEquals(0 to 0L, engine.index to engine.positionMs)
         assertFalse(engine.playWhenReady)
         assertFalse(engine.isPlaying)
