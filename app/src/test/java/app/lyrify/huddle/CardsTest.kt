@@ -446,6 +446,12 @@ class CardsTest {
         assertEquals(2, builds)
         files.value = listOf(received(lantern, "/storage/emulated/0/Music/Made up/Tide.mp3"))
         assertEquals(3, builds)
+        // A song saved for a friend's card does; the same one saved again, with only a new date, does not.
+        val tide = "/storage/emulated/0/Music/Made up/Tide.mp3"
+        downloads.value = downloads.value.copy(items = listOf(download(bell, DownloadState.Done(tide, 1))))
+        assertEquals(4, builds)
+        downloads.value = downloads.value.copy(items = listOf(download(bell, DownloadState.Done(tide, 2))))
+        assertEquals(4, builds)
         job.cancel()
     }
 }

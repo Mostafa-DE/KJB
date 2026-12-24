@@ -12,6 +12,9 @@ import app.lyrify.data.keepAside
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -48,7 +51,8 @@ object CardAnswersJson {
 /**
  * The iPhone's answers to "Is this the song?", which has no Downloads to keep them beside: on DataStore over Okio,
  * `card-answers.json` at [file]; one that is no JSON object first copied to [backupDir] ([keepAside]), then started over;
- * none while it cannot be read, then what it holds; a failed write tried again a few times, then false. One per file and
+ * none while it cannot be read, then what it holds; a failed write tried again a few times, then false,
+ * and that answer shows all the same and is written with the next one, as Android's Downloads does. One per file and
  * process. `syncFile` syncs by path, so [fileSystem]'s paths are FileSystem.SYSTEM's.
  */
 internal class OkioCardAnswers(
@@ -68,15 +72,30 @@ internal class OkioCardAnswers(
 
     private val reads = ReadAgain()
 
+    /** The answers not written yet, the newest first. */
+    private val unwritten = MutableStateFlow(emptyList<CardAnswer>())
+
     /** The newest first. */
     val kept: Flow<List<CardAnswer>> = reads.reading(store.data) { e ->
         log("card-answers unreadable: ${e::class.simpleName}")
         emptyList()
+    }.combine(unwritten) { stored, more -> stored.with(more) }
+
+    suspend fun answered(song: CardSong, path: String, yes: Boolean): Boolean {
+        unwritten.update { it.answered(song, path, yes) }
+        return writeWithRetries(onFailure = { log("card-answers not written: ${it::class.simpleName}") }) {
+            var more = emptyList<CardAnswer>()
+            // Read in the store's turn: an older answer still trying never goes over a newer one.
+            store.updateData { stored ->
+                more = unwritten.value
+                stored.with(more)
+            }
+            unwritten.update { it - more.toSet() }
+        }.also { if (it) reads.worked() }
     }
 
-    suspend fun answered(song: CardSong, path: String, yes: Boolean): Boolean =
-        writeWithRetries(onFailure = { log("card-answers not written: ${it::class.simpleName}") }) { store.updateData { it.answered(song, path, yes).take(CARD_ANSWERS) } }
-            .also { if (it) reads.worked() }
+    private fun List<CardAnswer>.with(more: List<CardAnswer>): List<CardAnswer> =
+        more.foldRight(this) { answer, all -> all.answered(answer.song, answer.path, answer.yes) }.take(CARD_ANSWERS)
 
     private inner class JsonFile : OkioSerializer<List<CardAnswer>> {
         override val defaultValue: List<CardAnswer> = emptyList()

@@ -77,8 +77,8 @@ import kotlin.time.Clock
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
  * ([graph]), made as KJB launches: no Camp and no song files yet (design I2c-D1); Android's SharedPlays and
  * matcher come with the items that bring plays and the library. Its files are in [folder] (I2c-D3): plays.db with the
- * started-over notes, and huddle-photos; huddle.json, which holds the keys, in a folder of its own that iCloud backups
- * leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with DataStore's
+ * started-over notes, card-answers.json and huddle-photos; huddle.json, which holds the keys, in a folder of its own that
+ * iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with DataStore's
  * next write, which puts a new file in its place.
  */
 internal class IosHuddleGraph(
@@ -161,7 +161,7 @@ internal class IosHuddleGraph(
     /**
      * Android's front rule (I2c-D7): Huddle syncs while KJB is in the foreground, as from Android's ON_START to ON_STOP, from
      * now when it is ([started]); and its live link hears each new network the phone moves to, as Android's onAvailable
-     * tells it. On the main queue, where UIKit is read.
+     * tells it, and [unmetered] with it. On the main queue, where UIKit is read.
      */
     private fun watch(started: () -> Boolean) = dispatch_async(dispatch_get_main_queue()) {
         var front: Job? = null

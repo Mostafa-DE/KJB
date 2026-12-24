@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -53,6 +54,11 @@ class OkioCardAnswersTest {
 
     private fun store(at: Path = file, scope: CoroutineScope = this.scope, fileSystem: FileSystem = files, sync: (Path) -> Unit = ::syncFile) =
         OkioCardAnswers(fileSystem, at, folder, scope, clock = { 1_800_000_000_000L }, sync) { line -> log.update { it + line } }
+
+    /** card-answers.json as a phone locked since its restart has it: no read of it works while [locked]. */
+    private inner class Locked(var locked: Boolean = true) : ForwardingFileSystem(files) {
+        override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
+    }
 
     private fun write(path: Path, text: String) {
         files.createDirectories(checkNotNull(path.parent))
@@ -109,10 +115,7 @@ class OkioCardAnswersTest {
     fun `while the answers cannot be read there are none and then the kept ones`() = runTest {
         val kept = CardAnswer(lantern, "Music/a.mp3", yes = true)
         write(file, """{"version":1,"answers":${CardAnswersJson.encode(listOf(kept))}}""")
-        var locked = true
-        val phone = object : ForwardingFileSystem(files) {
-            override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
-        }
+        val phone = Locked()
         val shown = mutableListOf<List<CardAnswer>>()
         val store = store(scope = backgroundScope, fileSystem = phone)
         backgroundScope.launch { store.kept.toList(shown) }
@@ -120,7 +123,7 @@ class OkioCardAnswersTest {
         assertEquals(listOf(emptyList()), shown)
         assertEquals(listOf("card-answers unreadable: IOException"), log.value)
 
-        locked = false
+        phone.locked = false
         // The answer just given shows at once with the ones before it.
         assertTrue(store.answered(lantern, "Music/b.mp3", yes = false))
         runCurrent()
@@ -128,10 +131,54 @@ class OkioCardAnswersTest {
     }
 
     @Test
+    fun `an answer given while the answers cannot be read shows at once and is written with the next one`() = runTest {
+        val before = CardAnswer(lantern, "Music/a.mp3", yes = true)
+        val given = CardAnswer(lantern, "Music/b.mp3", yes = false)
+        val next = CardAnswer(lantern, "Music/c.mp3", yes = true)
+        val old = """{"version":1,"answers":${CardAnswersJson.encode(listOf(before))}}"""
+        write(file, old)
+        val phone = Locked()
+        val shown = mutableListOf<List<CardAnswer>>()
+        val store = store(scope = backgroundScope, fileSystem = phone)
+        backgroundScope.launch { store.kept.toList(shown) }
+        assertFalse(store.answered(given.song, given.path, given.yes))
+        runCurrent()
+        assertEquals(listOf(given), shown.last())
+        assertEquals(old, files.read(file) { readUtf8() })
+
+        phone.locked = false
+        assertTrue(store.answered(next.song, next.path, next.yes))
+        runCurrent()
+        assertEquals(listOf(next, given, before), shown.last())
+        assertEquals("""{"version":1,"answers":${CardAnswersJson.encode(listOf(next, given, before))}}""", files.read(file) { readUtf8() })
+    }
+
+    @Test
     fun `an answer that cannot be written is tried 4 times in all and then gives false`() = runBlocking {
         write(folder / "taken", "a file where the folder should be")
         assertFalse(store(folder / "taken" / "card-answers.json").answered(lantern, "Music/a.mp3", yes = true))
         assertEquals(4, log.value.count { it.startsWith("card-answers not written: ") })
+    }
+
+    @Test
+    fun `an answer that cannot be written shows all the same and is written with the next one`() = runBlocking {
+        var full = true
+        val phone = object : ForwardingFileSystem(files) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
+                if (full) throw IOException("no space left") else super.openReadWrite(file, mustCreate, mustExist)
+        }
+        val own = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val store = store(scope = own, fileSystem = phone)
+        assertFalse(store.answered(lantern, "Music/a.mp3", yes = false))
+        assertFalse(store.answered(lantern, "Music/a.mp3", yes = true))
+        assertEquals(listOf(CardAnswer(lantern, "Music/a.mp3", yes = true)), store.kept.first())
+
+        full = false
+        assertTrue(store.answered(lantern, "Music/b.mp3", yes = true))
+        val kept = listOf(CardAnswer(lantern, "Music/b.mp3", yes = true), CardAnswer(lantern, "Music/a.mp3", yes = true))
+        assertEquals(kept, store.kept.first())
+        own.coroutineContext.job.cancelAndJoin()
+        assertEquals(kept, store().kept.first())
     }
 
     @Test
