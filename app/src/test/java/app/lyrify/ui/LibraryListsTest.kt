@@ -312,7 +312,7 @@ class LibraryListsTest {
     fun `Add to works out whether a playlist holds every song once per change, not on each draw`() {
         // Each playlist's songs made a set of paths on every draw of the sheet, a ledger write included (area council
         // u4, P3-7).
-        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
         listOf(
             "val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }",
             "val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }",
@@ -326,7 +326,7 @@ class LibraryListsTest {
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()
         assertFalse(parts.substringAfter("class LibraryUi(").substringBefore(")").contains("queues"))
         assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
-        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
         val tab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
         listOf(sheet, tab).forEach { assertTrue(it.contains("val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()")) }
     }
