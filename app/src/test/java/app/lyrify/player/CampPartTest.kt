@@ -523,8 +523,9 @@ class CampPartTest {
                     }
                 })
                 real.ready()
-                // Both songs read (the pause at the end on, the first song's end is read but not the next song's).
-                if (!lateRelease) real.buffered(4_000)
+                // Both songs read before Play: Robolectric's AudioTrack counts what is written while playing as played, so a
+                // first song still being read would jump to its end, and pause there, before the pause is let go.
+                real.buffered(4_000)
                 real.engine.setPlayWhenReady(true)
                 real.step(500)
                 if (lateRelease) real.engine.setPauseAtEndOfItems(false)
