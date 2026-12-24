@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
@@ -21,9 +22,12 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -446,8 +450,12 @@ class QueueStoreTest {
     @Test
     fun `queues that cannot be read close the player, are logged without names, and their file is left as it was`() = runTest {
         var saved = 0
+        var loads = 0
         val files = object : QueueStorage {
-            override suspend fun load(): Pair<QueueBook, Repeat> = throw IllegalStateException("a book this version can't read")
+            override suspend fun load(): Pair<QueueBook, Repeat> {
+                loads++
+                throw IllegalStateException("a book this version can't read")
+            }
 
             override suspend fun saveBook(book: QueueBook): Boolean {
                 saved++
@@ -468,8 +476,9 @@ class QueueStoreTest {
 
         // Playing something now never writes over the file that could not be read.
         core.switch { it.play(album, 0, albumSource, currentTime) }
-        runCurrent()
+        advanceTimeBy(100_000)
         assertEquals(0, saved)
+        assertEquals("nor is it read again", 1, loads)
     }
 
     @Test
@@ -492,10 +501,14 @@ class QueueStoreTest {
         assertEquals(emptyList<String>(), logs)
     }
 
-    /** `queues.json` on disk whose first read fails, as a busy or failing disk does; the writes after it reach the file. */
+    /** `queues.json` on disk whose reads fail while [fails], as a busy or failing disk's do; the writes after it reach the file. */
     private class FailingRead(private val disk: DataStore<QueueBook>) : DataStore<QueueBook> by disk {
+        var fails = true
         var writes = 0
-        override val data: Flow<QueueBook> = flow { throw IOException("read failed") }
+        override val data: Flow<QueueBook> = flow {
+            if (fails) throw IOException("read failed")
+            emitAll(disk.data)
+        }
 
         override suspend fun updateData(transform: suspend (t: QueueBook) -> QueueBook): QueueBook {
             writes++
@@ -527,5 +540,163 @@ class QueueStoreTest {
         assertEquals(before, file.readText())
         assertFalse(places.exists())
         assertEquals(listOf("queues not read: IOException"), logs)
+    }
+
+    /** The songs of each queue, by its name or source. */
+    private fun QueueBook.songs() = queues.map { queue -> (queue.name ?: queue.source.name) to queue.items.map { it.song } }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues json that can be read only after the start is read by itself then, and what plays meanwhile plays on with it`() = runTest {
+        val file = File(folder.root, "queues.json")
+        val stored = book()
+        val disk = FailingRead(queuesStore(file, folder.root, scope, clock = { 7 }) {}.also { it.updateData { stored } })
+        val places = PlaceFile(File(folder.root, "playback.json"))
+        places.save(PlaybackPlace(stored.currentId, stored.current!!.items[2].uid, 90_000, Repeat.ALL, at = 60))
+        val core = PlayerCore(QueueFiles(disk, places, StandardTestDispatcher(testScheduler)) { logs += it }, backgroundScope, wall = { 1_000 + currentTime }, log = { logs += it })
+        core.ready.first { it }
+        core.switch { it.play(folderSongs, 0, folderSource, 1_000) }
+        val made = core.book.value
+        core.follow { PlayerAt(made.current!!.items[0].uid, 4_000) }
+
+        disk.fails = false
+        // DataStore reads the file on threads of its own: a wait in real time, with an end.
+        assertNotNull("not read again", withContext(Dispatchers.Default) { withTimeoutOrNull(10_000) { core.book.first { it !== made } } })
+        runCurrent()
+
+        val book = core.book.value
+        assertTrue(core.stored)
+        assertEquals("the player would load it again", made.current!!.id to made.current!!.items, book.current!!.id to book.current!!.items)
+        assertEquals(made.jumps, book.jumps)
+        assertEquals((made.songs() + stored.songs()).toSet(), book.songs().toSet())
+        assertEquals(book.queues.sumOf { it.items.size }, book.queues.flatMap { queue -> queue.items.map { it.uid } }.toSet().size)
+        assertEquals(book.queues.size, book.queues.map { it.id }.toSet().size)
+        val chores = book.queue(book.saved.single())!!
+        assertEquals(stored.current!!.items[2].song to 90_000L, chores.current!!.song to chores.positionMs)
+        assertEquals(stored.current!!.unshuffled!!.map { uid -> stored.current!!.items.first { it.uid == uid }.song }, chores.unshuffled!!.map { uid -> chores.items.first { it.uid == uid }.song })
+        assertEquals(stored.recent.size, book.recent.size)
+
+        // The next run has them all, the song playing at its place and Repeat as it was kept.
+        assertEquals(book.copy(jumps = 0), QueuesJson.decode(file.readText()))
+        val place = places.load()
+        assertEquals(PlaybackPlace(made.currentId, made.current!!.items[0].uid, 4_000, Repeat.ALL, place!!.at), place)
+        assertEquals(listOf("queues not read: IOException"), logs)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues read only later are back as they were kept when nothing was made meanwhile, and are stored from then on`() = runTest {
+        val files = Files().apply {
+            book = book()
+            place = PlaybackPlace(book.currentId, book.current!!.items[2].uid, 90_000, Repeat.ALL, at = 60)
+            reads = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(100_000)
+        assertEquals(QueueBook(), core.book.value)
+
+        files.reads = true
+        advanceTimeBy(31_000)
+        assertEquals(withPlace(book(), PlaybackPlace(book().currentId, book().current!!.items[2].uid, 90_000, at = 60)), core.book.value)
+        assertEquals(Repeat.ALL, core.repeat.value)
+
+        core.switch { it.play(folderSongs, 0, folderSource, currentTime) }
+        runCurrent()
+        assertEquals(core.book.value, files.book)
+        assertTrue(core.changeNow(3, StandardTestDispatcher(testScheduler)) { it.copy(pinned = it.saved) })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a queue started while the late queues are written is kept with them, and no place is told before they are`() = runTest {
+        val files = Files().apply {
+            book = book()
+            reads = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        core.setRepeat(Repeat.ONE)
+        files.hold = CompletableDeferred()
+        files.reads = true
+        advanceTimeBy(31_000)
+        core.switch { it.play(folderSongs, 0, folderSource, 1_000 + currentTime) }
+        val made = core.book.value
+        core.savePlace(made.current!!.items[0].uid, 4_000)
+        runCurrent()
+        assertNull(files.place)
+
+        files.hold!!.complete(Unit)
+        runCurrent()
+        assertEquals(made.currentId, core.book.value.currentId)
+        assertEquals((made.songs() + book().songs()).toSet(), core.book.value.songs().toSet())
+        assertEquals(core.book.value, files.book)
+        assertEquals(Repeat.ONE, core.repeat.value)
+        assertEquals(made.currentId to Repeat.ONE, files.place?.queueId to files.place?.repeat)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `late queues that cannot be written with what plays stay as they are, and the run goes on without them`() = runTest {
+        val files = Files().apply {
+            book = book()
+            reads = false
+            writes = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        core.switch { it.play(folderSongs, 0, folderSource, 1_000) }
+        val made = core.book.value
+        files.reads = true
+        advanceTimeBy(100_000)
+        core.savePlace(made.current!!.items[0].uid, 4_000)
+        runCurrent()
+
+        assertEquals(made, core.book.value)
+        assertFalse(core.stored)
+        assertEquals(book(), files.book)
+        assertNull(files.place)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `late queues bring no second copy of a live Camp's queue and theirs only when this run made none`() = runTest {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val kept = book().play(folderSongs, 0, camp, 100).book
+        for (followed in listOf(true, false)) {
+            val files = Files().apply {
+                book = kept
+                reads = false
+            }
+            val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime }, copy = { it.from(camp) })
+            advanceTimeBy(1_000)
+            if (followed) core.campWrite { it.play(folderSongs.take(1), 0, camp, currentTime) } else core.switch { it.play(folderSongs, 0, folderSource, currentTime) }
+            val made = core.book.value.current!!
+            files.reads = true
+            advanceTimeBy(31_000)
+
+            val book = core.book.value
+            assertEquals(made.id to made.items, book.currentId to book.current!!.items)
+            assertEquals(listOf(if (followed) made.items.map { it.song } else folderSongs), book.queues.filter { it.from(camp) }.map { queue -> queue.items.map { it.song } })
+            assertEquals(book().queues.size + if (followed) 1 else 2, book.queues.size)
+            assertEquals(book, files.book)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `the kept queue playing is the one playing again when only a waiting queue was made meanwhile`() = runTest {
+        val files = Files().apply {
+            book = book()
+            reads = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        core.switch { it.newQueue("Ferry", folderSongs, picked, 1_000) }
+        files.reads = true
+        advanceTimeBy(31_000)
+
+        val book = core.book.value
+        assertEquals(book().current!!.items.map { it.song }, book.current?.items?.map { it.song })
+        assertEquals(listOf("Ferry", "Sunday chores"), book.saved.map { book.queue(it)!!.name })
     }
 }

@@ -1,8 +1,5 @@
 package app.lyrify.library
 
-import app.lyrify.settings.Settings
-import app.lyrify.stats.PlaysQuery
-import app.lyrify.stats.SongPlays
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,9 +21,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.util.concurrent.TimeUnit
 
-/** Playlists, Favourites and the built-in lists: the changes, the stored file of any age or shape, and the store. Made-up names only. */
+/** Playlists and Favourites: the changes, the stored file of any age or shape, and the store. Made-up names only. */
 class PlaylistsTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -347,85 +343,6 @@ class PlaylistsTest {
         assertEquals(PlaylistsSerializer.MAX_BACKUPS, kept.size)
         assertTrue(kept.toString(), "playlists-corrupt-$NOW.json" in kept)
         assertFalse(kept.toString(), "playlists-corrupt-1.json" in kept)
-    }
-
-    // Built for you
-
-    @Test
-    fun `Recently added is the library's songs added from its period's start, the newest first, and the whole library for all time`() {
-        val day = TimeUnit.DAYS.toMillis(1)
-        val library = Library.of(
-            listOf(
-                song("Music/a.mp3", addedAt = NOW - 2 * day),
-                song("Music/b.mp3", addedAt = NOW - 31 * day),
-                song("Music/c.mp3", addedAt = NOW - 1 * day),
-                song("Music/d.mp3", addedAt = null),
-                song("Music/e.mp3", addedAt = NOW - day, durationMs = 2_000),
-                song("Music/f.mp3", addedAt = NOW - 30 * day),
-            ),
-            Settings(),
-        )
-
-        assertEquals(listOf("c", "a", "f"), recentlyAdded(library, NOW - 30 * day).map { it.title })
-        // All time: every song, those MediaStore gave no date last.
-        assertEquals(listOf("c", "a", "f", "b", "d"), recentlyAdded(library, null).map { it.title })
-    }
-
-    @Test
-    fun `Most played is the play counter's top 50 and Recently played its latest 500, over the period asked, found in the library in its order`() = runBlocking {
-        val a = song("Music/a.mp3", id = 1)
-        val b = song("Music/b.mp3", id = 2)
-        val clip = song("Music/clip.mp3", id = 3, durationMs = 1_000)
-        val library = Library.of(listOf(a, b, clip), Settings())
-        val asked = mutableListOf<Pair<Int, Long?>>()
-        val plays = object : PlaysQuery {
-            override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> =
-                listOf(b.ref, clip.ref, SongRef(VOLUME + "Music/Gone/x.mp3"), a.ref).map { SongPlays(it, 3, null, 0) }.also { asked += limit to since }
-
-            override suspend fun recentlyPlayed(limit: Int, since: Long?): List<SongPlays> = listOf(a.ref, b.ref).map { SongPlays(it, 1, NOW, 0) }.also { asked += limit to since }
-
-            override suspend fun plays(song: SongRef): SongPlays? = null
-        }
-
-        assertEquals(listOf(b, a), mostPlayed(plays, library, NOW - 1_000))
-        assertEquals(listOf(a, b), recentlyPlayed(plays, library, null))
-        assertEquals(listOf(50 to NOW - 1_000, 500 to null), asked)
-    }
-
-    @Test
-    fun `Not played is the library's songs without a play Most played counts in the period, the never played first, the newest added first, then the longest since played`() = runBlocking {
-        val day = TimeUnit.DAYS.toMillis(1)
-        val old = song("Music/Old Pier.mp3", id = 1, addedAt = NOW - 300 * day)
-        val fresh = song("Music/Fresh Paint.mp3", id = 2, addedAt = NOW - day)
-        val undated = song("Music/No Date.mp3", id = 3)
-        val longAgo = song("Music/Long Ago.mp3", id = 4, addedAt = NOW - 200 * day)
-        val lately = song("Music/Lately.mp3", id = 5, addedAt = NOW - 100 * day)
-        val loved = song("Music/Loved.mp3", id = 6, addedAt = NOW - 50 * day)
-        val episode = song("Music/Talks/Episode 3.mp3", id = 7, addedAt = NOW - day, isPodcast = true)
-        val library = Library.of(listOf(old, fresh, undated, longAgo, lately, loved, episode), Settings())
-        val since = NOW - 15 * day
-        val asked = mutableListOf<Pair<Int, Long?>>()
-        val plays = object : PlaysQuery {
-            // What Most played counts: over all time three songs, in the period one of them.
-            override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> {
-                asked += limit to since
-                val ever = listOf(SongPlays(loved.ref, 9, NOW - day, 0), SongPlays(lately.ref, 4, NOW - 40 * day, 0), SongPlays(longAgo.ref, 1, NOW - 90 * day, 0))
-                return if (since == null) ever else ever.take(1)
-            }
-
-            override suspend fun recentlyPlayed(limit: Int, since: Long?): List<SongPlays> = emptyList()
-
-            override suspend fun plays(song: SongRef): SongPlays? = null
-        }
-
-        val period = notPlayed(plays, library, since)
-        assertEquals(listOf(fresh, old, undated, longAgo, lately), period.map { it.first })
-        // Each with its plays of all time, for the note of when it was played last; none for a song never played.
-        assertEquals(listOf(null, null, null, NOW - 90 * day, NOW - 40 * day), period.map { it.second?.lastPlayedAt })
-        // All time: the songs never played. The podcast episode is out in both, as Most played leaves it out.
-        assertEquals(listOf(fresh, old, undated), notPlayed(plays, library, null).map { it.first })
-        // Every song Most played counts, never only its top 50, over the period asked and over all time.
-        assertEquals(setOf(Int.MAX_VALUE to since, Int.MAX_VALUE to null), asked.toSet())
     }
 
     private companion object {

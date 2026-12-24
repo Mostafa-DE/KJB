@@ -7,7 +7,10 @@ import app.lyrify.library.song
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
 import okio.Path
+import okio.Source
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
 import platform.AVFAudio.AVAudioSessionInterruptionOptionKey
@@ -57,6 +60,9 @@ class PlayerGraphIosTest {
     private val asked = mutableListOf<String>()
     private var expired: () -> Unit = {}
 
+    /** The phone as before its first unlock: no file of the queues can be read. */
+    private var locked = false
+
     /** Whether the graph's dones reach the engine. */
     private var dones = true
     private var player: IosPlayerGraph? = null
@@ -98,6 +104,9 @@ class PlayerGraphIosTest {
             library,
             { file(it.path) },
             folder,
+            object : ForwardingFileSystem(FileSystem.SYSTEM) {
+                override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
+            },
             {
                 output = OfflineOutput()
                 val graph = AvNodeGraph(::file, output.engine, output::render1)
@@ -526,5 +535,63 @@ class PlayerGraphIosTest {
         until("loaded") { player.engine.loaded.size == songs.size }
         pump()
         assertEquals(false, player.engine.playWhenReady, "started by itself")
+    }
+
+    /** A queue of the two songs, its second paused at some place, kept by a run before; its place. */
+    private fun keptBefore(): Long {
+        val first = player()
+        first.playAll()
+        until("in the second song") { first.engine.index == 1 && first.engine.positionMs > 50 }
+        first.setPlayWhenReady(false)
+        val at = first.engine.positionMs
+        until("the queue and the place stored") { FileSystem.SYSTEM.exists(folder / "queues.json") && storedMs() == at }
+        closed()
+        plays.clear()
+        return at
+    }
+
+    @Test
+    fun `the queue kept is loaded by itself after the first unlock and paused at its place`() {
+        val at = keptBefore()
+        locked = true
+        val woken = player()
+        until("shown empty") { woken.core.ready.value }
+        assertEquals(emptyList(), woken.engine.loaded)
+
+        locked = false
+        until("loaded") { woken.engine.loaded.size == 2 }
+        assertEquals(1 to at, woken.engine.index to woken.engine.positionMs)
+        assertEquals(false, woken.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a song playing at the first unlock is heard whole and the queue kept is with it for the next run`() {
+        val at = keptBefore()
+        val before = songs
+        songs = listOf(song("Music/long-48000-0.wav"), song("Music/long-44100-1.wav"), song("Music/long-48000-2.wav"))
+        locked = true
+        val woken = player()
+        until("shown empty") { woken.core.ready.value }
+        woken.playAll()
+        until("playing") { woken.playing.value }
+        val loaded = woken.engine.loaded
+
+        locked = false
+        until("the queue kept is there") { woken.core.book.value.queues.size == 2 }
+        assertEquals(loaded, woken.engine.loaded)
+        until("parked") { !woken.engine.playWhenReady }
+        output.render(12)
+        assertEquals(3, plays.size, "the starts asked: $plays")
+        assertTrue(output.span.count() in 3 * 388_800 - 60..3 * 388_800 + 60, output.heard())
+        until("told it stopped") { !woken.playing.value }
+        // What was asked of the storage by then is written.
+        mainUntil(within = 1.seconds, turns = 0) { false }
+        closed()
+
+        songs = before + songs
+        val next = player()
+        until("loaded again") { next.engine.loaded.size == 3 }
+        val kept = next.core.book.value.others.single()
+        assertEquals(before.map { it.ref.path } to at, kept.items.map { it.song.path } to kept.positionMs)
     }
 }

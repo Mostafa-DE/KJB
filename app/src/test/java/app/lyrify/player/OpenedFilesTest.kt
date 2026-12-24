@@ -286,7 +286,7 @@ class OpenedFilesTest {
         val life = CoroutineScope(Dispatchers.Default + SupervisorJob())
         try {
             OpenedFiles.watch(sweeping, PlayerCore(storage, life, wall = { 0 }), life)
-            // The read and the watch both end once the queues are known unreadable; a watch that sweeps goes on.
+            // Longer than the watch needs to end; the queues are tried again for ever.
             withTimeoutOrNull(2_000) { life.coroutineContext.job.children.forEach { it.join() } }
             assertEquals(batches, root.list()!!.sorted())
         } finally {

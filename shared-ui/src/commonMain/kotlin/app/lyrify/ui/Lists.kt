@@ -414,6 +414,28 @@ fun SectionChip(text: String) {
     }
 }
 
+/** The suggestion mark: the compass, and [text] ("Suggested") in suggestions' teal, before a suggested song's artist. */
+@Composable
+fun SuggestedMark(text: String, modifier: Modifier = Modifier) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = modifier) {
+        Icon(painterOf(glyph(Glyph.EXPLORE)), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.size(14.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = LocalBrandColors.current.suggestion, maxLines = 1)
+    }
+}
+
+/** A suggestion's reason, the short grey line under it. */
+@Composable
+fun ReasonLine(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(top = 2.dp),
+    )
+}
+
 /**
  * Scrolls [state] to the top whenever Library is tapped again at its root ([reselect] grows), on the tab shown only
  * ([LocalTabCurrent]: the others are kept, not shown); coming back keeps the place.

@@ -1,23 +1,28 @@
 package app.lyrify.ui
 
 import app.lyrify.R
+import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.data.recorded
 import app.lyrify.library.Song
 import app.lyrify.library.song
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.SortSongs
 import app.lyrify.stats.SongPlays
 import app.lyrify.uiSources
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.util.Locale
 
 /** The Library's lists: the lyrics mark, the Songs tab's sort and filter sheet, and its headings. Made-up names only. */
 class LibraryListsTest {
@@ -70,7 +75,7 @@ class LibraryListsTest {
     fun `headings follow the sort, with digits and symbols under one mark`() {
         val settings = LibrarySettings()
         val now = LocalDateTime.of(2026, 11, 10, 12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
-        val zone = ZoneId.of("UTC")
+        val zone = TimeZone.of("UTC")
         assertEquals(ListSection.Letter("P"), listSection(song("Music/a/x.mp3", title = "paper Lantern"), SortSongs.TITLE, settings, now, zone))
         assertEquals(ListSection.Letter("E"), listSection(song("Music/a/x.mp3", title = "Écume"), SortSongs.TITLE, settings, now, zone))
         assertEquals(ListSection.Letter("#"), listSection(clock, SortSongs.TITLE, settings, now, zone))
@@ -87,10 +92,47 @@ class LibraryListsTest {
     }
 
     @Test
+    fun `both song lists keep their days over a clock change and a year's end, whatever the phone's calendar and digits`() {
+        val berlin = TimeZone.of("Europe/Berlin")
+        fun at(text: String) = ZonedDateTime.parse("$text[Europe/Berlin]").toInstant().toEpochMilli()
+        fun heading(on: String, now: String) =
+            (listSection(song("Music/a/x.mp3", addedAt = at(on)), SortSongs.RECENTLY_ADDED, LibrarySettings(), at(now), berlin) as ListSection.Added).time
+        fun section(on: String, now: String): Section {
+            val ledger = LedgerState().put(recorded(null, LocalTrack("/x.mp3", "Low Water", null, null, 200_000), LyricsStatus.SYNCED, null, at(on)))
+            return songList(ledger, SongQuery(), at(now), berlin).sections.single().section
+        }
+
+        val before = Locale.getDefault()
+        try {
+            for (phone in listOf("en-US", "ar-EG-u-nu-arab", "ar-SA-u-ca-islamic-umalqura-nu-arab", "fa-IR-u-ca-persian-nu-arabext", "th-TH-u-ca-buddhist-nu-thai")) {
+                Locale.setDefault(Locale.forLanguageTag(phone))
+                // The clocks go back on 25 October 2026 (a day of 25 hours) and forward on 29 March (one of 23).
+                val autumn = "2026-10-25T23:50+01:00"
+                assertEquals(phone, AddedWhen.TODAY to Section.Today, heading("2026-10-25T00:00+02:00", autumn) to section("2026-10-25T00:00+02:00", autumn))
+                assertEquals(phone, AddedWhen.THIS_WEEK to Section.Yesterday, heading("2026-10-24T23:59+02:00", autumn) to section("2026-10-24T23:59+02:00", autumn))
+                val spring = "2026-04-04T00:10+02:00"
+                assertEquals(phone, AddedWhen.THIS_WEEK to Section.ThisWeek, heading("2026-03-29T00:00+01:00", spring) to section("2026-03-29T00:00+01:00", spring))
+                assertEquals(phone, AddedWhen.THIS_MONTH to Section.Earlier, heading("2026-03-28T23:59+01:00", spring) to section("2026-03-28T23:59+01:00", spring))
+                // Half an hour into 2027.
+                val newYear = "2027-01-01T00:30+01:00"
+                assertEquals(phone, AddedWhen.THIS_WEEK to Section.Yesterday, heading("2026-12-31T23:59+01:00", newYear) to section("2026-12-31T23:59+01:00", newYear))
+                assertEquals(phone, AddedWhen.THIS_WEEK to Section.ThisWeek, heading("2026-12-26T00:00+01:00", newYear) to section("2026-12-26T00:00+01:00", newYear))
+                assertEquals(phone, AddedWhen.THIS_MONTH to Section.Earlier, heading("2026-12-25T23:59+01:00", newYear) to section("2026-12-25T23:59+01:00", newYear))
+                assertEquals(phone, AddedWhen.THIS_MONTH, heading("2026-12-03T00:00+01:00", newYear))
+                assertEquals(phone, AddedWhen.EARLIER, heading("2026-12-02T23:59+01:00", newYear))
+                // Added "later" than now (the clock was changed): today.
+                assertEquals(phone, AddedWhen.TODAY to Section.Today, heading("2027-01-02T09:00+01:00", newYear) to section("2027-01-02T09:00+01:00", newYear))
+            }
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
+    @Test
     fun `the new keys head their runs by year, by when last played, by the file's first letter, and length and plays by none`() {
         val settings = LibrarySettings()
         val now = LocalDateTime.of(2026, 11, 10, 12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
-        val zone = ZoneId.of("UTC")
+        val zone = TimeZone.of("UTC")
         assertEquals(ListSection.Year(2019), listSection(song("Music/a/x.mp3", year = 2019), SortSongs.YEAR, settings, now, zone))
         assertEquals(ListSection.Year(null), listSection(clock, SortSongs.YEAR, settings, now, zone))
         assertEquals(ListSection.Letter("T"), listSection(song("Music/a/track 2.mp3", title = "Low Water"), SortSongs.FILE_NAME, settings, now, zone))
@@ -122,7 +164,7 @@ class LibraryListsTest {
     @Test
     fun `title order and headings skip leading punctuation and brackets, digits under hash first, Arabic after Z`() {
         val settings = LibrarySettings(songSort = SortSongs.TITLE)
-        val zone = ZoneId.of("UTC")
+        val zone = TimeZone.of("UTC")
         val titles = listOf(
             "سفينة الملح", "Dune Lights", "'Til Morning", "(Dear Tide) Harbour", "Amber Field", "باب الضباب", "12 Paper Moons",
             "Écume", "& Copper Wings", "Dawn Engines", "...Ashen Bell", "أمواج نحاسية",
@@ -593,7 +635,7 @@ class LibraryListsTest {
 
     @Test
     fun `a list with chips hands the songs its search leaves to its hero line, header and frame, and stores the chip picked (the page's wiring, read from its source)`() {
-        // No Compose renderer on the JVM: the period lists are ListeningTest's and PlaylistsTest's, the search findInList's above.
+        // No Compose renderer on the JVM: the period lists are ListeningTest's and BuiltInListsTest's, the search findInList's above.
         val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         // The songs shown are those the search leaves of the chip's list.
         assertTrue(page.contains("findInList("))
@@ -613,7 +655,7 @@ class LibraryListsTest {
 
     @Test
     fun `Not played is a list with chips like the others, with its own songs, queue and empty words, in Library and Search after Recently added (the wiring, read from the source)`() {
-        // Its songs are notPlayed's (PlaylistsTest, ListeningTest), the page's head, chips and search the other lists' own.
+        // Its songs are notPlayed's (BuiltInListsTest, ListeningTest), the page's head, chips and search the other lists' own.
         val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         assertTrue(page.contains("BuiltInList.NOT_PLAYED -> withContext(Dispatchers.Default) { notPlayed(plays, library, since) }"))
         assertTrue(page.contains("BuiltInList.NOT_PLAYED -> SourceKind.NOT_PLAYED"))
