@@ -51,6 +51,8 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
@@ -58,6 +60,7 @@ import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -371,6 +374,25 @@ class PeekSheetTest {
         runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
         compose.onNodeWithText("Made-up Tide").performClick()
         compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet) }
+    }
+
+    @Test
+    fun onAPhoneWithNoLedgerSendWrenASongPicksTheLibrarysFile() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        // The same title in another folder: the file's place says which one goes.
+        val other = song("Music/Other/Made-up Tide.mp3", title = "Made-up Tide", artist = "Auk", durationMs = 300_000)
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    override val features = app.features.copy(otherPlayers = false)
+                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide, other), Settings())))
+                }
+            }) { HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it } }
+        }
+        runCatching { compose.waitUntil(5_000) { count("Auk") > 0 } }
+        compose.onNodeWithText("Auk").performClick()
+        compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, other.path), sheet) }
     }
 
     @Test
