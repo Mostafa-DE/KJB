@@ -193,9 +193,6 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.VISIBILITY_OFF -> R.drawable.ic_visibility_off
     Glyph.FOLDER_OFF -> R.drawable.ic_folder_off
     Glyph.CHECKLIST -> R.drawable.ic_checklist
-    Glyph.MERGE -> R.drawable.ic_merge
-    Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
-    Glyph.QUEUE_PLAY_NEXT -> R.drawable.ic_queue_play_next
     Glyph.CHAPTER_NEXT -> R.drawable.ic_chapter_next
     Glyph.CHAPTER_PREVIOUS -> R.drawable.ic_chapter_previous
     Glyph.EXPLORE -> R.drawable.ic_explore
@@ -211,10 +208,13 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.REPLAY_15 -> R.drawable.ic_replay_15
     Glyph.REPLAY_30 -> R.drawable.ic_replay_30
     Glyph.SKIP_PREVIOUS_FILL -> R.drawable.ic_skip_previous_fill
+    Glyph.MERGE -> R.drawable.ic_merge
+    Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
+    Glyph.QUEUE_PLAY_NEXT -> R.drawable.ic_queue_play_next
+    Glyph.DESCRIPTION -> R.drawable.ic_description
     Glyph.GRAPHIC_EQ -> R.drawable.ic_graphic_eq
     Glyph.SNOOZE -> R.drawable.ic_snooze
     Glyph.SPEED -> R.drawable.ic_speed
-    Glyph.DESCRIPTION -> R.drawable.ic_description
     Glyph.BLOCK -> R.drawable.ic_block
     Glyph.BOOKMARK -> R.drawable.ic_bookmark
     Glyph.BOOKMARK_ADD -> R.drawable.ic_bookmark_add
