@@ -231,10 +231,6 @@ internal object IosUiGraph : UiGraph {
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
 
-    /** None till U4c moves the song sheets. */
-    @Composable
-    override fun SongSheetsHost(sheets: SongSheets) = Unit
-
     /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
     override fun songOpened(path: String) = Unit
 

@@ -312,7 +312,8 @@ fun PlayerExtrasHost(extras: PlayerExtrasUi, ui: PlayerUi) {
         ExtrasSheet.BOOKMARKS -> BookmarksSheet(ui, extras::close)
         null -> Unit
     }
-    LocalUiGraph.current.SongSheetsHost(extras.songSheets)
+    val graph = LocalUiGraph.current
+    rememberLibraryUi()?.let { graph.SongSheetsSlot(extras.songSheets, it) {} }
 }
 
 // The sleep timer

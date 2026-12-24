@@ -97,8 +97,8 @@ interface UiGraph {
     fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
 
     /**
-     * The sheets and dialogs a page of songs opens ([SongSheets]), placed once on it; [onActed] once one did something. A
-     * slot till U4c moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
+     * The sheets and dialogs a page of songs or the player opens ([SongSheets]), placed once on it; [onActed] once one did
+     * something. A slot till U4c moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
      */
     @Composable
     fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
@@ -173,13 +173,6 @@ interface UiGraph {
     /** While the songs are read, nothing; when they cannot be, why, and what this phone's user can do about it. */
     @Composable
     fun LibraryUnavailable(state: LibraryState, modifier: Modifier)
-
-    /**
-     * The song sheets [sheets] has open over the player: its Add to, Song info, Send, tone, cut and Move to trash. A slot
-     * (u-plan.md 8.1's Slots rule): Android's is SongSheetsHost.kt's, till U4c moves it and drops this; the iPhone draws none.
-     */
-    @Composable
-    fun SongSheetsHost(sheets: SongSheets)
 
     /** Song info of the song at [path] opened from the player, for what the user looks at. */
     fun songOpened(path: String)

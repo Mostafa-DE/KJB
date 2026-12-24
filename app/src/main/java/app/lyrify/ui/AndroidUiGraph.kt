@@ -139,9 +139,6 @@ class AndroidUiGraph(
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 
-    @Composable
-    override fun SongSheetsHost(sheets: SongSheets) = app.lyrify.ui.SongSheetsHost(sheets)
-
     override fun songOpened(path: String) = StatsGraph.interactions(context).opened(Target(TargetKind.SONG, path))
 
     override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) = toasts.say(context.resources, shareSongs(context, songs, title))

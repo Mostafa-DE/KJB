@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,6 +32,7 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
+import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -48,6 +51,8 @@ import app.lyrify.player.Speed
 import app.lyrify.player.sleepAfter
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -58,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 /** The player's sheets on the iPhone (U3d): the sleep timer, the speed, bookmarks, a book's chapters and the toasts the player sends. */
 @OptIn(ExperimentalTestApi::class)
 class PlayerSheetsIosTest {
+    private val own = OwnSettings()
     private val extras = PlayerExtras(
         object : SongStateStorage {
             override suspend fun load() = SongState()
@@ -92,9 +98,19 @@ class PlayerSheetsIosTest {
         ui.copy(book = QueueBook(listOf(it), "b"), queue = it, item = it.items[0], song = part, positionMs = 400_000, durationMs = 900_000, library = library)
     }
 
+    @BeforeTest
+    fun open() = own.start()
+
+    @AfterTest
+    fun close() = own.close()
+
     private fun ComposeUiTest.showSheets() {
         setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+            CompositionLocalProvider(
+                LocalToasts provides rememberToastState(null),
+                LocalUiGraph provides graph,
+                LocalLedger provides remember { mutableStateOf(LedgerState()) },
+            ) {
                 LyrifyTheme {
                     Box(Modifier.fillMaxSize()) {
                         sheets = rememberPlayerExtras()
@@ -117,10 +133,9 @@ class PlayerSheetsIosTest {
         showSheets()
         route(PlayerRoute.SLEEP)
         onNodeWithText("End of song").performClick()
-        waitForIdle()
+        waitUntil(timeoutMillis = 10_000) { !shows("End of song") }
         assertEquals<SleepTimer?>(sleepAfter(1), extras.sleep.value)
         assertEquals(listOf("play"), player.taps)
-        onNodeWithText("End of song").assertDoesNotExist()
         route(PlayerRoute.SLEEP)
         onNodeWithText("to the end of this song").assertExists()
         onNodeWithText("Turn off").performClick()
@@ -152,8 +167,7 @@ class PlayerSheetsIosTest {
         assertEquals(Speed(), extras.state.value.usual)
         assertEquals(Speed(1.5f), extras.state.value.speedOf(SONG))
         onNodeWithText("Done").performClick()
-        waitForIdle()
-        onNodeWithText("This song only").assertDoesNotExist()
+        waitUntil(timeoutMillis = 10_000) { !shows("This song only") }
     }
 
     @Test
@@ -166,13 +180,13 @@ class PlayerSheetsIosTest {
         waitUntil(timeoutMillis = 10_000) { shows("Bookmark at 1:02") }
         onNode(hasSetTextAction()).performTextInput("Tide in")
         onNodeWithText("Save").performClick()
-        waitForIdle()
+        // Saved once the dialog has closed.
+        waitUntil(timeoutMillis = 10_000) { !shows("Bookmark at 1:02") }
         assertEquals(listOf("Tide in"), extras.state.value.bookmarksOf(SONG).map { it.note })
         route(PlayerRoute.BOOKMARKS)
         onNodeWithContentDescription("Play from 1:02, Tide in").performClick()
-        waitForIdle()
+        waitUntil(timeoutMillis = 10_000) { !shows("Bookmarks") }
         assertEquals(listOf("jumpTo $SONG 62000"), player.taps)
-        onNodeWithText("Bookmarks").assertDoesNotExist()
     }
 
     @Test

@@ -463,6 +463,9 @@ class PlayerExtrasRowTest {
         compose.onNodeWithText(speed).performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("speed_title")).assertExists()
+        compose.onNodeWithText(sharedWords("speed_value", "1.5")).performClick()
+        compose.waitForIdle()
+        assertEquals(Speed(1.5f), extras.state.value.usual)
         compose.onNodeWithText(sharedWords("speed_done")).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("speed_title")).assertDoesNotExist()
@@ -470,10 +473,20 @@ class PlayerExtrasRowTest {
         compose.waitForIdle()
         assertEquals(null, extras.state.value.part)
         compose.onNodeWithText(part).assertDoesNotExist()
-        compose.waitUntil(10_000) { toasts.current?.toast?.text == sharedWords("part_stopped") }
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            toasts.current?.toast?.text == sharedWords("part_stopped")
+        }
         compose.onNodeWithText(sleep).performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("sleep_title")).assertExists()
+        compose.onNodeWithText(sharedWords("sleep_turn_off")).performClick()
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            toasts.current?.toast?.text == sharedWords("sleep_turned_off")
+        }
+        assertEquals(null, extras.sleep.value)
+        compose.onNodeWithText(sharedWords("sleep_title")).assertDoesNotExist()
     }
 
     @Test
@@ -516,7 +529,7 @@ class PlayerExtrasRowTest {
             }
 
             @Composable
-            override fun SongSheetsHost(sheets: SongSheets) = BasicText("sheet ${sheets.open}")
+            override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = BasicText("sheet ${sheets.open}")
         }
         val item = QueueItem(uid = 1, song = playing.ref)
         val queue = Queue("q", QueueSource(SourceKind.SONGS, "songs", ""), listOf(item))
@@ -532,9 +545,15 @@ class PlayerExtrasRowTest {
         }
         fun route(route: PlayerRoute, of: PlayerUi = ui) = compose.runOnIdle { assertTrue(extras.route(route, of, Settings().library, null)) }
         route(PlayerRoute.PLAY_ON)
-        compose.waitUntil(10_000) { toasts.current?.toast?.text == sharedWords("play_on_none") }
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            toasts.current?.toast?.text == sharedWords("play_on_none")
+        }
         route(PlayerRoute.SONG_INFO)
-        compose.onNodeWithText("sheet ${OpenSheet.Info(playing.ref)}").assertExists()
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.onAllNodesWithText("sheet ${OpenSheet.Info(playing.ref)}").fetchSemanticsNodes().isNotEmpty()
+        }
         route(PlayerRoute.SHARE)
         // A song the library does not know has no file to share: the graph says so.
         route(PlayerRoute.SHARE, ui.copy(song = null))
@@ -597,14 +616,23 @@ class PlayerExtrasRowTest {
         val core = PlayerGraph.core(compose.activity)
         fun chip(chapter: Int) = sharedWords("book_chapter_of", plainNumber(chapter.toLong()), plainNumber(3))
         fun shows(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-        compose.waitUntil(10_000) { shows(chip(1)) }
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            shows(chip(1))
+        }
         compose.onNodeWithText(chip(1)).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("books_chapters")).assertExists()
         compose.onAllNodesWithContentDescription(sharedWords("book_heard")).assertCountEquals(0)
         compose.onNodeWithText("Harbour Lights").performClick()
-        compose.waitUntil(10_000) { core.book.value.current?.current?.song?.path == parts[2].path }
-        compose.waitUntil(10_000) { shows(chip(3)) }
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.book.value.current?.current?.song?.path == parts[2].path
+        }
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            shows(chip(3))
+        }
         compose.onNodeWithText(sharedWords("books_chapters")).assertDoesNotExist()
         compose.onNodeWithText(chip(3)).performClick()
         compose.waitForIdle()

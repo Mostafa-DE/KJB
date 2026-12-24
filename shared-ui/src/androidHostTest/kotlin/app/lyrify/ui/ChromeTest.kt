@@ -747,9 +747,6 @@ class ChromeTest {
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
 
-        @Composable
-        override fun SongSheetsHost(sheets: SongSheets) = error("ChromeTest opens no song sheet")
-
         override fun songOpened(path: String) = error("ChromeTest opens no song")
 
         override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) = error("ChromeTest shares nothing")
