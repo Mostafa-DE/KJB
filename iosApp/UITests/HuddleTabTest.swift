@@ -19,7 +19,8 @@ final class HuddleTabTest: XCTestCase {
         guard let unnamed = pills.max(by: { $0.frame.minX < $1.frame.minX }) else { return XCTFail("no Huddle in the header") }
         unnamed.tap()
         XCTAssertTrue(app.descendants(matching: .any)["Pick your name"].waitForExistence(timeout: 30))
-        let field = app.textFields.firstMatch
+        // Compose's text field is a text view to XCUITest, named by its label.
+        let field = app.textViews["Your name"]
         XCTAssertTrue(field.waitForExistence(timeout: 30))
         field.tap()
         field.typeText("Rook")

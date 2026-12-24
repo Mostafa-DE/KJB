@@ -24,12 +24,9 @@ final class LaunchTest: XCTestCase {
         add(atReady)
         // U2b: Skip tour reaches the shell; the bar holds the default tabs, and each tab opens.
         app.buttons["Skip tour"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["Library"].waitForExistence(timeout: 60))
-        // U2h-a: each tab's header names it too, above the bar, so the bar's is the lowest one.
-        func onBar(_ name: String) -> XCUIElement? {
-            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex.max { $0.frame.minY < $1.frame.minY }
-        }
-        guard let library = onBar("Library") else { return XCTFail("no Library on the bar") }
+        // U2h-a: each tab's header names it too, as a title; the bar's tab is the button.
+        let library = app.buttons["Library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 60))
         let selected = NSPredicate(format: "isSelected == true")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: library)], timeout: 30), .completed)
         let atShell = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -37,8 +34,8 @@ final class LaunchTest: XCTestCase {
         atShell.lifetime = .keepAlways
         add(atShell)
         for name in ["Playlists", "Search", "Tools", "Library"] {
-            XCTAssertTrue(app.descendants(matching: .any)[name].waitForExistence(timeout: 30), name)
-            guard let tab = onBar(name) else { return XCTFail("no \(name) on the bar") }
+            let tab = app.buttons[name]
+            XCTAssertTrue(tab.waitForExistence(timeout: 30), name)
             tab.tap()
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: tab)], timeout: 30), .completed, name)
         }
