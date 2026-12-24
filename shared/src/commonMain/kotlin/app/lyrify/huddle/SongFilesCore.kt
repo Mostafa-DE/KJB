@@ -6,6 +6,7 @@ import app.lyrify.ConcurrentMap
 import app.lyrify.SecureRandom
 import app.lyrify.backup.SongMatcher
 import app.lyrify.cut.CutFormats
+import app.lyrify.data.keepCopy
 import app.lyrify.data.writeSynced
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -353,8 +354,6 @@ class SongFiles(
     private val askMs: Long = ASK_MS,
     /** How old a look at a saved song's file may be before [playable] looks again (c5). */
     private val lookMs: Long = LOOK_MS,
-    /** Whether a song's copy is on the disk; a test holds a look there (c5). */
-    private val isFile: (String) -> Boolean = phone::isFile,
     /** The book's bytes, null only when there is none; an IOException while it cannot be read. A test fails a read there. */
     private val readBook: (Path) -> ByteArray? = ::readIfThere,
     private val fileSystem: FileSystem = FileSystem.SYSTEM,
@@ -1242,7 +1241,7 @@ class SongFiles(
     /** This phone's copy of a friend's song (u6): the same audio at [path], or (null) another version of the song. */
     private class Copy(val path: String?)
 
-    /** A look at a saved row's copy at [saved] and its copy kept for a Camp: [there] and [kept], begun at [at] (elapsed ms). */
+    /** A look at a saved row's copy at [saved] and its copy kept for a Camp: [there] and [kept], begun at [at]. */
     private class Look(val at: TimeSource.Monotonic.ValueTimeMark, val saved: String?, val there: Boolean, val kept: Boolean)
 
     /**
@@ -1362,7 +1361,7 @@ class SongFiles(
         return change { book -> book.copy(wants = book.wants.filterNot { it.friendId == friendId && it.song == song } + Want(friendId, song, clock())) } != null
     }
 
-    override suspend fun onDisk(path: String): Boolean = withContext(io) { isFile(path) }
+    override suspend fun onDisk(path: String): Boolean = withContext(io) { phone.isFile(path) }
 
     /**
      * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
@@ -1530,7 +1529,7 @@ class SongFiles(
     }
 
     /** Whether [entry]'s saved copy (in the kjb folder, or as had) and its copy kept for a Camp are on the disk now: the one look (c5). */
-    private fun stat(entry: IncomingFile) = Look(TimeSource.Monotonic.markNow(), entry.saved, entry.saved?.let(isFile) == true, isFile((temporaryDir / "${entry.fileId}.${entry.file.ext}").toString()))
+    private fun stat(entry: IncomingFile) = Look(TimeSource.Monotonic.markNow(), entry.saved, entry.saved?.let(phone::isFile) == true, phone.isFile((temporaryDir / "${entry.fileId}.${entry.file.ext}").toString()))
 
     /**
      * [entry] looked at and kept, one look at a time: the last to look at the disk is the one kept, never an older look (c5).
@@ -1990,30 +1989,18 @@ class SongFiles(
     /**
      * The book, read once: empty only when there is none. Null while it cannot be read (an I/O error, its folder out of
      * reach): read again till it can be ([readAgain]), never written over, its parts kept (fx17). One that is no book at all is
-     * first copied beside it as `huddle-files-corrupt-<epochMillis>.json` (the newest copy only), as HuddleStore keeps its
-     * own, then started over on the disk; null when either could not be written. Holding [lock]: Okio looks whether the
-     * copy's name is taken and then makes it, two steps that no one comes between, as only this process writes here and only
-     * under [lock].
+     * first copied beside it as `huddle-files-corrupt-<epochMillis>.json` ([keepCopy]), then started over on the disk;
+     * null when either could not be written. Holding [lock]: Okio looks whether the copy's name is taken and then makes it,
+     * two steps that no one comes between, as only this process writes here and only under [lock].
      */
     private suspend fun loaded(): FileBook? = kept ?: withContext(Dispatchers.IO) {
         try {
             val bytes = readBook(book) ?: return@withContext FileBook()
             try {
                 JSON.decodeFromString(FileBook.serializer(), bytes.decodeToString())
-            } catch (e: IllegalArgumentException) {
+            } catch (_: IllegalArgumentException) {
                 // A SerializationException is one too. On storage before the book starts over.
-                val copies = book.parent?.let(fileSystem::listOrNull).orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
-                val copy = copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) } ?: checkNotNull(book.parent).div("$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX").also { copy ->
-                    try {
-                        writeSynced(fileSystem, copy, bytes, mustCreate = true)
-                    } catch (e: IOException) {
-                        // A full disk: no cut copy left behind at each try, but never an older one of that name.
-                        if (copy !in copies) delete(copy)
-                        throw e
-                    }
-                    copies.forEach(::delete)
-                }
-                log("song files unreadable (${e::class.simpleName}): kept as ${copy.name} (${bytes.size} bytes), starting over")
+                keepCopy(fileSystem, checkNotNull(book.parent), "huddle-files", bytes, clock, log)
                 // On the disk at once (Grok review): never an empty book in memory over a file still unreadable.
                 FileBook().takeIf(::written)
             }
@@ -2045,7 +2032,7 @@ class SongFiles(
         fileSystem.atomicMove(part, it)
     }
 
-    /** [moveToCamp] undone, its landing not written down; one that cannot be is fetched again. */
+    /** [moveToCamp] undone, its landing not written down; one that cannot be is fetched again after KJB's next start. */
     private suspend fun moveBack(part: Path) = withContext(Dispatchers.IO) {
         try {
             fileSystem.atomicMove(temporaryDir / part.name, part)
@@ -2126,8 +2113,6 @@ class SongFiles(
 
         /** The most messages of one friend's that wait for the book: a page of the server's inbox. */
         private const val UNHEARD_MAX = 100
-        private const val BACKUP_PREFIX = "huddle-files-corrupt-"
-        private const val BACKUP_SUFFIX = ".json"
         private val EXT = Regex("[a-z0-9]{1,8}")
         private val JSON = Json {
             ignoreUnknownKeys = true
