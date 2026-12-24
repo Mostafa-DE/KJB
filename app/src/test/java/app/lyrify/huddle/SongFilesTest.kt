@@ -29,12 +29,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -2903,6 +2905,56 @@ class SongFilesTest {
             wren.files(backgroundScope).start()
             assertTrue("given back at the next start", "t-camp" in server.ackTokens)
         } finally {
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
+
+    @Test
+    fun `A Camp's song that comes while the book cannot be read lands once it can be, end to end`() = runTest {
+        val logs = ArrayList<JdbcHuddleLog>()
+        // On real time: while this waits for the disk, the test's own clock runs past the 15 minutes an empty Camp lasts.
+        val live = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        fun boot() = System.nanoTime() / 1_000_000
+        try {
+            val (wrenPhone, juniperPhone) = huddles(logs)
+            val server = FakeFiles { 1_000L }
+            val wren = Side("wren", server, listOf(juniper))
+            val book = File(wren.root, "huddle-files.json").apply { writeText("{}") }
+            val unread = CompletableDeferred<Unit>()
+            val files = wren.files(backgroundScope, log = { if ("unreadable" in it) unread.complete(Unit) })
+            wrenPhone.plug(files)
+            val camp = Camp(campLink(wrenPhone), files, live, ticks = System::nanoTime, bootMs = ::boot).also(wrenPhone::plug)
+            val (fileId, card) = sent(server, Random(223).nextBytes(200_000), backgroundScope)
+            camp.attach(object : CampPlayer {
+                override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 60_000, true, emptyList(), readMs = boot(), queue = listOf(lantern to SongRef("Music/HG/Paper Lantern.mp3")))
+                override suspend fun copy(song: CardSong, hash: String): CampCopy? = null
+                override suspend fun campSong(song: SongRef): CampSong? = null
+                override fun control(action: CampAction, positionMs: Long?) = Unit
+                override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
+                override fun endWith(songs: List<SongRef>) = Unit
+                override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+                override fun waitingMove(): Pair<Long, Long?>? = null
+                override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
+                override fun pick(hash: String, nth: Int) = Unit
+                override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
+            })
+            assertTrue(camp.start(wrenPhone.state.first().friends.map { it.id }, CampSettings()))
+            val campId = checkNotNull(camp.view.value.campId)
+
+            assertTrue(book.setReadable(false))
+            assertNotNull(juniperPhone.send(juniperPhone.state.first().friends.single().id, card.copy(file = checkNotNull(card.file).copy(campId = campId))))
+            advanceTimeBy(Huddle.UNDO_MS + 1)
+            assertTrue(wrenPhone.sync())
+            assertNotNull("the fetch asked for the book", withContext(Dispatchers.IO) { withTimeoutOrNull(10_000) { unread.await() } })
+            assertTrue("nothing here yet", files.incoming.value.isEmpty())
+            assertTrue(book.setReadable(true))
+            withContext(Dispatchers.IO) { withTimeoutOrNull(10_000) { while (files.incoming.value[fileId]?.stage != FileStage.SAVED) delay(5) } }
+            assertEquals("the Camp goes on", CampPhase.HOSTING, camp.view.value.phase)
+            assertEquals("the Camp's song landed", FileStage.SAVED, files.incoming.value[fileId]?.stage)
+            assertEquals("one copy", 1, wren.phone.saves.size)
+        } finally {
+            // Both ended first: a sync still under way would write to a log that is closed.
+            listOf(live, backgroundScope).forEach { it.coroutineContext.job.cancelAndJoin() }
             logs.forEach(JdbcHuddleLog::close)
         }
     }
@@ -8025,7 +8077,7 @@ class SongFilesTest {
         val dir = File(root, "received")
         val friends = FakeFriends(friends)
 
-        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000, lookMs: Long = 2_000, onDisk: (File) -> Boolean = File::isFile) = SongFiles(
+        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000, lookMs: Long = 2_000, log: (String) -> Unit = {}, onDisk: (File) -> Boolean = File::isFile) = SongFiles(
             this.friends,
             server,
             server,
@@ -8044,6 +8096,7 @@ class SongFilesTest {
             askMs = askMs,
             lookMs = lookMs,
             isFile = onDisk,
+            log = log,
         )
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */
