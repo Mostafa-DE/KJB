@@ -373,7 +373,7 @@ internal class PageWork(
         val songs = library.songs.filter { !it.isPodcast }.takeIf { it.isNotEmpty() } ?: return null
         val ever = data.everPlayed.filter { it.count > 0 }
         val played = ever.mapNotNullTo(HashSet()) { library.resolver.find(it.song)?.path }
-        val from = period.bounds?.from ?: checkNotNull(sinceOf(ListPeriod.DAYS_30, now, zone.toKotlinTimeZone()))
+        val from = period.bounds?.from ?: checkNotNull(sinceOf(ListPeriod.DAYS_30, now, zone))
         val added = songs.filter { song -> song.addedAt?.let { it >= from && (period.bounds == null || it < period.bounds.until) } == true }
         return LibraryCard(
             songs = songs.size,

@@ -1503,7 +1503,7 @@ fun CampAnswerSheets(view: CampView) {
             if (limit == null) picks else picks - CampPick.ADD,
             host,
             limit?.let { campAddLimitWords(it, host) },
-            if (social && refs.size == 1 && huddle != null) campDedicatees(view, huddle) else emptyMap(),
+            if (social && refs.size == 1 && huddle != null) campDedicatees(view.copy(state = view.state?.copy(next = emptyList())), huddle) else emptyMap(),
             onPick = { chosen, dedication ->
                 if (chosen == CampPick.ADD) {
                     // The pick as it is now: its note and ahead may have come after this sheet was composed.

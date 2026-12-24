@@ -26,6 +26,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.Crossfade
 import android.os.Build
 import android.os.SystemClock
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -39,6 +40,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -82,6 +85,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -728,7 +732,7 @@ fun PlayerView(settings: Settings) {
                                 // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
                                 // starting and ending recomposes this slot alone.
                                 seek = {
-                                    if (!inCamp) PartHandles(ui, extras.extras)
+                                    if (!inCamp) PartHandles(ui, extras)
                                     ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
                                 },
                             )
@@ -1408,6 +1412,25 @@ private fun PlayerMenuSheet(
 }
 
 /**
+ * A row of the player's "⋯" sheet in its part, half a row wide (left alone, the whole row): the sheet's row ([ActionRow])
+ * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words.
+ */
+@Composable
+internal fun RowScope.MenuTile(@DrawableRes icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null) {
+    ActionRow(
+        icon,
+        text,
+        Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp))
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
+        supporting = supporting,
+        onClick = onClick,
+    )
+}
+
+/**
  * The cover, and the lyrics panel on its back, in the free space: a tap flips it (a short 3D turn; a crossfade under
  * reduced motion), the "Lyrics" chip and the round cover chip are its visible twins; a book's part never [flips], so its
  * cover has neither tap nor chip ([showsLyrics]). A sideways swipe on the cover skips (twins: Previous and Next; in a
@@ -1875,8 +1898,7 @@ private fun PlayerLink(text: String, onClick: (() -> Unit)?, modifier: Modifier)
 
 /** The chips row (speed, A-B) while one is active (P2); it keeps [CHIPS_GAP] above the progress bar's touch area. */
 @Composable
-private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) =
-    ExtrasChips(ui, extras.extras, camp, onSpeed = { extras.open = ExtrasSheet.SPEED }, onSleep = { extras.open = ExtrasSheet.SLEEP }, onStopPart = extras::stopPart)
+private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) = ExtrasChips(ui, extras, camp)
 
 private const val FADE_MS = 220
 private const val CAMERA = 16f
