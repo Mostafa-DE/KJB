@@ -220,7 +220,8 @@ class OwnPlayerPortTest {
         val port = port()
         port.play(listOf(bell.ref), 0, SongsTabSource)
         port.newQueue(" Harbour Glass ", music.map { it.ref }, album)
-        assertNull(port.book.value.queues.single { it.source == album }.name)
+        val made = port.book.value.queues.single { it.id in port.book.value.saved }
+        assertEquals(null to album.name, made.name to made.source.name)
         val undo = port.newQueue("Wren's night", listOf(tide.ref), album)
         assertTrue(port.queues.value.any { it.name == "Wren's night" })
         undo!!.undo()
