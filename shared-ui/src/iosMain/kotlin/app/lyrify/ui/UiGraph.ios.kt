@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookNow
 import app.lyrify.data.LedgerState
@@ -115,6 +117,8 @@ internal object IosUiGraph : UiGraph {
 
         override val toRecent: SharedFlow<Unit> = MutableSharedFlow()
 
+        override val liveCamp: StateFlow<String?> = MutableStateFlow(null)
+
         override suspend fun awaitNothingLoaded() = Unit
 
         override fun attach() = Unit
@@ -179,6 +183,13 @@ internal object IosUiGraph : UiGraph {
     /** None till U4b moves the song picker: UiFeatures.sendSongs keeps every way to it off the iPhone. */
     @Composable
     override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = Unit
+
+    /** Never asked: another app's song shows only in Android's Companion mode. */
+    @Composable
+    override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = null
+
+    /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
+    override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
 
     /** None till U2h-b: no card matcher on the iPhone, so no download is asked about; U2h-b keeps the answer. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit
