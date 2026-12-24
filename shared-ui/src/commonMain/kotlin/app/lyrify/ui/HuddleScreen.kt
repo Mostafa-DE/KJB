@@ -215,8 +215,7 @@ fun nameGate(state: HuddleState): NameGate? = when {
 }
 
 /** [HuddleLive] for [state] at [now] ([friendsNow]). */
-@HiddenFromObjC
-fun huddleLive(state: HuddleState, now: Long): HuddleLive =
+internal fun huddleLive(state: HuddleState, now: Long): HuddleLive =
     HuddleLive(joined = state.name != null, playing = friendsNow(state, now).filter { it.playing }.map { it.friend.shownName })
 
 

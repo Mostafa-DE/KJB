@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.text.format.DateFormat
+import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -41,10 +42,10 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Invite
 import app.lyrify.huddle.Invites
-import app.lyrify.huddle.PastFriend
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.PastFriend
 import app.lyrify.huddle.ResendAsk
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
@@ -282,11 +283,12 @@ class HuddleHostTest {
         val rook = PastFriend("f-rook", "Rook", at(LocalDate.of(year - 1, 6, 15)))
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", past = listOf(auk, rook)) } }
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePast) } }
-        val thisYear = sharedWords("huddle_friends_until", "January 1")
-        val lastYear = sharedWords("huddle_friends_until", "June 15, ${year - 1}")
-        waitFor(lastYear)
-        compose.onAllNodes(says(thisYear)).onFirst().assertExists()
-        compose.onAllNodes(says(lastYear)).onFirst().assertExists()
+        // The words as Android writes the date with the year left out, or put in: whole lines, so a year too many fails.
+        val thisYear = sharedWords("huddle_friends_until", DateUtils.formatDateTime(compose.activity, auk.leftAt, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_YEAR))
+        val lastYear = sharedWords("huddle_friends_until", DateUtils.formatDateTime(compose.activity, rook.leftAt, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR))
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(lastYear), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNode(hasText(thisYear), useUnmergedTree = true).assertExists()
+        compose.onNode(hasText(lastYear), useUnmergedTree = true).assertExists()
     }
 
     @Test
