@@ -6888,9 +6888,10 @@ class SongFilesTest {
                         waits = false
                     }
                 }
-                // The run goes on only as the test lets it, so its look for a Camp is over once it has nothing left to do.
+                // The run goes on only as the test lets it, so its look for a Camp is over once it has nothing left to do. In [scope], as the
+                // test would wait for a child of its own for ever once it fails.
                 val line = StandardTestDispatcher()
-                val run = async(line) { files.receive(file.fileId, turn) }
+                val run = scope.async(line) { files.receive(file.fileId, turn) }
                 while (!inLine.isCompleted) {
                     line.scheduler.advanceUntilIdle()
                     delay(10)
