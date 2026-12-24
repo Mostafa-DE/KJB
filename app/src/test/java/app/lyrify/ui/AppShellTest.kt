@@ -110,6 +110,8 @@ import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 import app.lyrify.player.PlayerGraph
 import app.lyrify.audio.LiveEq
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 
 /**
  * The shell's kept roots and the tab it opens on next time (area council u1, 2026-12-02): a dock destination's root
@@ -681,11 +683,18 @@ class AppShellTest {
         val tour = Tour()
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
         compose.setContent {
             val toasts = remember { ToastState() }
+            val app = rememberAndroidUiGraph(toasts)
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
+                }
+            }
             val scope = rememberCoroutineScope()
             LyrifyTheme {
-                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalTour provides tour) {
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph, LocalTour provides tour) {
                     TourHost {
                         AppShell(
                             settings = Settings(nav = NavSettings(setupDone = true)),
@@ -715,6 +724,9 @@ class AppShellTest {
         assertEquals(1, tour.targets.of(TourStop.SEARCH).size)
         assertEquals(1, tour.targets.of(TourStop.TOOLS).size)
         assertEquals(1, tour.targets.chrome().size)
+        // Library's Songs marks its rows, for the tour's Play a song.
+        runCatching { compose.waitUntil(5_000) { tour.targets.of(TourStop.SONG).isNotEmpty() } }
+        assertEquals(1, tour.targets.of(TourStop.SONG).size)
     }
 
     @Test
