@@ -28,7 +28,10 @@ import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import platform.UIKit.UIApplication
 import platform.UIKit.UIPasteboard
+import platform.UIKit.UIViewController
+import platform.UIKit.UIWindowScene
 
 /** Its settings are kept ([IosSettings]); the rest is idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
 internal object IosUiGraph : UiGraph {
@@ -120,6 +123,16 @@ internal object IosUiGraph : UiGraph {
         UIPasteboard.generalPasteboard.string = text
         return false
     }
+}
+
+/** The key window's root controller; null without a window. */
+internal fun keyRoot(): UIViewController? = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController
+
+/** The controller shown on top from [root], to present over; null where iOS would show nothing: no window, a controller out of one, one on its way in or out. */
+internal fun topController(root: UIViewController?): UIViewController? {
+    var top = root ?: return null
+    while (true) top = top.presentedViewController ?: break
+    return top.takeIf { it.viewIfLoaded?.window != null && !it.beingPresented && !it.beingDismissed }
 }
 
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */
