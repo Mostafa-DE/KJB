@@ -39,7 +39,7 @@ import app.lyrify.lyrics.LocalTrack
 import app.lyrify.models.inForeground
 import app.lyrify.ui.readLrc
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.withLock
@@ -285,36 +285,30 @@ internal class StoredFile(private val file: File) : StoredSong {
  * The player reads it meanwhile ([read]): a record not here is asked for first ([next]) and waited for up to [waitMs],
  * then an IOException, and Media3 tries again. Thread-safe.
  */
-class Arrival(private val part: File, override val size: Long, override val keep: Boolean, private val waitMs: Long, private val window: Int = SongArrival.WINDOW_RECORDS, whole: Boolean = false) : SongArrival {
-    override val records: Int = FileSeal.records(size)
+class Arrival(private val part: File, override val size: Long, override val keep: Boolean, private val waitMs: Long, window: Int = SongArrival.WINDOW_RECORDS, whole: Boolean = false) : SongArrival {
     private val lock = ReentrantLock()
     private val came = lock.newCondition()
     private val map = File(part.path + MAP)
 
-    /** On disk ([keep]), or fetched once (a window): the records this file has had. */
-    private val here = BooleanArray(records) { whole }
-
-    /** A window's records in memory. */
-    private val held = HashMap<Int, ByteArray>()
-
-    /** Records the player waits for, the first first. */
-    private val wanted = ArrayDeque<Int>()
-
-    /** The record the player reads. */
-    private var cursor = 0
+    /** Which records are here and which come next. Under [lock]. */
+    private val index = ArrivalRecords(
+        size, keep, window, whole,
+        kept = try {
+            if (keep && !whole && map.isFile && part.isFile) map.readBytes() else null
+        } catch (_: IOException) {
+            null
+        },
+    )
+    override val records: Int = index.records
     private var file: RandomAccessFile? = null
 
-    /** Readers open now ([hold]); a part [deleted] meanwhile goes once the last lets go. */
-    private var readers = 0
+    /** A part deleted while a reader has it goes once the last lets go. */
     private var deleted = false
 
-    /** The player moved or waits: the fetch looks again ([next]). */
-    override val moved = MutableStateFlow(0L)
+    override val moved: StateFlow<Long> = index.moved
 
     /** The most records a window held at once. */
-    @Volatile
-    var mostHeld: Int = 0
-        private set
+    val mostHeld: Int get() = index.mostHeld
 
     /** The file will not come (tampered, gone, or let go): readers and the fetch stop waiting. */
     @Volatile
@@ -322,29 +316,14 @@ class Arrival(private val part: File, override val size: Long, override val keep
         set(value) {
             field = value
             lock.withLock { came.signalAll() }
-            moved.update { it + 1 }
+            index.moved.update { it + 1 }
         }
 
-    init {
-        if (keep && !whole) {
-            val kept = try {
-                if (map.isFile && part.isFile) map.readBytes() else null
-            } catch (_: IOException) {
-                null
-            }
-            if (kept != null && kept.size == records) kept.forEachIndexed { at, byte -> here[at] = byte.toInt() == 1 }
-        }
-    }
+    override val count: Int get() = lock.withLock { index.count }
 
-    /** Records here: on disk, or fetched once. */
-    override val count: Int get() = lock.withLock { here.count { it } }
+    override val complete: Boolean get() = lock.withLock { index.complete }
 
-    override val complete: Boolean get() = lock.withLock { here.all { it } }
-
-    override fun has(record: Int): Boolean = lock.withLock { if (keep) here[record] else record in held }
-
-    /** Whether a window has room for [record]: from where the player reads, [window] on. A file kept has room for all. */
-    fun fits(record: Int): Boolean = keep || lock.withLock { record in cursor until cursor + window }
+    override fun has(record: Int): Boolean = lock.withLock { index.has(record) }
 
     /**
      * Record [record], opened; none once its part is deleted (a Camp's temporary copy let go mid-run, fx14), or once it
@@ -358,14 +337,8 @@ class Arrival(private val part: File, override val size: Long, override val keep
                 seek(record.toLong() * FileSeal.RECORD_BYTES)
                 write(plain)
             }
-        } else {
-            held[record] = plain
-            // Behind the player, or past the window: gone again.
-            held.keys.removeAll { it < cursor || it >= cursor + window }
-            mostHeld = maxOf(mostHeld, held.size)
         }
-        here[record] = true
-        wanted.remove(record)
+        index.came(record, plain)
         came.signalAll()
     }
 
@@ -377,92 +350,51 @@ class Arrival(private val part: File, override val size: Long, override val keep
         if (!keep || deleted) return@withLock
         try {
             // The part's own handle, as Okio flushes none opened to read only.
-            keepRecords(FileSystem.SYSTEM, map.toOkioPath(), here) { file?.channel?.force(false) }
+            index.writeMap(FileSystem.SYSTEM, map.toOkioPath()) { file?.channel?.force(false) }
         } catch (_: IOException) {
             // The next run fetches these records again.
         }
     }
 
-    /**
-     * The last record of one fetch from [first] (one GET): [first] alone when the player waits for it, else on over the
-     * records not here (with room in a window) to the end of its part; while a player reads it, [READ_RUN] records at most,
-     * so a record it comes to wait for never waits behind a whole part's GET (camp-sync-audit.md 1).
-     */
-    override fun runEnd(first: Int): Int = lock.withLock {
-        if (first in wanted) return first
-        val partEnd = minOf(records, (first / FileSeal.PART_RECORDS + 1) * FileSeal.PART_RECORDS) - 1
-        val end = if (readers > 0) minOf(partEnd, first + READ_RUN - 1) else partEnd
-        var last = first
-        while (last < end && !has(last + 1) && fits(last + 1)) last++
-        last
-    }
+    override fun runEnd(first: Int): Int = lock.withLock { index.runEnd(first) }
 
-    /**
-     * Whether [records] are here, and the first: a Camp song not playing yet plays from them without waiting (C). Till then
-     * the fetch takes the first record (its header) and then those, as long as no player reads it (one that does leads).
-     */
-    override fun readyAt(records: IntRange): Boolean = lock.withLock {
-        if (readers == 0 && cursor != records.first) {
-            cursor = records.first
-            moved.update { it + 1 }
-        }
-        if (!has(0) && 0 !in wanted) {
-            wanted.addFirst(0)
-            moved.update { it + 1 }
-        }
-        has(0) && records.all(::has)
-    }
+    override fun readyAt(records: IntRange): Boolean = lock.withLock { index.readyAt(records) }
 
-    /** The record to fetch next: one the player waits for, then from where it reads on (and, for a file kept, the rest). */
-    override fun next(): Int? = lock.withLock {
-        wanted.firstOrNull { !has(it) }?.let { return it }
-        if (keep) {
-            (cursor until records).firstOrNull { !here[it] } ?: (0 until cursor).firstOrNull { !here[it] }
-        } else {
-            (cursor until minOf(records, cursor + window)).firstOrNull { it !in held }
-        }
-    }
+    override fun next(): Int? = lock.withLock { index.next() }
 
     override fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int {
         if (position >= size) return -1
         val record = (position / FileSeal.RECORD_BYTES).toInt()
         lock.withLock {
-            if (cursor != record) {
-                cursor = record
-                moved.update { it + 1 }
-            }
+            index.readsAt(record)
             var left = TimeUnit.MILLISECONDS.toNanos(waitMs)
-            while (!has(record)) {
+            while (!index.has(record)) {
                 if (failed) throw IOException("song file: failed")
                 if (left <= 0) throw IOException("song file: record not here in time")
-                if (record !in wanted) {
-                    wanted.addFirst(record)
-                    moved.update { it + 1 }
-                }
+                index.want(record)
                 left = came.awaitNanos(left)
             }
-            val inRecord = (position - record.toLong() * FileSeal.RECORD_BYTES).toInt()
-            val count = minOf(length, FileSeal.length(size, record) - inRecord)
+            val count = index.span(record, position, length)
             if (keep) {
                 open().apply {
                     seek(position)
                     readFully(into, offset, count)
                 }
             } else {
-                held.getValue(record).copyInto(into, offset, inRecord, inRecord + count)
+                index.copy(record, position, into, offset, count)
             }
             return count
         }
     }
 
     override fun hold() {
-        lock.withLock { readers++ }
+        lock.withLock { index.readers++ }
     }
 
     /** The last reader gone: its file closed (a window's records stay), and a part deleted meanwhile goes. */
     override fun release() {
         lock.withLock {
-            if (--readers > 0) return
+            if (--index.readers > 0) return
             closeFile()
             if (deleted) {
                 part.delete()
@@ -474,14 +406,14 @@ class Arrival(private val part: File, override val size: Long, override val keep
     /** Lets go of the file (a window's records too); the files on disk stay. */
     override fun close() = lock.withLock {
         closeFile()
-        held.clear()
+        index.letGo()
     }
 
     /** Deletes its part and map: now, or once the player reading it lets go ([release]). */
     override fun delete() {
         lock.withLock {
             deleted = true
-            if (readers > 0) return
+            if (index.readers > 0) return
             close()
             part.delete()
             map.delete()
@@ -502,12 +434,10 @@ class Arrival(private val part: File, override val size: Long, override val keep
         throw IOException("song file: saved meanwhile")
     } else {
         // java.io, as [StoredFile].
-        RandomAccessFile(part, if (part.isFile && !here.contains(false)) "r" else "rw").also { file = it }
+        RandomAccessFile(part, if (part.isFile && index.complete) "r" else "rw").also { file = it }
     }
 
-    companion object {
-        /** The most records one fetch takes while a player reads the file: 256 KiB. */
-        private const val READ_RUN = 4
-        private const val MAP = ".got"
+    private companion object {
+        const val MAP = ".got"
     }
 }

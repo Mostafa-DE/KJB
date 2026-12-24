@@ -2,6 +2,7 @@
 
 package app.lyrify.huddle
 
+import app.lyrify.data.LyricsStatus
 import app.lyrify.library.FolderSource
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
@@ -12,8 +13,12 @@ import app.lyrify.settings.Settings
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -47,6 +52,9 @@ class PhoneFilesIosTest {
     private val part = container / "f-lantern.mp3"
     // Never 0xFF, so no MPEG frame: its hash is by its bytes.
     private val bytes = ByteArray(300_000) { (it % 251).toByte() }
+    // A song of four records and a little, and the part it arrives in, in a folder not made yet.
+    private val song = Random(14).nextBytes(4 * FileSeal.RECORD_BYTES + 10)
+    private val arrived = container / "received" / "F1.mp3"
     private val lantern = CardSong("Paper Lantern", "Wren", "Harbour Glass", 200_000)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -63,10 +71,23 @@ class PhoneFilesIosTest {
 
     private fun repository(source: FolderSource) = LibraryRepository(source, flowOf(Settings()), scope)
 
+    /** The runs of [phone]'s uploads and downloads, as they are asked for. */
+    private val runs = Channel<Pair<String, Boolean>>(Channel.UNLIMITED)
+    private val jobs = SongFileJobs(scope, MutableStateFlow(FileNetwork.WIFI), MutableStateFlow(true), log = {}) { fileId, sending, _ ->
+        runs.send(fileId to sending)
+        FileStep.DONE
+    }
+
     private fun phone(folder: Path = documents, settings: Settings = Settings()): IosPhoneFiles {
         val source = FolderSource(files, folder, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), "Song from a friend")
+        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend")
     }
+
+    private fun IosPhoneFiles.arriving(keep: Boolean = true, waitMs: Long = 5_000) = arrival(arrived.toString(), song.size.toLong(), keep, waitMs, window = 2)
+
+    private fun SongArrival.put(record: Int) = put(record, song.copyOfRange(record * FileSeal.RECORD_BYTES, minOf(song.size, (record + 1) * FileSeal.RECORD_BYTES)))
+
+    private fun SongArrival.bytes(position: Long, length: Int): ByteArray = ByteArray(length).let { it.copyOf(read(position, it, 0, length)) }
 
     private fun write(name: String, content: ByteArray): Path = (documents / name).also { path -> files.write(path) { write(content) } }
 
@@ -82,7 +103,7 @@ class PhoneFilesIosTest {
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
         val library = repository(source)
         withTimeout(10.seconds) { library.state.first { it is LibraryState.Ready } }
-        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), "Song from a friend")
+        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), jobs, "Song from a friend")
 
         val saved = phone.save(
             part,
@@ -251,5 +272,141 @@ class PhoneFilesIosTest {
         val phone = phone(settings = Settings(huddle = HuddleSettings(wifiOnly = true, askFirst = false, autoDownload = false)))
         assertEquals(listOf(true, false, false), listOf(phone.wifiOnly(), phone.askFirst(), phone.autoDownload()))
         assertEquals(listOf(false, true, true), phone().run { listOf(wifiOnly(), askFirst(), autoDownload()) })
+    }
+
+    @Test
+    fun `a song arrives in its records and a read waits for one not here which is fetched first`() = runBlocking {
+        val arrival = phone().arriving()
+        assertEquals(5, arrival.records)
+        arrival.put(0)
+        arrival.put(4)
+        assertContentEquals(song.copyOfRange(10, 110), arrival.bytes(10, 100))
+        assertContentEquals(song.copyOfRange(song.size - 5, song.size), arrival.bytes(song.size - 5L, 100), "the last record ends with the song")
+        assertEquals(50, arrival.bytes(FileSeal.RECORD_BYTES - 50L, 200).size, "never into a record not here")
+        assertEquals(-1, arrival.read(song.size.toLong(), ByteArray(1), 0, 1))
+
+        val seen = arrival.moved.value
+        val read = async(Dispatchers.IO) { arrival.bytes(2L * FileSeal.RECORD_BYTES + 5, 64) }
+        withTimeout(10.seconds) { arrival.moved.first { it >= seen + 2 } }
+        assertEquals(2, arrival.next())
+        assertTrue(read.isActive)
+        arrival.put(2)
+        assertContentEquals(song.copyOfRange(2 * FileSeal.RECORD_BYTES + 5, 2 * FileSeal.RECORD_BYTES + 69), withTimeout(10.seconds) { read.await() })
+    }
+
+    @Test
+    fun `a record that does not come is an error and so is one of a song that will not come`() = runBlocking {
+        assertFailsWith<IOException> { phone().arriving(waitMs = 50).bytes(0, 10) }
+        val arrival = phone().arriving(waitMs = 60_000)
+        val seen = arrival.moved.value
+        val read = async(Dispatchers.IO) { runCatching { arrival.bytes(0, 10) } }
+        withTimeout(10.seconds) { arrival.moved.first { it > seen } }
+        arrival.failed = true
+        assertTrue(withTimeout(10.seconds) { read.await() }.exceptionOrNull() is IOException)
+        arrival.put(0)
+        assertFalse(arrival.has(0))
+    }
+
+    @Test
+    fun `a song goes on arriving in the next run from the records its map says are on the disk`() {
+        val first = phone().arriving()
+        first.put(0)
+        first.put(3)
+        first.keepMap()
+        first.put(1)
+        first.close()
+        val next = phone().arriving()
+        assertEquals(listOf(true, false, false, true, false), (0 until next.records).map(next::has))
+        assertEquals(1, next.next())
+        assertEquals(2, next.runEnd(1))
+        listOf(1, 2, 4).forEach { next.put(it) }
+        assertTrue(next.complete)
+        assertContentEquals(song, read(arrived))
+
+        files.delete(arrived)
+        assertEquals(0, phone().arriving().count, "a map with no part beside it promises nothing")
+    }
+
+    @Test
+    fun `a part deleted while it is read goes once its reader lets go and nothing comes back`() {
+        val arrival = phone().arriving()
+        (0 until arrival.records).forEach { arrival.put(it) }
+        arrival.keepMap()
+        val map = container / "received" / "F1.mp3.got"
+        assertTrue(files.exists(map))
+        arrival.hold()
+        assertContentEquals(song.copyOfRange(0, 10), arrival.bytes(0, 10))
+        arrival.delete()
+        assertTrue(files.exists(arrived))
+        assertContentEquals(song.copyOfRange(20, 30), arrival.bytes(20, 10))
+        arrival.release()
+        arrival.put(0)
+        arrival.keepMap()
+        assertFalse(files.exists(arrived))
+        assertFalse(files.exists(map))
+        assertFailsWith<IOException> { arrival.bytes(0, 10) }
+        assertFalse(files.exists(arrived), "never made anew")
+    }
+
+    @Test
+    fun `a song with no room on the disk arrives in memory alone`() {
+        val arrival = phone().arriving(keep = false)
+        arrival.put(0)
+        arrival.put(1)
+        assertNull(arrival.next(), "the window is full")
+        assertContentEquals(song.copyOfRange(FileSeal.RECORD_BYTES, FileSeal.RECORD_BYTES + 10), arrival.bytes(FileSeal.RECORD_BYTES.toLong(), 10))
+        assertEquals(2, arrival.next())
+        arrival.keepMap()
+        arrival.close()
+        assertFalse(arrival.has(1))
+        assertFalse(files.exists(container / "received"))
+    }
+
+    @Test
+    fun `a saved song is read by its library path and is never made when it is gone`() {
+        write("Tide Bell.mp3", song)
+        fun saved(name: String) = phone().arrival("kjb-docs:/$name", song.size.toLong(), keep = true, waitMs = 50, whole = true)
+        val tide = saved("Tide Bell.mp3")
+        assertTrue(tide.complete)
+        assertContentEquals(song.copyOfRange(100, 200), tide.bytes(100, 100))
+        assertFailsWith<IOException> { saved("Gone.mp3").bytes(0, 10) }
+        assertEquals(listOf("Tide Bell.mp3"), names())
+    }
+
+    @Test
+    fun `an upload and a download asked for are run`() = runBlocking {
+        val phone = phone()
+        phone.sendLater("F1")
+        assertEquals("F1" to true, withTimeout(10.seconds) { runs.receive() })
+        phone.receiveLater("F2", wifiOnly = true)
+        assertEquals("F2" to false, withTimeout(10.seconds) { runs.receive() })
+    }
+
+    @Test
+    fun `a friend's lyrics are written beside the saved song and go along when it is sent on`() = runBlocking {
+        write("Wren - Paper Lantern.mp3", bytes)
+        val phone = phone()
+        val path = "kjb-docs:/Wren - Paper Lantern.mp3"
+        assertNull(phone.lyricsOf(path, lantern.durationMs))
+        phone.lyrics(path, lantern, null)
+        assertEquals(listOf("Wren - Paper Lantern.mp3"), names(), "none came, none are looked up")
+
+        val sent = assertNotNull(Messages.lyrics("[00:10.00]Paper lantern\n[00:14.50]Over the harbour", lantern.durationMs, status = null))
+        phone.lyrics(path, lantern, sent)
+        assertEquals(listOf("Wren - Paper Lantern.lrc", "Wren - Paper Lantern.mp3"), names())
+        assertEquals(sent, phone.lyricsOf(path, lantern.durationMs))
+    }
+
+    @Test
+    fun `lyrics already beside a song stay and ones that do not fit it or whose song is gone are not written`() = runBlocking {
+        write("Tide Bell.mp3", bytes)
+        val mine = write("Tide Bell.lrc", "mine".encodeToByteArray())
+        write("Low Sun.mp3", bytes)
+        val sent = CardLyrics("[00:10.00]Tide bell", LyricsStatus.SYNCED)
+        phone().lyrics("kjb-docs:/Tide Bell.mp3", lantern, sent)
+        assertContentEquals("mine".encodeToByteArray(), read(mine))
+        phone().lyrics("kjb-docs:/Low Sun.mp3", lantern, CardLyrics("no times", LyricsStatus.SYNCED))
+        phone().lyrics("kjb-docs:/Gone.mp3", lantern, sent)
+        assertEquals(listOf("Low Sun.mp3", "Tide Bell.lrc", "Tide Bell.mp3"), names())
     }
 }
