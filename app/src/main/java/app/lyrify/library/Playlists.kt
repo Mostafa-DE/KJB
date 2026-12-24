@@ -7,6 +7,7 @@ import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import app.lyrify.data.StartedOver
 import kotlinx.coroutines.CoroutineScope
+import okio.FileSystem
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -21,7 +22,12 @@ import java.nio.file.StandardOpenOption
  * plain IOException instead and the file stays as it is. DataStore reads a corrupt file twice before it starts over: the
  * second read finds the copy of the first. The log gets counts, sizes and names of copies only.
  */
-internal class PlaylistsSerializer(private val backupDir: File, private val clock: () -> Long, private val log: (String) -> Unit) : Serializer<PlaylistsState> {
+internal class PlaylistsSerializer(
+    private val backupDir: File,
+    private val clock: () -> Long,
+    private val log: (String) -> Unit,
+    private val fileSystem: FileSystem = FileSystem.SYSTEM,
+) : Serializer<PlaylistsState> {
     override val defaultValue: PlaylistsState = PlaylistsState()
 
     override suspend fun readFrom(input: InputStream): PlaylistsState {

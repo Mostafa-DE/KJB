@@ -22,6 +22,7 @@ import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
+import okio.Sink
 import okio.Source
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -118,7 +119,7 @@ class OkioPlaylistsTest {
     }
 
     @Test
-    fun `what a newer KJB wrote stays in playlists_json through a change and songs without a path are counted`() = runBlocking {
+    fun `a playlist and a collection of a form this KJB does not know stay in playlists_json through a change and songs without a path are counted`() = runBlocking {
         val newer = """{"id":"p2","name":"Mixed","songs":{"later":1}}"""
         val shelf = """{"kind":"SHELF","key":"Winter"}"""
         write(file, """{"schemaVersion":9,"playlists":[$newer,{"id":"p1","name":"Road trip","createdAt":5,"songs":[{"id":4}]}],"favourites":{"songs":[],"collections":[$shelf]}}""")
@@ -160,7 +161,7 @@ class OkioPlaylistsTest {
         // A folder where the note goes: it cannot be made.
         files.createDirectory(folder / "playlists-started-over")
         val store = store()
-        assertEquals(PlaylistsState(), store.state.first())
+        assertEquals(PlaylistsState.UNREADABLE, store.state.first())
         assertNull(store.stored())
         assertNull(store.create("Road trip"))
         assertEquals("{ not playlists", read(file))
@@ -177,7 +178,7 @@ class OkioPlaylistsTest {
         backgroundScope.launch { store.state.toList(shown) }
         backgroundScope.launch { store.songs.toList(hearts) }
         runCurrent()
-        assertEquals(listOf(PlaylistsState()), shown)
+        assertEquals(listOf(PlaylistsState.UNREADABLE), shown)
         assertNull(store.stored())
         assertFalse(store.setSongs(listOf(bell), favourite = true))
         assertEquals(ANDROID_PLAYLISTS, read(file))
@@ -185,7 +186,7 @@ class OkioPlaylistsTest {
         locked.locked = false
         advanceTimeBy(30_001)
         val kept = checkNotNull(PlaylistsJson.decode(ANDROID_PLAYLISTS))
-        assertEquals(listOf(PlaylistsState(), kept), shown)
+        assertEquals(listOf(PlaylistsState.UNREADABLE, kept), shown)
         assertEquals(listOf(emptyList(), kept.favouriteSongs), hearts)
         assertEquals(kept, store.stored())
     }
@@ -202,6 +203,39 @@ class OkioPlaylistsTest {
         assertTrue(store.rename("p1", "Long drive"))
         runCurrent()
         assertEquals(PlaylistsJson.decode(ANDROID_PLAYLISTS)?.rename("p1", "Long drive"), shown.last())
+    }
+
+    @Test
+    fun `a read of playlists_json that fails after a good one leaves what a screen shows`() = runTest {
+        write(file, ANDROID_PLAYLISTS)
+        var full = false
+        var locked = false
+        val disk = object : ForwardingFileSystem(files) {
+            override fun sink(file: Path, mustCreate: Boolean): Sink = if (full) throw IOException("no space left") else super.sink(file, mustCreate)
+
+            override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
+        }
+        val store = store(scope = backgroundScope, fileSystem = disk)
+        val kept = checkNotNull(PlaylistsJson.decode(ANDROID_PLAYLISTS))
+        val shown = mutableListOf<PlaylistsState>()
+        val opened = mutableListOf<PlaylistsState>()
+        backgroundScope.launch { store.state.toList(shown) }
+        runCurrent()
+        assertEquals(listOf(kept), shown)
+
+        // After a write that failed DataStore reads the file again for the next list opened, and tells every open one of an error.
+        full = true
+        assertFalse(store.setSongs(listOf(bell), favourite = true))
+        locked = true
+        backgroundScope.launch { store.state.toList(opened) }
+        runCurrent()
+        assertEquals(listOf(PlaylistsState.UNREADABLE), opened)
+        assertEquals(setOf(kept), shown.toSet())
+
+        locked = false
+        advanceTimeBy(30_001)
+        assertEquals(listOf(PlaylistsState.UNREADABLE, kept), opened)
+        assertEquals(setOf(kept), shown.toSet())
     }
 
     @Test
