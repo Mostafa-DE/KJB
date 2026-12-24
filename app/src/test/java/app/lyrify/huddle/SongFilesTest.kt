@@ -1495,7 +1495,8 @@ class SongFilesTest {
             val files = receiver.files(scope, windowRecords = 8, io = io, lookMs = 0)
             files.fetch(kept, CampFetch.KEEP)
             withTimeout(5_000) {
-                while (files.incoming.value[kept.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+                // The lyrics' look-up comes last: SAVED shows while the download still has its part, which plays too.
+                while (receiver.phone.pipeline.isEmpty()) kotlinx.coroutines.delay(10)
             }
             io.scheduler.advanceUntilIdle()
             val saved = files.incoming.value.getValue(kept.fileId).saved!!
