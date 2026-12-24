@@ -760,29 +760,28 @@ class AvNodeGraphIosTest {
     }
 
     @Test
-    fun `a graph started before its song renders silence and the song then starts with no render waited for`() {
-        val songs = listOf("first-44-stereo.wav", "first-48-mono.wav").map(::path)
-        for (song in songs) {
-            graph.schedule(0, song, 0) {}
-            assertTrue(graph.start(), song)
-            assertTrue(graph.running, song)
-            assertNull(graph.lastRender(0), song)
+    fun `a start held in silence is heard whole once let go and waits for no render`() {
+        // From a graph that never ran, then a song at another rate put on in the hold.
+        for ((before, name) in listOf(null to "first-44-stereo.wav", "first-44-stereo.wav" to "first-48-mono.wav")) {
+            load(before ?: name)
+            engine.campHold(true)
+            if (before != null) load(name)
+            assertTrue(graph.running, name)
             output.render(40)
-            assertEquals(-1, output.span.first, "$song ${output.heard()}")
-            // Let go as SlotEngine does it: scheduled anew at the rate the nodes have by then.
-            graph.stop(0)
-            graph.schedule(0, song, 0) {}
+            assertEquals(-1, output.span.first, "$name ${output.heard()}")
+            assertEquals(emptyList(), plays, name)
             val rendered = output.left.size
-            assertTrue(graph.start(), song)
-            graph.play(0, null)
-            assertEquals(rendered, output.left.size, "$song waited for a render")
+            engine.campHold(false)
+            assertEquals(rendered, output.left.size, "$name waited for a render")
+            assertEquals(listOf<Pair<Int, Long?>>(0 to null), plays, name)
             output.render(80)
             val heard = output.span
-            assertTrue(heard.first - rendered in 1 until 6_000, "$song ${output.heard()}, asked at $rendered")
+            assertTrue(heard.first - rendered in 1 until 6_000, "$name ${output.heard()}, asked at $rendered")
             assertEquals(14_400, heard.count(), 80)
-            graph.stop(0)
+            engine.setPlayWhenReady(false)
             output.render(20)
             output.left.clear()
+            plays.clear()
         }
     }
 
