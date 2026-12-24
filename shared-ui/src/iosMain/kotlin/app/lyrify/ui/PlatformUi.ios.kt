@@ -38,7 +38,6 @@ import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.huddle.Messages
-import app.lyrify.huddle.NowCover
 import app.lyrify.sharedui.Res
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -164,10 +163,6 @@ internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> 
     }
     Image(remember(picture) { BitmapPainter(picture) }, contentDescription = null, modifier = Modifier.size(size))
 }
-
-/** Decoded at each read, at full size: U2h owns the cache and the COVER_PX cap (Android's coverSample). */
-@HiddenFromObjC
-actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
 
 @HiddenFromObjC
 actual fun clipText(): String? = UIPasteboard.generalPasteboard.strings?.firstNotNullOfOrNull { (it as? String)?.takeIf(String::isNotBlank) }
