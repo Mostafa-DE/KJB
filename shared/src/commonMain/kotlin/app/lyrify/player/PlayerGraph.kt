@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.core.okio.OkioSerializer
 import androidx.datastore.core.okio.OkioStorage
+import app.lyrify.data.ReadAgain
 import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeSynced
@@ -23,7 +24,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -171,7 +174,7 @@ class PlayerCore(
     /** The place of the queue playing saved since the last change of the book (the book holds it after that). */
     val place: StateFlow<PlaybackPlace?> = live.asStateFlow()
 
-    /** False once the queues could not be read: nothing is written over them this run, and nothing they name is let go. */
+    /** False while the queues could not be read ([readLater]): nothing is written over them, and nothing they name is let go. */
     var stored = true
         private set
 
@@ -201,7 +204,27 @@ class PlayerCore(
                 _repeat.value = repeat
             }
             _ready.value = true
-            if (stored) launch { keep() }
+            if (stored) launch { keep() } else if (failure is IOException) readLater()
+        }
+    }
+
+    /**
+     * The queues once their file can be read: an iPhone woken before its first unlock refuses it. What was made meanwhile
+     * plays on, over them ([QueueBook.over]).
+     */
+    private suspend fun readLater() {
+        val (kept, repeat) = ReadAgain().reading<Pair<QueueBook, Repeat>?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
+        while (true) {
+            val before = _book.value
+            val book = before.over(kept, wall())
+            // In the file first: both books count their ids from 1, so a place told of the new one must not meet the old one.
+            if (!storage.saveBook(book)) return
+            if (_book.value !== before) continue
+            stored = true
+            if (_repeat.value == Repeat.OFF) _repeat.value = repeat
+            _book.value = book
+            setRepeat(_repeat.value)
+            return keep(book)
         }
     }
 
@@ -211,8 +234,8 @@ class PlayerCore(
      * written at once after a calm, then at most every [PLACES_EVERY_MS] (the last one always), or at once on a [flush]:
      * a run of skips is two writes, not one each. A kill can lose places only, and `playback.json` holds the one playing.
      */
-    private suspend fun keep() {
-        var written = _book.value
+    private suspend fun keep(read: QueueBook = _book.value) {
+        var written = read
         while (true) {
             _book.first { it !== written }
             val asked = flushes.value
