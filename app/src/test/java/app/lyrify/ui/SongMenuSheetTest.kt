@@ -219,6 +219,8 @@ class SongMenuSheetTest {
         compose.onNodeWithText(text(R.string.huddle_send)).performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+        // Huddle's sheet shows once its state is read.
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(text(R.string.huddle_send)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text(R.string.huddle_send)).assertExists()
         compose.activity.onBackPressedDispatcher.onBackPressed()
         compose.waitForIdle()
