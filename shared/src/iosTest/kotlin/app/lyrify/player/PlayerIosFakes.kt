@@ -77,7 +77,7 @@ internal fun mainUntil(within: Duration = 10.seconds, turns: Int = TURNS, each: 
 }
 
 /** Some 32 s of song at one block a turn: more than any test here plays. */
-private const val TURNS = 3_000
+internal var TURNS = 3_000
 
 /** An engine that renders by hand, [block] frames at a time, at 48 kHz in stereo, and what came out of it. */
 internal class OfflineOutput(private val block: Int = 512) {
