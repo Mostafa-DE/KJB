@@ -57,7 +57,7 @@ import kotlin.native.HiddenFromObjC
  * Swift's header.
  */
 @HiddenFromObjC
-class IosLibraryGraph(folder: Path, tags: TagReader, settings: Flow<Settings>) {
+class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
@@ -95,7 +95,8 @@ class IosLibraryGraph(folder: Path, tags: TagReader, settings: Flow<Settings>) {
 }
 
 /**
- * Song tags as AVFoundation gives them (design 6.4 has what it gives for each format). [open] makes a file's asset.
+ * Song tags as AVFoundation gives them (design 6.4 has what it gives for each format), by the names Android's own readers
+ * take (its MetaDataUtils, MP3Extractor and MPEG4Extractor, and MediaProvider's scan). [open] makes a file's asset.
  */
 internal class AvTagReader(
     private val open: (Path) -> AVURLAsset = { AVURLAsset(uRL = NSURL.fileURLWithPath(it.toString()), options = null) },
@@ -103,23 +104,28 @@ internal class AvTagReader(
     override fun read(path: Path, song: Song, limitMs: Long): TagsRead = autoreleasepool {
         val asset = open(path)
         failure(asset, limitMs)?.let { return@autoreleasepool it }
-        val items = asset.metadata.filterIsInstance<AVMetadataItem>()
+        // Of a name given twice Android takes a Vorbis comment's last, and the first of the others.
+        val items = asset.metadata.filterIsInstance<AVMetadataItem>().let { if (song.mimeType == "audio/flac") it.asReversed() else it }
         fun text(found: (AVMetadataItem) -> Boolean): String? = items.firstNotNullOfOrNull { item -> item.takeIf(found)?.stringValue()?.trim()?.takeIf(String::isNotEmpty) }
         fun text(identifiers: Set<String>): String? = text { it.identifier?.uppercase() in identifiers }
-        /** A track or disc: "3", "03" or "3/12", or an M4A's own bytes, where the number is the second of its 16-bit ones. */
-        fun number(identifiers: Set<String>, m4a: String): Int? =
-            (text(identifiers)?.let(::number) ?: items.firstOrNull { it.identifier == m4a }?.dataValue()?.takeIf { it.length >= 4uL }?.bytes?.readBytes(4)?.let { (it[2].toUByte().toInt() shl 8) + it[3].toUByte().toInt() })?.takeIf { it > 0 }
+        /** The 16-bit number at [at] in an M4A's own bytes. */
+        fun number(m4a: String, at: Int): Int? =
+            items.firstOrNull { it.identifier?.uppercase() == m4a }?.dataValue()?.takeIf { it.length.toInt() >= at + 2 }?.bytes?.readBytes(at + 2)?.let { (it[at].toUByte().toInt() shl 8) + it[at + 1].toUByte().toInt() }
+        /** A track or disc: "3", "03" or "3/12", or an M4A's, the second of its numbers. */
+        fun number(identifiers: Set<String>, m4a: String): Int? = (text(identifiers)?.takeWhile { it in '0'..'9' }?.toIntOrNull() ?: number(m4a, at = 2))?.takeIf { it > 0 }
+        val albumArtist = text(ALBUM_ARTIST)
         TagsRead.Read(song.copy(
-            title = text { it.commonKey() == AVMetadataCommonKeyTitle } ?: song.title,
-            artist = text { it.commonKey() == AVMetadataCommonKeyArtist },
-            album = text { it.commonKey() == AVMetadataCommonKeyAlbumName },
-            albumArtist = text(ALBUM_ARTIST),
+            title = text { it.commonKey() == AVMetadataCommonKeyTitle } ?: text(setOf("VORB/TITLE")) ?: song.title,
+            artist = text { it.commonKey() == AVMetadataCommonKeyArtist } ?: text(setOf("VORB/ARTIST")) ?: albumArtist,
+            album = text { it.commonKey() == AVMetadataCommonKeyAlbumName } ?: text(setOf("VORB/ALBUM")),
+            albumArtist = albumArtist,
             durationMs = (CMTimeGetSeconds(asset.duration) * 1_000).takeIf { it.isFinite() && it > 0 }?.toLong() ?: 0,
-            track = number(TRACK, "itsk/trkn"),
-            disc = number(DISC, "itsk/disk"),
+            track = number(TRACK, "ITSK/TRKN"),
+            disc = number(DISC, "ITSK/DISK"),
             // Never the common creation date: for ID3v2.3 that is TDAT, a day and a month.
-            year = text(YEAR)?.take(4)?.let(::number)?.takeIf { it > 0 },
-            genre = text(GENRE),
+            year = (text(setOf("VORB/YEAR")) ?: text(YEAR))?.let { FOUR_DIGITS.find(it) }?.value?.toInt(),
+            // iTunes numbers ID3v1's genres from 1.
+            genre = text(GENRE) ?: number("ITSK/GNRE", at = 0)?.let { ID3V1_GENRES.getOrNull(it - 1) },
         ))
     }
 
@@ -133,23 +139,26 @@ internal class AvTagReader(
     private fun failure(asset: AVURLAsset, limitMs: Long): TagsRead? {
         val told = dispatch_semaphore_create(0)
         asset.loadValuesAsynchronouslyForKeys(KEYS) { dispatch_semaphore_signal(told) }
-        if (dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, limitMs * NSEC_PER_MSEC.toLong())) != 0L) {
-            asset.cancelLoading()
-            return TagsRead.Hung
+        val inTime = dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, limitMs * NSEC_PER_MSEC.toLong())) == 0L
+        return when {
+            // Also after the time: its clock runs on while iOS has KJB suspended, and the answer may be in.
+            KEYS.all { asset.statusOfValueForKey(it, null) == AVKeyValueStatusLoaded } -> null
+            inTime -> TagsRead.Unreadable
+            else -> TagsRead.Hung.also { asset.cancelLoading() }
         }
-        return TagsRead.Unreadable.takeUnless { KEYS.all { key -> asset.statusOfValueForKey(key, null) == AVKeyValueStatusLoaded } }
     }
-
-    private fun number(tag: String): Int? = tag.takeWhile { it in '0'..'9' }.toIntOrNull()
 
     private companion object {
         val KEYS = listOf("metadata", "duration")
 
         /** AVFoundation's identifiers in capitals: Vorbis names are written in any case. */
-        val ALBUM_ARTIST = setOf("ID3/TPE2", "ITSK/AART", "VORB/ALBUMARTIST")
-        val TRACK = setOf("ID3/TRCK", "VORB/TRACKNUMBER")
-        val DISC = setOf("ID3/TPOS", "VORB/DISCNUMBER")
-        val YEAR = setOf("ID3/TDRC", "ID3/TYER", "ITSK/%A9DAY", "VORB/DATE")
-        val GENRE = setOf("ID3/TCON", "ITSK/%A9GEN", "VORB/GENRE")
+        val ALBUM_ARTIST = setOf("ID3/TPE2", "ID3/TP2", "ITSK/AART", "VORB/ALBUMARTIST", "VORB/ALBUM ARTIST", "VORB/ALBUM%20ARTIST")
+        val TRACK = setOf("ID3/TRCK", "ID3/TRK", "VORB/TRACKNUMBER")
+        val DISC = setOf("ID3/TPOS", "ID3/TPA", "VORB/DISCNUMBER")
+        val YEAR = setOf("ID3/TDRC", "ID3/TYER", "ID3/TYE", "ITSK/%A9DAY", "VORB/DATE")
+        val GENRE = setOf("ID3/TCON", "ID3/TCO", "ITSK/%A9GEN", "VORB/GENRE")
+
+        /** A year anywhere in its tag, as MediaProvider finds it: "2004-05-06", "05/2004". */
+        val FOUR_DIGITS = Regex("[1-9][0-9]{3}")
     }
 }
