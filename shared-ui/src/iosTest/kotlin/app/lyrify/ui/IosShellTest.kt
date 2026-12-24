@@ -13,12 +13,13 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.data.LedgerState
@@ -61,6 +62,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.BeforeTest
+import kotlin.test.fail
 import kotlin.test.Test
 
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b), and Huddle (U2h-a). */
@@ -278,14 +280,13 @@ class IosShellTest {
         // Read off the main thread: until it is, the header says nothing of a name. The copy measured only for its width
         // is in the tree too, never placed (ChromeTest).
         val unnamed = hasContentDescription("Huddle, not joined yet") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }
-        runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodes(unnamed).fetchSemanticsNodes().isNotEmpty() } }
+        waitFor(unnamed)
         onNode(unnamed).performClick()
         waitForIdle()
         onNodeWithText("Pick your name").assertExists()
         onNode(hasSetTextAction()).performTextInput("Auk")
         onNodeWithText("Save").performClick()
-        runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Your Huddle has room for friends").fetchSemanticsNodes().isNotEmpty() } }
-        onNodeWithText("Your Huddle has room for friends").assertExists()
+        waitFor(hasText("Your Huddle has room for friends"))
         onNodeWithText("Invite a friend").assertExists()
         onNodeWithText("Start a Camp").assertDoesNotExist()
         assertEquals("Auk", runBlocking { offline.huddle.state.first().name })
@@ -304,7 +305,7 @@ class IosShellTest {
         }
         skipSetup()
         onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
-        runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Your Huddle has room for friends").fetchSemanticsNodes().isNotEmpty() } }
+        waitFor(hasText("Your Huddle has room for friends"))
         // The empty Huddle's own Paste invite, as the menu's does.
         onNodeWithText("Paste invite").performClick()
         runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
@@ -336,9 +337,9 @@ class IosShellTest {
             }
             skipSetup()
             onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
-            runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Invite a friend").fetchSemanticsNodes().isNotEmpty() } }
+            waitFor(hasText("Invite a friend"))
             onNodeWithText("Invite a friend").performClick()
-            runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Share link").fetchSemanticsNodes().isNotEmpty() } }
+            waitFor(hasText("Share link"))
             onNodeWithText("Share link").performClick()
             runCatching { waitUntil(timeoutMillis = 5_000) { shared.isNotEmpty() } }
             val link = checkNotNull(Regex("""https://\S+$""").find(shared.single()), { shared.single() }).value
@@ -356,23 +357,32 @@ class IosShellTest {
         val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
         val graph = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, 1_700_000_000_000, tide))))
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+        // The shell's navigator, as IosApp provides it: the sheets' Camp host reads it.
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
         val offered = listOf("Start a Camp with Wren", "Send Wren a song", "Join", "Play")
         try {
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides nav) {
                     LyrifyTheme { HuddleSheetsHost(sheet, rememberUpdatedState(LedgerState()), onPlayer = {}, onPage = {}) { sheet = it } }
                 }
             }
-            runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Remove from Huddle").fetchSemanticsNodes().isNotEmpty() } }
-            onNodeWithText("Remove from Huddle").assertExists()
+            waitFor(hasText("Remove from Huddle")) { "sheet = $sheet" }
             offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
 
             sheet = HuddleSheet.Peek(wren.id)
-            runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Tide Line").fetchSemanticsNodes().isNotEmpty() } }
-            onNodeWithText("Tide Line").assertExists()
+            waitFor(hasText("Tide Line")) { "sheet = $sheet" }
             offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
         } finally {
             graph.close()
+        }
+    }
+
+    /** Waits up to 5 s for a node [matching]; else fails with [why] and the whole screen, so one run tells the cause. */
+    private fun ComposeUiTest.waitFor(matching: SemanticsMatcher, why: () -> String = { "" }) {
+        try {
+            waitUntil(timeoutMillis = 5_000) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
+        } catch (_: ComposeTimeoutException) {
+            fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString()}")
         }
     }
 
