@@ -47,7 +47,7 @@ async function post(path: string, body: unknown) {
 
 beforeAll(async () => {
   server = spawn(process.execPath, ["node_modules/srvx/bin/srvx.mjs", "--prod", "-s", "../client", "dist/server/server.js"], {
-    env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" },
+    env: { ...process.env, PORT: String(PORT), NODE_ENV: "production", HUDDLE_APPLE_APP_ID: "ABCDE12345.app.lyrify.kjb" },
     stdio: "inherit",
   })
   for (let tries = 0; tries < 100; tries++) {
@@ -85,6 +85,17 @@ describe("the built server", () => {
       expect(response.status).toBe(200)
       expect(response.headers["content-type"]).toBe("application/json")
       expect(JSON.parse(response.body)[0].target.package_name).toBe("app.lyrify")
+    },
+  )
+
+  it.each(["kjb-huddle.up.railway.app", "huddle.kjb.mostafade.com"])(
+    "serves apple-app-site-association on %s with no redirect",
+    async (host) => {
+      const response = await getWithHost("/.well-known/apple-app-site-association", host)
+
+      expect(response.status).toBe(200)
+      expect(response.headers["content-type"]).toBe("application/json")
+      expect(JSON.parse(response.body).applinks.details[0].appIDs).toEqual(["ABCDE12345.app.lyrify.kjb"])
     },
   )
 
@@ -201,7 +212,7 @@ describe("the built server", () => {
     expect(response.body).toEqual({ error: "not_found" })
   })
 
-  it("limits API calls and pages per address in separate windows, and never /health or assetlinks.json", async () => {
+  it("limits API calls and pages per address in separate windows, and never /health or the two link files", async () => {
     const headers = { "X-Real-IP": "10.200.0.1" }
     const ack = JSON.stringify({ acks: [{ mailbox: randomId(), upTo: "1" }] })
     const callApi = () =>
@@ -221,6 +232,7 @@ describe("the built server", () => {
       Promise.all([
         fetch(`${BASE}/health`, { headers }).then((response) => response.status),
         fetch(`${BASE}/.well-known/assetlinks.json`, { headers }).then((response) => response.status),
+        fetch(`${BASE}/.well-known/apple-app-site-association`, { headers }).then((response) => response.status),
       ]),
     )
 

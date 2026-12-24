@@ -26,6 +26,26 @@ describe("GET /i (the invite landing page)", () => {
     expect(html).toContain(`href="${RELEASES}"`)
   })
 
+  it("on an iPhone tells how to open the link there, with the code to copy, and offers nothing made for Android", () => {
+    const html = renderToStaticMarkup(<InviteLanding code="AbC-123_x.YZ" host="kjb-huddle.up.railway.app" iphone />)
+
+    expect(html).toContain("Open this link in Messages or Safari to join in KJB.")
+    expect(html).toContain("Ask your friend for a TestFlight invite.")
+    expect(html).toContain("AbC-123_x.YZ")
+    expect(html).toContain("Copy code")
+    expect(html).toContain("Paste invite")
+    expect(html).not.toContain("intent://")
+    expect(html).not.toContain(RELEASES)
+  })
+
+  it("on an iPhone says a broken link is broken", () => {
+    const html = renderToStaticMarkup(<InviteLanding code="a b" host="kjb-huddle.up.railway.app" iphone />)
+
+    expect(html).toContain("This invite link is incomplete")
+    expect(html).not.toContain("Copy code")
+    expect(html).not.toContain(RELEASES)
+  })
+
   it("still offers the download before the code is read", () => {
     const html = renderToStaticMarkup(<InviteLanding code={undefined} host="huddle.kjb.mostafade.com" />)
 
