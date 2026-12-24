@@ -23,7 +23,9 @@ import app.lyrify.settings.Levelling
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
+import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -62,7 +64,8 @@ class SettingsPageTest {
 
     @Test
     fun `Levelling boost, Keep albums gapless and the mix's day and note are there only while what they set is on`() {
-        show { AndroidPage(all.copy(audio = AudioSettings(levelling = Levelling.OFF), suggestions = SuggestionSettings(weeklyMix = false))) }
+        val off = all.copy(audio = AudioSettings(levelling = Levelling.OFF), suggestions = SuggestionSettings(weeklyMix = false))
+        show(stored = off) { AndroidPage(off) }
         compose.onNodeWithText("Advanced").performClick()
         val waiting = listOf(SettingItem.BOOST, SettingItem.ALBUMS_GAPLESS, SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY)
         assertEquals(emptyList<SettingItem>(), drawn().filter { it in waiting })
@@ -151,9 +154,14 @@ class SettingsPageTest {
 
     private fun search(words: String) = compose.onNode(hasSetTextAction()).performTextReplacement(words)
 
-    private fun show(changed: (UiFeatures) -> UiFeatures = { it }, page: @Composable () -> Unit) {
+    /** [stored] is what the page is given: Suggestions reads the store itself. */
+    private fun show(changed: (UiFeatures) -> UiFeatures = { it }, stored: Settings = all, page: @Composable () -> Unit) {
         val graph = object : UiGraph by uiGraph {
             override val features = changed(uiGraph.features)
+            override val settings = object : SettingsStore {
+                override val settings = flowOf(stored)
+                override suspend fun update(change: (Settings) -> Settings): Boolean = true
+            }
         }
         compose.setContent {
             CompositionLocalProvider(
