@@ -683,7 +683,7 @@ class SongActionsTest {
 
     @Test
     fun `the toasts say Hidden, how many songs, and Hidden songs is a short label`() {
-        val strings = File("src/main/res/values/strings_library_extras.xml").readText()
+        val strings = File("src/main/res/values/strings_library_extras.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
         assertTrue("""<string name="lib_hidden">Hidden</string>""" in strings)
         assertTrue("""<string name="lib_hide">Hide</string>""" in strings)
         assertTrue("""<string name="set_hidden">Hidden songs</string>""" in strings)
