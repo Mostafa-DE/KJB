@@ -23,6 +23,7 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
+import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
@@ -225,6 +226,13 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = Unit
 
+    /** Never asked: Edit tags is not on the iPhone. */
+    @Composable
+    override fun rememberArtistEdits(library: Library, name: String): ArtistEdits = error("No Edit tags on the iPhone: ask only while UiFeatures.tagEditing is on.")
+
+    /** Never asked: Covers & tags is not on the iPhone. */
+    override fun openAlbumCoversTags(song: Song, nav: Navigator) = Unit
+
     /** Never asked: another app's song shows only in Android's Companion mode. */
     @Composable
     override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = null
@@ -253,6 +261,10 @@ internal object IosUiGraph : UiGraph {
     /** Never asked till U3d: no Books tab on the iPhone. */
     @Composable
     override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = Unit
+
+    /** Never asked till U3d: no books on the iPhone's screens. */
+    @Composable
+    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = Unit
 
     /** Never asked till U4k: no playlist files on the iPhone. */
     @Composable

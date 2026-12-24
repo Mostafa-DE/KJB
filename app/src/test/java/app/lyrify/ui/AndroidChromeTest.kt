@@ -200,7 +200,7 @@ class AndroidChromeTest {
         // 3.2 (changed on purpose, IN1). Changed on purpose (U2h-a): the iPhone's roots show their header until their screens come.
         assertEquals(
             mapOf(
-                "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueuesPage.kt" to 1, "CollectionScreens.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
+                "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueuesPage.kt" to 1, "CollectionPages.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
                 "ListeningScreen.kt" to 1, "HuddleScreen.kt" to 1, "MainViewController.kt" to 1,
             ),
             uses,
@@ -212,7 +212,7 @@ class AndroidChromeTest {
             "HuddleScreen.kt" to "DockTab.HUDDLE",
         ).forEach { (file, tab) -> assertTrue("$file $tab", "MainTopBar($tab" in ui.getValue(file)) }
         // The inner pages' bars keep their Back.
-        assertTrue(Regex("LyrifyTopBar\\(").findAll(ui.getValue("CollectionScreens.kt") + ui.getValue("SettingsScreen.kt") + ui.getValue("CoversTagsScreen.kt")).count() >= 4)
+        assertTrue(Regex("LyrifyTopBar\\(").findAll(ui.getValue("CollectionPages.kt") + ui.getValue("SettingsScreen.kt") + ui.getValue("CoversTagsScreen.kt")).count() >= 4)
         assertTrue("navigation = { ChromeIconButton(R.drawable.ic_arrow_back" in ui.getValue("CoversTagsScreen.kt"))
     }
 

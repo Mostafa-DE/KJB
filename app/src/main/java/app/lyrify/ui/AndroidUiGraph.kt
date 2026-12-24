@@ -23,6 +23,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFilesPort
+import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
@@ -122,6 +123,20 @@ class AndroidUiGraph(
         app.lyrify.ui.SameNamesLine(if (tab == LibraryTab.ALBUMS) NameKind.ALBUM else NameKind.ARTIST, library, modifier)
 
     @Composable
+    override fun rememberArtistEdits(library: Library, name: String): ArtistEdits {
+        ArtistEditHost(library, name)
+        return remember(name) {
+            object : ArtistEdits {
+                override fun rename() = openRename(name)
+
+                override fun merge() = openMerge(name)
+            }
+        }
+    }
+
+    override fun openAlbumCoversTags(song: Song, nav: Navigator) = openCoversTagsForAlbum(song, nav)
+
+    @Composable
     override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = rememberAppIcon(packageName, size)
 
     @Composable
@@ -143,6 +158,9 @@ class AndroidUiGraph(
 
     @Composable
     override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = app.lyrify.ui.BooksTab(library, padding, reselect, inLibrary = true, head)
+
+    @Composable
+    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = app.lyrify.ui.BookFolderRow(folder, library, close)
 
     @Composable
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit {

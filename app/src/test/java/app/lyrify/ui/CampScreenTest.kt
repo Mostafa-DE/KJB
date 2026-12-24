@@ -375,7 +375,7 @@ class CampScreenTest {
 
     @Test
     fun `a collection's Play next while hosting runs in the activity's scope, so leaving the page never cuts the add (u3-6)`() {
-        val playNext = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun rememberPlayNext(").substringBefore("\n}\n")
+        val playNext = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText().substringAfter("private fun rememberPlayNext(").substringBefore("\n}\n")
         assertTrue(playNext.contains("val lasting = LocalLifecycleOwner.current.lifecycleScope"))
         assertFalse(playNext.contains("rememberCoroutineScope()"))
     }

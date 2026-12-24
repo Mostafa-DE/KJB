@@ -29,10 +29,12 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -417,6 +419,53 @@ class LibraryIosTest {
             assertEquals(0, onAllNodesWithText("Play count").fetchSemanticsNodes().size)
             assertEquals(0, onAllNodesWithText("Last played").fetchSemanticsNodes().size)
         }
+    }
+
+    @Test
+    fun anAlbumsAnArtistsAndAFoldersPageShowTheirSongsAndOnlyTheRowsTheIPhoneHas() = runComposeUiTest {
+        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        val made = Library.of(listOf(song), Settings())
+        val graph = object : UiGraph by IosUiGraph {
+            override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(made))
+        }
+        var page by mutableStateOf<Page.CollectionPages>(Page.Album(made.albums.single().key))
+        coverPort = IosCovers
+        setContent {
+            val ledger = remember { mutableStateOf(LedgerState()) }
+            CompositionLocalProvider(
+                LocalToasts provides rememberToastState(null),
+                LocalUiGraph provides graph,
+                LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
+                LocalLedger provides ledger,
+            ) {
+                LyrifyTheme {
+                    rememberLibraryUi()?.let { ui ->
+                        when (val shown = page) {
+                            is Page.Album -> AlbumPage(ui, made, shown.key)
+                            is Page.Artist -> ArtistPage(ui, made, shown.name)
+                            is Page.Folder -> FolderPage(ui, made, shown.path)
+                            else -> MissingPage(ui)
+                        }
+                    }
+                }
+            }
+        }
+        val rows = listOf("Play next", "Add to…", "Send to a friend", "Go to artist", "Covers & tags", "Edit album", "Rename artist", "Merge with…", "Mark as book", "Hide folder", "More like this")
+        listOf(
+            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Go to artist")),
+            Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next")),
+            Triple(Page.Folder("Music"), "More for this folder", listOf("Hide folder")),
+        ).forEach { (shown, more, has) ->
+            page = shown
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(more).fetchSemanticsNodes().isNotEmpty() }
+            // The page's list, its first scrollable: an artist's row of albums is another, inside it.
+            onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds"))
+            onNodeWithContentDescription(more).performClick()
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(has.first()).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(has, rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }, more)
+        }
+        page = Page.UnknownAlbum
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("It was moved, renamed or deleted.").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
