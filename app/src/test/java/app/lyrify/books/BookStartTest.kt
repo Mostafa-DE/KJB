@@ -303,8 +303,8 @@ class BookStartTest {
         assertTrue(controls.contains("if (target != null) goToChapter(connection, fresh, target) else if (!forward) connection.seekTo(0)"))
         assertTrue(books.contains("goToChapter(connection, now, index)"))
         // The swipe's cover shows the part the very same step plays.
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
-        assertTrue(player.contains("ui.book.toChapter(fresh, chapter, ui.library, now = 0)"))
+        val rules = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerRules.kt").readText()
+        assertTrue(rules.contains("ui.book.toChapter(fresh, chapter, ui.library, now = 0)"))
     }
 
     @Test

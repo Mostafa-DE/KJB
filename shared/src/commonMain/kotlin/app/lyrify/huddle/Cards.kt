@@ -10,11 +10,13 @@ import app.lyrify.backup.JsonFields.long
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.SongMatcher
 import app.lyrify.cut.CutFormats
+import app.lyrify.cutMatches
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Song
 import app.lyrify.lyrics.Conversion
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.TrackNames
+import app.lyrify.regexText
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -602,8 +604,7 @@ object Messages {
 
     /** The message [bytes] hold; null for anything else. */
     fun decode(bytes: ByteArray): Message? {
-        var end = bytes.size
-        while (end > 0 && bytes[end - 1] == ZERO) end--
+        val end = unpaddedSize(bytes)
         if (end == 0 || bytes[end - 1] != END) return null
         val root = jsonObject(bytes.decodeToString(0, end - 1)) ?: return null
         if (root.int(FORMAT_KEY) != FORMAT) return null
@@ -766,6 +767,13 @@ object Messages {
             }
             else -> null
         }
+    }
+
+    /** How much of [bytes] is left without the zeros at its end. Its own function: Java never compiles one as large as [decode]. */
+    private fun unpaddedSize(bytes: ByteArray): Int {
+        var end = bytes.size
+        while (end > 0 && bytes[end - 1] == ZERO) end--
+        return end
     }
 
     /** [card] as JSON, as a message and an invite link carry it. */
@@ -1333,13 +1341,13 @@ class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), 
         const val VIDEO_LENGTH_MS: Long = 90_000
 
         /** A remaster said at the end of a title with no brackets or dash: "Remaster", "2015 Remastered", "Remastered 2015". */
-        val BARE_REMASTER = Regex("""\s+(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:\d{4}|version|edition))*$""", RegexOption.IGNORE_CASE)
+        val BARE_REMASTER = Regex("""\s+(?:\p{Nd}{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:\p{Nd}{4}|version|edition))*$""", RegexOption.IGNORE_CASE)
 
         /** A remaster or an edition, in brackets or after a dash: "(2015 Remaster)", "- Deluxe Edition", "[Expanded Edition]". */
         val EDITION = Regex("""\s*[(\[][^()\[\]]*\b(?:remaster(?:ed)?|deluxe|edition)\b[^()\[\]]*[)\]]|\s+[-–—]\s+[^-–—]*\b(?:remaster(?:ed)?|deluxe|edition)\b[^-–—]*$""", RegexOption.IGNORE_CASE)
 
         /** A live recording, said in brackets or after a dash ("(Live)", "- Live at Harbour Hall"): only another live one is it. */
-        val LIVE = Regex("""[(\[][^()\[\]]*\b(?:live|unplugged)\b[^()\[\]]*[)\]]|\s[-–—]\s.*\b(?:live|unplugged)\b""", RegexOption.IGNORE_CASE)
+        val LIVE = Regex("""[(\[][^()\[\]]*\b(?:live|unplugged)\b[^()\[\]]*[)\]]|[\s\p{Z}][-–—][\s\p{Z}].*\b(?:live|unplugged)\b""", RegexOption.IGNORE_CASE)
 
         /**
          * Whether [found] is [song] but for a remaster or an edition, or what a video adds ([edition]): the same title,
@@ -1365,8 +1373,8 @@ class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), 
             val clean = TrackNames.cleanTitle(title)
             val split = TrackNames.splitArtistTitle(clean)
             return listOfNotNull(artist to clean, split, split?.let { (first, second) -> second to first }).mapNotNull { (by, name) ->
-                key(TrackNames.withoutVersionTags(name).replace(BARE_REMASTER, "")).takeIf(String::isNotEmpty)
-                    ?.let { TrackNames.cleanArtist(by)?.let(::key)?.takeIf(String::isNotEmpty) to it + if (LIVE.containsMatchIn(name)) LIVE_KEY else "" }
+                key(TrackNames.withoutVersionTags(name).cutMatches(BARE_REMASTER)).takeIf(String::isNotEmpty)
+                    ?.let { TrackNames.cleanArtist(by)?.let(::key)?.takeIf(String::isNotEmpty) to it + if (LIVE.containsMatchIn(regexText(name))) LIVE_KEY else "" }
             }
         }
 
@@ -1376,7 +1384,7 @@ class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), 
          * nothing is left of it.
          */
         fun edition(title: String): String? =
-            key(TrackNames.cleanTitle(title).replace(EDITION, "").replace(BARE_REMASTER, "")).takeIf(String::isNotEmpty)?.plus(if (LIVE.containsMatchIn(title)) LIVE_KEY else "")
+            key(TrackNames.cleanTitle(title).cutMatches(EDITION).cutMatches(BARE_REMASTER)).takeIf(String::isNotEmpty)?.plus(if (LIVE.containsMatchIn(regexText(title))) LIVE_KEY else "")
 
         fun key(text: String): String = TrackNames.normalize(TrackNames.withoutFeat(text))
 

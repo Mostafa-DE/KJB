@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_source">Book · %1$s</string>
+    <!-- The song sheet's book row. -->
+    <string name="book_mark">Mark as book</string>
+    <string name="book_not">Not a book</string>
+    <string name="book_looks_like">This looks like a book.</string>
+</resources>
