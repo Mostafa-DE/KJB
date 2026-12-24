@@ -116,14 +116,14 @@ class PlayerScreenTest {
         var asks = 0
         val lrc: suspend (String) -> String? = { reads++; null }
         val plain: suspend (Long) -> String? = { asks++; "Paper lanterns rise" }
-        assertEquals(PanelLyrics.Book, songLyrics(path, entry, book = true, lrc, plain))
-        assertEquals(PanelLyrics.Book, songLyrics(path, null, book = true, lrc, plain))
+        assertEquals(PanelLyrics.Book, songLyrics(path, entry, book = true, lrc, plain, tags = { null }))
+        assertEquals(PanelLyrics.Book, songLyrics(path, null, book = true, lrc, plain, tags = { null }))
         assertEquals(0 to 0, reads to asks)
         assertNull(syncAction(PanelLyrics.Book))
         // The same file as a song: its lrc read, and without one the plain lyrics LRCLIB has.
-        assertEquals(PanelLyrics.Plain(listOf("Paper lanterns rise")), songLyrics(path, entry, book = false, lrc, plain))
+        assertEquals(PanelLyrics.Plain(listOf("Paper lanterns rise")), songLyrics(path, entry, book = false, lrc, plain, tags = { null }))
         assertEquals(1 to 1, reads to asks)
-        assertEquals(PanelLyrics.Finding, songLyrics(path, null, book = false, lrc, plain))
+        assertEquals(PanelLyrics.Finding, songLyrics(path, null, book = false, lrc, plain, tags = { null }))
     }
 
     @Test
@@ -327,8 +327,8 @@ class PlayerScreenTest {
         var asks = 0
         val lrc: suspend (String) -> String? = { reads++; null }
         val plain: suspend (Long) -> String? = { asks++; "Paper lanterns rise" }
-        assertNull(songLyrics(path, entry, book = null, lrc, plain))
-        assertNull(songLyrics(path, null, book = null, lrc, plain))
+        assertNull(songLyrics(path, entry, book = null, lrc, plain, tags = { null }))
+        assertNull(songLyrics(path, null, book = null, lrc, plain, tags = { null }))
         assertEquals(0 to 0, reads to asks)
     }
 

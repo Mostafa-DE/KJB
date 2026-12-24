@@ -5985,12 +5985,12 @@ class SongFilesTest {
             val lrc = File(LrcFormat.sidecarPath(copy)!!)
             assertEquals(lyrics.lrc, lrc.readText())
             // The lyrics panel reads it: synced lines, as the sender's phone shows them.
-            assertEquals(PanelLyrics.Synced(LrcFormat.parseLrclib(lyrics.lrc)), songLyrics(copy, null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
+            assertEquals(PanelLyrics.Synced(LrcFormat.parseLrclib(lyrics.lrc)), songLyrics(copy, null, false, lrc = { readLrc(it) }, plain = { null }, tags = { null }, looked = false))
             // One without lyrics, or a song file not here: none, never still to find, as no lookup is made for them.
             val bareCopy = files.incoming.value.getValue(bare.fileId).saved!!
             assertFalse(File(LrcFormat.sidecarPath(bareCopy)!!).exists())
-            assertEquals(PanelLyrics.None, songLyrics(bareCopy, null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
-            assertEquals(PanelLyrics.None, songLyrics("kjbfile://${bare.fileId}", null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
+            assertEquals(PanelLyrics.None, songLyrics(bareCopy, null, false, lrc = { readLrc(it) }, plain = { null }, tags = { null }, looked = false))
+            assertEquals(PanelLyrics.None, songLyrics("kjbfile://${bare.fileId}", null, false, lrc = { readLrc(it) }, plain = { null }, tags = { null }, looked = false))
             assertTrue("a temporary copy is no song of the library", receiver.phone.pipeline.isEmpty())
 
             // Save: the song kept, its lyrics handed on once the book says it is kept (changed on purpose, council: none beside

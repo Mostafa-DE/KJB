@@ -77,26 +77,10 @@ import java.io.IOException
 // Lyrics on the player (P3): the song's lyrics as the views read them, full lyrics over the player, and the
 // sheets behind the panel's routes ("Aa", Search). Their lines are shared-ui's LyricsLines.kt. Lyrics text is never logged.
 
-// Rules, as pure functions
+// The song's lyrics
 
 /** The plain words the song at [path] holds in its own tags ([EmbeddedLyrics]), read when shown, never kept; null without. Blocking. */
 fun tagPlainText(path: String): String? = EmbeddedLyrics.read(File(path))?.words?.takeIf(String::isNotBlank)
-
-/** Plain lyrics as lines: each trimmed, without empty lines and header tags (`[ar:...]`). */
-fun plainLines(text: String): List<String> = text.removePrefix("\uFEFF").lines().map(String::trim).filter { it.isNotEmpty() && !HEADER_LINE.matches(it) }
-
-private val HEADER_LINE = Regex("""^\[[a-zA-Z#]+:.*]$""")
-
-/** Which editor the lyrics' "⋯" opens: Edit timing for synced lyrics, Make synced for plain ones. */
-enum class SyncAction { MAKE, EDIT }
-
-fun syncAction(lyrics: PanelLyrics?): SyncAction? = when (lyrics) {
-    is PanelLyrics.Synced -> SyncAction.EDIT
-    is PanelLyrics.Plain -> SyncAction.MAKE
-    else -> null
-}
-
-// The song's lyrics
 
 /** The `.lrc` next to the song at [path]; null without one, or for a link, a folder or a file too large to be lyrics ([readSidecar]). Blocking. */
 fun readLrc(path: String): String? = try {
@@ -130,32 +114,6 @@ suspend fun plainText(context: Context, id: Long): String? {
 }
 
 /**
- * The lyrics of the song at [path] as the views show them: its `.lrc` ([lrc] reads it) as [panelLyrics] tells it with its
- * ledger [entry]; without a file, the plain lyrics LRCLIB has for it ([plainRecord], [plain] asks) or those in its own
- * tags ([plainInTags], [tags] reads them). A [book]'s part is
- * [PanelLyrics.Book] at once: books never have lyrics, so nothing beside it is read and LRCLIB is never asked, whatever
- * its ledger still says from before it was a book. [book] null, not known yet ([knownBookPart]): null, nothing read. A song
- * no lookup is made for ([looked] false: a Camp's temporary copy, 4.3) without lyrics has none, never [PanelLyrics.Finding].
- */
-suspend fun songLyrics(
-    path: String,
-    entry: LedgerEntry?,
-    book: Boolean?,
-    lrc: suspend (String) -> String?,
-    plain: suspend (Long) -> String?,
-    tags: suspend (String) -> String? = { tagPlainText(it) },
-    looked: Boolean = true,
-): PanelLyrics? {
-    if (book == null) return null
-    if (book) return PanelLyrics.Book
-    // A song no lookup is made for: no lyrics on it are none, never still to find.
-    val read = panelLyrics(lrc(path), entry?.status).let { if (it == PanelLyrics.Finding && !looked) PanelLyrics.None else it }
-    if (read != PanelLyrics.None) return read
-    val text = plainRecord(entry)?.let { plain(it) } ?: path.takeIf { plainInTags(entry) }?.let { tags(it) }
-    return text?.let(::plainLines)?.takeIf { it.isNotEmpty() }?.let(PanelLyrics::Plain) ?: read
-}
-
-/**
  * The lyrics of the song at [path] as the views show them ([songLyrics]): its `.lrc` read off the main thread, again
  * whenever its ledger entry ([entries]) changes; without a file, the plain lyrics LRCLIB has for it; for a [book]'s part,
  * none. Null while reading a song's first time, and while it is not known whether it is a book ([knownBookPart]).
@@ -172,7 +130,7 @@ fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Bo
     val entry = entries[own]
     // With the song they were read for: the next song's are null until read, never the old song's lines (u5fix).
     val read by produceState<Pair<String, PanelLyrics?>?>(null, own, entry?.status, entry?.updatedAt, book) {
-        value = own to withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, looked = !camp || (file?.temporary == false && own != path)) }
+        value = own to withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, tags = { tagPlainText(it) }, looked = !camp || (file?.temporary == false && own != path)) }
     }
     return read?.takeIf { it.first == own }?.second
 }
