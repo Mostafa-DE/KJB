@@ -5,7 +5,6 @@ package app.lyrify.library
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.SongPlays
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonElement
 
 /** One of the user's playlists: its songs in the user's order, a song possibly twice. [id] never changes. */
@@ -14,7 +13,7 @@ data class Playlist(val id: String, val name: String, val songs: List<SongRef>, 
 /**
  * The user's playlists, in the order they were made, and Favourites: songs, and albums, artists, folders and playlists,
  * the latest added first. Songs are known by their path ([SongRef]); [Library.listed] finds them again. Stored by
- * `PlaylistsJson` (in :app) in `playlists.json`; every change gives a new state.
+ * [PlaylistsJson] in `playlists.json`; every change gives a new state.
  */
 data class PlaylistsState(
     val playlists: List<Playlist> = emptyList(),
@@ -111,7 +110,7 @@ private fun takeOne(copies: MutableMap<String, Int>, song: String): Boolean {
     return true
 }
 
-/** Playlists and Favourites: `playlists.json` in the app (PlaylistsRepository, in :app), a fake in other features' tests. */
+/** Playlists and Favourites: `playlists.json` in the app ([PlaylistsRepository]), a fake in other features' tests. */
 interface PlaylistStore : FavouritesPort {
     /** The playlists and Favourites now and after every change; empty while the file cannot be read. */
     val state: Flow<PlaylistsState>
@@ -154,35 +153,6 @@ interface PlaylistStore : FavouritesPort {
      * writes keep.
      */
     suspend fun stored(): PlaylistsState?
-}
-
-/** No playlists and no Favourites, and nothing can be stored, as [NoFavourites]: the iPhone's until its own store. */
-object NoPlaylists : PlaylistStore, FavouritesPort by NoFavourites {
-    override val state: Flow<PlaylistsState> = flowOf(PlaylistsState())
-
-    override suspend fun create(name: String, songs: List<SongRef>): Playlist? = null
-
-    override suspend fun rename(id: String, name: String): Boolean = false
-
-    override suspend fun add(id: String, songs: List<SongRef>): Boolean = false
-
-    override suspend fun removeAt(id: String, positions: Set<Int>): Boolean = false
-
-    override suspend fun delete(id: String): Boolean = false
-
-    override suspend fun arrange(id: String, order: List<SongRef>): Boolean = false
-
-    override suspend fun arrangeFavourites(order: List<SongRef>): Boolean = false
-
-    override suspend fun put(playlist: Playlist): Boolean = false
-
-    override suspend fun edit(id: String, change: (Playlist) -> Playlist): Boolean = false
-
-    override suspend fun forget(paths: Set<String>): Boolean = false
-
-    override suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean = false
-
-    override suspend fun stored(): PlaylistsState? = null
 }
 
 /** The Songs tab's "This month" run of its Recently added order: the last 30 days, today one of them. */

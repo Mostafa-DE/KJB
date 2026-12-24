@@ -21,10 +21,9 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
-import app.lyrify.library.NoFavourites
-import app.lyrify.library.NoPlaylists
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -72,7 +71,7 @@ import platform.UserNotifications.UNUserNotificationCenter
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, and its settings kept ([IosSettings]); the rest idle until U2h-b, U3h, U4m. */
+/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the rest idle until U2h-b, U3h, U4m. */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
@@ -82,14 +81,13 @@ internal object IosUiGraph : UiGraph {
         books = false, newPlaylists = false, backupFiles = false,
     )
 
-    override suspend fun addFavourite(target: FavouriteTarget) = Unit
-
     override val settings: SettingsStore
         get() = IosSettings.store()
 
     override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
 
-    override val playlists: PlaylistStore = NoPlaylists
+    override val playlists: PlaylistStore
+        get() = IosPlaylists.store()
 
     override val plays: PlaysQuery = NoPlays
 
@@ -103,7 +101,7 @@ internal object IosUiGraph : UiGraph {
 
     override val interactions: InteractionsPort = NoInteractions
 
-    override val favourites: FavouritesPort = NoFavourites
+    override val favourites: FavouritesPort get() = playlists
 
     override val huddle: Huddle get() = IosHuddleGraph.graph().huddle
 

@@ -451,7 +451,8 @@ class LibrarySmoothnessTest {
         ).forEach { (shown, chip, sort) ->
             compose.runOnIdle { tab = shown }
             compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
+            // Library's pager also places the tab beside this one, off the screen, with a chip of the same words.
+            compose.onNode(hasContentDescription(chip) and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Z to A").fetchSemanticsNodes().isNotEmpty() }
             opened(shown, sort)
         }
@@ -1150,7 +1151,8 @@ class LibrarySmoothnessTest {
         var features by mutableStateOf(app.features)
         useLibrary(songs)
         compose.setContent { Phone(features, remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
-        fun led() = compose.onAllNodesWithText("Built for you").fetchSemanticsNodes().isNotEmpty()
+        // Library's pager also places Playlists beside Songs, off the screen, with a heading of the same words.
+        fun led() = compose.onAllNodes(hasText("Built for you") and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).fetchSemanticsNodes().isNotEmpty()
         compose.waitUntil(10_000) { rows().size == 5 && led() }
         compose.runOnIdle { features = app.features.copy(suggestions = false) }
         compose.waitForIdle()
