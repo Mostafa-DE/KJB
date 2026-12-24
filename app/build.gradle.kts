@@ -502,9 +502,9 @@ composeCompiler {
 // machine), so two or three builds on one machine still fit. Not a cache input, so cached results stay shared.
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
-    // -PtestHeap=1g raises each test JVM's heap: the Android gate runs :app's whole suite in one JVM, which ends near
-    // Gradle's default 512 MB. Without it the default stays.
-    findProperty("testHeap")?.let { maxHeapSize = it.toString() }
+    // Not Gradle's default 512 MB: the UI tests leave some 350 MB of Robolectric's in a JVM, and LongHistoryBackupTest
+    // needs as much again when it runs after them. -PtestHeap sets another size.
+    maxHeapSize = (findProperty("testHeap") ?: "1g").toString()
     // ProfileKeysTest reads :baselineprofile's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir(rootProject.file("baselineprofile/src/main")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profileJourneys")
     // The tests that walk the source folders (LogPrivacyTest and more) read :shared's and :shared-ui's too: a change there runs them again.
