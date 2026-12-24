@@ -167,6 +167,14 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `the graph hears from the phone that its network is unmetered as Android's network callback does`() = runBlocking {
+        val made = launch()
+        assertFalse(made.unmetered.value, "nothing until the phone tells")
+        // CI's Mac is on a cable: the simulator's network is neither cellular nor a hotspot, nor in Low Data Mode.
+        assertTrue(mainUntil { made.unmetered.value })
+    }
+
+    @Test
     fun `a blank version in Info plist fails a debug build as a missing one does`() {
         val thrown = assertFailsWith<IllegalStateException> { launch(plist + ("CFBundleShortVersionString" to " ")) }
         assertEquals("Info.plist has no CFBundleShortVersionString", thrown.message)
