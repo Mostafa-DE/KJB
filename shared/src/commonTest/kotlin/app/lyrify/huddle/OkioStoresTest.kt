@@ -193,6 +193,20 @@ class OkioStoresTest {
     }
 
     @Test
+    fun `a change while an unreadable huddle_json cannot be started over gives false and never throws`() = runTest {
+        write(file, "not huddle")
+        var full = true
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        assertEquals(Result.success(false), runCatching { store.change { wren } })
+        assertEquals(4, logged.count { it.startsWith("huddle not written: ") })
+        assertEquals("not huddle", files.read(file) { readUtf8() })
+
+        full = false
+        assertTrue(store.change { wren })
+        assertEquals(HuddleJson.encode(wren), files.read(file) { readUtf8() })
+    }
+
+    @Test
     fun `a huddle_json with no room for all of it is not synced and the next whole one is`() = runBlocking {
         write(file, HuddleJson.encode(wren))
         val phone = Full()
