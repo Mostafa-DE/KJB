@@ -26,6 +26,7 @@ import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import app.lyrify.SecureRandom
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampMember
@@ -40,8 +41,10 @@ import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HttpAnswer
 import app.lyrify.huddle.HttpPort
 import app.lyrify.huddle.HttpRequest
+import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleJson
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Invite
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Message
@@ -109,6 +112,7 @@ class IosShellTest {
 
     @AfterTest
     fun close() {
+        openedInvite.value = null
         offline.close()
         own.close()
     }
@@ -381,6 +385,114 @@ class IosShellTest {
         assertEquals("No invite on your clipboard. Copy the link your friend sent, then try again.", toasts.current?.toast?.text)
     }
 
+    /** An invite from [name], as their KJB makes its link. */
+    private fun inviteLink(name: String) = SecureRandom().let { random ->
+        Invites.link("kjb-huddle.test", Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES) { it.toByte() }, name, null), random)
+    }
+
+    @Test
+    fun aLinkIosOpensKjbWithIsKeptOnlyWhenItIsAnInvite() {
+        val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
+        val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-process-${Random.nextLong().toULong()}"
+        runBlocking { IosHuddleGraph.close() }
+        try {
+            IosHuddleGraph.graph({ folder }, plist::get, { Offline }) { false }
+            val link = inviteLink("Rook")
+            for (other in listOf("https://kjb-huddle.test/i", "https://example.com/i#AQSkZ_-x", link.replace("https", "http"))) {
+                openLink(other)
+                assertNull(openedInvite.value, other)
+            }
+            openLink(link)
+            assertEquals(link, openedInvite.value)
+            openLink("https://kjb.test/i#AQSkZ_-x")
+            assertEquals("https://kjb.test/i#AQSkZ_-x", openedInvite.value, "the newest, on the other host")
+        } finally {
+            runBlocking { IosHuddleGraph.close() }
+            FileSystem.SYSTEM.deleteRecursively(folder)
+        }
+    }
+
+    @Test
+    fun anInviteThatStartedKjbWaitsThroughWelcomeThenShows() = runComposeUiTest {
+        openedInvite.value = inviteLink("Rook")
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitFor(hasText("Get started"))
+        onNodeWithText("Rook invites you to Huddle").assertDoesNotExist()
+        skipSetup()
+        waitFor(hasText("Rook invites you to Huddle"))
+        assertNull(openedInvite.value)
+    }
+
+    @Test
+    fun anInviteOpenedWithKjbOpenIsOneSheetAndTheSameLinkShowsAgainAfterNotNow() = runComposeUiTest {
+        val link = inviteLink("Rook")
+        val title = hasText("Rook invites you to Huddle")
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        skipSetup()
+        openedInvite.value = link
+        waitFor(title)
+        // Tapped again, or told twice by iOS.
+        openedInvite.value = link
+        waitUntil(timeoutMillis = 5_000) { openedInvite.value == null }
+        waitForIdle()
+        onNode(title).assertExists()
+        onNodeWithText("Not now").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(title).fetchSemanticsNodes().isEmpty() }
+        openedInvite.value = link
+        waitFor(title)
+    }
+
+    @Test
+    fun anInviteShowsOverASheetWhichStaysOnceItIsPutAway() = runComposeUiTest {
+        assertTrue(runBlocking { offline.huddle.setName("Auk") })
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        skipSetup()
+        onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
+        waitFor(hasText("Auk"))
+        onNodeWithText("Auk").performClick()
+        waitFor(hasText("Add a photo"))
+        openedInvite.value = inviteLink("Rook")
+        waitFor(hasText("Rook invites you to Huddle"))
+        onNodeWithText("Not now").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Rook invites you to Huddle")).fetchSemanticsNodes().isEmpty() }
+        onNodeWithText("Add a photo").assertExists()
+    }
+
+    @Test
+    fun anInviteWaitsWhileTheIphoneCannotReadTheHuddleAndShowsOnceItCan() = runComposeUiTest {
+        // As before the first unlock (U1g's settings test), here huddle.json.
+        val graph = OfflineGraph(state = HuddleState(name = "Auk"), locked = true)
+        try {
+            openedInvite.value = inviteLink("Rook")
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            skipSetup()
+            runCatching { waitUntil(timeoutMillis = 5_000) { openedInvite.value == null } }
+            assertNull(openedInvite.value, "taken")
+            onNodeWithText("Rook invites you to Huddle").assertDoesNotExist()
+            graph.unlock()
+            // Read again on its backoff, as the settings are.
+            waitFor(hasText("Rook invites you to Huddle"), timeout = 10_000)
+        } finally {
+            graph.close()
+        }
+    }
+
     @Test
     fun shareLinkHandsTheShareSheetTheInviteTheServerGot() = runComposeUiTest {
         // U2h-a council r1 B: stand-ins for Huddle's server and iOS's share sheet; no test reaches the real server.
@@ -644,11 +756,14 @@ internal class OfflineGraph(
     state: HuddleState? = null,
     override val shareSheet: ShareSheet = IosUiGraph.shareSheet,
     override val cardMatcher: StateFlow<CardMatcher?> = IosUiGraph.cardMatcher,
+    /** Its huddle.json can't be read until [unlock], as before the iPhone's first unlock. */
+    locked: Boolean = false,
 ) : UiGraph by IosUiGraph {
     private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-ui-${Random.nextLong().toULong()}"
     private val sockets = Unopened("kjb-huddle.test")
     private val made = run {
         state?.let { keepHuddle(folder, it) }
+        if (locked) allow(0u)
         IosHuddleGraph(folder, "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
     }
 
@@ -661,6 +776,11 @@ internal class OfflineGraph(
     override val unmetered get() = made.unmetered
 
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = made.answer(song, path, yes)
+
+    fun unlock() = allow(0x180u) // 0600
+
+    @OptIn(ExperimentalForeignApi::class)
+    private fun allow(mode: UShort) = assertEquals(0, chmod((folder / "huddle" / "huddle.json").toString(), mode))
 
     fun close() = runBlocking {
         made.close()

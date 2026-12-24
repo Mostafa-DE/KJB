@@ -34,6 +34,7 @@ import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.IosSettings
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import platform.UIKit.UIViewController
@@ -49,6 +50,12 @@ internal fun kjbViewController(content: @Composable () -> Unit): UIViewControlle
 internal fun KjbRoot(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalToasts provides rememberToastState(LocalAccessibilityManager.current)) { content() }
 }
+
+/** A Huddle invite link that opened KJB, until the shell has shown it, as Android's MainActivity keeps it. */
+internal val openedInvite = MutableStateFlow<String?>(null)
+
+/** A [link] iOS opened KJB with (KJBApp.swift). */
+fun openLink(link: String) = Unit
 
 /** The iPhone app (iosApp/Sources/KJBApp.swift): onboarding's Welcome, then You're ready, then the shell ([IosApp]). */
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
