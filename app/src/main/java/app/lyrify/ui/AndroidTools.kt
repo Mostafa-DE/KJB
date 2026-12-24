@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,7 +33,7 @@ import kotlinx.coroutines.launch
  * The status of a row only Android has, in :app's words: a string, a plural with its count, a plural with its count and a
  * size ("3 songs · 24 MB"), or the AI tile's value and label.
  */
-sealed interface ToolLine : RowLine {
+sealed interface ToolLine : EntryLine {
     data class Text(@StringRes val res: Int) : ToolLine
 
     data class Count(@PluralsRes val res: Int, val count: Int) : ToolLine

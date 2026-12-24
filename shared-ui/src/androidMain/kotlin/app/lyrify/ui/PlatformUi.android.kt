@@ -242,6 +242,9 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.WIFI -> R.drawable.ic_wifi
     Glyph.ARROW_DOWNWARD -> R.drawable.ic_arrow_downward
     Glyph.ARROW_UPWARD -> R.drawable.ic_arrow_upward
+    Glyph.BOOKMARK -> R.drawable.ic_bookmark
+    Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
+    Glyph.SELL -> R.drawable.ic_sell
 }
 
 @Composable

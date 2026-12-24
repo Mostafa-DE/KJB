@@ -3,7 +3,6 @@ package app.lyrify.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.luminance
-import app.lyrify.R
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
@@ -24,6 +23,8 @@ import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.song
 import app.lyrify.settings.LibraryTab
 import app.lyrify.uiSources
+import org.jetbrains.compose.resources.PluralStringResource
+import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,17 +50,19 @@ class HuddleScreenTest {
 
     @Test
     fun `Tools says what Huddle is for, then who waits, then how many friends with the cards not opened as the badge`() {
-        assertEquals(EntryRow(RowLine.Text(R.string.huddle_tool_none), null), huddleEntry(HuddleState(), emptyList()))
+        val strings = sharedResources<StringResource>("getAllStringResources")
+        val countedFriends = sharedResources<PluralStringResource>("getAllPluralStringResources").getValue("huddle_friends")
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList()))
         val waiting = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))
-        assertEquals(EntryRow(RowLine.Text(R.string.huddle_tool_waiting), null), huddleEntry(waiting, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList()))
         // A friend request in a Camp is not an invite waiting on the Huddle page.
         val requested = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1, forSelf = "Auk".padEnd(22, '0'), campId = "camp-1")))
-        assertEquals(EntryRow(RowLine.Text(R.string.huddle_tool_none), null), huddleEntry(requested, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(requested, emptyList()))
         val friends = HuddleState(friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper")))
         // Changed on purpose: the cards come from the history (Huddle.inbox), not huddle.json.
         val inbox = listOf(Received("m1", "f1", 3, card), Received("m2", "f2", 2, card, opened = true), Received("m3", "gone", 1, card))
-        assertEquals(EntryRow(RowLine.Count(R.plurals.huddle_friends, 2), 1), huddleEntry(friends, inbox))
-        assertEquals("cards left in huddle.json from before count no more", EntryRow(RowLine.Count(R.plurals.huddle_friends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList()))
+        assertEquals(EntryRow(EntryLine.Count(countedFriends, 2), 1), huddleEntry(friends, inbox))
+        assertEquals("cards left in huddle.json from before count no more", EntryRow(EntryLine.Count(countedFriends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList()))
     }
 
     @Test

@@ -3,15 +3,8 @@
     <!-- Huddle (huddle/, ui/HuddleScreen.kt, ui/HuddleSheets.kt): friends send each other songs, albums and playlists;
          only song details travel, sealed on the phone. Labels are 3 words or fewer; sentences only in sheets and
          dialogs. Never the words key, encrypt or relay in the main flow. -->
-    <string name="huddle_title">Huddle</string>
 
     <!-- Tools row -->
-    <string name="huddle_tool_none">Send songs to friends</string>
-    <string name="huddle_tool_waiting">Waiting for a friend</string>
-    <plurals name="huddle_friends">
-        <item quantity="one">%d friend</item>
-        <item quantity="other">%d friends</item>
-    </plurals>
 
     <!-- The Huddle page -->
     <string name="huddle_invite">Invite a friend</string>

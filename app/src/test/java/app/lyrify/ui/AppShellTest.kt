@@ -281,8 +281,7 @@ class AppShellTest {
         val tabs = listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
         var style by mutableStateOf(DockStyle.STANDARD)
         compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}, capsule = Modifier, itemTarget = { Modifier }) } }
-        val resources = compose.activity.resources
-        val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
+        val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, sharedWords("nav_attention").takeIf { _ -> it == DockTab.TOOLS }) }
         DockStyle.entries.forEach { shown ->
             compose.runOnUiThread { style = shown }
             compose.waitForIdle()

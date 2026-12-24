@@ -1,8 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.annotation.DrawableRes
-import androidx.annotation.PluralsRes
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,67 +20,90 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Received
 import app.lyrify.settings.DockTab
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.ai_title
+import app.lyrify.sharedui.bookmarks_title
+import app.lyrify.sharedui.check_title
+import app.lyrify.sharedui.dl_title
+import app.lyrify.sharedui.dupes_title
+import app.lyrify.sharedui.huddle_friends
+import app.lyrify.sharedui.huddle_title
+import app.lyrify.sharedui.huddle_tool_none
+import app.lyrify.sharedui.huddle_tool_waiting
+import app.lyrify.sharedui.nav_attention
+import app.lyrify.sharedui.settings_title
+import app.lyrify.sharedui.stats_title
+import app.lyrify.sharedui.tones_title
+import app.lyrify.sharedui.tools_covers
+import app.lyrify.sharedui.trash_title
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.PluralStringResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 /** The rows of Tools, in order: KJB's 2.0 features with Trash after Duplicates and Bookmarks after Tones, Covers & tags, then Insights, Huddle and Settings. */
-enum class Tool(@StringRes val title: Int, @DrawableRes val icon: Int, val page: Page) {
-    CHECK(R.string.check_title, R.drawable.ic_help_fill, Page.Check(null)),
-    DUPLICATES(R.string.dupes_title, R.drawable.ic_content_copy, Page.Duplicates),
-    TRASH(R.string.trash_title, R.drawable.ic_delete, Page.Trash),
-    TONES(R.string.tones_title, R.drawable.ic_ring_volume, Page.Tones),
-    BOOKMARKS(R.string.bookmarks_title, R.drawable.ic_bookmark, Page.Bookmarks),
-    COVERS_TAGS(R.string.tools_covers, R.drawable.ic_sell, Page.CoversTags),
-    DOWNLOADS(R.string.dl_title, R.drawable.ic_download, Page.Downloads),
-    AI(R.string.ai_title, R.drawable.ic_auto_awesome, Page.Ai),
-    INSIGHTS(R.string.stats_title, R.drawable.ic_bar_chart, Page.Listening),
-    HUDDLE(R.string.huddle_title, R.drawable.ic_group, Page.Huddle()),
-    SETTINGS(R.string.settings_title, R.drawable.ic_settings, Page.Settings()),
+@HiddenFromObjC
+enum class Tool(val title: StringResource, val icon: Int, val page: Page) {
+    CHECK(Res.string.check_title, glyph(Glyph.HELP_FILL), Page.Check(null)),
+    DUPLICATES(Res.string.dupes_title, glyph(Glyph.CONTENT_COPY), Page.Duplicates),
+    TRASH(Res.string.trash_title, glyph(Glyph.DELETE), Page.Trash),
+    TONES(Res.string.tones_title, glyph(Glyph.RING_VOLUME), Page.Tones),
+    BOOKMARKS(Res.string.bookmarks_title, glyph(Glyph.BOOKMARK), Page.Bookmarks),
+    COVERS_TAGS(Res.string.tools_covers, glyph(Glyph.SELL), Page.CoversTags),
+    DOWNLOADS(Res.string.dl_title, glyph(Glyph.DOWNLOAD), Page.Downloads),
+    AI(Res.string.ai_title, glyph(Glyph.AUTO_AWESOME), Page.Ai),
+    INSIGHTS(Res.string.stats_title, glyph(Glyph.BAR_CHART), Page.Listening),
+    HUDDLE(Res.string.huddle_title, glyph(Glyph.GROUP), Page.Huddle()),
+    SETTINGS(Res.string.settings_title, glyph(Glyph.SETTINGS), Page.Settings()),
 }
 
 /** A Tools row's one-line status: words both phones have ([Text], [Count]), or a phone's own. */
-interface RowLine {
+@HiddenFromObjC
+interface EntryLine {
     @Composable
     fun text(): String
 
-    data class Text(@StringRes val res: Int) : RowLine {
+    data class Text(val res: StringResource) : EntryLine {
         @Composable
         override fun text(): String = stringResource(res)
     }
 
-    data class Count(@PluralsRes val res: Int, val count: Int) : RowLine {
+    data class Count(val res: PluralStringResource, val count: Int) : EntryLine {
         @Composable
-        override fun text(): String = pluralStringResource(res, count, count)
+        override fun text(): String = pluralStringResource(res, count, plainNumber(count.toLong()))
     }
 }
 
 /** A Tools row: its status [line], a count [badge] (songs to check, groups not opened yet, albums to review), and a [dot] (AI needs the user). */
-data class ToolRow(val tool: Tool, val line: RowLine?, val badge: Int? = null, val dot: Boolean = false)
+@HiddenFromObjC
+data class ToolRow(val tool: Tool, val line: EntryLine?, val badge: Int? = null, val dot: Boolean = false)
 
 /** A feature's line and badge on its Tools row. */
-data class EntryRow(val line: RowLine, val badge: Int?)
+@HiddenFromObjC
+data class EntryRow(val line: EntryLine, val badge: Int?)
 
 /**
  * Huddle's line on Tools: how many friends, with the cards not opened yet among the newest friends sent ([inbox],
  * [app.lyrify.huddle.Huddle.inbox]) as its badge; what it is for before the first.
  */
+@HiddenFromObjC
 fun huddleEntry(state: HuddleState, inbox: List<Received>): EntryRow = when {
     state.friends.isNotEmpty() -> {
         val here = state.friends.mapTo(HashSet()) { it.id }
-        EntryRow(RowLine.Count(R.plurals.huddle_friends, state.friends.size), inbox.count { !it.opened && it.friend in here }.takeIf { it > 0 })
+        EntryRow(EntryLine.Count(Res.plurals.huddle_friends, state.friends.size), inbox.count { !it.opened && it.friend in here }.takeIf { it > 0 })
     }
     // A friend request in a Camp (F2) is not one of yours waiting.
-    state.invites.any { it.forSelf == null } -> EntryRow(RowLine.Text(R.string.huddle_tool_waiting), null)
-    else -> EntryRow(RowLine.Text(R.string.huddle_tool_none), null)
+    state.invites.any { it.forSelf == null } -> EntryRow(EntryLine.Text(Res.string.huddle_tool_waiting), null)
+    else -> EntryRow(EntryLine.Text(Res.string.huddle_tool_none), null)
 }
 
 /** The Tools row's state ([huddleEntry]); null until Huddle is read. */
@@ -140,10 +162,10 @@ private fun ToolRowView(row: ToolRow, first: Boolean, onClick: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.badge?.let { CountBadge(it) }
                 if (row.dot) {
-                    val attention = stringResource(R.string.nav_attention)
+                    val attention = stringResource(Res.string.nav_attention)
                     DotBadge(Modifier.semantics { contentDescription = attention })
                 }
-                Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
         },
     )
