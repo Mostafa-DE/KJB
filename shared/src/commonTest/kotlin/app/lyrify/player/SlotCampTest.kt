@@ -24,6 +24,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.song
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -352,6 +353,29 @@ class SlotCampTest {
         kit.states.inFront(true)
         wait(1_000)
         assertFalse("drop" in kit.link.thawCalls)
+    }
+
+    @Test
+    fun `in the background KJB is told as kept going from a song into the Camp's silence and back with no gap and no more once it ends`() = runTest {
+        val kit = listening()
+        kit.states.inFront(false)
+        val told = mutableListOf<Boolean>()
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { kit.engine.rendering.collect { told += it } }
+        // Into the Camp's next song, paused for everyone, and on.
+        wait(150_000)
+        assertEquals(refs[1].path, kit.playing)
+        kit.sim["wren"].camp.control(CampAction.PAUSE)
+        wait(60_000)
+        assertFalse(kit.engine.playWhenReady)
+        kit.sim["wren"].camp.control(CampAction.PLAY)
+        wait(15_000)
+        kit.assertInStep()
+        assertEquals(listOf(true), told)
+        kit.sim["wren"].camp.control(CampAction.PAUSE)
+        wait(5_000)
+        kit.sim["wren"].camp.end()
+        wait(5_000)
+        assertEquals(listOf(true, false), told)
     }
 
     @Test

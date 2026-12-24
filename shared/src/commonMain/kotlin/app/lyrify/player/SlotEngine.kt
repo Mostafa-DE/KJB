@@ -4,6 +4,9 @@ package app.lyrify.player
 
 import app.lyrify.huddle.CampFollower
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -326,6 +329,14 @@ class SlotEngine(
 
     /** Whether the graph renders ([NodeGraph.running]). */
     val running: Boolean get() = graph.running
+
+    private val _rendering = MutableStateFlow(false)
+
+    /**
+     * [running], as the last call here left it: what keeps KJB going in the background, a song or a live Camp's silence
+     * ([stayAwake]) alike, with no gap from one to the other.
+     */
+    val rendering: StateFlow<Boolean> = _rendering.asStateFlow()
 
     /** Just after a start: asked to play a song it opened, and the graph did not start. A held start's let-go starts it. */
     val stalled: Boolean get() = sounds && !graph.running
