@@ -225,7 +225,7 @@ fun SearchPage() {
     val searches by recent.state.collectAsStateWithLifecycle()
     // The lyrics index looks again when Search opens and after lyrics were written or removed.
     val ledger by LocalLedger.current
-    LaunchedEffect(ledger) { if (ledger.entries.isNotEmpty()) graph.refreshLyrics() }
+    LaunchedEffect(Unit) { if (graph.features.lyricsSearch) graph.refreshLyrics() }
     val results = rememberSearchResults(query.text)
     val commit = { result: Target? ->
         recent.add(query.text)
@@ -245,7 +245,7 @@ fun SearchPage() {
         val modifier = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().imePadding()
         FadeThrough(query.text.isBlank()) { blank ->
             if (blank) {
-                RecentSearches(searches, recentList, onPick = { query = TextFieldValue(it, TextRange(it.length)) }, onRemove = { recent.remove(it) }, modifier)
+                RecentSearches(searches, recentList, onPick = { query = TextFieldValue(it, TextRange(it.length)) }, onRemove = { recent.remove(it); interactions.forget(it) }, modifier)
             } else {
                 val play = rememberPlay(commit)
                 val reading by remember(graph) { graph.searchedLyrics.building }.collectAsStateWithLifecycle()
@@ -267,7 +267,7 @@ fun SearchPage() {
                                 }
                             }
                         }
-                        resultRows(results, group.group, all = false, ui, reduced, onSong = { play(results, it) }, onMore = sheets::openSong) {
+                        resultRows(results, group.group, all = false, ui, reduced, onSong = { play(results, it) }, onMore = if (graph.features.songSheets) sheets::openSong else null) {
                             commit(targetOf(it))
                             nav.open(it)
                         }
@@ -277,7 +277,6 @@ fun SearchPage() {
             }
         }
     }
-    ui?.let { graph.SongSheetsSlot(sheets, it) {} }
 }
 
 /** "View all" of one group of results for the page's words: every result, with Shuffle and Play over songs. */
@@ -329,7 +328,7 @@ fun SearchAllPage(page: Page.SearchAll) {
                         SongsHeader(
                             count = results.count(page.group),
                             onShuffle = { every { commands.shuffle(it, source) } },
-                            onPlay = { every { commands.shuffle(it, source) } },
+                            onPlay = { every { commands.play(it, 0, source) } },
                         )
                     }
                 }
@@ -340,7 +339,6 @@ fun SearchAllPage(page: Page.SearchAll) {
             }
         }
     }
-    ui?.let { graph.SongSheetsSlot(sheets, it) {} }
 }
 
 /**
@@ -414,7 +412,7 @@ fun namedResults(query: String, found: LibraryHits, lists: List<Hit<ListRow>>, b
 }
 
 /** The lyrics Search asks: none where [UiFeatures.lyricsSearch] is off, whatever the graph holds. */
-private val UiGraph.searchedLyrics: LyricsSearch get() = if (features.lyricsSearch) lyricsSearch else NoLyricsSearch
+private val UiGraph.searchedLyrics: LyricsSearch get() = lyricsSearch.also { NoLyricsSearch }
 
 /** Every song In lyrics finds for [query], for Shuffle and Play in its "View all", whose list reads only the pages shown. */
 private suspend fun lyricSongs(graph: UiGraph, query: String): List<Song> {
@@ -443,7 +441,7 @@ private suspend fun listRows(library: Library, playlists: PlaylistsState, names:
             BuiltInList.RECENTLY_ADDED to glyph(Glyph.SCHEDULE),
             BuiltInList.NOT_PLAYED to glyph(Glyph.TIMER_OFF),
         )
-        BuiltInList.entries.filter { graph.features.playCounts || it !in LISTS_BY_PLAYS || it == BuiltInList.MOST_PLAYED }.map { ListRow(Page.BuiltIn(it), names.getValue(it), count(it), icons.getValue(it)) } +
+        BuiltInList.entries.map { ListRow(Page.BuiltIn(it), names.getValue(it), count(it), icons.getValue(it)) }.filter { graph.features.playCounts || (it.page as Page.BuiltIn).list !in LISTS_BY_PLAYS } +
             playlists.playlists.map { ListRow(Page.Playlist(it.id), it.name, library.listed(it.songs).size, glyph(Glyph.QUEUE_MUSIC)) }
     }
 
@@ -461,7 +459,7 @@ private fun rememberPlay(onCommit: (Target) -> Unit): (SearchResults, Song) -> U
     return { results, song ->
         onCommit(Target(TargetKind.SONG, song.path))
         val queue = results.queue
-        commands.play(queue.map { it.ref }, 0, searchSource(results.query))
+        commands.play(queue.map { it.ref }, queue.indexOf(song).coerceAtLeast(0), searchSource(results.query))
     }
 }
 
@@ -534,7 +532,7 @@ private fun SearchBar(query: TextFieldValue, onQuery: (TextFieldValue) -> Unit, 
             LyrifySearchField(
                 value = query,
                 onValueChange = onQuery,
-                placeholder = stringResource(Res.string.search_field_hint),
+                placeholder = stringResource(if (LocalUiGraph.current.features.lyricsSearch) Res.string.search_field_hint else Res.string.search_field_hint_names),
                 focus = focus,
                 onSearch = onSearch,
                 modifier = Modifier.weight(1f),

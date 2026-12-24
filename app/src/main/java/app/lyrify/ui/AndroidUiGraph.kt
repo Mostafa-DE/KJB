@@ -80,9 +80,9 @@ class AndroidUiGraph(
 
     override val lyricsSearch: LyricsSearch get() = SearchGraph.lyrics(context)
 
-    override fun refreshLyrics() = SearchGraph.refreshLyrics()
+    override fun refreshLyrics() = Unit
 
-    override val interactions: InteractionsPort get() = app.lyrify.stats.NoInteractions
+    override val interactions: InteractionsPort get() = StatsGraph.interactions(context)
 
     override val favourites: FavouritesPort get() = LibraryGraph.favourites(context)
 
