@@ -28,6 +28,8 @@ import platform.AVFoundation.AVAssetResourceLoadingRequest
 import platform.AVFoundation.AVKeyValueStatusCancelled
 import platform.AVFoundation.AVMetadataItem
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.key
+import platform.AVFoundation.keySpace
 import platform.AVFoundation.metadata
 import platform.AVFoundation.resourceLoader
 import platform.Foundation.NSNotificationCenter
@@ -72,7 +74,7 @@ class LibraryGraphIosTest {
     private fun assertTags(expected: String, path: Path) {
         val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(path.toString()), options = null)
         val song = (AvTagReader { asset }.read(path, songs({ _, song, _ -> TagsRead.Read(song) }).single { it.fileName == path.name }, 10_000) as? TagsRead.Read)?.song
-        val given = asset.metadata.map { (it as AVMetadataItem).identifier }
+        val given = asset.metadata.map { item -> (item as AVMetadataItem).identifier ?: "${item.key()} of ${item.keySpace()}" }
         assertEquals(expected, song?.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, "${path.name}: $given")
     }
 
