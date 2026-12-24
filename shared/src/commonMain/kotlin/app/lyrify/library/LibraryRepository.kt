@@ -12,10 +12,12 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration
 import kotlin.time.measureTimedValue
 
 /** What reading the phone's songs gave. */
@@ -68,7 +71,7 @@ sealed interface LibraryState {
 /**
  * The current [Library] for every screen, the player and the play counter. Songs are read on [io] once, then again
  * only when MediaStore reports a change to them, after [DEBOUNCE_MS] without another (it reports a burst while it scans),
- * and only if its version and generation moved ([LibrarySource.stamp]). The library is regrouped on [compute] when the
+ * or at a [look], and only if its version and generation moved ([LibrarySource.stamp]). The library is regrouped on [compute] when the
  * songs, the user's filters ("Skip short clips", "Folders to skip", "Hidden songs"), "Artists with several names" or
  * their book marks change; other settings change nothing here. A read that fails keeps the library as it was. The log gets counts, times and exception
  * names only.
@@ -121,9 +124,18 @@ class LibraryRepository(
         .mapLatest { (all, filters, books) -> if (all == null) LibraryState.Unreadable else LibraryState.Ready(withContext(compute) { Library.of(all, filters, books) }) }
         .stateIn(scope, SharingStarted.Eagerly, LibraryState.Loading)
 
-    /** Reads the songs again if [LibrarySource.stamp] moved: the iPhone isn't told of a song copied in while KJB is in front. */
+    /** Asks for the songs to be read again if [LibrarySource.stamp] moved: the iPhone isn't told of a song copied in while KJB is in front. */
     fun look() {
         asked.tryEmit(Unit)
+    }
+
+    /**
+     * Looks again [pause] after each change of the library, until a look changes nothing: a song may still be on its way from a
+     * computer. After a halt longer than [pause] the rest is found once the source tells of a change or someone asks for a [look].
+     */
+    suspend fun keepLooking(pause: Duration): Unit = state.collectLatest {
+        delay(pause)
+        look()
     }
 
     /** Reads the songs again even if MediaStore says nothing changed: after All files access is granted, say. */

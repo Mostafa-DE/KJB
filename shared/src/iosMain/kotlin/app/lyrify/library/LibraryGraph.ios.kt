@@ -20,10 +20,8 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okio.FileSystem
@@ -59,6 +57,7 @@ import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_time
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -67,7 +66,7 @@ import kotlin.time.Duration.Companion.seconds
  * :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
-class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, settings: Flow<Settings>) {
+class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, settings: Flow<Settings>, nextLook: Duration = NEXT_LOOK) {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
@@ -120,13 +119,7 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
     }
 
     init {
-        // A copy from a computer may still be going on: another look after each change, until one finds nothing new.
-        scope.launch {
-            repository.state.collectLatest {
-                delay(NEXT_LOOK)
-                repository.look()
-            }
-        }
+        scope.launch { repository.keepLooking(nextLook) }
     }
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
