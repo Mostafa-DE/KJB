@@ -49,10 +49,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
+import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToInt
@@ -395,12 +397,13 @@ class TapWatch(private val timing: TapTiming) {
 /**
  * The app's [DoubleTaps] for a host: the phone's double-tap time and distances, off while TalkBack explores, a song
  * row's tap waiting on this host's scope (and acting at once if the host goes first), and a double tap's favourite
- * stored at once ([UiGraph.addFavourite]) with its message and Undo, on this host's scope, or a sheet's through the
+ * stored at once ([SongActions.addFavourite]) with its message and Undo, on this host's scope, or a sheet's through the
  * shell's ([LocalDoubleTaps], [favouriteThrough]).
  */
 @Composable
 fun rememberDoubleTaps(): DoubleTaps {
     val graph = LocalUiGraph.current
+    val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val config = LocalViewConfiguration.current
     val exploring = rememberTouchExploring()
@@ -408,7 +411,11 @@ fun rememberDoubleTaps(): DoubleTaps {
         TapTiming(config.doubleTapTimeoutMillis, config.doubleTapMinTimeMillis, config.touchSlop, config.longPressTimeoutMillis)
     }
     val own: (FavouriteTarget) -> Unit = { target ->
-        scope.launch { graph.addFavourite(target) }
+        scope.launch {
+            val now = graph.playlists.state.first()
+            val library = (graph.library.value as? LibraryState.Ready)?.library
+            toasts.say(SongActions(graph.player, graph.playlists).addFavourite(target, now, library))
+        }
     }
     val favourite by rememberUpdatedState(favouriteThrough(LocalDoubleTaps.current, own))
     val taps = remember(timing) { DoubleTaps(timing, scope) { favourite(it) }.also { it.enabled = !exploring } }

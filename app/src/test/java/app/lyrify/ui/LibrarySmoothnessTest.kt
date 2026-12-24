@@ -1303,6 +1303,7 @@ class LibrarySmoothnessTest {
         var graph by mutableStateOf(counted(playCounts = false))
         compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(graph) { PlaylistsPage() } } } }
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Recently added, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
         assertEquals(0, asked.get())
         // Most played, Recently played, and Not played, which asks for Most played's over all time.
         compose.runOnIdle { graph = counted(playCounts = true) }

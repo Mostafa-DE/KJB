@@ -47,16 +47,13 @@ import kotlinx.datetime.YearMonth
  */
 @HiddenFromObjC
 interface UiGraph {
-    /** A double tap's favourite ([rememberDoubleTaps]): adds it and says so, Undo included. */
-    suspend fun addFavourite(target: FavouriteTarget)
-
     /** The features this phone's KJB has of those a platform drops or leaves for later. */
     val features: UiFeatures
 
     /** The settings ([rememberSettings], [rememberSettingsStore], [rememberSettingsChange]). */
     val settings: SettingsStore
 
-    /** The library as read, and the playlists and Favourites ([rememberLibraryUi], [rememberSongActions]). */
+    /** The library as read, and the playlists and Favourites ([rememberLibraryUi], [rememberSongActions], [rememberDoubleTaps]). */
     val library: StateFlow<LibraryState>
     val playlists: PlaylistStore
 
@@ -272,7 +269,7 @@ data class UiFeatures(
     val sendSongs: Boolean,
     /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
     val player: Boolean,
-    /** KJB keeps each song's plays: the sorts by Play count and Last played. */
+    /** KJB keeps each song's plays: the sorts by Play count and Last played, and Playlists' Most played, Recently played and Not played. */
     val playCounts: Boolean,
     /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: off on the iPhone till its lyrics index (I4f). */
     val lyricsSearch: Boolean,
@@ -283,7 +280,7 @@ data class UiFeatures(
     val suggestions: Boolean,
     /** The Books tab: off on the iPhone till U3d. */
     val books: Boolean,
-    /** New playlist: off on the iPhone until it stores playlists (I4i). */
+    /** New playlist: off on the iPhone till U4c brings its dialog. */
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,

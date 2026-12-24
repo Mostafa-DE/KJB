@@ -33,7 +33,6 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
-import app.lyrify.library.NoPlaylists
 import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
@@ -197,7 +196,7 @@ class SongMenuSheetTest {
                         override val settings = stored
                         override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value) }
                     }
-                    override val playlists = object : PlaylistStore by NoPlaylists {
+                    override val playlists = object : PlaylistStore by app.playlists {
                         override suspend fun removeAt(id: String, positions: Set<Int>) = removed.add(id to positions)
                     }
                 }
