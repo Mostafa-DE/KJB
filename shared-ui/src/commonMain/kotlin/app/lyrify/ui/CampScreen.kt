@@ -1415,8 +1415,9 @@ fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onOpen: (Boo
  * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
  * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
- * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are read
- * before it opens: it opens on this phone's own order. Nothing for a Camp that does not react ([campReacts]).
+ * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are as a
+ * rule read before it opens: it opens on this phone's own order. Open before the settings are read, it has the default
+ * order and the clean lines until they are. Nothing for a Camp that does not react ([campReacts]).
  */
 @Composable
 fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier) {
