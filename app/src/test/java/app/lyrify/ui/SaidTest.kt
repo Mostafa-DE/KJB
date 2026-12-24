@@ -1,0 +1,129 @@
+package app.lyrify.ui
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** What every song action's toast says, with its icon, and how each queue's source reads, in the phone's own digits. Made-up names only. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SaidTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    /** Each [Said], its words in English and its icon's file. */
+    private val toasts = listOf(
+        Triple(Said.PlaysNext, "Plays next", "ic_queue_play_next"),
+        Triple(Said.AddedToQueue, "Added to queue", "ic_queues"),
+        Triple(Said.AddedTo("Night Ferry", 1), "Added to Night Ferry", "ic_playlist_add"),
+        Triple(Said.AddedTo("Night Ferry", 1234), "Added 1234 songs to Night Ferry", "ic_playlist_add"),
+        Triple(Said.AddedTo("Night Ferry", 1, already = 2), "Added 1 song to Night Ferry, 2 already there", "ic_playlist_add"),
+        Triple(Said.AddedTo("Night Ferry", 3, already = 11), "Added 3 songs to Night Ferry, 11 already there", "ic_playlist_add"),
+        Triple(Said.AlreadyIn("Night Ferry", 1), "Already in Night Ferry", "ic_queues"),
+        Triple(Said.AlreadyIn("Night Ferry", 5), "All 5 songs are already in Night Ferry", "ic_queues"),
+        Triple(Said.Favourites(added = true), "Added to Favourites", "ic_favorite_fill"),
+        Triple(Said.Favourites(added = false), "Removed from Favourites", "ic_favorite"),
+        Triple(Said.AlreadyFavourite, "Already in Favourites", "ic_favorite_fill"),
+        Triple(Said.Unavailable("Still arriving", app.lyrify.sharedui.R.drawable.ic_download), "Still arriving", "ic_download"),
+        Triple(Said.Made("Night Ferry"), "Night Ferry made", "ic_playlist_add"),
+        Triple(Said.RemovedFrom("Night Ferry"), "Removed from Night Ferry", "ic_playlist_remove"),
+        Triple(Said.RemovedFromQueue, "Removed from queue", "ic_playlist_remove"),
+        Triple(Said.Renamed, "Renamed", "ic_edit"),
+        Triple(Said.PlaylistDeleted, "Playlist deleted", "ic_delete"),
+        Triple(Said.Hidden(1), "Hidden", "ic_visibility_off"),
+        Triple(Said.Hidden(7), "7 songs hidden", "ic_visibility_off"),
+        Triple(Said.Unhidden(1), "Back in your library", "ic_visibility"),
+        Triple(Said.Unhidden(7), "7 songs back in your library", "ic_visibility"),
+        Triple(Said.FolderHidden, "Folder hidden", "ic_visibility_off"),
+        Triple(Said.NotSaved, "Couldn't save. Try again.", "ic_error"),
+        Triple(Said.CampAdded(added = true, 1, "Tide Bell"), "Tide Bell is in the Camp queue", "ic_local_fire_department"),
+        Triple(Said.CampAdded(added = true, 4, "Tide Bell"), "Added 4 songs to the Camp", "ic_local_fire_department"),
+    )
+
+    @Test
+    fun `every action's toast has its words and its icon`() = runTest {
+        assertEquals(toasts, toasts.map { (said) -> shown(Outcome(said)).let { Triple(said, it.text, context.resources.getResourceEntryName(it.icon!!)) } })
+    }
+
+    @Test
+    fun `only a change not stored is an error, and only one with an Undo offers it`() = runTest {
+        assertEquals(listOf(Said.NotSaved), toasts.map { it.first }.filter { shown(Outcome(it)).tone == Tone.ERROR })
+        assertEquals(null, shown(Outcome(Said.Renamed)).action)
+        assertEquals("Undo", shown(Outcome(Said.Renamed) { true }).action)
+    }
+
+    @Test
+    fun `an Undo runs once tapped, and one that could not be stored says so`() = runTest {
+        for (stored in listOf(true, false)) {
+            var undone = 0
+            val state = ToastState()
+            val said = async { state.say(context.resources, Outcome(Said.Renamed) { undone++; stored }) }
+            current(state, "Renamed").dismiss(acted = true)
+            if (!stored) current(state, "Couldn't save. Try again.").dismiss()
+            said.await()
+            assertEquals(1, undone)
+            assertEquals(null, state.current)
+        }
+    }
+
+    @Test
+    fun `in Arabic a toast's counts are in the phone's own digits, and in Swedish plain`() {
+        val counted = listOf(Said.AddedTo("Night Ferry", 1234), Said.AddedTo("Night Ferry", 3, already = 11), Said.AlreadyIn("Night Ferry", 5), Said.Hidden(7), Said.Unhidden(7))
+        for ((language, digits) in listOf("ar-rEG" to '\u0660', "sv-rSE" to '0')) {
+            RuntimeEnvironment.setQualifiers(language)
+            fun String.own() = map { if (it in '0'..'9') digits + (it - '0') else it }.joinToString("")
+            assertEquals(
+                listOf("Added 1234 songs to Night Ferry", "Added 3 songs to Night Ferry, 11 already there", "All 5 songs are already in Night Ferry", "7 songs hidden", "7 songs back in your library").map { it.own() },
+                runBlocking { counted.map { saidText(context.resources, it) } },
+            )
+        }
+    }
+
+    @Test
+    fun `every queue's source reads as its place in the app`() {
+        val names = SourceKind.entries.associateWith { source(QueueSource(it, "key", "Wren")) }
+        assertEquals(
+            mapOf(
+                SourceKind.SONGS to "Wren", SourceKind.ALBUM to "Album · Wren", SourceKind.ARTIST to "Artist · Wren", SourceKind.FOLDER to "Folder · Wren",
+                SourceKind.GENRE to "Genre · Wren", SourceKind.PLAYLIST to "Playlist · Wren", SourceKind.FAVOURITES to "Favourites", SourceKind.MOST_PLAYED to "Most played",
+                SourceKind.RECENTLY_PLAYED to "Recently played", SourceKind.RECENTLY_ADDED to "Recently added", SourceKind.SEARCH to "Search · Wren", SourceKind.PICKED to "Picked · Wren",
+                SourceKind.OPENED to "Opened file", SourceKind.BOOK to "Book · Wren", SourceKind.SUGGESTIONS to "Wren", SourceKind.HUDDLE to "From Wren",
+                SourceKind.NOT_PLAYED to "Not played", SourceKind.CAMP to "Wren's Camp",
+            ),
+            names,
+        )
+        assertEquals("Songs", source(QueueSource(SourceKind.SONGS, "songs", "")))
+    }
+
+    private fun source(source: QueueSource): String = sourceLabel(context.resources, source)
+
+    private suspend fun shown(outcome: Outcome): Toast = withContext(Dispatchers.Default) {
+        val state = ToastState()
+        val said = async { state.say(context.resources, outcome) }
+        val shown = current(state)
+        shown.dismiss()
+        said.await()
+        shown.toast
+    }
+
+    /** The message on screen once it is there ([text], when given): its words may be read off the main thread, so in real time. */
+    private suspend fun current(state: ToastState, text: String? = null): ToastState.Shown = withContext(Dispatchers.Default) {
+        withTimeout(5_000) {
+            while (state.current == null || text != null && state.current?.toast?.text != text) delay(5)
+            state.current!!
+        }
+    }
+}
