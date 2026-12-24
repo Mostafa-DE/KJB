@@ -82,12 +82,15 @@ class PhoneStates(
     /** In the background: a call's wait for its end, or the session's for the last sound. */
     private var leaving: Job? = null
 
-    /** When KJB last started after such a wait. */
-    private var starts = emptyList<Long>()
+    /** When a start last made the engine run. */
+    private var startedMs = 0L
+
+    /** The stops in a row, each before the engine had run for [PLAYED_MS]; past [MAX_STARTS] KJB gives up. A longer run counts anew. */
+    private var stops = 0
 
     fun play() {
         if (!phone.activate()) return refused()
-        starts = emptyList()
+        stops = 0
         start()
     }
 
@@ -119,7 +122,7 @@ class PhoneStates(
     fun interruptionEnded(mayResume: Boolean) {
         if (!held) return
         if (!mayResume || !phone.activate()) return pause(PausedBy.PHONE)
-        starts = emptyList()
+        stops = 0
         start()
     }
 
@@ -134,28 +137,29 @@ class PhoneStates(
     /** The engine's configuration changed: the phone stopped it. */
     fun configurationChanged() {
         if (held || !engine.playWhenReady || engine.running || settling?.isActive == true) return
-        // Not in settled(): starts that fail after seconds each would then have no end.
-        starts = starts.filter { nowMs() - it < STARTS_IN_MS }
-        settle()
+        stops = if (nowMs() - startedMs < PLAYED_MS) stops + 1 else 1
+        settle(if (stops > MAX_STARTS) 0 else MAX_STARTS)
     }
 
-    private fun settle() {
+    /** The wait, then a start with [tries] left. */
+    private fun settle(tries: Int) {
         if (!front) beginTask()
+        // The notice of a new output may come while the start it stopped still runs.
+        settling?.cancel()
         settling = scope.launch {
             delay(SETTLE_MS)
-            settled()
+            settled(tries)
         }
     }
 
-    private fun settled() {
+    private fun settled(tries: Int) {
         // A seek or another song started it.
         if (engine.running) return endTask()
+        // The player paused itself.
+        if (!engine.playWhenReady) return if (front) Unit else leave()
         // Fallen back to the speaker, and no notice told why.
         if (output.kind != OutputKind.SPEAKER && phone.output.kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
-        if (starts.size < MAX_STARTS && phone.activate()) {
-            starts += nowMs()
-            return start()
-        }
+        if (tries > 0 && phone.activate()) return start(tries - 1)
         log("the player did not start, paused at its place")
         pause(PausedBy.PHONE)
     }
@@ -186,14 +190,15 @@ class PhoneStates(
         endTask()
     }
 
-    /** Playing on from its place, the session KJB's. */
-    private fun start() {
+    /** Playing on from its place, the session KJB's; an engine that doesn't run is tried again [tries] times. */
+    private fun start(tries: Int = MAX_STARTS) {
         stopWaiting()
         held = false
         output = phone.output
         player(true)
         // iOS may have stopped the engine for a new output just then: tried again.
-        if (engine.stalled) return settle()
+        if (engine.stalled) return settle(tries)
+        startedMs = nowMs()
         // Paused again in there (the queue's end), the task lasts till the session is back.
         if (leaving?.isActive != true) endTask()
     }
@@ -248,9 +253,10 @@ class PhoneStates(
         /** After a configuration change or a failed start, how long KJB waits for what else the phone tells of it. A guess (I6). */
         const val SETTLE_MS: Long = 250
 
-        /** At most [MAX_STARTS] starts in this long after such waits. */
-        const val STARTS_IN_MS: Long = 5_000
+        /** The most tries after one stop, and the most stops in a row ([PLAYED_MS]). */
         const val MAX_STARTS: Int = 3
+
+        /** An engine that ran this long after its start plays. A guess (I6). */
         const val PLAYED_MS: Long = 1_500
 
         /** What a background task keeps for its last jobs. */
