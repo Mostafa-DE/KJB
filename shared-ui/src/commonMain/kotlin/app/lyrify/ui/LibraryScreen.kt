@@ -54,6 +54,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.add_title
 import app.lyrify.sharedui.lib_built_for_you
 import app.lyrify.sharedui.lib_new_playlist
 import app.lyrify.sharedui.lib_no_songs
@@ -78,6 +79,7 @@ import app.lyrify.sharedui.library_tab_playlists
 import app.lyrify.sharedui.library_tab_songs
 import app.lyrify.sharedui.menu_more
 import app.lyrify.sharedui.nav_attention
+import app.lyrify.sharedui.songs_empty_folder
 import app.lyrify.sharedui.songs_empty_title
 import app.lyrify.sharedui.songs_no_match
 import app.lyrify.sharedui.songs_title
@@ -106,6 +108,7 @@ import org.jetbrains.compose.resources.stringResource
  * each keeps its list and its place while another shows. Library's icon opens it on the tab it opens on
  * ([libraryOpensOn]: the first in the order, or the one chosen by holding it, "Open here first"); tapping it again there
  * goes to the top of its list. While the bar leaves Search or Tools off, their buttons sit in its top bar ([OffBarButtons]).
+ * [onAddMusic] opens Add music, from the "⋯" on every tab and from an empty library: the iPhone's, null on Android.
  * The marks are the tour's, Android's to pass: on the tabs, on each of those buttons, and on a song's row, which a tap plays.
  */
 @Composable
@@ -136,7 +139,7 @@ fun LibraryPage(
     val topBar: @Composable (Boolean, GlassBackdrop) -> Unit = { under, backdrop ->
         Column {
             MainTopBar(DockTab.LIBRARY, under, backdrop, actions = {
-                if (pager.current == LibraryTab.PLAYLISTS) PlaylistsMenu(sheets, fileRows)
+                LibraryMenu(sheets, fileRows, playlists = pager.current == LibraryTab.PLAYLISTS, onAddMusic)
                 OffBarButtons(dock, barMark, nav::select)
             })
             TopBand(under, backdrop) { PagerTabs(pager, labels, tabsMark, hold) }
@@ -148,7 +151,7 @@ fun LibraryPage(
     } else {
         TabsFrame(pager, topBar) { shown ->
             when (shown) {
-                LibraryTab.SONGS -> SongsTab(ui, library, head, reselect, topBar, songMark)
+                LibraryTab.SONGS -> SongsTab(ui, library, head, reselect, topBar, songMark, onAddMusic)
                 else -> PageFrame(topBar = topBar) { padding ->
                     when (shown) {
                         LibraryTab.PLAYLISTS -> PlaylistsTab(ui, library, padding, reselect, sheets, inLibrary = true, head)
@@ -213,7 +216,7 @@ fun PlaylistsPage() {
     val library = ui.library
     PageFrame(
         topBar = { under, backdrop ->
-            MainTopBar(DockTab.PLAYLISTS, under, backdrop, actions = { PlaylistsMenu(sheets, fileRows) })
+            MainTopBar(DockTab.PLAYLISTS, under, backdrop, actions = { LibraryMenu(sheets, fileRows) })
         },
     ) { padding ->
         FadeThrough(library, Modifier.fillMaxSize(), kind = { it == null }) { shown ->
@@ -265,29 +268,39 @@ private fun rememberOpenHereFirst(tabs: List<LibraryTab>, opensOn: LibraryTab): 
     }
 }
 
-/** The Playlists list's "⋯": New playlist, then [fileRows], Export all and Import (B1), where the phone has them. */
+/**
+ * The "⋯" over Library and Playlists: [onAddMusic]'s Add music, then over the list of [playlists] New playlist and
+ * [fileRows], Export all and Import (B1), each where the phone has it. None with no row in it.
+ */
 @Composable
-private fun PlaylistsMenu(sheets: SongSheets, fileRows: (@Composable (close: () -> Unit) -> Unit)?) {
-    val features = LocalUiGraph.current.features
-    if (!features.newPlaylists && fileRows == null) return
+private fun LibraryMenu(sheets: SongSheets, fileRows: (@Composable (close: () -> Unit) -> Unit)?, playlists: Boolean = true, onAddMusic: (() -> Unit)? = null) {
+    val newPlaylist = playlists && LocalUiGraph.current.features.newPlaylists
+    val files = fileRows?.takeIf { playlists }
+    if (!newPlaylist && files == null && onAddMusic == null) return
     var menu by remember { mutableStateOf(false) }
     Box {
         ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.menu_more), { menu = true })
         LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
-            if (features.newPlaylists) {
+            if (onAddMusic != null) {
+                MenuRow(stringResource(Res.string.add_title), glyph(Glyph.LIBRARY_MUSIC), onClick = {
+                    menu = false
+                    onAddMusic()
+                })
+            }
+            if (newPlaylist) {
                 MenuRow(stringResource(Res.string.lib_new_playlist), glyph(Glyph.PLAYLIST_ADD), onClick = {
                     menu = false
                     sheets.show(OpenSheet.NewPlaylist(emptyList()))
                 })
             }
-            fileRows?.invoke { menu = false }
+            files?.invoke { menu = false }
         }
     }
 }
 
 /** Songs: every song in the chosen order and "Show" filter, with headings; the sort and filter sheet from the chip. */
 @Composable
-private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: Int, topBar: @Composable (Boolean, GlassBackdrop) -> Unit, songMark: @Composable (String, () -> Unit) -> Modifier) {
+private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: Int, topBar: @Composable (Boolean, GlassBackdrop) -> Unit, songMark: @Composable (String, () -> Unit) -> Modifier, onAddMusic: (() -> Unit)?) {
     val settings = ui.settings.library
     val change = rememberSettingsChange()
     val plays = rememberPlays(settings.songSort.needsPlays)
@@ -361,7 +374,14 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         if (listed != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") {
                 if (library.songs.isEmpty()) {
-                    EmptyState(EmptyArt.Glyph, stringResource(Res.string.songs_empty_title), rowMotion(reduced), text = stringResource(Res.string.lib_no_songs))
+                    EmptyState(
+                        EmptyArt.Glyph,
+                        stringResource(Res.string.songs_empty_title),
+                        rowMotion(reduced),
+                        text = stringResource(if (graph.features.otherPlayers) Res.string.lib_no_songs else Res.string.songs_empty_folder),
+                        action = if (onAddMusic != null) stringResource(Res.string.add_title) else null,
+                        onAction = { onAddMusic?.invoke() },
+                    )
                 } else {
                     EmptyState(
                         EmptyArt.Icon(glyph(Glyph.SEARCH_OFF)),

@@ -272,8 +272,7 @@ internal object IosUiGraph : UiGraph {
 
     /** UIActivityViewController over the key window's top screen; false without a window, and Share link says so. */
     override val shareSheet: ShareSheet = object : ShareSheet {
-        override fun shareText(text: String): Boolean =
-            shareFrom(UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController, text)
+        override fun shareText(text: String): Boolean = shareFrom(keyRoot(), text)
     }
 
     /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
@@ -291,9 +290,7 @@ internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAu
  * controller out of one, one on its way in or out, or a share sheet already up.
  */
 internal fun shareFrom(root: UIViewController?, text: String): Boolean {
-    var top = root ?: return false
-    while (true) top = top.presentedViewController ?: break
-    if (top.viewIfLoaded?.window == null || top.beingPresented || top.beingDismissed || top is UIActivityViewController) return false
+    val top = topController(root)?.takeIf { it !is UIActivityViewController } ?: return false
     top.presentViewController(UIActivityViewController(listOf(text), null), animated = true, completion = null)
     return true
 }

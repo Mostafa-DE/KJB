@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
 import app.lyrify.data.LedgerState
+import app.lyrify.library.IosLibraryGraph
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
@@ -50,6 +51,8 @@ internal fun KjbRoot(content: @Composable () -> Unit) {
 fun MainViewController(): UIViewController {
     coverPort = IosCovers
     uiGraph = IosUiGraph
+    // The songs are read while onboarding shows, and KJB's folder is in the Files app from the first launch.
+    IosLibraryGraph.graph()
     return kjbViewController { IosApp(DisplaySettings.DEFAULT_DOCK) }
 }
 
@@ -87,6 +90,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             var bottom by remember { mutableStateOf(0.dp) }
             val ledger = remember { mutableStateOf(LedgerState()) }
             val doubleTaps = rememberDoubleTaps()
+            var addMusic by rememberSaveable { mutableStateOf(false) }
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
             PagesBack(nav, pages, swipe, reduced)
             CompositionLocalProvider(LocalNavigator provides nav, LocalLedger provides ledger, LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()), LocalDoubleTaps provides doubleTaps) {
@@ -97,7 +101,13 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                 holder.SaveableStateProvider(shown.key) {
                                     when (val page = shown.stack.lastOrNull()) {
                                         null -> when (shown.tab) {
-                                            DockTab.LIBRARY -> LibraryPage()
+                                            DockTab.LIBRARY -> {
+                                                // Nothing tells KJB of a song copied in while it is in front. Library stays composed behind
+                                                // the other tabs, so it looks each time it comes to the front, not once.
+                                                val shows = LocalLayerHeaded.current
+                                                LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
+                                                LibraryPage(onAddMusic = { addMusic = true })
+                                            }
                                             DockTab.PLAYLISTS -> PlaylistsPage()
                                             DockTab.HUDDLE -> HuddlePage(onBack = null)
                                             else -> MainTopBar(shown.tab, under = false, backdrop = null)
@@ -123,6 +133,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                     }
                     HeartPops(doubleTaps)
                 }
+                AddMusic(addMusic) { addMusic = false }
                 // No player on the iPhone until U3h, and no card it could play: nothing here shows one.
                 HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = ledger.value)
             }
