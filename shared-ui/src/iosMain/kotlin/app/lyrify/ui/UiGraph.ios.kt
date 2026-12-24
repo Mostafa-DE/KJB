@@ -31,6 +31,7 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.ShuffleStep
 import app.lyrify.player.Undo
 import app.lyrify.settings.IosSettings
+import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.SettingsStore
 import app.lyrify.stats.NoPlays
 import app.lyrify.stats.PlaysQuery
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.datetime.YearMonth
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIPasteboard
@@ -188,6 +190,14 @@ internal object IosUiGraph : UiGraph {
     /** None till U4c. */
     @Composable
     override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) = Unit
+
+    /** Never asked till U4i: Insights is off on the iPhone, so no month's recap is due. */
+    @Composable
+    override fun RecapCard(month: YearMonth, modifier: Modifier) = Unit
+
+    /** Never asked: Edit tags is not on the iPhone. */
+    @Composable
+    override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = Unit
 
     /** None till U2h-b: no card matcher on the iPhone, so no download is asked about; U2h-b keeps the answer. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit

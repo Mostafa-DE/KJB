@@ -455,7 +455,7 @@ class InsightsViewTest {
     fun `the recap card opens the month's page, which plays the story from its top and reuses Insights' cards (read from the source)`() {
         val ui = File("src/main/java/app/lyrify/ui")
         // The card and its rule stay (opened or closed, it goes for good); a tap opens the page, not the story.
-        val card = File(ui, "InsightsMilestones.kt").readText().substringAfter("private fun RecapStartCard(").substringBefore("\n}\n")
+        val card = File(ui, "InsightsMilestones.kt").readText().substringAfter("internal fun RecapStartCard(").substringBefore("\n}\n")
         assertTrue(card.contains("nav.open(Page.MonthRecap(month.toString()))"))
         assertFalse(card.contains("FullScreen.Story"))
         // Your time on a month that is over plays that month's story; on a period going on, the story so far, as before.

@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
@@ -16,6 +17,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFilesPort
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
@@ -24,12 +26,16 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.SettingsStore
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.StatsGraph
+import app.lyrify.tags.NameKind
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.datetime.YearMonth
+import kotlinx.datetime.toJavaYearMonth
 
 /** [UiGraph] on Android: each member forwards to the graphs its screen read before it moved, so what they own stays. */
 class AndroidUiGraph(
@@ -103,6 +109,13 @@ class AndroidUiGraph(
     @Composable
     override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) =
         SelectionHost(selection, list, loaded, ui, sheets, onChange)
+
+    @Composable
+    override fun RecapCard(month: YearMonth, modifier: Modifier) = RecapStartCard(month.toJavaYearMonth(), modifier)
+
+    @Composable
+    override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) =
+        app.lyrify.ui.SameNamesLine(if (tab == LibraryTab.ALBUMS) NameKind.ALBUM else NameKind.ARTIST, library, modifier)
 
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Downloads.answer(context, song, path, yes)
 

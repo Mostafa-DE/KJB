@@ -30,6 +30,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.NoPlaylists
@@ -37,6 +38,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
@@ -58,6 +60,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.YearMonth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -665,6 +668,12 @@ class ChromeTest {
         @Composable
         override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) =
             error("ChromeTest selects nothing")
+
+        @Composable
+        override fun RecapCard(month: YearMonth, modifier: Modifier) = error("ChromeTest shows no recap")
+
+        @Composable
+        override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = error("ChromeTest shows no names")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
     }

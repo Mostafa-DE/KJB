@@ -4,6 +4,7 @@ package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
+import androidx.compose.ui.Modifier
 import app.lyrify.audio.OutputKey
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -12,18 +13,21 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.SettingsStore
 import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.Job
+import kotlinx.datetime.YearMonth
 
 /**
  * What a shared screen asks of the app, one member group per screen that needs it (lyrify-bench handoff/ios/u-plan.md,
@@ -90,6 +94,17 @@ interface UiGraph {
     /** What a page's selection does (Back, its bar of verbs): a slot till U4c, Android's `SelectionHost`. */
     @Composable
     fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit)
+
+    /** The card of [month]'s recap, first on the tab Library opens on ([recapCard]): a slot till U4i, Android's `RecapStartCard`. */
+    @Composable
+    fun RecapCard(month: YearMonth, modifier: Modifier)
+
+    /**
+     * "2 may be the same" over the names of [tab] (Albums or Artists) while [UiFeatures.tagEditing] is on: Android's
+     * NameEdits.kt, which stays in :app with Edit tags.
+     */
+    @Composable
+    fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier)
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)

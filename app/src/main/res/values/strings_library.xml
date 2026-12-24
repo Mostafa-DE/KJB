@@ -9,25 +9,9 @@
         <item quantity="one">song</item>
         <item quantity="other">songs</item>
     </plurals>
-    <plurals name="lib_noun_albums">
-        <item quantity="one">album</item>
-        <item quantity="other">albums</item>
-    </plurals>
-    <plurals name="lib_noun_artists">
-        <item quantity="one">artist</item>
-        <item quantity="other">artists</item>
-    </plurals>
-    <plurals name="lib_noun_folders">
-        <item quantity="one">folder</item>
-        <item quantity="other">folders</item>
-    </plurals>
     <plurals name="lib_noun_playlists">
         <item quantity="one">playlist</item>
         <item quantity="other">playlists</item>
-    </plurals>
-    <plurals name="lib_noun_genres">
-        <item quantity="one">genre</item>
-        <item quantity="other">genres</item>
     </plurals>
     <plurals name="lib_songs">
         <item quantity="one">%d song</item>
@@ -44,8 +28,6 @@
 
     <!-- Sorting -->
     <string name="lib_sort_filter">Sort and filter</string>
-    <string name="lib_sort_albums">Sort albums</string>
-    <string name="lib_sort_artists">Sort artists</string>
     <string name="lib_sort_title">Title</string>
     <string name="lib_sort_track">Track</string>
     <!-- Favourites' songs and a playlist in the order the user put them in, the one the drag handles change. -->

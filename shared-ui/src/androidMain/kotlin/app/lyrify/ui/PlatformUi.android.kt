@@ -202,6 +202,7 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.FOLDER_FILL -> R.drawable.ic_folder_fill
     Glyph.SCHEDULE -> R.drawable.ic_schedule
     Glyph.TIMER_OFF -> R.drawable.ic_timer_off
+    Glyph.CATEGORY -> R.drawable.ic_category
 }
 
 @Composable

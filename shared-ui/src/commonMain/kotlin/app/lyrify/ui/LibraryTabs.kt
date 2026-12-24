@@ -22,10 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
 import app.lyrify.library.Artist
 import app.lyrify.library.Library
 import app.lyrify.library.sortAlbums
@@ -35,8 +32,20 @@ import app.lyrify.player.SourceKind
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.SortAlbums
 import app.lyrify.settings.SortArtists
-import app.lyrify.tags.NameKind
-import kotlinx.datetime.toJavaYearMonth
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.lib_noun_albums
+import app.lyrify.sharedui.lib_noun_artists
+import app.lyrify.sharedui.lib_noun_folders
+import app.lyrify.sharedui.lib_noun_genres
+import app.lyrify.sharedui.lib_songs
+import app.lyrify.sharedui.lib_sort_albums
+import app.lyrify.sharedui.lib_sort_artists
+import app.lyrify.sharedui.lib_unknown_album
+import app.lyrify.sharedui.library_tab_albums
+import app.lyrify.sharedui.library_tab_artists
+import app.lyrify.sharedui.library_tab_folders
+import app.lyrify.sharedui.library_tab_genres
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // Library's tabs that are one list of the library's own: Albums, Artists, Folders and Genres, and what leads each.
@@ -47,13 +56,14 @@ fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Padd
     val nav = LocalNavigator.current
     val playback = rememberPlayback()
     val change = rememberSettingsChange()
+    val graph = LocalUiGraph.current
     val order = ui.settings.library.albumSort
     val reversed = ui.settings.library.albumReversed
     val plays = rememberPlays(order == SortAlbums.PLAY_COUNT || order == SortAlbums.LAST_PLAYED)
     val sorted = rememberSorted(plays, library, order, reversed) { sortAlbums(library.albums, order, reversed, it) }
     val albums = sorted.orEmpty()
     val songs = remember(albums, library) { albums.flatMap { it.songs } + library.unknownAlbum }
-    val source = QueueSource(SourceKind.SONGS, "tab:albums", stringResource(R.string.library_tab_albums))
+    val source = QueueSource(SourceKind.SONGS, "tab:albums", stringResource(Res.string.library_tab_albums))
     val state = rememberLazyGridState()
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
@@ -87,7 +97,7 @@ fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Padd
                     val count = library.albums.size + if (library.unknownAlbum.isEmpty()) 0 else 1
                     ListHeader(
                         count,
-                        pluralStringResource(R.plurals.lib_noun_albums, count),
+                        pluralStringResource(Res.plurals.lib_noun_albums, count),
                         onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
                         onPlay = { playback.play(songs.map { it.ref }, 0, source) },
                         songs = songs.size,
@@ -97,22 +107,22 @@ fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Padd
                     )
                 }
             }
-            item(key = "same", span = { GridItemSpan(maxLineSpan) }, contentType = "same") { SameNamesLine(NameKind.ALBUM, library, rowMotion(reduced)) }
+            if (graph.features.tagEditing) item(key = "same", span = { GridItemSpan(maxLineSpan) }, contentType = "same") { graph.SameNamesLine(LibraryTab.ALBUMS, library, rowMotion(reduced)) }
             items(albums, key = { it.key }, contentType = { "album" }) { album ->
                 AlbumCard(album.title, album.artist, album.songs.firstOrNull(), rowMotion(reduced), favourite = FavouriteTarget.album(album.key)) { nav.open(Page.Album(album.key)) }
             }
             if (library.unknownAlbum.isNotEmpty()) {
                 item(key = "unknown", contentType = "album") {
                     val count = library.unknownAlbum.size
-                    AlbumCard(stringResource(R.string.lib_unknown_album), pluralStringResource(R.plurals.lib_songs, count, count), null, rowMotion(reduced)) { nav.open(Page.UnknownAlbum) }
+                    AlbumCard(stringResource(Res.string.lib_unknown_album), pluralStringResource(Res.plurals.lib_songs, count, plainNumber(count.toLong())), null, rowMotion(reduced)) { nav.open(Page.UnknownAlbum) }
                 }
             }
         }
     }
     if (sorting) {
         SortSheet(
-            stringResource(R.string.lib_sort_albums),
-            SortAlbums.entries.map { it to stringResource(it.words) },
+            stringResource(Res.string.lib_sort_albums),
+            SortAlbums.entries.filter { graph.features.playCounts || it != SortAlbums.PLAY_COUNT && it != SortAlbums.LAST_PLAYED }.map { it to stringResource(it.words) },
             order,
             onSelect = { sort -> if (sort != order) change { it.copy(library = it.library.copy(albumSort = sort, albumReversed = false)) } },
             onDismiss = { sorting = false },
@@ -128,13 +138,14 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
     val nav = LocalNavigator.current
     val playback = rememberPlayback()
     val change = rememberSettingsChange()
+    val graph = LocalUiGraph.current
     val order = ui.settings.library.artistSort
     val reversed = ui.settings.library.artistReversed
     val plays = rememberPlays(order == SortArtists.PLAY_COUNT || order == SortArtists.LAST_PLAYED)
     val sorted = rememberSorted(plays, library, order, reversed) { sortArtists(library.artists, order, reversed, it) }
     val artists = sorted.orEmpty()
     val songs = remember(artists) { artists.flatMap { it.songs }.distinctBy { it.path } }
-    val source = QueueSource(SourceKind.SONGS, "tab:artists", stringResource(R.string.library_tab_artists))
+    val source = QueueSource(SourceKind.SONGS, "tab:artists", stringResource(Res.string.library_tab_artists))
     val state = rememberLazyListState()
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
@@ -157,7 +168,7 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
                 Box(rowMotion(reduced)) {
                     ListHeader(
                         library.artists.size,
-                        pluralStringResource(R.plurals.lib_noun_artists, library.artists.size),
+                        pluralStringResource(Res.plurals.lib_noun_artists, library.artists.size),
                         onShuffle = { playback.shuffle(songs.map { it.ref }, source) },
                         onPlay = { playback.play(songs.map { it.ref }, 0, source) },
                         songs = songs.size,
@@ -166,7 +177,7 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
                     )
                 }
             }
-            item(key = "same", contentType = "same") { SameNamesLine(NameKind.ARTIST, library, rowMotion(reduced).padding(horizontal = ScreenPadding)) }
+            if (graph.features.tagEditing) item(key = "same", contentType = "same") { graph.SameNamesLine(LibraryTab.ARTISTS, library, rowMotion(reduced).padding(horizontal = ScreenPadding)) }
             // Prefixed: an artist named "header" or "same" would take a fixed row's key, and two rows with one key crash the list.
             items(artists, key = { "artist ${it.name}" }, contentType = { "row" }) { artist ->
                 NavRow(artist.name, artistLine(artist), rowMotion(reduced), favourite = FavouriteTarget.artist(artist.name), lead = { ArtistAvatar(artist) }) { nav.open(Page.Artist(artist.name)) }
@@ -175,8 +186,8 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
     }
     if (sorting) {
         SortSheet(
-            stringResource(R.string.lib_sort_artists),
-            SortArtists.entries.map { it to stringResource(it.words) },
+            stringResource(Res.string.lib_sort_artists),
+            SortArtists.entries.filter { graph.features.playCounts || it != SortArtists.PLAY_COUNT && it != SortArtists.LAST_PLAYED }.map { it to stringResource(it.words) },
             order,
             onSelect = { sort -> if (sort != order) change { it.copy(library = it.library.copy(artistSort = sort, artistReversed = false)) } },
             onDismiss = { sorting = false },
@@ -192,7 +203,7 @@ fun FoldersTab(library: Library, head: LibraryHead?, padding: PaddingValues, res
     val playback = rememberPlayback()
     val rows = remember(library) { library.root.rows }
     val songs = library.root.allSongs
-    val source = QueueSource(SourceKind.FOLDER, "", stringResource(R.string.library_tab_folders))
+    val source = QueueSource(SourceKind.FOLDER, "", stringResource(Res.string.library_tab_folders))
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
@@ -203,7 +214,7 @@ fun FoldersTab(library: Library, head: LibraryHead?, padding: PaddingValues, res
             recapCard(LibraryTab.FOLDERS, head)
             huddleFriends(LibraryTab.FOLDERS, head)
             item(key = "header", contentType = "header") {
-                Box(rowMotion(reduced)) { ListHeader(rows.size, pluralStringResource(R.plurals.lib_noun_folders, rows.size), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
+                Box(rowMotion(reduced)) { ListHeader(rows.size, pluralStringResource(Res.plurals.lib_noun_folders, rows.size), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
             }
             folderRows(rows, reduced)
         }
@@ -216,7 +227,7 @@ fun GenresTab(library: Library, head: LibraryHead?, padding: PaddingValues, rese
     val nav = LocalNavigator.current
     val playback = rememberPlayback()
     val songs = remember(library) { library.genres.flatMap { it.songs } }
-    val source = QueueSource(SourceKind.SONGS, "tab:genres", stringResource(R.string.library_tab_genres))
+    val source = QueueSource(SourceKind.SONGS, "tab:genres", stringResource(Res.string.library_tab_genres))
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
@@ -227,20 +238,20 @@ fun GenresTab(library: Library, head: LibraryHead?, padding: PaddingValues, rese
             recapCard(LibraryTab.GENRES, head)
             huddleFriends(LibraryTab.GENRES, head)
             item(key = "header", contentType = "header") {
-                Box(rowMotion(reduced)) { ListHeader(library.genres.size, pluralStringResource(R.plurals.lib_noun_genres, library.genres.size), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
+                Box(rowMotion(reduced)) { ListHeader(library.genres.size, pluralStringResource(Res.plurals.lib_noun_genres, library.genres.size), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
             }
             items(library.genres, key = { "genre ${it.name}" }, contentType = { "row" }) { genre ->
-                NavRow(genre.name, pluralStringResource(R.plurals.lib_songs, genre.songs.size, genre.songs.size), rowMotion(reduced), lead = { Tile(R.drawable.ic_category) }) { nav.open(Page.Genre(genre.name)) }
+                NavRow(genre.name, pluralStringResource(Res.plurals.lib_songs, genre.songs.size, plainNumber(genre.songs.size.toLong())), rowMotion(reduced), lead = { Tile(glyph(Glyph.CATEGORY)) }) { nav.open(Page.Genre(genre.name)) }
             }
         }
     }
 }
 
-/** The recap card ([RecapStartCard]) as the first row of Library's [tab] list while [head] has it there. */
+/** The month's recap card ([UiGraph.RecapCard]) as the first row of Library's [tab] list while [head] has it there. */
 fun LazyListScope.recapCard(tab: LibraryTab, head: LibraryHead) {
     val month = head.recap?.takeIf { tab == head.opensOn } ?: return
     item(key = "recap", contentType = "recap") {
-        RecapStartCard(month.toJavaYearMonth(), rowMotion(LocalReducedMotion.current).padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp, bottom = 4.dp))
+        LocalUiGraph.current.RecapCard(month, rowMotion(LocalReducedMotion.current).padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp, bottom = 4.dp))
     }
 }
 
@@ -248,6 +259,6 @@ fun LazyListScope.recapCard(tab: LibraryTab, head: LibraryHead) {
 fun LazyGridScope.recapCard(tab: LibraryTab, head: LibraryHead) {
     val month = head.recap?.takeIf { tab == head.opensOn } ?: return
     item(key = "recap", span = { GridItemSpan(maxLineSpan) }, contentType = "recap") {
-        RecapStartCard(month.toJavaYearMonth(), rowMotion(LocalReducedMotion.current).padding(top = 8.dp, bottom = 4.dp))
+        LocalUiGraph.current.RecapCard(month, rowMotion(LocalReducedMotion.current).padding(top = 8.dp, bottom = 4.dp))
     }
 }

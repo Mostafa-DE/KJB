@@ -73,4 +73,23 @@
     <string name="lib_this_month">This month</string>
     <string name="lib_no_name">Unnamed</string>
     <string name="lib_mark_synced_short">Synced</string>
+    <string name="lib_sort_albums">Sort albums</string>
+    <string name="lib_sort_artists">Sort artists</string>
+    <string name="lib_unknown_album">Unknown album</string>
+    <plurals name="lib_noun_albums">
+        <item quantity="one">album</item>
+        <item quantity="other">albums</item>
+    </plurals>
+    <plurals name="lib_noun_artists">
+        <item quantity="one">artist</item>
+        <item quantity="other">artists</item>
+    </plurals>
+    <plurals name="lib_noun_folders">
+        <item quantity="one">folder</item>
+        <item quantity="other">folders</item>
+    </plurals>
+    <plurals name="lib_noun_genres">
+        <item quantity="one">genre</item>
+        <item quantity="other">genres</item>
+    </plurals>
 </resources>
