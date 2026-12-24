@@ -106,3 +106,6 @@ tasks.withType<KotlinNativeTest>().configureEach {
     inputs.dir(player).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("playerFixtures")
     environment("SIMCTL_CHILD_KJB_PLAYER_FIXTURES", player.asFile.path)
 }
+
+// Probe only: the library's tests alone.
+tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach { filter.includeTestsMatching("app.lyrify.library.*") }

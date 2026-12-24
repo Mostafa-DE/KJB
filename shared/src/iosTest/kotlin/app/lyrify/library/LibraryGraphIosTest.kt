@@ -31,6 +31,7 @@ import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.key
 import platform.AVFoundation.keySpace
 import platform.AVFoundation.metadata
+import platform.AVFoundation.stringValue
 import platform.AVFoundation.resourceLoader
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURL
@@ -75,6 +76,7 @@ class LibraryGraphIosTest {
         val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(path.toString()), options = null)
         val song = (AvTagReader { asset }.read(path, songs({ _, song, _ -> TagsRead.Read(song) }).single { it.fileName == path.name }, 10_000) as? TagsRead.Read)?.song
         val given = asset.metadata.map { item -> (item as AVMetadataItem).identifier ?: "${item.key()} of ${item.keySpace()}" }
+        println("PROBE ${path.name} $given ${asset.metadata.map { (it as AVMetadataItem).stringValue() }}")
         assertEquals(expected, song?.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, "${path.name}: $given")
     }
 
