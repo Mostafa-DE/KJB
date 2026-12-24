@@ -9,6 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okio.FileSystem
 import okio.IOException
 import okio.Path
 import platform.AVFoundation.AVAssetExportPresetAppleM4A
@@ -154,18 +155,20 @@ internal class MusicImport(private val library: IosLibraryGraph) {
 
     companion object {
         /**
-         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again.
-         * [run] runs an export and gives its error.
+         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again,
+         * also when iOS said it could pass the audio on and then failed. [run] runs an export and gives its error.
          */
         suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
-            val session = listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)
-                .firstNotNullOfOrNull { preset -> AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes } }
-                ?: throw IOException("no export to M4A")
-            session.outputURL = NSURL.fileURLWithPath(to.toString())
-            session.outputFileType = AVFileTypeAppleM4A
-            session.metadata = asset.metadata
-            val error = run(session)
-            if (error != null) throw IOException("export: ${error.localizedDescription}")
+            var error: NSError? = null
+            for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
+                val session = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes } ?: continue
+                session.outputURL = NSURL.fileURLWithPath(to.toString())
+                session.outputFileType = AVFileTypeAppleM4A
+                session.metadata = asset.metadata
+                error = run(session) ?: return
+                FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
+            }
+            throw IOException("export: ${error?.localizedDescription ?: "none to M4A"}")
         }
 
         private suspend fun exported(session: AVAssetExportSession): NSError? {
