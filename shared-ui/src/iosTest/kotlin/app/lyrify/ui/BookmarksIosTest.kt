@@ -12,11 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
@@ -104,18 +105,19 @@ class BookmarksIosTest {
         onNodeWithContentDescription("Change the note at 1:02").performClick()
         waitForIdle()
         onNodeWithText("Bookmark at 1:02").assertExists()
-        onNode(hasSetTextAction()).performTextInput("Kit, ")
+        onNode(hasSetTextAction()).performTextReplacement("Tide out")
         onNodeWithText("Save").performClick()
-        waitForIdle()
-        val noted = extras.state.value.bookmarksOf(song.path).single().note
-        assertEquals(setOf("Kit", "Tide in"), noted.split(", ").toSet())
+        // Saved once the dialog has closed.
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Play from 1:02, Tide out").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf("Tide out"), extras.state.value.bookmarksOf(song.path).map { it.note })
+        onNodeWithText("Bookmark at 1:02").assertDoesNotExist()
         onNodeWithContentDescription("Remove the bookmark at 1:02").performClick()
         waitFor("Bookmark removed")
         assertEquals(emptyList(), extras.state.value.bookmarksOf(song.path))
         onNodeWithText("No bookmarks yet").assertExists()
         onNodeWithText("Undo").performClick()
         waitForIdle()
-        assertEquals(listOf(62_000L to noted), extras.state.value.bookmarksOf(song.path).map { it.positionMs to it.note })
+        assertEquals(listOf(62_000L to "Tide out"), extras.state.value.bookmarksOf(song.path).map { it.positionMs to it.note })
     }
 
     @Test
@@ -131,6 +133,11 @@ class BookmarksIosTest {
         assertEquals(1 to listOf("jumpTo ${song.path} 62000"), closed to player.taps)
         onNodeWithContentDescription("Remove the bookmark at 1:02").performClick()
         waitFor("No bookmarks yet")
+        // In the sheet, the slot on top.
+        waitFor("Undo")
+        onNodeWithText("Undo").performClick()
+        waitForIdle()
+        assertEquals(listOf(62_000L), extras.state.value.bookmarksOf(song.path).map { it.positionMs })
     }
 
     @Test

@@ -21,7 +21,10 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -500,22 +503,40 @@ class PlayerExtrasRowTest {
     @Test
     fun aBookmarkInTheSongSheetPlaysItsSongFromThereInsideTheQueuePlaying() {
         var closed = 0
+        bookmarkPlays({ Column { SongBookmarks(seed.ref) { closed++ } } })
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun aBookmarkInToolsPlaysItsSongFromThereAndItsSongsLengthIsAtItsArtistsLinesEnd() = bookmarkPlays({ BookmarksPage {} }) {
+        val artist = compose.onNodeWithText(seed.artist!!, useUnmergedTree = true).getBoundsInRoot()
+        val length = compose.onNode(hasText("3:20") and hasAnySibling(hasText(seed.artist!!)), useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("the length ${length.left} starts after the artist ${artist.right}", length.left >= artist.right)
+        assertEquals("on the same line", (artist.top + artist.bottom).value / 2, (length.top + length.bottom).value / 2, 2f)
+    }
+
+    /** [bookmarks] over the real player, with [seed]'s bookmark at 1:02 in them, for [check]; then a tap on it plays [seed] from there, in the queue playing. */
+    private fun bookmarkPlays(bookmarks: @Composable () -> Unit, check: () -> Unit = {}) {
         // Its play asks the session's controller: here the service binds to nothing (ReorderHandleTest), else media3 gets a null name.
         shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
-        player(Suggested.AUTOPLAY) { Column { SongBookmarks(seed.ref) { closed++ } } }
+        player(Suggested.AUTOPLAY, bookmarks)
         val core = PlayerGraph.core(compose.activity)
         val extras = PlayerGraph.extras(compose.activity)
         val before = extras.state.value
         val queue = core.book.value.currentId
         try {
             compose.runOnUiThread { extras.change { it.withBookmark(seed.ref, 62_000, "Tide in")!!.first } }
-            compose.waitForIdle()
-            compose.onNodeWithContentDescription(sharedWords("bookmark_play_from", "1:02", "Tide in")).performClick()
-            compose.waitUntil(10_000) { core.book.value.current?.let { it.items[it.index].song.path } == seed.path }
+            val mark = sharedWords("bookmark_play_from", "1:02", "Tide in")
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(mark).fetchSemanticsNodes().isNotEmpty() }
+            check()
+            compose.onNodeWithContentDescription(mark).performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                core.book.value.current?.let { it.items[it.index].song.path } == seed.path
+            }
             assertEquals(queue, core.book.value.currentId)
             assertEquals(62_000L, core.book.value.current?.positionMs)
             assertEquals(seed.path, extras.jumpingTo)
-            assertEquals(1, closed)
         } finally {
             compose.runOnUiThread {
                 extras.change { before }
