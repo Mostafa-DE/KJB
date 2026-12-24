@@ -31,6 +31,29 @@ interface Phone {
 }
 
 /**
+ * The Camp live on this phone, as [PhoneStates] keeps KJB running for it while the player is silent (state-table.md 2b). When
+ * the silent sound that does so runs is [PhoneStates]' to say, how it is made the Camp's.
+ */
+@HiddenFromObjC
+interface CampHold {
+    /** The Camp is live here and the player silent: true as soon as a pause is made, false once a hold reached its cap. */
+    val holds: Boolean
+
+    fun front(on: Boolean)
+
+    /** The silent sound plays, begun now or already on, the session KJB's by then; false when it did not start. */
+    fun start(): Boolean
+
+    fun stop()
+
+    /** What the Camp's last jobs here need of the background task ([callOutlived]). */
+    val spareMs: Long
+
+    /** A call outlives the background task: a host's Camp ends or goes to a member before KJB is suspended. */
+    suspend fun callOutlived()
+}
+
+/**
  * What the phone's notices do to the [engine]: calls, outputs that come and go, a media services reset, and leaving the
  * front (i-plan.md, I3e). [player] is the player's Play and Pause, [rebuild] its new graph, [refused] tells the person that
  * a call holds the sound (S-12). Every call on the main thread.
@@ -45,6 +68,7 @@ class PhoneStates(
     private val refused: () -> Unit,
     private val nowMs: () -> Long,
     private val log: (String) -> Unit,
+    private val camp: CampHold? = null,
 ) {
     /** Who made the last pause. */
     var pausedFor: PausedBy = PausedBy.USER
@@ -89,6 +113,21 @@ class PhoneStates(
         held = false
         pause(PausedBy.USER)
     }
+
+    /** The Camp's own Play, or its held start let go: false, and nothing told to the person, while a call holds the sound. */
+    fun campPlay(): Boolean = false
+
+    /** The Camp's own Pause (paused for everyone): in a call its end plays nothing then, but the Camp may. */
+    fun campPause() = Unit
+
+    /** [CampHold.holds] turned true. */
+    fun holdBegan() = Unit
+
+    /** [CampHold.holds] turned false and nothing plays: the Camp ended, KJB left it, or the hold reached its cap. */
+    fun holdEnded() = Unit
+
+    /** iOS ends the background task before its time. */
+    fun taskExpired() = Unit
 
     /** A call or Siri began, or, [outputLost], iOS tells headphones out this way too (from iOS 17). */
     fun interruptionBegan(outputLost: Boolean) {
