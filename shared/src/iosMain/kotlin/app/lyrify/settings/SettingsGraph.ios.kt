@@ -33,7 +33,7 @@ object IosSettings {
         val (store, _) = made ?: folder().let { kjb ->
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             OkioSettingsFiles(FileSystem.SYSTEM, kjb / "datastore" / "settings.json", kjb, scope, { Clock.System.now().toEpochMilliseconds() }, phoneLog) to scope
-        }.also { made = it }
+        }
         store
     }
 
