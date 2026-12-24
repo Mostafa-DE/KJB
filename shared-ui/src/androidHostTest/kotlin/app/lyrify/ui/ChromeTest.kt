@@ -39,6 +39,7 @@ import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
@@ -760,6 +761,9 @@ class ChromeTest {
 
         @Composable
         override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
 
         @Composable
         override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) = error("ChromeTest shows no Library")

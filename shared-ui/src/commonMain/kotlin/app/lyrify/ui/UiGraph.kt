@@ -21,6 +21,7 @@ import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -183,6 +184,10 @@ interface UiGraph {
      */
     @Composable
     fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit
+
+    /** Export, a row of a playlist's "⋯", closing the menu: placed and asked as [rememberPlaylistFileRows], a slot till U4k. */
+    @Composable
+    fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit
 
     /** While the songs are read, nothing; when they cannot be, why, and what this phone's user can do about it. */
     @Composable

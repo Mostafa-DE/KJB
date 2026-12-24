@@ -383,7 +383,7 @@ class SongMenuSheetTest {
         compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
         compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(text(R.string.stats_not_played)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasText(sharedWords("lib_info_plays")) and hasText(text(R.string.stats_not_played))).assertExists()
-        compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(text(R.string.stats_never))).assertExists()
+        compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(sharedWords("stats_never"))).assertExists()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -400,7 +400,7 @@ class SongMenuSheetTest {
             val times = compose.activity.resources.getQuantityString(R.plurals.stats_played_times, 3, "3")
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(times).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText(sharedWords("lib_info_plays")) and hasText(times)).assertExists()
-            compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(text(R.string.stats_yesterday))).assertExists()
+            compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(sharedWords("stats_yesterday"))).assertExists()
         } finally {
             made.set(StatsGraph, before)
         }

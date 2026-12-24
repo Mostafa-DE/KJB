@@ -914,7 +914,7 @@ class AppShellTest {
     /** Council u7 (2026-12-02): Back during a playlist's delete, then the delete's own Back, left a second page. */
     @Test
     fun `a deleted playlist goes back only from its own page on top`() {
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val collections = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
         val delete = collections.substringAfter("val deleted = actions.delete(playlist)").substringBefore("toasts.say(deleted)")
         assertTrue(delete.contains("nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)"))
     }

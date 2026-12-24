@@ -26,6 +26,7 @@ import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -269,6 +270,10 @@ internal object IosUiGraph : UiGraph {
     /** Never asked till U4k: no playlist files on the iPhone. */
     @Composable
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = {}
+
+    /** Never asked: [UiFeatures.backupFiles] is off. */
+    @Composable
+    override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit = { _, _ -> }
 
     /** No way out to offer: KJB's own folder needs no access the user gives. */
     @Composable

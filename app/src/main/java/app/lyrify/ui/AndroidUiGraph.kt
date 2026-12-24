@@ -28,6 +28,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -166,6 +167,12 @@ class AndroidUiGraph(
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit {
         val m3u = rememberM3uActions()
         return { close -> PlaylistsM3uRows(m3u, close) }
+    }
+
+    @Composable
+    override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit {
+        val m3u = rememberM3uActions()
+        return { playlist, close -> PlaylistExportRow(m3u, playlist, close) }
     }
 
     @Composable
