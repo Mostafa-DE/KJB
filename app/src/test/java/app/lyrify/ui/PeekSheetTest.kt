@@ -59,6 +59,7 @@ import app.lyrify.huddle.JdbcHuddleLog
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.PastFriend
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.SongFile
@@ -449,8 +450,8 @@ class PeekSheetTest {
         readAgain()
         compose.waitForIdle()
         assertEquals(1, count("Rename"))
-        // Wren, the only friend, really gone.
-        runBlocking { assertTrue(files.change { it.copy(friends = emptyList()) }) }
+        // Wren, the only friend, really gone: a past friend, whose sheet closes all the same.
+        runBlocking { assertTrue(files.change { it.copy(friends = emptyList(), past = listOf(PastFriend(wren.id, "Wren", leftAt = 1))) }) }
         compose.runOnIdle { assertNull(sheet) }
     }
 
