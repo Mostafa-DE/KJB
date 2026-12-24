@@ -140,7 +140,7 @@ fun rememberLibraryUi(): LibraryUi? {
     val playlists by remember(graph) { graph.playlists.state }.collectAsStateWithLifecycle(PlaylistsState())
     val ledger = LocalLedger.current
     val stored = settings ?: return null
-    val read = remember(graph, stored) { if (graph.features.playCounts) stored else stored.copy(library = stored.library.withoutPlays()) }
+    val read = remember(graph, stored) { stored.copy(library = stored.library.shownWith(graph.features)) }
     return remember(state, read, playlists, ledger) { LibraryUi(state, read, playlists, ledger) }
 }
 
