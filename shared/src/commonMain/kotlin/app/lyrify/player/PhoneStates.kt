@@ -210,6 +210,8 @@ class PhoneStates(
         yields = true
         resumes = engine.playWhenReady
         camp?.stop()
+        // Nothing calls the engine in a call on the Camp's silence, and iOS may tell before it stops the graph.
+        engine.rest()
         limit = scope.launch {
             delay(FollowPort.SUPPRESS_LIMIT_MS)
             if (engine.playWhenReady) pause(PausedBy.PHONE)
