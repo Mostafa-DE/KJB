@@ -269,7 +269,7 @@ sealed interface FullScreen {
     @Serializable @SerialName("player")
     data object Player : FullScreen
 
-    /** Full lyrics, from the player (LyricsViews.kt, P3). */
+    /** Full lyrics, from the player (FullLyrics.kt, P3). */
     @Serializable @SerialName("fullLyrics")
     data object FullLyrics : FullScreen
 

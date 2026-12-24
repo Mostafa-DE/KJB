@@ -7,11 +7,15 @@ import android.content.res.Resources
 import android.media.MediaRouter2
 import android.os.Build
 import android.provider.Settings as SystemSettings
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
@@ -19,6 +23,7 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
+import app.lyrify.data.LedgerEntry
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -38,6 +43,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.search.LyricsSearch
 import app.lyrify.library.search.RecentSearches
 import app.lyrify.library.search.SearchGraph
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -70,6 +76,7 @@ class AndroidUiGraph(
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
         books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
+        lyricsLookup = true,
     )
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
@@ -161,6 +168,31 @@ class AndroidUiGraph(
 
     @Composable
     override fun rememberWhyThis(ui: PlayerUi): WhyThis = app.lyrify.ui.rememberWhyThis(ui)
+
+    @Composable
+    override fun SelectableLyrics(
+        lines: List<String>,
+        style: TextStyle,
+        align: TextAlign,
+        gap: Dp,
+        padding: PaddingValues,
+        ui: PlayerUi,
+        entry: LedgerEntry?,
+        quote: MutableState<Quote?>,
+        enabled: Boolean,
+        fade: Boolean,
+        held: HeldLine?,
+        onDone: (() -> Unit)?,
+    ) = app.lyrify.ui.SelectableLyrics(lines, style, align, gap, padding, ui, entry, quote, enabled, fade, held, onDone)
+
+    @Composable
+    override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = app.lyrify.ui.rememberSongLyrics(path, entries, book)
+
+    @Composable
+    override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = app.lyrify.ui.LyricsSearchSheet(track, onDismiss)
+
+    @Composable
+    override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = app.lyrify.ui.QuoteSheet(quote, onDismiss)
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 

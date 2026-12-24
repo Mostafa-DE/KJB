@@ -144,7 +144,7 @@ fun rememberLibraryUi(): LibraryUi? {
     return remember(state, read, playlists, ledger) { LibraryUi(state, read, playlists, ledger) }
 }
 
-/** The settings now; the defaults while they are read (Insights, Huddle, Suggestions' screens and sheets). */
+/** The settings now; the defaults while they are read (Insights, Huddle, Suggestions' screens and sheets, full lyrics and "Aa"). */
 @Composable
 fun rememberSettings(): Settings {
     val graph = LocalUiGraph.current

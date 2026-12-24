@@ -18,4 +18,5 @@
     <string name="book_marked">Marked as book</string>
     <string name="book_unmarked">Back to music</string>
     <string name="book_looks_like">This looks like a book.</string>
+    <string name="book_no_lyrics">No lyrics for books</string>
 </resources>

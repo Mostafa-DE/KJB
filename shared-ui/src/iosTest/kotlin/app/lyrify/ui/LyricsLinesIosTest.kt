@@ -1,0 +1,101 @@
+package app.lyrify.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import app.lyrify.library.SongRef
+import app.lyrify.lyrics.LrcLine
+import app.lyrify.player.PlayerUi
+import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
+import app.lyrify.player.Repeat
+import app.lyrify.player.SongsTabSource
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** The lyrics' lines on the iPhone (U3f-3): the line playing at its place, a tap and a hold on a line, and plain lyrics. */
+@OptIn(ExperimentalTestApi::class)
+class LyricsLinesIosTest {
+    private val lines = (0 until 60).map { LrcLine(it * 4_000L, "Lantern line $it") }
+    private val tapped = mutableListOf<LrcLine>()
+    private var position by mutableLongStateOf(160_500L)
+
+    private val ui: PlayerUi = run {
+        val item = QueueItem(1, SongRef("Music/Wren - Paper Lantern.flac"))
+        val queue = Queue("q1", SongsTabSource, listOf(item))
+        PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, null, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 240_000, repeat = Repeat.OFF, library = null)
+    }
+
+    private fun ComposeUiTest.show(content: @Composable () -> Unit) = setContent {
+        CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
+            LyrifyTheme { Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) { content() } }
+        }
+    }
+
+    @Composable
+    private fun Synced(lines: List<LrcLine>) =
+        SyncedLyrics(lines, { position }, playing = false, enabled = true, PanelLine, PanelFrame, ui = ui, entry = null, quote = remember { mutableStateOf(null) }) { tapped += it }
+
+    private fun ComposeUiTest.fromTheAnchor(words: String): Float {
+        val box = onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot
+        return onNodeWithText(words).fetchSemanticsNode().boundsInRoot.center.y - box.top - box.height * PanelFrame.anchor
+    }
+
+    @Test
+    fun aTapOnALineGoesThereAndAHoldGoesStraightBackToTheLines() = runComposeUiTest {
+        show { Synced(lines) }
+        waitForIdle()
+        onNodeWithContentDescription("2:44, Lantern line 41").performClick()
+        assertEquals(listOf(lines[41]), tapped)
+        onNodeWithContentDescription("2:44, Lantern line 41").performTouchInput { longClick() }
+        waitForIdle()
+        onNodeWithContentDescription("2:44, Lantern line 41").assertExists()
+        assertEquals(1, tapped.size)
+    }
+
+    @Test
+    fun rightToLeftLinesAtTextTwiceTheSizeKeepTheLinePlayingAtItsPlace() = runComposeUiTest {
+        val words = { line: Int -> "\u0641\u0648\u0642 \u0632\u062C\u0627\u062C \u0627\u0644\u0645\u064A\u0646\u0627\u0621 \u0627\u0644\u0647\u0627\u062F\u0626 \u0633\u0637\u0631 $line" }
+        val arabic = lines.mapIndexed { at, line -> line.copy(text = words(at)) }
+        show {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, LocalDensity provides Density(LocalDensity.current.density, 2f)) { Synced(arabic) }
+        }
+        waitForIdle()
+        assertEquals(0f, fromTheAnchor(words(40)), 2f)
+        position = 164_500L
+        waitForIdle()
+        assertEquals(0f, fromTheAnchor(words(41)), 2f)
+    }
+
+    @Test
+    fun plainLyricsShowEveryLine() = runComposeUiTest {
+        show { StillLyrics(listOf("Paper lanterns rise", "Over the harbour glass"), PanelStill, PaddingValues(16.dp), ui, entry = null, quote = remember { mutableStateOf(null) }) }
+        onNodeWithText("Paper lanterns rise").assertExists()
+        onNodeWithText("Over the harbour glass").assertExists()
+    }
+}

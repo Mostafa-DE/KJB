@@ -254,7 +254,7 @@ class ThemeTokensTest {
         assertTrue(Regex("color = Color\\.Transparent,\\s*(//[^\\n]*\\s*)?contentColor = MaterialTheme\\.colorScheme\\.onBackground,").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/AppShell.kt").readText()))
         listOf(LightColors, DarkColors).forEach { scheme -> assertTrue(contrast(scheme.onBackground, scheme.background) >= 4.5f) }
         // And "Aa", on the lyrics panel and on full lyrics, is one button in the surface's own ink.
-        assertTrue(source("LyricsViews.kt").contains("Text(\"Aa\", style = AaLetters, color = MaterialTheme.colorScheme.onSurface)"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/FullLyrics.kt").readText().contains("Text(\"Aa\", style = AaLetters, color = MaterialTheme.colorScheme.onSurface)"))
         assertTrue(source("PlayerScreen.kt").contains("AaButton(enabled)"))
         listOf(LightColors, DarkColors).forEach { scheme -> assertTrue(contrast(scheme.onSurface, scheme.surfaceContainerLow) >= 4.5f) }
     }
