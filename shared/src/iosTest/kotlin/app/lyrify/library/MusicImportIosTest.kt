@@ -20,8 +20,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import platform.AVFoundation.AVAssetExportPresetAppleM4A
+import platform.AVFoundation.AVAssetExportPresetPassthrough
 import platform.AVFoundation.AVErrorDiskFull
 import platform.AVFoundation.AVErrorOperationInterrupted
+import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
 import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVURLAsset
@@ -213,6 +216,50 @@ class MusicImportIosTest {
     }
 
     @Test
+    fun `an export that iOS says it can pass through and then fails is encoded instead`() = runBlocking {
+        val to = temporary / "Tide Bell.m4a"
+        val tried = mutableListOf<String>()
+        suspend fun export(works: String?) = MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), to) { session ->
+            assertFalse(FileSystem.SYSTEM.exists(to), "iOS writes over no file")
+            FileSystem.SYSTEM.write(to) { writeUtf8(session.presetName) }
+            tried += session.presetName
+            if (session.presetName == works) null else NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+        }
+
+        export(works = AVAssetExportPresetPassthrough)
+        assertEquals(listOf(AVAssetExportPresetPassthrough), tried)
+        FileSystem.SYSTEM.delete(to)
+
+        tried.clear()
+        export(works = AVAssetExportPresetAppleM4A)
+        assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A), tried)
+        assertEquals(AVAssetExportPresetAppleM4A, FileSystem.SYSTEM.read(to) { readUtf8() })
+        FileSystem.SYSTEM.delete(to)
+
+        tried.clear()
+        assertFailsWith<IOException> { export(works = null) }
+        assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A), tried)
+        assertFalse(FileSystem.SYSTEM.exists(to))
+    }
+
+    @Test
+    fun `an export that is stopped is not tried another way`() = runBlocking {
+        var runs = 0
+        val waiting = CompletableDeferred<Unit>()
+        val running = launch {
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), temporary / "Tide Bell.m4a") {
+                runs++
+                waiting.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        withTimeout(10.seconds) { waiting.await() }
+        withTimeout(10.seconds) { running.cancelAndJoin() }
+
+        assertEquals(1, runs)
+    }
+
+    @Test
     fun `a song exported again is already there`() = runBlocking {
         for (name in listOf("northbound-tide.m4a", "paper-comet-v23.mp3")) {
             val picked = listOf(Picked("1", "$name.m4a") { path -> MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null), path) })
@@ -292,27 +339,27 @@ class MusicImportIosTest {
     private suspend fun MusicImport.ended(): Adding? = withTimeout(10.seconds) { adding.first { it is Adding.Ended } }
 
     @Test
-    fun `an export that iOS cut off runs once more and any other fails at once`() = runBlocking {
+    fun `an export that iOS cut off runs once more and neither that nor a full phone is encoded`() = runBlocking {
         val to = temporary / "cut.m4a"
-        suspend fun runs(code: Long): Pair<Int, IOException> {
-            var runs = 0
+        suspend fun runs(code: Long): Pair<List<String>, IOException> {
+            val runs = mutableListOf<String>()
             val thrown = assertFailsWith<IOException> {
-                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), to) {
+                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), to) { session ->
                     assertFalse(FileSystem.SYSTEM.exists(to))
                     FileSystem.SYSTEM.write(to) { writeUtf8("half") }
-                    runs++
+                    runs += session.presetName
                     NSError.errorWithDomain(AVFoundationErrorDomain, code, null)
                 }
             }
-            FileSystem.SYSTEM.delete(to)
+            assertFalse(FileSystem.SYSTEM.exists(to))
             return runs to thrown
         }
 
-        assertEquals(2, runs(AVErrorOperationInterrupted).first)
-        val (unknown, plain) = runs(AVErrorUnknown)
-        assertEquals(1, unknown)
-        assertFalse(plain is NoRoomException)
-        assertTrue(runs(AVErrorDiskFull).second is NoRoomException)
+        assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetPassthrough), runs(AVErrorOperationInterrupted).first)
+        assertFalse(runs(AVErrorUnknown).second is NoRoomException)
+        val (full, noRoom) = runs(AVErrorDiskFull)
+        assertEquals(listOf(AVAssetExportPresetPassthrough), full)
+        assertTrue(noRoom is NoRoomException)
     }
 
     @Test
