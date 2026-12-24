@@ -5,11 +5,16 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -228,6 +233,30 @@ class SongMenuSheetTest {
         compose.onNodeWithText(text(R.string.share)).performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun withNoSongSheetsARowHasNoMoreAndAHoldPicksNothing() {
+        val app = uiGraph
+        var sheets by mutableStateOf(true)
+        compose.setContent {
+            val graph = remember(sheets) {
+                object : UiGraph by app {
+                    override val features = app.features.copy(songSheets = sheets)
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell { SongListFrame(ui, listOf(lantern, bell), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }) { list -> songRows(list) } }
+            }
+        }
+        fun holds() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes().size
+        fun mores() = compose.onAllNodesWithContentDescription(sharedWords("lib_more_for", "Tide Bell")).fetchSemanticsNodes().size
+        compose.waitForIdle()
+        assertEquals(1 to 2, mores() to holds())
+        sheets = false
+        compose.waitForIdle()
+        assertEquals(0 to 0, mores() to holds())
+        compose.onNodeWithContentDescription("Tide Bell", substring = true).assertExists()
     }
 
     /** The songs as a list page shows them, with its song sheets. */

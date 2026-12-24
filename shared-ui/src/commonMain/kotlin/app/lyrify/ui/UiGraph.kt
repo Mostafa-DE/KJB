@@ -163,6 +163,8 @@ data class UiFeatures(
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played. */
     val playCounts: Boolean,
+    /** The song sheet, Add to and a selection's verbs: off on the iPhone till U4c brings them. */
+    val songSheets: Boolean,
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's. */
     val otherPlayers: Boolean,
 ) {
