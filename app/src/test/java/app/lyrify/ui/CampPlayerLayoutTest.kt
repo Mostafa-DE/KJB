@@ -2349,12 +2349,13 @@ class CampPlayerLayoutTest {
         val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LYRICS_LEVEL)
         fun friends(vararg friends: Friend) {
             runBlocking { assertTrue(storage.change { it.copy(friends = friends.toList()) }) }
-            compose.waitForIdle()
+            compose.waitForIdleAnyTime()
         }
         try {
             friends(kit)
             player()
             camp(member)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_react"))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription(sharedWords("camp_react")).performClick()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertExists()
             friends(kit.copy(level = Messages.LYRICS_LEVEL - 1))
@@ -3015,7 +3016,7 @@ class CampPlayerLayoutTest {
     /** The app's Camp as this phone sees it, set as its own changes set it: the Camp lives on past the test, so it ends out of one. */
     private fun camp(view: CampView) {
         HuddleGraph.camp(compose.activity).putView(view)
-        compose.waitForIdle()
+        compose.waitForIdleAnyTime()
     }
 
     /** A phone with Android's [navigation] bar and [gestures] area at its foot, drawn edge to edge as KJB is. */
@@ -3037,7 +3038,7 @@ class CampPlayerLayoutTest {
     /** The app's song files' streams on a full disk, as its fetches set them: the files live on past the test, so it ends with none. */
     private fun streaming(streams: Map<String, String>) {
         HuddleGraph.files(compose.activity).putStreaming(streams)
-        compose.waitForIdle()
+        compose.waitForIdleAnyTime()
     }
 
     /**
@@ -3046,33 +3047,24 @@ class CampPlayerLayoutTest {
      */
     private fun temporary(fileId: String, hash: String) {
         val file = SongFile(hash, "mp3", fileId, "huddle.example", 4_000_000, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
-        book(listOf(IncomingFile(fileId, null, lantern, file, FileStage.WAITING, at = System.currentTimeMillis(), temporary = true)))
+        incoming(mapOf(fileId to IncomingFile(fileId, null, lantern, file, FileStage.WAITING, at = System.currentTimeMillis(), temporary = true)))
     }
 
     /**
-     * The app's song files' book holding [incoming], written as its changes write it: the files live on past the test, so
-     * it ends with none. The app's own start of its song files, once as they are made, drops a Camp's temporary copies: set
-     * again till it ran.
+     * The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. The
+     * app's start of them, once as they are made, drops a Camp's temporary copies and rows with no time (at = 0), so they
+     * are set once it ran.
      */
-    private fun book(incoming: List<IncomingFile>) {
-        val files = HuddleGraph.files(compose.activity)
-        Thread.sleep(BOOK_SETTLE_MS)
-        repeat(BOOK_TRIES) {
-            runBlocking { files.putIncoming(incoming) }
-            // Twice, apart: the start may come in between.
-            repeat(2) {
-                Thread.sleep(BOOK_SETTLE_MS)
-                compose.waitForIdle()
-            }
-            if (files.incoming.value.keys == incoming.mapTo(HashSet()) { it.fileId }) return
-        }
-        error("the book was not set")
-    }
-
-    /** The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. */
     private fun incoming(files: Map<String, IncomingFile>) {
-        runBlocking { HuddleGraph.files(compose.activity).putIncoming(files.values.toList()) }
-        compose.waitForIdle()
+        val graph = HuddleGraph.files(compose.activity)
+        compose.waitUntil("the start of the app's song files", 30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            HuddleGraph.filesStart?.isCompleted == true
+        }
+        val unread = SongFiles::class.java.getDeclaredField("unstarted").apply { isAccessible = true }.getBoolean(graph)
+        assertFalse("the song files' start ended without having read their book: it would run again and drop these", unread || HuddleGraph.filesStart!!.isCancelled)
+        runBlocking { graph.putIncoming(files.values.toList()) }
+        compose.waitForIdleAnyTime()
     }
 
     /** Sense audit M-7: a live Camp plays at its own speed and never moves to or loops a part (PlaybackExtras.kt). */
@@ -3105,7 +3097,7 @@ class CampPlayerLayoutTest {
     fun outOfTheCamp() {
         camp(CampView())
         streaming(emptyMap())
-        book(emptyList())
+        incoming(emptyMap())
     }
 
     @Test
@@ -3618,6 +3610,7 @@ class CampPlayerLayoutTest {
         inTheAppsCamp(listOf(friend)) { moments ->
             camp(hosting)
             compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
             compose.onNode(hasText(sharedWords("camp_pass_to", "Auk")) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(5_000) {
@@ -3669,6 +3662,7 @@ class CampPlayerLayoutTest {
     private fun passTheMicSaysNothing() {
         val activity = compose.activity
         compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
         compose.onNode(hasText(sharedWords("camp_pass_to", "Auk")) and hasClickAction()).performScrollTo().performClick()
         saysNothing()
@@ -3765,6 +3759,7 @@ class CampPlayerLayoutTest {
         inTheAppsCamp(listOf(kit)) { moments ->
             camp(member.copy(state = state.copy(members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
             compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Members) {} } }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(sharedWords("camp_drink")) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText(sharedWords("camp_drink")) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(sharedWords("camp_drink_back")) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText("Wren") and hasText("${activity.getString(R.string.camp_you)} · ${sharedWords("camp_drink")}")).assertExists()
@@ -3807,11 +3802,11 @@ class CampPlayerLayoutTest {
         val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
         inTheAppsCamp(listOf(kit)) {
             compose.setContent { Shell(1f) { CampRow(member, ui(own), onQueue = {}, onLibrary = {}, onMore = {}, onEnd = {}) } }
-            compose.onNodeWithContentDescription(sharedWords("camp_suggest_song")).assertExists()
-        }
-        inTheAppsCamp(listOf(kit.copy(level = Messages.CAMP_LEVEL))) {
-            compose.waitForIdle()
-            compose.onNodeWithContentDescription(sharedWords("camp_suggest_song")).assertDoesNotExist()
+            // Huddle's friends reach the row after its first frame.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_suggest_song"))).fetchSemanticsNodes().size == 1 }
+            val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleStorage
+            runBlocking { assertTrue(storage.change { it.copy(friends = listOf(kit.copy(level = Messages.CAMP_LEVEL))) }) }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_suggest_song"))).fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithContentDescription(activity.getString(R.string.nav_library)).assertExists()
         }
     }
@@ -4779,7 +4774,7 @@ class CampPlayerLayoutTest {
             runBlocking { withTimeout(30.seconds) { assertTrue(storage.change { it.copy(name = "Wren", self = "s-wren", friends = friends) }) } }
             val sent = SystemClock.elapsedRealtimeNanos()
             assertTrue(clock.add(ClockSample(sent, System.currentTimeMillis().toDouble(), sent + 1_000_000)))
-            compose.waitForIdle()
+            compose.waitForIdleAnyTime()
             test(moments)
         } finally {
             creating.complete(Unit)
@@ -5042,7 +5037,5 @@ class CampPlayerLayoutTest {
         // A Camp's id as KJB makes them, 22 base64url characters: a message that names another reads as none.
         const val CAMP_ID = "Camp-made-up-for-tests"
         val PARTS = listOf("the cover", "the title", "the progress bar", "Play", "the heart")
-        const val BOOK_TRIES = 5
-        const val BOOK_SETTLE_MS = 200L
     }
 }
