@@ -74,6 +74,7 @@ class PlayerGraphIosTest {
     @Test
     fun `Repeat all goes round to the first song and Repeat off ends the queue after it`() {
         val player = player()
+        until("the queues read") { player.core.ready.value }
         player.core.setRepeat(Repeat.ALL)
         player.playBoth()
         until("in the second song") { player.engine.index == 1 }
