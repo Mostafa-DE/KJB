@@ -41,6 +41,8 @@ targets:
         KJBHuddleHost: kjb-huddle.up.railway.app
         KJBHuddleDomain: huddle.kjb.mostafade.com
         UILaunchScreen: {}
+        # Music plays on with KJB in the background or the phone locked.
+        UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # Compose Multiplatform needs it (F-K16).
         CADisableMinimumFrameDurationOnPhone: true
