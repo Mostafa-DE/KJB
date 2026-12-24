@@ -68,7 +68,6 @@
     <string name="insights_recap_none_text">Nothing was played in %1$s, so there is no recap. Earlier months stay in Insights.</string>
     <string name="insights_close">Close</string>
     <string name="insights_share">Share as a picture</string>
-    <string name="insights_share_failed">Couldn\'t make the picture</string>
     <string name="insights_top_artist">Top artist: %1$s</string>
     <string name="insights_picture_footer">Made with KJB</string>
 

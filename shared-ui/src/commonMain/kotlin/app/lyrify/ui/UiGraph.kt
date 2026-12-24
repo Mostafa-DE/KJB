@@ -176,9 +176,6 @@ interface UiGraph {
     /** Song info of the song at [path] opened from the player, for what the user looks at. */
     fun songOpened(path: String)
 
-    /** The phone's share sheet with [songs]' files, each named by [title]; what stopped it is said in a toast. */
-    suspend fun shareSongs(songs: List<Song>, title: (Song) -> String)
-
     /** "Play on": the phone's own output picker (the phone, Bluetooth speakers and headphones); false when none opened. */
     fun playOn(): Boolean
 
@@ -219,6 +216,12 @@ data class RecapDue(val month: YearMonth?)
 interface ShareSheet {
     /** Opens the sheet with [text] for any chat app; false when it could not open. */
     fun shareText(text: String): Boolean
+
+    /**
+     * Opens the sheet with [songs]' files, each found again now; [title]: a song's name, where the phone's sheet shows one
+     * beside the file's. How it went is the caller's to say ([say]).
+     */
+    suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared
 }
 
 /** The trash sheets [UiGraph.rememberTrashSheets] placed: [open] while one shows; [show] asks to move [songs] to the trash. */

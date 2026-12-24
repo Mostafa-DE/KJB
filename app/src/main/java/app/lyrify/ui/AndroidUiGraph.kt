@@ -56,9 +56,9 @@ import kotlinx.datetime.toJavaYearMonth
 /** [UiGraph] on Android: each member forwards to the graphs its screen read before it moved, so what they own stays. */
 class AndroidUiGraph(
     private val context: Context,
-    // Unread: other branches still pass it. It goes once the U3 and U4 lanes have landed.
+    // Both unread: other branches still pass them. They go once the U3 and U4 lanes have landed.
     resources: Resources,
-    private val toasts: ToastState,
+    toasts: ToastState,
 ) : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
@@ -143,8 +143,6 @@ class AndroidUiGraph(
 
     override fun songOpened(path: String) = StatsGraph.interactions(context).opened(Target(TargetKind.SONG, path))
 
-    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) = toasts.say(context.resources, shareSongs(context, songs, title))
-
     /** On Android 14 and later the system's switcher; before, the settings panel for media output, else Bluetooth settings. No Cast library. */
     override fun playOn(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && MediaRouter2.getInstance(context).showSystemOutputSwitcher()) return true
@@ -184,6 +182,8 @@ class AndroidUiGraph(
 
     override val shareSheet: ShareSheet = object : ShareSheet {
         override fun shareText(text: String): Boolean = shareMessage(context, text) == Shared.Opened
+
+        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = shareSongs(context, songs, title)
     }
 
     override fun copyText(label: String, text: String): Boolean {

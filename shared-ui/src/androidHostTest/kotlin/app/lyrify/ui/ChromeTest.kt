@@ -748,8 +748,6 @@ class ChromeTest {
 
         override fun songOpened(path: String) = error("ChromeTest opens no song")
 
-        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) = error("ChromeTest shares nothing")
-
         override fun playOn(): Boolean = error("ChromeTest plays nothing")
     }
 

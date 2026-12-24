@@ -532,8 +532,13 @@ class PlayerExtrasRowTest {
             override fun songOpened(path: String) {
                 asked += "opened $path"
             }
-            override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) {
-                asked += "share ${songs.map(title)}"
+            override val shareSheet = object : ShareSheet {
+                override fun shareText(text: String): Boolean = error("Share shares no text")
+
+                override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared {
+                    asked += "share ${songs.map(title)}"
+                    return if (songs.isEmpty()) Shared.Failed(0) else Shared.Opened
+                }
             }
 
             @Composable
@@ -563,9 +568,12 @@ class PlayerExtrasRowTest {
             compose.onAllNodesWithText("sheet ${OpenSheet.Info(playing.ref)}").fetchSemanticsNodes().isNotEmpty()
         }
         route(PlayerRoute.SHARE)
-        // A song the library does not know has no file to share: the graph says so.
+        // A song the library does not know has no file to share: the player says so.
         route(PlayerRoute.SHARE, ui.copy(song = null))
-        compose.waitForIdle()
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            toasts.current?.toast?.text == "Couldn't share those songs"
+        }
         assertEquals(listOf("play on", "opened ${playing.path}", "share [Copper Sky]", "share []"), asked)
     }
 

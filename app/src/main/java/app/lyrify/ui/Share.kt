@@ -9,7 +9,6 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.content.res.Resources
 import android.net.Uri
 import android.os.Bundle
 import android.os.TransactionTooLargeException
@@ -35,12 +34,6 @@ import java.util.concurrent.TimeUnit
 // volume, and the app picked gets the file's real name, size and type. No song is copied. A `.lrc` is not a MediaStore
 // audio row, so it goes as a byte copy in KJB's cache, served by a FileProvider limited to that one folder
 // (res/xml/share_paths.xml).
-
-/**
- * The most songs one share carries: each costs about 0.3 KB in the intent and its ClipData, so 500 stay well inside the
- * 1 MB Binder buffer the share passes through. A larger selection is refused with the limit in a toast, never cut short.
- */
-const val SHARE_SONGS_MAX: Int = 500
 
 /**
  * The type a `.lrc` goes as, KJB's own in the intent and from its FileProvider ([ShareProvider]), never your phone's
@@ -74,9 +67,6 @@ data class ShareRequest(
     /** Read access to [streams] for the app the user picks, and to nothing else. */
     val flags: Int get() = if (streams.isEmpty()) 0 else Intent.FLAG_GRANT_READ_URI_PERMISSION
 }
-
-/** Whether [count] songs go in one share: one to [SHARE_SONGS_MAX]. */
-fun fitsOneShare(count: Int): Boolean = count in 1..SHARE_SONGS_MAX
 
 /**
  * [songs]' files: one as ACTION_SEND, several as ACTION_SEND_MULTIPLE, with their one type, or any audio ([ANY_AUDIO])
@@ -164,38 +154,6 @@ internal val OWN_SHARE_TARGETS: List<String> = listOf(MainActivity::class.java.n
 fun shareSheet(request: ShareRequest, ownPackage: String): Intent =
     Intent.createChooser(request.toIntent(), null)
         .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, OWN_SHARE_TARGETS.map { ComponentName(ownPackage, it) }.toTypedArray())
-
-/** How a share went; all but [Opened] say so in a toast. */
-sealed interface Shared {
-    data object Opened : Shared
-
-    /** More than [SHARE_SONGS_MAX] songs, or more than one share can carry. */
-    data object TooMany : Shared
-
-    /** [songs] of them are no longer in MediaStore: nothing was shared. */
-    data class NotFound(val songs: Int) : Shared
-
-    /** The lyrics could not be read (the `.lrc` changed, or LRCLIB could not be asked). */
-    data object NoLyrics : Shared
-
-    /** The share of [songs] songs (1 for lyrics) could not start: MediaStore gave no answer, or nothing opens a share sheet. */
-    data class Failed(val songs: Int) : Shared
-
-    /** A recap's picture could not be made or kept for the share (Insights, KJB 3.2). */
-    data object NoPicture : Shared
-}
-
-suspend fun ToastState.say(resources: Resources, shared: Shared) {
-    val text = when (shared) {
-        Shared.Opened -> return
-        Shared.TooMany -> resources.getQuantityString(R.plurals.share_too_many, SHARE_SONGS_MAX, SHARE_SONGS_MAX)
-        is Shared.NotFound -> resources.getQuantityString(R.plurals.share_not_found, shared.songs, shared.songs)
-        Shared.NoLyrics -> resources.getString(R.string.share_no_lyrics)
-        is Shared.Failed -> resources.getQuantityString(R.plurals.share_failed, shared.songs, shared.songs)
-        Shared.NoPicture -> resources.getString(R.string.insights_share_failed)
-    }
-    show(Toast(text, R.drawable.ic_error, Tone.ERROR))
-}
 
 /**
  * Opens the share sheet with [songs]' files, each found again in MediaStore by its path now, so an id that changed

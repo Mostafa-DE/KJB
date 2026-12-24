@@ -82,6 +82,7 @@ import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.lyrics.Removal
@@ -542,7 +543,7 @@ class AppShellTest {
     fun anInviteSharesAndCopiesItsLinkThroughTheProvidedGraphAndSaysCopiedOnlyWhenThePhoneDoesNot() {
         // Share link and Copy link go to the graph's share sheet and clipboard: a phone that says it copied (Android 13 and
         // later) gets no second word, one that does not gets Link copied, and only a share sheet that could not open is
-        // said, as :app's say(resources, Shared) says it. Each wait ends in an assertion; a message that must not come is
+        // said, as ShareSheets.kt's say(Shared) says it. Each wait ends in an assertion; a message that must not come is
         // watched for until the button is enabled again, which the sheet does only after its message has gone.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
@@ -560,6 +561,8 @@ class AppShellTest {
                         override val huddle = huddle
                         override val shareSheet = object : ShareSheet {
                             override fun shareText(text: String): Boolean = opens.also { shared += text }
+
+                            override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = error("Share link shares no song")
                         }
 
                         override fun copyText(label: String, text: String): Boolean = saysItself.also { copied += label to text }
@@ -594,8 +597,7 @@ class AppShellTest {
             compose.onNodeWithText("Share link").performClick()
             runCatching { compose.waitUntil(5_000) { toasts.current != null } }
             assertEquals(listOf(message, message), shared)
-            val resources = compose.activity.resources
-            assertEquals(Toast(resources.getQuantityString(R.plurals.share_failed, 1, 1), R.drawable.ic_error, Tone.ERROR), toasts.current?.toast)
+            assertEquals(Toast(sharedPlural("share_failed", 1), R.drawable.ic_error, Tone.ERROR), toasts.current?.toast)
             // The ticket kept across a turn of the phone is a random UUID: 36 characters, version 4.
             val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
             assertEquals(1, saved.performSave().values.flatten().filterIsInstance<String>().count(uuid::matches))
