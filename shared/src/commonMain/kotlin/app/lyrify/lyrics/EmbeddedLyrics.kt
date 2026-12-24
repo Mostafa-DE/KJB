@@ -122,14 +122,15 @@ object EmbeddedLyrics {
 
     /**
      * The front cover of the FLAC file at [path], or its first other picture, for the iPhone, whose AVFoundation gives a
-     * FLAC's comments but not its pictures. Null for none, another format, or a file that cannot be read. Blocking.
+     * FLAC's comments but not its pictures. A picture that is broken or cut off is passed over. Null for none, another
+     * format, or a file that cannot be read. Blocking.
      */
     fun flacPicture(path: Path): ByteArray? = try {
         PayloadHash.handle(path).use { handle ->
             val file = Reader(handle)
             var other: ByteArray? = null
             for ((at, length) in flacBlocks(file, FLAC_PICTURE)) {
-                if (length > MAX_PICTURE_BYTES) continue
+                if (length > MAX_PICTURE_BYTES || length > file.size - at) continue
                 val (kind, image) = flacImage(file.read(at, length)) ?: continue
                 if (kind == FRONT_COVER) return@use image
                 if (other == null) other = image
