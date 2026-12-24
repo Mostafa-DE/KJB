@@ -77,6 +77,7 @@ class SlotFollowTest {
         val states = PhoneStates(
             engine,
             object : Phone {
+                override val othersSound = false
                 override val output = OutputKey(OutputKind.WIRED)
                 override val taskLeftMs = 30_000L
 
@@ -124,38 +125,16 @@ class SlotFollowTest {
             },
             follower,
             scope.backgroundScope,
-            // As PhoneStates.campPlay: the release goes before the Play, and a graph that does not start is tried again, then
-            // the phone's pause.
             play = { release ->
                 asked++
-                if (free) {
-                    release()
-                    states.play()
-                    if (stalled) tries()
-                }
-                free
+                states.campPlay(release)
             },
-            pause = states::pause,
+            pause = states::campPause,
             speed = { engine.setSpeed(it?.speed ?: 1f, 1f, keepPitch = true) },
             following = { following = it },
             nowMs = { scope.testScheduler.currentTime },
         )
         private val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
-
-        /** Asked to play a song it opened, and the graph did not start. */
-        private val stalled: Boolean get() = engine.playWhenReady && engine.durationMs > 0 && !engine.campHolding && !engine.running
-
-        private fun tries() = scope.backgroundScope.launch {
-            repeat(PhoneStates.MAX_STARTS) {
-                delay(PhoneStates.SETTLE_MS)
-                if (!stalled) return@launch
-                engine.playAgain()
-            }
-            delay(PhoneStates.SETTLE_MS)
-            if (!stalled) return@launch
-            states.servicesReset()
-            engine.setPlayWhenReady(false)
-        }
 
         /** Every 10 ms of sound out of the speaker. */
         val heard = mutableListOf<Heard>()
