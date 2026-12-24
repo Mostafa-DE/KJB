@@ -1,16 +1,15 @@
 package app.lyrify.books
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Rule
-import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.nio.ByteBuffer
-import java.nio.channels.SeekableByteChannel
-import java.nio.file.Files
+import app.lyrify.lyrics.LyricsTagFixtures.UTF16
+import app.lyrify.lyrics.LyricsTagFixtures.UTF16BE
+import app.lyrify.lyrics.LyricsTagFixtures.string
+import app.lyrify.tags.PayloadFile
+import okio.Buffer
+import okio.FileSystem
 import kotlin.random.Random
-import androidx.media3.extractor.metadata.Chapter as Media3Chapter
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * KJB's reader of MP4 QuickTime chapter tracks ([quickTimeChapters]), which Media3's MetadataRetriever leaves out: the
@@ -19,124 +18,119 @@ import androidx.media3.extractor.metadata.Chapter as Media3Chapter
  * allow, and broken. Made-up names only.
  */
 class QuickTimeChaptersTest {
-    @get:Rule
-    val folder = TemporaryFolder()
-
-    private fun read(file: File): List<Media3Chapter> = Files.newByteChannel(file.toPath()).use(::quickTimeChapters)
-
-    private fun read(bytes: ByteArray): List<Media3Chapter> = read(folder.newFile().apply { writeBytes(bytes) })
+    private fun read(bytes: ByteArray): List<Chapter> = quickTimeChapters(Bytes(bytes))
 
     /** Each chapter as (start ms, end ms, title). */
-    private fun marks(chapters: List<Media3Chapter>): List<Triple<Long, Long, String?>> = chapters.map { Triple(it.startTimeMs, it.endTimeMs, it.title?.value) }
+    private fun marks(chapters: List<Chapter>): List<Triple<Long, Long, String?>> = chapters.map { Triple(it.startMs, it.endMs, it.title) }
 
-    private val books = File("src/androidTest/assets/books")
+    private fun fixture(name: String): ByteArray = FileSystem.SYSTEM.read(bookFixtures() / name) { readByteArray() }
+
     private val three = listOf(Chapter(0, 4_000, "Chapter One"), Chapter(4_000, 8_000, "Chapter Two"), Chapter(8_000, 12_000, "Chapter Three"))
 
     // The device fixtures (tools/make_book_fixtures.py)
 
     @Test
-    fun `an m4b with QuickTime chapters only has them, as the phone must read them`() {
-        assertTrue("run from the app module: ${File("").absolutePath}", books.isDirectory)
-        assertEquals(three, chaptersOf(read(File(books, "lantern-qt-only.m4b")), 12_000))
+    fun `an m4b with QuickTime chapters only has them as the phone must read them`() {
+        assertEquals(three, chaptersInOrder(read(fixture("lantern-qt-only.m4b")), 12_000))
     }
 
     @Test
-    fun `an m4b with both kinds has its QuickTime chapters, once`() {
-        assertEquals(three, chaptersOf(read(File(books, "lantern-both.m4b")), 12_000))
+    fun `an m4b with both kinds has its QuickTime chapters once`() {
+        assertEquals(three, chaptersInOrder(read(fixture("lantern-both.m4b")), 12_000))
     }
 
     @Test
-    fun `a text track nothing names is no chapter track, and files without one or that are no MP4 have none`() {
+    fun `a text track nothing names is no chapter track and files without one or that are no MP4 have none`() {
         // lantern-chpl-only.m4b is lantern-both.m4b with its chap box renamed free: Media3 reads its chpl.
         for (name in listOf("lantern-chpl-only.m4b", "lantern-no-chapters.m4b", "lantern-chap.mp3", "lantern-chapters.opus", "lantern-chapters.ogg", "plain-book.mp3")) {
-            assertEquals(name, emptyList<Media3Chapter>(), read(File(books, name)))
+            assertEquals(emptyList(), read(fixture(name)), name)
         }
     }
 
     // Books built box by box
 
     @Test
-    fun `a book shaped like real m4b books, moov first and a chunk per chapter, reads in its own timescale`() {
+    fun `a book shaped like real m4b books moov first and a chunk per chapter reads in its own timescale`() {
         // 22.05 kHz ticks: 668.5 s, 1022 s, 600 s; the movie and the audio count in other units.
         val bytes = book(listOf(sample("Lantern One"), sample("Lantern Two"), sample("Lantern Three")), ticks = listOf(14_740_425, 22_535_100, 13_230_000))
         assertEquals(
             listOf(Chapter(0, 668_500, "Lantern One"), Chapter(668_500, 1_690_500, "Lantern Two"), Chapter(1_690_500, 2_290_500, "Lantern Three")),
-            chaptersOf(read(bytes), 2_290_500),
+            chaptersInOrder(read(bytes), 2_290_500),
         )
     }
 
     @Test
-    fun `moov after the audio, 64-bit offsets and sizes, several chapters a chunk, version 1 headers`() {
+    fun `moov after the audio 64-bit offsets and sizes several chapters a chunk version 1 headers`() {
         val titles = listOf("Part A", "Part B", "Part C", "Part D", "Part E", "Part F")
         val bytes = book(titles.map(::sample), ticks = List(6) { 1_200L }, timescale = 600, chunks = listOf(2, 1, 3), moovLast = true, wide = true, version = 1)
         assertEquals(titles.mapIndexed { at, title -> Triple(at * 2_000L, at * 2_000L + 2_000, title) }, marks(read(bytes)))
     }
 
     @Test
-    fun `sample sizes from a fixed stsz and from stz2 of 16, 8 and 4 bits`() {
+    fun `sample sizes from a fixed stsz and from stz2 of 16 8 and 4 bits`() {
         val same = listOf(sample("Act 1", encd = false), sample("Act 2", encd = false), sample("Act 3", encd = false))
         val want = listOf("Act 1", "Act 2", "Act 3")
         for (sizes in listOf(::fixedStsz, stz2(16), stz2(8), stz2(4))) {
-            assertEquals(want, read(book(same, sizes = sizes)).map { it.title?.value })
+            assertEquals(want, read(book(same, sizes = sizes)).map { it.title })
         }
         // Sizes that differ, in stz2 of 8 bits.
         val mixed = listOf(sample("Act 1"), sample("Second act"), sample("Act 3, the end"))
-        assertEquals(listOf("Act 1", "Second act", "Act 3, the end"), read(book(mixed, sizes = stz2(8))).map { it.title?.value })
+        assertEquals(listOf("Act 1", "Second act", "Act 3, the end"), read(book(mixed, sizes = stz2(8))).map { it.title })
     }
 
     @Test
-    fun `titles in UTF-8 or UTF-16 by their byte order mark, without NULs or blanks, an empty one none`() {
+    fun `titles in UTF-8 or UTF-16 by their byte order mark without NULs or blanks an empty one none`() {
         val samples = listOf(
-            text("Café Lantern".toByteArray()),
-            text(byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + "灯台 Keeper".toByteArray(Charsets.UTF_16BE)),
-            text(byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + "Little Endian".toByteArray(Charsets.UTF_16LE)),
-            text(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "Marked Eight".toByteArray()),
-            text("  Ends in a NUL\u0000".toByteArray()),
+            text("Café Lantern".encodeToByteArray()),
+            text(byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + string("灯台 Keeper", UTF16BE, terminated = false)),
+            text(string("Little Endian", UTF16, terminated = false)),
+            text(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "Marked Eight".encodeToByteArray()),
+            text("  Ends in a NUL\u0000".encodeToByteArray()),
             text(ByteArray(0)),
-            text("   ".toByteArray()),
+            text("   ".encodeToByteArray()),
         )
         assertEquals(
             listOf("Café Lantern", "灯台 Keeper", "Little Endian", "Marked Eight", "Ends in a NUL", null, null),
-            read(book(samples)).map { it.title?.value },
+            read(book(samples)).map { it.title },
         )
     }
 
     @Test
-    fun `a title longer than its sample keeps what the sample holds, and a long title is read only so far`() {
-        val clipped = u16(200) + "Short".toByteArray()
-        val long = text("Lantern ".repeat(2_000).toByteArray())
-        val read = read(book(listOf(clipped, long))).map { it.title?.value.orEmpty() }
+    fun `a title longer than its sample keeps what the sample holds and a long title is read only so far`() {
+        val clipped = u16(200) + "Short".encodeToByteArray()
+        val long = text("Lantern ".repeat(2_000).encodeToByteArray())
+        val read = read(book(listOf(clipped, long))).map { it.title.orEmpty() }
         assertEquals("Short", read[0])
         assertTrue(read[1].length in 100..2_000)
         assertTrue(read[1].startsWith("Lantern Lantern"))
     }
 
     @Test
-    fun `when an m4b has both and they disagree, its QuickTime chapters are the ones`() {
+    fun `when an m4b has both and they disagree its QuickTime chapters are the ones`() {
         val nero = chpl(0L to "Nero One", 1_000L to "Nero Two")
         val bytes = book(listOf(sample("Track One"), sample("Track Two")), chpl = nero)
         assertEquals(listOf(Triple(0L, 4_000L, "Track One"), Triple(4_000L, 8_000L, "Track Two")), marks(read(bytes)))
     }
 
     @Test
-    fun `only a text track named by chap is read, the first of its references that has chapters`() {
+    fun `only a text track named by chap is read the first of its references that has chapters`() {
         val titles = listOf(sample("Lantern One"), sample("Lantern Two"))
         // A video track (chapter pictures) named first, the text track second.
-        assertEquals(listOf("Lantern One", "Lantern Two"), read(book(titles, references = listOf(3, 2), extraVideo = true)).map { it.title?.value })
+        assertEquals(listOf("Lantern One", "Lantern Two"), read(book(titles, references = listOf(3, 2), extraVideo = true)).map { it.title })
         // The audio track naming itself, a track that is not there, or a chapter track that is no text.
-        assertEquals(emptyList<Media3Chapter>(), read(book(titles, references = listOf(1))))
-        assertEquals(emptyList<Media3Chapter>(), read(book(titles, references = listOf(7))))
-        assertEquals(emptyList<Media3Chapter>(), read(book(titles, handler = "vide")))
-        assertEquals(listOf("Lantern One", "Lantern Two"), read(book(titles, handler = "sbtl")).map { it.title?.value })
+        assertEquals(emptyList(), read(book(titles, references = listOf(1))))
+        assertEquals(emptyList(), read(book(titles, references = listOf(7))))
+        assertEquals(emptyList(), read(book(titles, handler = "vide")))
+        assertEquals(listOf("Lantern One", "Lantern Two"), read(book(titles, handler = "sbtl")).map { it.title })
     }
 
     @Test
-    fun `the audio track's chap names the chapters, ahead of a chap box on a track before it`() {
+    fun `the audio track's chap names the chapters ahead of a chap box on a track before it`() {
         val titles = listOf(sample("Lantern One"), sample("Lantern Two"))
         // A subtitle track ahead of the audio, naming itself: its one long line is no chapter list.
-        assertEquals(listOf("Lantern One", "Lantern Two"), read(book(titles, subtitle = listOf(4))).map { it.title?.value })
+        assertEquals(listOf("Lantern One", "Lantern Two"), read(book(titles, subtitle = listOf(4))).map { it.title })
         // Named only from another track, the chapter track is still read.
-        assertEquals(listOf("Lantern One", "Lantern Two"), read(book(titles, references = emptyList(), subtitle = listOf(2))).map { it.title?.value })
+        assertEquals(listOf("Lantern One", "Lantern Two"), read(book(titles, references = emptyList(), subtitle = listOf(2))).map { it.title })
     }
 
     @Test
@@ -144,7 +138,7 @@ class QuickTimeChaptersTest {
         val many = List(BookState.MAX_CHAPTERS + 50) { sample("Part $it", encd = false) }
         val read = read(book(many, ticks = List(many.size) { TIMESCALE }))
         assertEquals(BookState.MAX_CHAPTERS, read.size)
-        assertEquals("Part ${BookState.MAX_CHAPTERS - 1}", read.last().title?.value)
+        assertEquals("Part ${BookState.MAX_CHAPTERS - 1}", read.last().title)
     }
 
     // Broken files
@@ -155,41 +149,39 @@ class QuickTimeChaptersTest {
         val want = listOf("Lantern One", "Lantern Two")
         for ((type, at) in listOf("stts" to 4, "stsz" to 8, "stsc" to 4, "stco" to 4)) {
             val bytes = book(titles, chunks = listOf(2)).also { patch(it, type, at, 0xFFFF_FFFFL) }
-            val read = read(bytes).map { it.title?.value }
-            assertTrue("$type: $read", read.size <= 2 && want.containsAll(read))
+            val read = read(bytes).map { it.title }
+            assertTrue(read.size <= 2 && want.containsAll(read), "$type: $read")
         }
         // A chunk of four billion samples holds the two there are.
-        assertEquals(want, read(book(titles, chunks = listOf(2)).also { patch(it, "stsc", 12, 0xFFFF_FFFFL) }).map { it.title?.value })
+        assertEquals(want, read(book(titles, chunks = listOf(2)).also { patch(it, "stsc", 12, 0xFFFF_FFFFL) }).map { it.title })
     }
 
     @Test
-    fun `a sample outside the file, or too big for it, is left out and the others kept`() {
+    fun `a sample outside the file or too big for it is left out and the others kept`() {
         val titles = listOf(sample("Lantern One"), sample("Lantern Two"), sample("Lantern Three"))
         // The second chunk's offset past the end of the file.
         val far = book(titles).also { patch(it, "stco", 12, 0x7FFF_0000L) }
-        assertEquals(listOf("Lantern One", "Lantern Three"), read(far).map { it.title?.value })
+        assertEquals(listOf("Lantern One", "Lantern Three"), read(far).map { it.title })
         // The first sample four gigabytes long.
         val huge = book(titles).also { patch(it, "stsz", 12, 0xFFFF_FFFFL) }
-        assertEquals(listOf("Lantern Two", "Lantern Three"), read(huge).map { it.title?.value })
+        assertEquals(listOf("Lantern Two", "Lantern Three"), read(huge).map { it.title })
     }
 
     @Test
-    fun `no timescale, or no table, is no chapters`() {
+    fun `no timescale or no table is no chapters`() {
         val titles = listOf(sample("Lantern One"))
-        assertEquals(emptyList<Media3Chapter>(), read(book(titles).also { patch(it, "mdhd", 12, 0, last = true) }))
+        assertEquals(emptyList(), read(book(titles).also { patch(it, "mdhd", 12, 0, last = true) }))
         for (type in listOf("stts", "stsz", "stsc", "stco")) {
-            assertEquals(type, emptyList<Media3Chapter>(), read(book(titles).also { rename(it, type, "free") }))
+            assertEquals(emptyList(), read(book(titles).also { rename(it, type, "free") }), type)
         }
     }
 
     @Test
-    fun `a file cut short anywhere reads only chapters that are whole, and never fails`() {
+    fun `a file cut short anywhere reads only chapters that are whole and never fails`() {
         val bytes = book(listOf(sample("Lantern One"), sample("Lantern Two"), sample("Lantern Three")))
-        val file = folder.newFile()
         for (cut in 0..bytes.size) {
-            file.writeBytes(bytes.copyOf(cut))
-            val read = read(file).map { it.title?.value }
-            assertEquals("cut at $cut", listOf("Lantern One", "Lantern Two", "Lantern Three").take(read.size), read)
+            val read = read(bytes.copyOf(cut)).map { it.title }
+            assertEquals(listOf("Lantern One", "Lantern Two", "Lantern Three").take(read.size), read, "cut at $cut")
         }
         // Box sizes of 0 (to the end), 1 with no room for the 64-bit size, and below a header.
         for (size in listOf(0L, 1L, 4L, 7L)) {
@@ -198,52 +190,51 @@ class QuickTimeChaptersTest {
     }
 
     @Test
-    fun `a read that gives no bytes ends the read at once, and one that gives a byte at a time reads the whole book`() {
-        val file = folder.newFile().apply { writeBytes(book(listOf(sample("Lantern One"), sample("Lantern Two")))) }
-        // A channel may give 0 bytes a read; one that never gives more is not asked again and again.
-        val stalled = Files.newByteChannel(file.toPath()).use { Trickle(it, most = 0).run { quickTimeChapters(this) to reads } }
-        assertEquals(emptyList<Media3Chapter>() to 1, stalled)
-        val trickled = Files.newByteChannel(file.toPath()).use { quickTimeChapters(Trickle(it, most = 1)) }
-        assertEquals(listOf("Lantern One", "Lantern Two"), trickled.map { it.title?.value })
+    fun `a read that gives no bytes ends the read at once and one that gives a byte at a time reads the whole book`() {
+        val book = book(listOf(sample("Lantern One"), sample("Lantern Two")))
+        // A file may give 0 bytes a read; one that never gives more is not asked again and again.
+        val stalled = Bytes(book, most = 0)
+        assertEquals(emptyList(), quickTimeChapters(stalled))
+        assertEquals(1, stalled.reads)
+        assertEquals(listOf("Lantern One", "Lantern Two"), quickTimeChapters(Bytes(book, most = 1)).map { it.title })
     }
 
     @Test
-    fun `any byte of a book changed at random never fails the read, nor reads more than there is`() {
+    fun `any byte of a book changed at random never fails the read nor reads more than there is`() {
         val random = Random(20261115)
         val shapes = listOf(
-            File(books, "lantern-qt-only.m4b").readBytes(),
+            fixture("lantern-qt-only.m4b"),
             book(listOf(sample("Lantern One"), sample("Lantern Two"), sample("Lantern Three"))),
             book(List(6) { sample("Part $it") }, chunks = listOf(2, 1, 3), moovLast = true, wide = true, version = 1, sizes = stz2(8)),
         )
-        val file = folder.newFile()
         repeat(3_000) { round ->
             val bytes = shapes[round % shapes.size].copyOf()
             repeat(1 + random.nextInt(4)) { bytes[random.nextInt(bytes.size)] = random.nextInt(256).toByte() }
-            file.writeBytes(bytes)
-            assertTrue(read(file).size <= 6)
+            assertTrue(read(bytes).size <= 6)
         }
     }
 }
 
 /**
- * [file] as a channel that gives at most [most] bytes a read (none at all for 0), and after [GIVE_UP] reads its end, so
+ * [bytes] as an open file that gives at most [most] bytes a read (none at all for 0), and after [GIVE_UP] reads its end, so
  * a reader that asks forever fails a test instead of hanging it.
  */
-private class Trickle(private val file: SeekableByteChannel, private val most: Int) : SeekableByteChannel by file {
+private class Bytes(private val bytes: ByteArray, private val most: Int = Int.MAX_VALUE) : PayloadFile {
     var reads = 0
         private set
 
-    override fun read(dst: ByteBuffer): Int {
-        if (++reads >= GIVE_UP) return -1
-        if (most == 0) return 0
-        val part = ByteBuffer.allocate(minOf(most, dst.remaining()))
-        val count = file.read(part)
-        part.flip()
-        dst.put(part)
+    override fun size(): Long = bytes.size.toLong()
+
+    override fun read(at: Long, into: ByteArray, offset: Int, length: Int): Int {
+        if (++reads >= GIVE_UP || at >= bytes.size) return -1
+        val count = minOf(length, most, bytes.size - at.toInt())
+        bytes.copyInto(into, offset, at.toInt(), at.toInt() + count)
         return count
     }
 
-    companion object {
+    override fun close() = Unit
+
+    private companion object {
         const val GIVE_UP: Int = 100_000
     }
 }
@@ -254,10 +245,10 @@ private const val TIMESCALE = 22_050L
 
 private fun u8(value: Int) = byteArrayOf(value.toByte())
 private fun u16(value: Int) = byteArrayOf((value shr 8).toByte(), value.toByte())
-private fun u32(value: Long): ByteArray = ByteBuffer.allocate(4).putInt(value.toInt()).array()
-private fun u64(value: Long): ByteArray = ByteBuffer.allocate(8).putLong(value).array()
+private fun u32(value: Long): ByteArray = Buffer().writeInt(value.toInt()).readByteArray()
+private fun u64(value: Long): ByteArray = Buffer().writeLong(value).readByteArray()
 private fun cat(parts: List<ByteArray>): ByteArray = parts.fold(ByteArray(0)) { all, part -> all + part }
-private fun fourcc(type: String) = type.toByteArray(Charsets.ISO_8859_1)
+private fun fourcc(type: String) = type.encodeToByteArray()
 
 private fun box(type: String, vararg body: ByteArray): ByteArray = cat(body.toList()).let { cat(listOf(u32(8L + it.size), fourcc(type), it)) }
 
@@ -268,7 +259,7 @@ private fun full(type: String, version: Int, vararg body: ByteArray): ByteArray 
 private fun text(bytes: ByteArray): ByteArray = u16(bytes.size) + bytes
 
 /** A chapter sample as Apple's and ffmpeg's are: [title] in UTF-8, then (with [encd]) the encd atom saying so. */
-private fun sample(title: String, encd: Boolean = true): ByteArray = text(title.toByteArray()) + if (encd) box("encd", u32(0x100)) else ByteArray(0)
+private fun sample(title: String, encd: Boolean = true): ByteArray = text(title.encodeToByteArray()) + if (encd) box("encd", u32(0x100)) else ByteArray(0)
 
 private fun stsz(sizes: List<Int>): ByteArray = full("stsz", 0, u32(0), u32(sizes.size.toLong()), *sizes.map { u32(it.toLong()) }.toTypedArray())
 
@@ -287,7 +278,7 @@ private fun stz2(bits: Int): (List<Int>) -> ByteArray = { sizes ->
 
 /** Nero chapters (moov/udta/chpl) as ffmpeg writes them: starts in 100 ns units, titles of a byte's length. */
 private fun chpl(vararg marks: Pair<Long, String>): ByteArray =
-    full("chpl", 1, u32(0), u8(marks.size), *marks.map { (ms, title) -> u64(ms * 10_000) + u8(title.length) + title.toByteArray() }.toTypedArray())
+    full("chpl", 1, u32(0), u8(marks.size), *marks.map { (ms, title) -> u64(ms * 10_000) + u8(title.length) + title.encodeToByteArray() }.toTypedArray())
 
 private fun tkhd(version: Int, id: Int): ByteArray =
     if (version == 1) full("tkhd", 1, u64(0), u64(0), u32(id.toLong()), ByteArray(72)) else full("tkhd", 0, u32(0), u32(0), u32(id.toLong()), ByteArray(68))
