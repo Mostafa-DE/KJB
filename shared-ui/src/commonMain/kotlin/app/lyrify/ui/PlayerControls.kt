@@ -5,6 +5,7 @@ package app.lyrify.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -43,6 +44,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -73,6 +75,7 @@ import app.lyrify.books.BookPlace
 import app.lyrify.books.bookNow
 import app.lyrify.books.bookNowAt
 import app.lyrify.books.chapterPlace
+import app.lyrify.books.chapterTicks
 import app.lyrify.books.nextChapter
 import app.lyrify.books.playingBook
 import app.lyrify.books.previousChapter
@@ -462,6 +465,22 @@ fun rememberBookNow(ui: PlayerUi): BookNow? {
 
 /** How often the player looks which chapter plays. */
 private const val CHAPTER_LOOK_MS: Long = 500
+
+/** On the progress bar of a single file with chapters: a tick where each chapter starts. Touches go to the bar. */
+@Composable
+fun ChapterTicks(ui: PlayerUi) {
+    val now = rememberBookNow(ui) ?: return
+    val ticks = remember(now.book, now.chapters, ui.durationMs) { chapterTicks(now, ui.durationMs) }
+    if (ticks.isEmpty()) return
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(Modifier.fillMaxWidth().height(TOUCH)) {
+        val tick = Size(2.dp.toPx(), 10.dp.toPx())
+        val mid = size.height / 2
+        ticks.forEach { share -> drawRoundRect(ink.copy(alpha = TICK_ALPHA), Offset(size.width * share - tick.width / 2, mid - tick.height / 2), tick, CornerRadius(1.dp.toPx())) }
+    }
+}
+
+private const val TICK_ALPHA = 0.7f
 
 /**
  * Chapter [index] of the book playing ([now]) plays: a seek in the part playing (a single file's chapters), or its part

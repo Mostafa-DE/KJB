@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,11 +15,15 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
@@ -41,12 +46,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,10 +83,12 @@ import app.lyrify.player.sleepFor
 import app.lyrify.player.sleepLeftMs
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.book_heard
 import app.lyrify.sharedui.bookmark_add_note
 import app.lyrify.sharedui.bookmark_added
 import app.lyrify.sharedui.bookmark_full
 import app.lyrify.sharedui.bookmark_not_saved
+import app.lyrify.sharedui.books_chapters
 import app.lyrify.sharedui.part_started
 import app.lyrify.sharedui.part_stopped
 import app.lyrify.sharedui.part_too_short
@@ -144,9 +154,9 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // The player's extras (milestone P2), their sheets and actions: the sleep timer's sheets, the Speed sheet, Repeat a
-// part on and off, a bookmark made and its note (their lists: BookmarksScreen.kt), Play on, the player's Add to, Song
-// info and Make a tone (the library's sheets), and the toasts the service sends. What shows on the player itself is in
-// PlayerChips.kt; player/PlaybackExtras.kt and player/Sleep.kt hold the rules and the state.
+// part on and off, a bookmark made and its note (their lists: BookmarksScreen.kt), a book's chapters, Play on, the
+// player's Add to, Song info and Make a tone (the library's sheets), and the toasts the service sends. What shows on the
+// player itself is in PlayerChips.kt; player/PlaybackExtras.kt and player/Sleep.kt hold the rules and the state.
 
 // Rules, as pure functions
 
@@ -540,6 +550,58 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
         Text(stringResource(if (own) Res.string.speed_own_sentence else Res.string.speed_usual_sentence), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+// A book's chapters
+
+/**
+ * "Chapters", from the player: a row per chapter with its number, title and start, a check on those heard, the one
+ * playing highlighted and in view. A tap plays it.
+ */
+@Composable
+fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
+    val graph = LocalUiGraph.current
+    val connection = remember(graph) { graph.player }
+    val now = rememberBookNow(ui) ?: return onDismiss()
+    val scroll = rememberScrollState()
+    val row = with(LocalDensity.current) { CHAPTER_ROW.toPx() }
+    // The chapter playing in view when the sheet opens.
+    LaunchedEffect(Unit) { if (now.chapter > 2) scroll.scrollTo(((now.chapter - 2) * row).toInt()) }
+    LyrifySheet(onDismiss = onDismiss, spacing = 0.dp, padding = 12.dp, scroll = scroll) {
+        Text(stringResource(Res.string.books_chapters), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
+        now.chapters.forEachIndexed { index, chapter ->
+            val heard = index < now.chapter
+            val shown = chapterTitle(now.chapters, index)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = CHAPTER_ROW)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (index == now.chapter) LocalBrandColors.current.highlightContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0f))
+                    .combinedClickable(role = Role.Button) {
+                        goToChapter(connection, now, index)
+                        onDismiss()
+                    }
+                    .semantics(mergeDescendants = true) { if (index == now.chapter) selected = true }
+                    .padding(horizontal = 8.dp),
+            ) {
+                val ink = if (index == now.chapter) LocalBrandColors.current.onHighlightContainer else MaterialTheme.colorScheme.onSurface
+                Text("${index + 1}", style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 28.dp))
+                Text(shown, style = MaterialTheme.typography.bodyLarge, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(clock(chapter.startMs), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (heard) {
+                    Icon(painterOf(glyph(Glyph.CHECK)), contentDescription = stringResource(Res.string.book_heard), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                } else {
+                    Box(Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+/** A row of the chapter sheet. */
+private val CHAPTER_ROW = 52.dp
 
 // The toasts the service sends
 

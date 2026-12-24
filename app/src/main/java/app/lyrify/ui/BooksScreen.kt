@@ -3,7 +3,6 @@ package app.lyrify.ui
 import android.content.Context
 import android.content.res.Resources
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,13 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -40,11 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -68,21 +61,19 @@ import app.lyrify.books.BooksGraph
 import app.lyrify.books.bookSource
 import app.lyrify.books.bookStatus
 import app.lyrify.books.booksInOrder
-import app.lyrify.books.chapterTicks
 import app.lyrify.books.continueBook
 import app.lyrify.books.hoursAndMinutes
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
-import app.lyrify.player.PlayerUi
 import app.lyrify.player.marksOf
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import kotlinx.coroutines.launch
 
 // Audiobook mode on screen (features 2026-11-15, item 13): "Mark as book" and "Not a book" in the song and folder menus,
-// the Books tab with its Continue row and cards, the chapter sheet, and the player's book parts.
+// and the Books tab with its Continue row and cards. The player's book parts are in PlayerControls.kt and PlayerSheets.kt.
 
 /** Whether Library shows [tab] now: the Books tab only while the library holds a book. */
 fun libraryTabShows(tab: LibraryTab, library: Library?): Boolean = tab != LibraryTab.BOOKS || library?.books?.isNotEmpty() == true
@@ -360,74 +351,7 @@ private fun SheetAction(icon: Int, text: String, selected: Boolean = false, trai
     }
 }
 
-// The player in book mode
-
-/** On the progress bar of a single file with chapters: a tick where each chapter starts. Touches go to the bar. */
-@Composable
-internal fun ChapterTicks(ui: PlayerUi) {
-    val now = rememberBookNow(ui) ?: return
-    val ticks = remember(now.book, now.chapters, ui.durationMs) { chapterTicks(now, ui.durationMs) }
-    if (ticks.isEmpty()) return
-    val ink = MaterialTheme.colorScheme.onSurfaceVariant
-    Canvas(Modifier.fillMaxWidth().height(TOUCH)) {
-        val tick = Size(2.dp.toPx(), 10.dp.toPx())
-        val mid = size.height / 2
-        ticks.forEach { share -> drawRoundRect(ink.copy(alpha = TICK_ALPHA), Offset(size.width * share - tick.width / 2, mid - tick.height / 2), tick, CornerRadius(1.dp.toPx())) }
-    }
-}
-
-/**
- * "Chapters", from the player: a row per chapter with its number, title and start, a check on those heard, the one
- * playing highlighted and in view. A tap plays it.
- */
-@Composable
-internal fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val connection = remember(context) { PlayerGraph.connection(context) }
-    val now = rememberBookNow(ui) ?: return onDismiss()
-    val scroll = rememberScrollState()
-    val row = with(LocalDensity.current) { CHAPTER_ROW.toPx() }
-    // The chapter playing in view when the sheet opens.
-    LaunchedEffect(Unit) { if (now.chapter > 2) scroll.scrollTo(((now.chapter - 2) * row).toInt()) }
-    LyrifySheet(onDismiss = onDismiss, spacing = 0.dp, padding = 12.dp, scroll = scroll) {
-        Text(stringResource(R.string.books_chapters), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
-        now.chapters.forEachIndexed { index, chapter ->
-            val heard = index < now.chapter
-            val shown = chapterTitle(now.chapters, index)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = CHAPTER_ROW)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (index == now.chapter) LocalBrandColors.current.highlightContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0f))
-                    .combinedClickable(role = Role.Button) {
-                        goToChapter(connection, now, index)
-                        onDismiss()
-                    }
-                    .semantics(mergeDescendants = true) { if (index == now.chapter) selected = true }
-                    .padding(horizontal = 8.dp),
-            ) {
-                val ink = if (index == now.chapter) LocalBrandColors.current.onHighlightContainer else MaterialTheme.colorScheme.onSurface
-                Text("${index + 1}", style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 28.dp))
-                Text(shown, style = MaterialTheme.typography.bodyLarge, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(clock(chapter.startMs), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (heard) {
-                    Icon(painterResource(R.drawable.ic_check), contentDescription = stringResource(R.string.book_heard), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                } else {
-                    Box(Modifier.size(18.dp))
-                }
-            }
-        }
-    }
-}
-
 /** A book card's least width: two columns on a phone held upright, more on a wide screen. */
 private val BOOK_CARD_MIN = 150.dp
 
-/** A row of the chapter sheet. */
-private val CHAPTER_ROW = 52.dp
-
 private const val TRACK_ALPHA = 0.16f
-private const val TICK_ALPHA = 0.7f

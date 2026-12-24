@@ -15,8 +15,6 @@
     <string name="book_mark_finished">Mark finished</string>
 
     <!-- The player in book mode. -->
-    <string name="books_chapters">Chapters</string>
-    <string name="book_heard">Heard</string>
     <string name="book_no_lyrics">No lyrics for books</string>
 
     <!-- The song and folder menus. -->

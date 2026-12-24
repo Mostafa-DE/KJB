@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,6 +43,7 @@ import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
@@ -292,11 +294,12 @@ class PlayerExtrasRowTest {
 
     /**
      * The real player, its library the made-up one, playing [playing] as a suggestion [by] after [seed]: for
-     * [Suggested.MOOD], in the queue that keeps [seed]'s mood. [over] is drawn over the player.
+     * [Suggested.MOOD], in the queue that keeps [seed]'s mood. [over] is drawn over the player,
+     * [more] are in the library too.
      */
-    private fun player(by: Suggested, over: @Composable () -> Unit = {}) {
+    private fun player(by: Suggested, more: List<Song> = emptyList(), over: @Composable () -> Unit = {}) {
         val activity = compose.activity
-        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(seed, playing))), flowOf(Settings()), scope))
+        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(seed, playing) + more)), flowOf(Settings()), scope))
         // The player's connection is made once per process, over the library of its time: made again over this one.
         val made = PlayerGraph::class.java.getDeclaredField("connection").apply { isAccessible = true }
         val connection = made.get(PlayerGraph)
@@ -458,6 +461,31 @@ class PlayerExtrasRowTest {
                 extras.jumpingTo = null
             }
         }
+    }
+
+    @Test
+    fun aChapterTappedInTheRealPlayersSheetPlaysItAndTheOnesBeforeItAreHeard() {
+        val parts = listOf("Low Tide", "Wren's Watch", "Harbour Lights").mapIndexed { index, title -> song("Audiobooks/Folder Book/${index + 1}.mp3", title = title, album = "Folder Book", durationMs = 600_000) }
+        val book = Library.of(parts, Settings()).books.single()
+        // A chapter's tap asks the session's controller: here the service binds to nothing (ReorderHandleTest), else media3 gets a null name.
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        player(Suggested.AUTOPLAY, more = parts)
+        val core = PlayerGraph.core(compose.activity)
+        fun chip(chapter: Int) = sharedWords("book_chapter_of", plainNumber(chapter.toLong()), plainNumber(3))
+        fun shows(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        compose.runOnUiThread { core.change { it.play(book.parts.map { part -> part.ref }, 0, bookSource(book), now = 3).book } }
+        compose.waitUntil(10_000) { shows(chip(1)) }
+        compose.onNodeWithText(chip(1)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("books_chapters")).assertExists()
+        compose.onAllNodesWithContentDescription(sharedWords("book_heard")).assertCountEquals(0)
+        compose.onNodeWithText("Harbour Lights").performClick()
+        compose.waitUntil(10_000) { core.book.value.current?.current?.song?.path == parts[2].path }
+        compose.waitUntil(10_000) { shows(chip(3)) }
+        compose.onNodeWithText(sharedWords("books_chapters")).assertDoesNotExist()
+        compose.onNodeWithText(chip(3)).performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription(sharedWords("book_heard")).assertCountEquals(2)
     }
 
     @Test

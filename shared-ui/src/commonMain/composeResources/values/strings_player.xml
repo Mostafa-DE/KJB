@@ -141,6 +141,7 @@
 
     <!-- Books: the player's chapter buttons, a book's cover, its chapter in the title's place, and the sleep and speed sheets in a book. -->
     <string name="books_chapters">Chapters</string>
+    <string name="book_heard">Heard</string>
     <string name="book_previous_chapter">Previous chapter</string>
     <string name="book_next_chapter">Next chapter</string>
     <string name="book_cover">Cover of %1$s. Swipe to skip.</string>

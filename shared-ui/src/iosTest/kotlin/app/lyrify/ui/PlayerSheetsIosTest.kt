@@ -1,19 +1,36 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStorage
+import app.lyrify.books.BookStore
+import app.lyrify.books.Chapter
+import app.lyrify.books.bookSource
+import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.ExtrasSaid
@@ -30,6 +47,7 @@ import app.lyrify.player.SongsTabSource
 import app.lyrify.player.Speed
 import app.lyrify.player.sleepAfter
 import app.lyrify.settings.LibrarySettings
+import app.lyrify.settings.Settings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -37,7 +55,7 @@ import kotlin.test.assertNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 
-/** The player's sheets on the iPhone (U3d-1): the sleep timer, the speed, bookmarks, and the toasts the player sends. */
+/** The player's sheets on the iPhone (U3d): the sleep timer, the speed, bookmarks, a book's chapters and the toasts the player sends. */
 @OptIn(ExperimentalTestApi::class)
 class PlayerSheetsIosTest {
     private val extras = PlayerExtras(
@@ -51,12 +69,28 @@ class PlayerSheetsIosTest {
     private val graph = object : UiGraph by IosUiGraph {
         override val extras get() = this@PlayerSheetsIosTest.extras
         override val player get() = this@PlayerSheetsIosTest.player
+        override val books get() = this@PlayerSheetsIosTest.books
     }
     private val item = QueueItem(1, SongRef(SONG))
     private val song = Song(item.song, "Paper Lantern", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/flac")
     private val queue = Queue("q1", SongsTabSource, listOf(item))
     private val ui = PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, song, playing = false, positionMs = 62_000, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
     private lateinit var sheets: PlayerExtrasUi
+
+    // Chapter 2 of Lantern Keeper plays; it has no title of its own.
+    private val part = song.copy(ref = SongRef("Audiobooks/Lantern Keeper.m4b"), title = "Lantern Keeper", folder = "Audiobooks/", durationMs = 900_000)
+    private val library = Library.of(listOf(part), Settings())
+    private val chapters = listOf(Chapter(0, 300_000, "Low Tide"), Chapter(300_000, 600_000, null), Chapter(600_000, 900_000, "Harbour Lights"))
+    private val books = BookStore(
+        object : BookStorage {
+            override suspend fun load() = BookState().withChapters(library.books.single(), "stamp", chapters)
+            override suspend fun save(state: BookState) = true
+        },
+        CoroutineScope(Dispatchers.Unconfined),
+    )
+    private val reading = Queue("b", bookSource(library.books.single()), listOf(QueueItem(2, part.ref))).let {
+        ui.copy(book = QueueBook(listOf(it), "b"), queue = it, item = it.items[0], song = part, positionMs = 400_000, durationMs = 900_000, library = library)
+    }
 
     private fun ComposeUiTest.showSheets() {
         setContent {
@@ -160,6 +194,29 @@ class PlayerSheetsIosTest {
         showSheets()
         route(PlayerRoute.PLAY_ON)
         waitUntil(timeoutMillis = 10_000) { shows("Your phone could not open its output picker.") }
+    }
+
+    @Test
+    fun aBooksChaptersSayWhichAreHeardAndATapPlaysFromItsStartAndClosesThem() = runComposeUiTest {
+        var closed = 0
+        setContent { CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { LyrifyTheme { ChapterSheet(reading) { closed++ } } } }
+        waitForIdle()
+        onAllNodesWithContentDescription("Heard").assertCountEquals(1)
+        onNodeWithText("Chapter 2").assertIsSelected()
+        onNodeWithText("10:00").assertExists()
+        onNodeWithText("Harbour Lights").performClick()
+        waitForIdle()
+        assertEquals(listOf("seekTo 600000"), player.taps)
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun theBarHasATickWhereEachChapterButTheFirstStarts() = runComposeUiTest {
+        setContent { CompositionLocalProvider(LocalUiGraph provides graph) { LyrifyTheme { Box(Modifier.size(300.dp, 48.dp).background(Color.Black).testTag("bar")) { ChapterTicks(reading) } } } }
+        waitForIdle()
+        val shot = onNodeWithTag("bar").captureToImage().toPixelMap()
+        fun ink(share: Float) = shot[(shot.width * share).toInt(), shot.height / 2] != Color.Black
+        assertEquals(listOf(false, true, false, true, false), listOf(1 / 6f, 1 / 3f, 1 / 2f, 2 / 3f, 5 / 6f).map(::ink))
     }
 
     private fun ComposeUiTest.shows(text: String): Boolean = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
