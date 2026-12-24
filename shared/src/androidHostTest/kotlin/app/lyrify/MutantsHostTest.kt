@@ -52,6 +52,7 @@ class MutantsHostTest(private val what: String, private val owner: String, priva
         @JvmStatic
         @Parameterized.Parameters(name = "{3} {0}")
         fun mutants(): List<Array<Any>> = listOf(
+            arrayOf<Any>("a negative count is taken", "app.lyrify.books.FileChaptersTest", "a Nero list cut short is no chapters", 62),
             arrayOf<Any>("no limit on ID3 chapters", "app.lyrify.books.FileChaptersTest", "only so many ID3 chapters", 66),
             arrayOf<Any>("compressed chapters are read", "app.lyrify.books.FileChaptersTest", "an ID3 chapter with a large picture", 67),
             arrayOf<Any>("chapters no larger than lyrics", "app.lyrify.books.FileChaptersTest", "an ID3 chapter with a large picture", 68),
