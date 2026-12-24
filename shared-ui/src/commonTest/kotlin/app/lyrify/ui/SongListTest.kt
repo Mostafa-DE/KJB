@@ -1,0 +1,56 @@
+package app.lyrify.ui
+
+import app.lyrify.data.LedgerEntry
+import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
+
+/** The lyrics list's sections on every platform; :app's SongFilterTest holds more of them, and its search and counts, on Android. */
+class SongListTest {
+    private val ledger = listOf(
+        song("Morning Tide", "2026-12-24T11:00:00+01:00"),
+        // Still the 23rd in UTC.
+        song("Late Bloom", "2026-12-24T00:10:00+01:00"),
+        song("Ember Postcards", "2026-12-23T23:50:00+01:00"),
+        song("Quiet Engines", "2026-12-18T00:00:00+01:00"),
+        song("4 Walls", "2026-12-17T23:59:00+01:00"),
+        song("\u00C9choes", "2026-11-24T12:00:00+01:00"),
+    ).fold(LedgerState(), LedgerState::put)
+
+    private fun song(title: String, at: String) =
+        LedgerEntry("/$title.mp3", title, "Wren", durationMs = 200_000, status = LyricsStatus.SYNCED, updatedAt = Instant.parse(at).toEpochMilliseconds())
+
+    private fun sections(sort: SongSort) =
+        songList(ledger, SongQuery(sort = sort), Instant.parse("2026-12-24T12:00:00+01:00").toEpochMilliseconds(), TimeZone.of("Europe/Berlin"))
+            .sections.map { section -> section.section to section.songs.map { it.title } }
+
+    @Test
+    fun recentFirstGroupsByThePhonesDays() {
+        assertEquals(
+            listOf(
+                Section.Today to listOf("Morning Tide", "Late Bloom"),
+                Section.Yesterday to listOf("Ember Postcards"),
+                Section.ThisWeek to listOf("Quiet Engines"),
+                Section.Earlier to listOf("4 Walls", "\u00C9choes"),
+            ),
+            sections(SongSort.RECENT),
+        )
+    }
+
+    @Test
+    fun titleOrderGroupsByLetterAccentsAside() {
+        assertEquals(
+            listOf(
+                Section.Letter("#") to listOf("4 Walls"),
+                Section.Letter("E") to listOf("\u00C9choes", "Ember Postcards"),
+                Section.Letter("L") to listOf("Late Bloom"),
+                Section.Letter("M") to listOf("Morning Tide"),
+                Section.Letter("Q") to listOf("Quiet Engines"),
+            ),
+            sections(SongSort.TITLE),
+        )
+    }
+}
