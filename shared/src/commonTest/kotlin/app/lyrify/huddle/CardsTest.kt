@@ -194,6 +194,18 @@ class CardsTest {
         assertEquals(Message.Bye("m1", 1), Messages.decode("""{"v":1,"i":"m1","t":1,"k":"bye"}""".encodeToByteArray() + byteArrayOf(0x80.toByte(), 0, 0)))
     }
 
+    @Test
+    fun `only the zeros after a message's end are its padding`() {
+        assertNull(Messages.decode(ByteArray(1)), "one zero")
+        assertNull(Messages.decode(ByteArray(8_000)), "all zeros")
+        val bye = boxed("""{"v":1,"i":"m1","t":1,"k":"bye"}""")
+        assertEquals(Message.Bye("m1", 1), Messages.decode(bye), "no padding")
+        assertEquals(Message.Bye("m1", 1), Messages.decode(bye + ByteArray(8_000)))
+        assertNull(Messages.decode(bye + byteArrayOf(0, 0, 1)), "a byte after the zeros")
+        assertNull(Messages.decode(bye + byteArrayOf(0, 0, 1, 0)), "a byte between the zeros")
+        assertEquals(Message.Profile("m1", 1, "Wren Auk"), Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Wren${'\u0000'}Auk"}""") + ByteArray(3)), "a zero inside it")
+    }
+
     /** A made-up wake-up address, as Firebase's look. */
     private val push = "cXk1:APA91b" + "Qx_7-z".repeat(25)
     private val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 8_400_000, 9, 1_700_259_200_000, key = "k".repeat(43), token = "t".repeat(43), campId = "Y2FtcC1vbmUtMTIzNDU2Nw")

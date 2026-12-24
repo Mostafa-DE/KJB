@@ -602,8 +602,7 @@ object Messages {
 
     /** The message [bytes] hold; null for anything else. */
     fun decode(bytes: ByteArray): Message? {
-        var end = bytes.size
-        while (end > 0 && bytes[end - 1] == ZERO) end--
+        val end = unpaddedSize(bytes)
         if (end == 0 || bytes[end - 1] != END) return null
         val root = jsonObject(bytes.decodeToString(0, end - 1)) ?: return null
         if (root.int(FORMAT_KEY) != FORMAT) return null
@@ -766,6 +765,13 @@ object Messages {
             }
             else -> null
         }
+    }
+
+    /** How much of [bytes] is left without the zeros at its end. Its own function: Java never compiles one as large as [decode]. */
+    private fun unpaddedSize(bytes: ByteArray): Int {
+        var end = bytes.size
+        while (end > 0 && bytes[end - 1] == ZERO) end--
+        return end
     }
 
     /** [card] as JSON, as a message and an invite link carry it. */
