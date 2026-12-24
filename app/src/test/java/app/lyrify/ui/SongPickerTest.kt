@@ -125,7 +125,7 @@ class SongPickerTest {
         compose.onNode(hasSetTextAction()).performTextInput("auk")
         shown("1 song")
         compose.onNodeWithContentDescription("Made-up Tide, Auk, 5 minutes").performClick()
-        compose.runOnIdle { assertEquals(listOf("Music/Two/tide.mp3"), picked.map { it.path }) }
+        compose.runOnIdle { assertEquals(listOf(songs[1].path), picked.map { it.path }) }
     }
 
     @Test
