@@ -46,6 +46,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -729,26 +730,30 @@ class AppShellTest {
     }
 
     @Test
-    fun aDoubleTapOnAFavouriteWhilePlaylistsCannotBeReadNeverSaysItWasAdded() {
+    fun aDoubleTapWhilePlaylistsCannotBeReadSavesTheHeartWithNoUndo() {
         val playlists = LibraryGraph.playlists(compose.activity.application)
         val lantern = song("Music/Paper Lantern.mp3").ref
-        // As PlaylistsRepository answers while it can't read the file.
+        fun kept() = runBlocking { playlists.state.first() }.favouriteSongs.count { it.path == lantern.path }
+        // As PlaylistsRepository answers while it can't read the file; a write reads it again itself, and works.
         val unread = object : PlaylistStore by playlists {
             override val state = flowOf(PlaylistsState.UNREADABLE)
             override suspend fun stored(): PlaylistsState? = null
         }
-        assertTrue(runBlocking { playlists.setSongs(listOf(lantern), favourite = true) })
+        assertEquals(0, kept())
         try {
             showShell(Tour(), track = null, playlistStore = unread)
             val row = hasContentDescription("Paper Lantern, Wren", substring = true)
             compose.waitUntil("the song shows", 5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(row).performTouchInput { doubleClick() }
-            val added = hasText("Added to Favourites")
-            val notSaved = hasText("Couldn't save. Try again.")
-            compose.waitUntil("the double tap is answered", 5_000) { compose.onAllNodes(added or notSaved).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(added).assertDoesNotExist()
-            compose.onNode(notSaved).assertExists()
-            assertTrue(runBlocking { playlists.state.first() }.favouriteSongs.any { it.path == lantern.path })
+            val said = hasText("Added to Favourites")
+            // The second one is on a favourite, whose old heart an Undo would take off.
+            repeat(2) {
+                compose.onNode(row).performTouchInput { doubleClick() }
+                compose.waitUntil("the favourite is said", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(hasText("Undo")).assertDoesNotExist()
+                assertEquals(1, kept())
+                compose.onNode(said).performSemanticsAction(SemanticsActions.Dismiss)
+                compose.waitUntil("the message goes", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isEmpty() }
+            }
         } finally {
             runBlocking { playlists.setSongs(listOf(lantern), favourite = false) }
         }
