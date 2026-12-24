@@ -13,7 +13,6 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -216,7 +215,6 @@ class LibraryGraphIosTest {
         write("cut.m4a", bytes(tagged / "northbound-tide.m4a").copyOf(2_000))
         write("noise.flac", Random(2).nextBytes(20_000))
         val read = mutableListOf<TagsRead>()
-        val lock = SynchronizedObject()
         val listed = songs { path, song, limitMs -> AvTagReader().read(path, song, limitMs).also { synchronized(lock) { read += it } } }
 
         assertEquals(listOf("cut", "empty", "noise"), listed.map { it.title })
@@ -291,7 +289,6 @@ class LibraryGraphIosTest {
     @Test
     fun `forty files that hang hold the songs back for seconds and are let go`() {
         val never = Never()
-        val lock = SynchronizedObject()
         val asked = mutableListOf<AVURLAsset>()
         repeat(40) { write("hangs-$it.mp3") }
         // Read first, with the two seconds a run's first file may need.

@@ -17,10 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okio.FileSystem
@@ -78,13 +76,7 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
     val repository = LibraryRepository(source, settings, scope, log = phoneLog)
 
     init {
-        // A copy from a computer may still be going on: another look after each change, until one finds nothing new.
-        scope.launch {
-            repository.state.collectLatest {
-                delay(nextLook)
-                repository.look()
-            }
-        }
+        scope.launch { repository.keepLooking(nextLook) }
     }
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */

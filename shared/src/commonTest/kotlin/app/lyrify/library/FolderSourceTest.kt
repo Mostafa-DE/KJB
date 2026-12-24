@@ -281,9 +281,10 @@ class FolderSourceTest {
         assertEquals(5, tried.count { it == "Kit - Tin Roof.flac" })
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `looks that follow a change end though a file is never read`() = runTest {
-        suspend fun looks(tags: TagReader): Int {
+        fun looks(tags: TagReader): Int {
             var looks = 0
             val source = FolderSource(files, root, tags, emptyFlow(), Dispatchers.Unconfined)
             val dispatcher = StandardTestDispatcher(testScheduler)
