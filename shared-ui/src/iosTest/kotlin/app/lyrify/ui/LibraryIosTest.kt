@@ -407,11 +407,12 @@ class LibraryIosTest {
         }
         listOf(Triple(false, "Low Harbour, Wren", "Sort by Title"), Triple(true, "Wren, 1 album · 1 song", "Sort by Name")).forEach { (tab, row, chip) ->
             artists = tab
-            waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
+            // The placed one: the header measures its chip with its word and without.
+            val placed = hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }
+            waitUntil(timeoutMillis = 10_000) { onAllNodes(placed).fetchSemanticsNodes().isNotEmpty() }
             onNodeWithContentDescription(row).assertExists()
             assertEquals(0, onAllNodesWithText("2 may be the same").fetchSemanticsNodes().size)
-            // The placed one: the header measures its chip with its word and without.
-            onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
+            onNode(placed).performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Date added").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(0, onAllNodesWithText("Play count").fetchSemanticsNodes().size)
             assertEquals(0, onAllNodesWithText("Last played").fetchSemanticsNodes().size)

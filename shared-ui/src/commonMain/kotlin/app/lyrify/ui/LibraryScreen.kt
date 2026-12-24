@@ -413,7 +413,8 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
 /**
  * Playlists, in Library's Playlists tab and on the Playlists tab's root: the pinned Queues row ("4 queues"), Built for
  * you (Favourites, the Weekly mix while it is on, On Repeat, Most played, Recently played, Recently added, Not played),
- * then the user's playlists by name and New playlist.
+ * then the user's playlists by name and New playlist; Queues, the mixes, the lists by plays and New playlist only where
+ * [UiFeatures] has them.
  */
 @Composable
 private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues, reselect: Int, sheets: SongSheets, inLibrary: Boolean, head: LibraryHead?) {

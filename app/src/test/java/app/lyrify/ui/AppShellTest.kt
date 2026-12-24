@@ -733,12 +733,16 @@ class AppShellTest {
         compose.waitUntil("the queues are read", 30_000) { Shadows.shadowOf(Looper.getMainLooper()).idle().let { core.ready.value } }
         val before = core.book.value
         val lantern = song("Music/Paper Lantern.mp3").path
-        showShell(Tour(), track = null)
         val row = SemanticsMatcher("Paper Lantern's row") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Paper Lantern, Wren") } == true }
-        compose.waitUntil("Library's song shows", 10_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitForIdle()
+        val names = arrayOf("app.lyrify.ui.AppShell", "app.lyrify.ui.LibraryPage", "app.lyrify.ui.SongsTab")
+        val first = composed(*names) {
+            showShell(Tour(), track = null)
+            compose.waitUntil("Library's song shows", 10_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+        }
+        assertTrue("each name is a composable's: $first", names.all { first.getValue(it) > 0 })
         try {
-            val drawn = composed("app.lyrify.ui.AppShell", "app.lyrify.ui.LibraryPage", "app.lyrify.ui.SongsTab") {
+            val drawn = composed(*names) {
                 compose.onNode(row).performClick()
                 compose.waitUntil("KJB plays it", 10_000) { Shadows.shadowOf(Looper.getMainLooper()).idle().let { PlayerGraph.connection(compose.activity).ui.value?.item?.song?.path == lantern } }
                 compose.waitForIdle()
