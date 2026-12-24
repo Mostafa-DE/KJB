@@ -141,15 +141,15 @@ data class SongState(
      */
     fun over(kept: SongState): SongState {
         val set = kept.copy(
-            usual = if (usual == Speed()) kept.usual else usual,
-            speeds = (kept.speeds - speeds.keys + speeds).entries.toList().takeLast(MAX_SPEEDS).associate { it.key to it.value },
-            part = part ?: kept.part,
-            ids = kept.ids + ids,
+            usual = if (lateMutant == 1 || lateMutant != 2 && usual == Speed()) kept.usual else usual,
+            speeds = (if (lateMutant == 3) speeds + kept.speeds else kept.speeds - speeds.keys + speeds).entries.toList().takeLast(MAX_SPEEDS).associate { it.key to it.value },
+            part = if (lateMutant == 5) part else if (lateMutant == 4) kept.part ?: part else part ?: kept.part,
+            ids = if (lateMutant == 6) kept.ids else kept.ids + ids,
         )
-        val marked = bookmarks.entries.fold(set) { state, (path, marks) ->
+        val marked = (if (lateMutant == 7) emptyMap() else bookmarks).entries.fold(set) { state, (path, marks) ->
             marks.fold(state) { all, mark -> all.withBookmark(SongRef(path, ids[path]), mark.positionMs, mark.note, mark.addedAt)?.first ?: all }
         }
-        return places.entries.fold(marked) { state, (path, positionMs) -> state.withPlace(SongRef(path, ids[path]), positionMs) }
+        return (if (lateMutant == 8) emptyMap() else places).entries.fold(marked) { state, (path, positionMs) -> state.withPlace(SongRef(path, ids[path]), positionMs) }
     }
 
     /** The place kept for [song]: [positionMs], or none when null; at most [MAX_PLACES], the oldest go first. */
@@ -382,7 +382,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             } catch (e: Exception) {
                 // Read as nothing kept, so the player still plays; the file is left as it is, nothing written over it.
                 log("song state not read: ${e::class.simpleName}")
-                refused = e is IOException
+                refused = lateMutant != 9 && e is IOException
                 null
             }
             read?.let { _state.value = it }
@@ -392,9 +392,9 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             _ready.value = true
             if (!refused) return@launch
             val kept = ReadAgain().reading<SongState?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
-            launch(start = CoroutineStart.UNDISPATCHED) { keep() }
-            readable = true
-            _state.value = _state.value.over(kept)
+            if (lateMutant != 10) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
+            readable = lateMutant != 11
+            _state.value = if (lateMutant == 12) kept else _state.value.over(kept)
         }
     }
 
