@@ -29,7 +29,7 @@ object IosSettings {
     private var made: Pair<SettingsStore, CoroutineScope>? = null
 
     /** The process's store; [folder] is read only when it is made. */
-    fun store(folder: () -> Path = { IosHuddleGraph.kjbFolder() }): SettingsStore = synchronized(lock) {
+    fun store(folder: () -> Path = { IosHuddleGraph.kjbFolder() / "huddle" }): SettingsStore = synchronized(lock) {
         val (store, _) = made ?: folder().let { kjb ->
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             OkioSettingsFiles(FileSystem.SYSTEM, kjb / "datastore" / "settings.json", kjb, scope, { Clock.System.now().toEpochMilliseconds() }, phoneLog) to scope
