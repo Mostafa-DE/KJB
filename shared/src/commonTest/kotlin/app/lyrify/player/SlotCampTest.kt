@@ -379,6 +379,22 @@ class SlotCampTest {
     }
 
     @Test
+    fun `a call in the Camp's silence tells at once that KJB is not kept going whether iOS stopped the graph before its notice or not`() = runTest {
+        val kit = pausedInBackground()
+        assertTrue(kit.engine.rendering.value)
+        for (stopped in listOf(true, false)) {
+            if (stopped) kit.graph.running = false
+            kit.states.interruptionBegan(outputLost = false)
+            assertFalse(kit.engine.rendering.value, "in the call, stopped before: $stopped")
+            wait(5_000)
+            assertFalse(kit.engine.rendering.value, "later in the call, stopped before: $stopped")
+            kit.states.interruptionEnded(mayResume = true)
+            wait(1_000)
+            assertTrue(kit.engine.rendering.value, "after the call, stopped before: $stopped")
+        }
+    }
+
+    @Test
     fun `a Camp that ends while held in the background lets KJB rest and gives the session back`() = runTest {
         val kit = pausedInBackground()
         kit.sim["wren"].camp.end()
