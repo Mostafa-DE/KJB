@@ -32,7 +32,6 @@ import app.lyrify.ui.picture
 import app.lyrify.widget.centerCrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -141,12 +140,6 @@ object HuddleGraph {
     @Volatile
     private var camp: Camp? = null
     private var files: SongFiles? = null
-
-    /** [SongFiles.start] of [files], once as they are made: a test that writes their book waits for it. */
-    @Volatile
-    internal var filesStart: Job? = null
-        private set
-
     private var push: HuddlePush? = null
     private var matcher: StateFlow<CardMatcher?>? = null
     private var photos: HuddlePhotos? = null
@@ -196,7 +189,7 @@ object HuddleGraph {
             val songs = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received"), File(app.filesDir, "huddle-files.json"), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
             files = songs
             made.plug(songs)
-            filesStart = scope.launch { songs.start() }
+            scope.launch { songs.start() }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.

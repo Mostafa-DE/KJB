@@ -9,7 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -24,7 +24,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.addon.AddonState
@@ -34,7 +34,7 @@ import app.lyrify.downloads.DlAddon
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.player.OpenedFiles
-import app.lyrify.settings.DockTab
+import app.lyrify.settings.SettingsSection
 import app.lyrify.tags.CoverVersions
 import coil3.ImageLoader
 import coil3.asImage
@@ -80,19 +80,26 @@ fun rememberDockOffers(): DockOffers {
     return DockOffers(downloads, books)
 }
 
-/**
- * Library's top bar buttons for Search and Tools while the bar leaves them off ([offBar]), so both, and Settings in
- * Tools, stay in reach; Tools' button carries its dot, and TalkBack hears it as on the bar. The tour points at them.
- */
+/** While the songs are read, nothing; when they cannot be, why, and the way to Settings. */
 @Composable
-fun OffBarButtons(bar: DockBar, onSelect: (DockTab) -> Unit) {
-    offBar(bar.items).forEach { tab ->
-        val dot = tab == DockTab.TOOLS && bar.toolsDot
-        val name = dockItemName(stringResource(tab.label), if (dot) stringResource(R.string.nav_attention) else null)
-        Box(Modifier.tourTarget(dockStop(tab))) {
-            ChromeIconButton(tab.icon, name, { onSelect(tab) })
-            if (dot) DotBadge(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
-        }
+internal fun LibraryUnavailable(state: LibraryState, modifier: Modifier) {
+    val nav = LocalNavigator.current
+    val context = LocalContext.current
+    LifecycleResumeEffect(state) {
+        // All files access may have been turned on meanwhile.
+        if (state == LibraryState.Unreadable) LibraryGraph.repository(context).refresh()
+        onPauseOrDispose {}
+    }
+    if (state != LibraryState.Unreadable) return
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        EmptyState(
+            EmptyArt.Icon(R.drawable.ic_folder_off),
+            stringResource(R.string.lib_unreadable_title),
+            text = stringResource(R.string.lib_unreadable),
+            action = stringResource(R.string.settings_title),
+            // All files access is under Lyrics, which starts closed.
+            onAction = { nav.open(Page.Settings(SettingsSection.LYRICS)) },
+        )
     }
 }
 

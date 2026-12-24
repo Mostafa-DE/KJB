@@ -48,9 +48,12 @@ class SuggestionScreensTest {
         assertEquals(listOf(Color(0xFF0B6B62), Color(0xFFD6EEEA)), listOf(LightBrandColors.suggestion, LightBrandColors.suggestionContainer))
         assertEquals(listOf(Color(0xFF7FD6CA), Color(0xFF16322F)), listOf(DarkBrandColors.suggestion, DarkBrandColors.suggestionContainer))
         // The Suggested mark, its badge, the player's pill and Up next's Autoplay and Smart shuffle cards: no coral left.
-        val sheets = File("src/main/java/app/lyrify/ui/SuggestionSheets.kt").readText()
-        assertFalse(sheets.contains("highlight"))
-        assertTrue(sheets.contains("background(LocalBrandColors.current.suggestionContainer)"))
+        val shared = "../shared-ui/src/commonMain/kotlin/app/lyrify/ui"
+        val pill = File("$shared/PlayerChips.kt").readText().substringAfter("fun SuggestedPill(").substringBefore("\n}\n")
+        val mark = File("$shared/Lists.kt").readText().substringAfter("fun SuggestedMark(").substringBefore("\n}\n")
+        for (part in listOf(File("src/main/java/app/lyrify/ui/SuggestionSheets.kt").readText(), pill, mark)) assertFalse(part.contains("highlight"))
+        assertTrue(pill.contains("background(LocalBrandColors.current.suggestionContainer)"))
+        assertEquals(2, Regex("LocalBrandColors.current.suggestion\\b").findAll(mark).count())
         // A suggestion's sheet: Not now, Never suggest this and Why this? in the teal too.
         assertEquals(3, Regex("iconTint = LocalBrandColors.current.suggestion\\)").findAll(File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()).count())
     }
@@ -76,7 +79,7 @@ class SuggestionScreensTest {
             Regex("""forYouHiddenUntil[^,)]*""").findAll(screens.substringAfter("private fun ForYouPage(").substringBefore("\n}\n")).map { it.value }.toList(),
         )
         // Library's Songs tab has the shelf where the For you card was.
-        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.contains("BuiltForYouShelf(ui)"))
         assertFalse(screens.contains("fun ForYouCard("))
     }

@@ -151,7 +151,7 @@ class IndexStripLayoutTest {
         compose.runOnIdle { runBlocking { state.scrollToItem(2) } }
         compose.waitForIdle()
         // On r2 the rows still ended 58 dp short for the strip; their "⋯" ends at the row's own 4 dp margin.
-        val more = compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.lib_more_for, "A made-up song 1")).onFirst().getBoundsInRoot()
+        val more = compose.onAllNodesWithContentDescription(sharedWords("lib_more_for", "A made-up song 1")).onFirst().getBoundsInRoot()
         assertEquals(412f - 4f, more.right.value, 1f)
         // Flush with the screen's edge, not a Back edge in from it.
         assertEquals(412f, compose.onNodeWithContentDescription(stripWords).getBoundsInRoot().right.value, 1f)
@@ -330,7 +330,7 @@ class IndexStripLayoutTest {
         assertEquals("ink on opening", 0, ink(edge))
         assertEquals(emptyList<Rect>(), exclusions())
         // A tap on the third row's "⋯", on its part nearest the edge, where the strip's panel sits once shown.
-        val more = compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_more_for, "A made-up song 3")).getBoundsInRoot()
+        val more = compose.onNodeWithContentDescription(sharedWords("lib_more_for", "A made-up song 3")).getBoundsInRoot()
         compose.onRoot().performTouchInput { click(Offset(412.dp.toPx() - 8.dp.toPx(), ((more.top + more.bottom) / 2).toPx())) }
         compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle {
@@ -352,7 +352,7 @@ class IndexStripLayoutTest {
         assertEquals(emptyList<Rect>(), exclusions())
         compose.mainClock.advanceTimeBy(200)
         assertEquals("ink after the app moved the list", 0, ink(edge))
-        val there = compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_more_for, "M made-up song 3")).getBoundsInRoot()
+        val there = compose.onNodeWithContentDescription(sharedWords("lib_more_for", "M made-up song 3")).getBoundsInRoot()
         compose.onRoot().performTouchInput { click(Offset(412.dp.toPx() - 8.dp.toPx(), ((there.top + there.bottom) / 2).toPx())) }
         compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle {
@@ -404,7 +404,7 @@ class IndexStripLayoutTest {
         // Shown, it takes no more than its panel: the part of a "⋯" left of it still opens the song's menu.
         val first = state.firstVisibleItemIndex
         val row = state.layoutInfo.visibleItemsInfo[2].index - 2
-        val more = compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_more_for, songs[row].title)).getBoundsInRoot()
+        val more = compose.onNodeWithContentDescription(sharedWords("lib_more_for", songs[row].title)).getBoundsInRoot()
         assertTrue("$more under $strip", more.right > strip.left)
         compose.onRoot().performTouchInput { click(Offset(strip.left.toPx() - 6.dp.toPx(), ((more.top + more.bottom) / 2).toPx())) }
         compose.mainClock.advanceTimeBy(100)

@@ -233,7 +233,8 @@ fun rememberHuddleInbox(): List<Received>? = rememberHuddle().inbox.collectAsSta
  * joined your invite is greeted once ([JoinedDialog]), with Send a song (the song picker reads [ledger]); a friend who
  * says your name is taken in their list asks for another, once a run of KJB (the Huddle page keeps asking until it is
  * done). Android 13 and later asks once for notifications when the first friend is here (or KJB 4.2 first opens with
- * friends), so their songs and Camps reach the phone while KJB is closed.
+ * friends), so their songs and Camps reach the phone while KJB is closed; the iPhone asks again while iOS itself has not
+ * ([UiGraph.noticesUndecided]).
  */
 @Composable
 fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit, ledger: LedgerState) {
@@ -255,6 +256,7 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
     var asked by rememberSaveable { mutableStateOf(false) }
+    var noticeAsked by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(invite) {
         if (invite != null) {
             link = invite
@@ -266,8 +268,10 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null) { sheet = it }
     val state = rememberHuddleState() ?: return
     LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
-        if (state.friends.isEmpty() || notificationsAsked) return@LaunchedEffect
-        // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns.
+        if (noticeAsked || state.friends.isEmpty() || notificationsAsked && !graph.noticesUndecided()) return@LaunchedEffect
+        // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns. Once a
+        // run: iOS says "not determined" until its question is answered.
+        noticeAsked = true
         askNotifications()
         settings.update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
     }
@@ -510,7 +514,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                 }
             }
             if (shown.friends.isNotEmpty()) {
-                item(key = "camp", contentType = "camp") { CampCardHost(Modifier.padding(horizontal = ScreenPadding), start = true) }
+                item(key = "camp", contentType = "camp") { CampCardHost(Modifier.padding(horizontal = ScreenPadding), start = graph.features.camp) }
             }
             item(key = "listening", contentType = "heading") {
                 HuddleHeading(stringResource(Res.string.huddle_listening_now), listening.size.takeIf { it > 0 }?.toString()) {

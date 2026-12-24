@@ -28,7 +28,7 @@ const val ON_REPEAT_MAX: Int = 25
 
 /**
  * What the library asks of the play counter: the "Most played" and "Recently played" lists and Song info's plays line.
- * stats/ implements it over `plays.db` (PlayStats, in :app); [NoPlays] in tests.
+ * stats/ implements it over `plays.db` (PlayStats, in :app); [NoPlays] in tests and on the iPhone for now.
  */
 interface PlaysQuery {
     /** "Most played": the songs played most since [since] (wall-clock millis; null: all time), the most first. */
@@ -50,7 +50,7 @@ interface PlaysQuery {
     suspend fun onRepeat(now: Long, zone: TimeZone): OnRepeat = OnRepeat(emptyList(), played = false)
 }
 
-/** No song has been played: tests. */
+/** No song has been played: tests, and the iPhone's screens till its play counter is theirs. */
 object NoPlays : PlaysQuery {
     override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> = emptyList()
 

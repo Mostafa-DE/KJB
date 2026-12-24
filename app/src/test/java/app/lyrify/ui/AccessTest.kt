@@ -233,7 +233,7 @@ class AccessTest {
 
     // The copy as it ships, for the tour and the AI's asks that stay in :app
 
-    private val file = File("src/main/res/values/strings_onboarding.xml").readText()
+    private val file = File("src/main/res/values/strings_onboarding.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_onboarding.xml").readText()
 
     private fun string(name: String, text: String = file): String =
         checkNotNull(Regex("""<string name="$name">(.*?)</string>""").find(text)) { "no string $name" }.groupValues[1].replace("\\'", "'")
