@@ -101,7 +101,12 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val ledger = remember { mutableStateOf(LedgerState()) }
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
             PagesBack(nav, pages, swipe, reduced)
-            CompositionLocalProvider(LocalNavigator provides nav, LocalLedger provides ledger, LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive())) {
+            CompositionLocalProvider(
+                LocalNavigator provides nav,
+                LocalLedger provides ledger,
+                LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()),
+                LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value,
+            ) {
                 SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     Box(Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {

@@ -3,6 +3,7 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,7 +56,9 @@ import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.kCGBitmapByteOrder32Big
 import platform.CoreGraphics.kCGColorSpaceSRGB
 import platform.Foundation.CFBridgingRetain
+import platform.Foundation.NSItemProvider
 import platform.Foundation.NSLock
+import platform.Foundation.NSProgress
 import platform.Foundation.NSURL
 import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
 import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
@@ -75,9 +78,7 @@ import platform.PhotosUI.PHPickerResult
 import platform.PhotosUI.PHPickerViewController
 import platform.PhotosUI.PHPickerViewControllerDelegateProtocol
 import platform.UIKit.UIAdaptivePresentationControllerDelegateProtocol
-import platform.UIKit.UIApplication
 import platform.UIKit.UIPresentationController
-import platform.UIKit.UIWindowScene
 import platform.UIKit.presentationController
 import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.darwin.NSObject
@@ -120,8 +121,8 @@ private val coversLock = NSLock()
 internal const val COVERS_KEPT = 32
 
 /**
- * The largest side a cover's header may claim: a friend's KJB cuts it to [Messages.PHOTO_PX] at most, and ImageIO's
- * decode of a larger claim, even scaled, can hold far more than the cover's bytes.
+ * The largest side a cover's header may claim: KJB sends covers and photos of [Messages.PHOTO_PX] at most, so this is
+ * eight times that, and ImageIO's decode of a larger claim, even scaled, can hold far more than the cover's bytes.
  */
 internal const val COVER_CLAIM_MAX = 1024
 
@@ -135,33 +136,41 @@ private fun coverPicture(jpeg: ByteArray): ImageBitmap? {
 
 /**
  * The photo in the file at [url] (a picked one), turned as the camera held it, its shorter side scaled to [px] (never
- * up) and its longer side to at most [LONGEST_PX]; drawn in sRGB, so nothing of the file but its pixels is kept.
+ * up) and its longer side to at most [LONGEST_PX]; drawn in sRGB, so nothing of the file but its pixels is kept. Null
+ * when it cannot be read, or its header claims over [PICKED_PIXELS_MAX].
  */
 internal fun photoAt(url: NSURL, px: Int): ImageBitmap? {
     val file = CFBridgingRetain(url) ?: return null
     val source = CGImageSourceCreateWithURL(file.reinterpret(), null)
     CFRelease(file)
     return source?.let {
-        picture(it, turned = true) { shorter, longer -> min(if (shorter <= px) longer else ((longer.toLong() * px + shorter - 1) / shorter).toInt(), LONGEST_PX) }
+        picture(it, turned = true) { shorter, longer ->
+            if (shorter.toLong() * longer > PICKED_PIXELS_MAX) null else min(if (shorter <= px) longer else ((longer.toLong() * px + shorter - 1) / shorter).toInt(), LONGEST_PX)
+        }
     }
 }
 
 /** A panorama's longest side: 4096 x 1024 x 4 bytes is 16 MB at most. */
 internal const val LONGEST_PX = 4096
 
+/** What the largest phone cameras take; a header claiming more is not worth ImageIO's memory. */
+internal const val PICKED_PIXELS_MAX = 200_000_000L
+
 /**
  * PHPickerViewController over the key window's top screen, for one photo, with no permission asked: [onPicked] gets it
  * ([photoAt] at [px]) once, on the main thread, or null when it can't be read; nothing on Cancel or a swipe down, nor
- * once the screen that opened it is gone.
+ * once the screen that opened it is gone, which lets go a photo still being read.
  */
 @Composable
-internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
+internal actual fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
     val scope = rememberCoroutineScope()
+    val reading by rememberUpdatedState(onReading)
     val picked by rememberUpdatedState(onPicked)
-    return remember(px, scope) {
+    val reads = remember(px, scope) { PhotoReads(px, { reading() }) { picture -> scope.launch { picked(picture) } } }
+    DisposableEffect(reads) { onDispose(reads::cancel) }
+    return remember(reads) {
         {
-            val root = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController
-            topController(root)?.takeIf { it !is PHPickerViewController }?.let { top ->
+            topController(keyRoot())?.takeIf { it !is PHPickerViewController }?.let { top ->
                 val picker = PHPickerViewController(
                     PHPickerConfiguration().apply {
                         filter = PHPickerFilter.imagesFilter
@@ -169,7 +178,7 @@ internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?
                         preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent
                     },
                 )
-                val pick = PhotoPick(px) { picture -> scope.launch { picked(picture) } }
+                val pick = PhotoPick(reads::read)
                 picker.delegate = pick
                 picker.presentationController?.delegate = pick
                 top.presentViewController(picker, animated = true, completion = null)
@@ -178,29 +187,46 @@ internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?
     }
 }
 
-/** One open picker's delegate, held in [pickers] until it ends, as UIKit holds it weakly. */
-internal class PhotoPick(private val px: Int, private val deliver: (ImageBitmap?) -> Unit) :
+/** The photos picked on one screen, read one at a time: a newer one lets the older go. All of it on the main thread but the read. */
+internal class PhotoReads(private val px: Int, private val onReading: () -> Unit, private val deliver: (ImageBitmap?) -> Unit) {
+    private var last = 0
+    private var loading: NSProgress? = null
+
+    /** [provider]'s photo to [deliver], once, unless a newer one is picked or [cancel] comes first. */
+    fun read(provider: NSItemProvider) {
+        cancel()
+        val pick = last
+        onReading()
+        loading = provider.loadFileRepresentationForTypeIdentifier(UTTypeImage.identifier) { url, _ ->
+            // The file goes when this returns, so it is read here, off the main thread; an iCloud photo may take long.
+            val picture = url?.let { photoAt(it, px) }
+            dispatch_async(dispatch_get_main_queue()) {
+                if (pick == last) {
+                    last++
+                    deliver(picture)
+                }
+            }
+        }
+    }
+
+    fun cancel() {
+        last++
+        loading?.cancel()
+        loading = null
+    }
+}
+
+/** One open picker's delegate, held in [pickers] until it ends, as UIKit holds it weakly; [read] gets the photo picked. */
+internal class PhotoPick(private val read: (NSItemProvider) -> Unit) :
     NSObject(), PHPickerViewControllerDelegateProtocol, UIAdaptivePresentationControllerDelegateProtocol {
     init {
         pickers += this
     }
 
     override fun picker(picker: PHPickerViewController, didFinishPicking: List<*>) {
-        if (this !in pickers) return
+        if (!pickers.remove(this)) return
         picker.dismissViewControllerAnimated(true, completion = null)
-        val provider = (didFinishPicking.firstOrNull() as? PHPickerResult)?.itemProvider
-        if (provider == null) {
-            pickers -= this
-            return
-        }
-        provider.loadFileRepresentationForTypeIdentifier(UTTypeImage.identifier) { url, _ ->
-            // The file goes when this returns, so it is read here, off the main thread; an iCloud photo may take long.
-            val picture = url?.let { photoAt(it, px) }
-            dispatch_async(dispatch_get_main_queue()) {
-                pickers -= this
-                deliver(picture)
-            }
-        }
+        (didFinishPicking.firstOrNull() as? PHPickerResult)?.let { read(it.itemProvider) }
     }
 
     /** A swipe down, which ends it as Cancel does; not called when [picker] dismisses it. */

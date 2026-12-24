@@ -13,6 +13,8 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
+import okio.FileSystem
+import okio.Path.Companion.toPath
 import platform.CoreFoundation.CFDataCreate
 import platform.CoreFoundation.CFDataCreateMutable
 import platform.CoreFoundation.CFDataGetBytePtr
@@ -39,15 +41,25 @@ import platform.CoreGraphics.kCGColorSpaceSRGB
 import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
+import platform.Foundation.NSDate
 import platform.Foundation.NSDictionary
+import platform.Foundation.NSError
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSItemProvider
+import platform.Foundation.NSItemProviderRepresentationVisibilityAll
 import platform.Foundation.NSNumber
+import platform.Foundation.NSProgress
+import platform.Foundation.NSRunLoop
 import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.NSThread
 import platform.Foundation.NSURL
 import platform.Foundation.dataWithContentsOfURL
+import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.dictionaryWithObjects
 import platform.Foundation.numberWithBool
 import platform.Foundation.numberWithDouble
 import platform.Foundation.numberWithInt
+import platform.Foundation.runUntilDate
 import platform.ImageIO.CGImageDestinationAddImage
 import platform.ImageIO.CGImageDestinationCopyTypeIdentifiers
 import platform.ImageIO.CGImageDestinationCreateWithData
@@ -66,6 +78,8 @@ import platform.PhotosUI.PHPickerConfiguration
 import platform.PhotosUI.PHPickerViewController
 import platform.UIKit.UIPresentationController
 import platform.UIKit.UIViewController
+import platform.UniformTypeIdentifiers.UTTypeJPEG
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -76,6 +90,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** A friend's cover or photo on the iPhone: decoded within Android's size, once, whatever its header claims (U2h-c). */
 class PhotosIosTest {
@@ -84,6 +102,8 @@ class PhotosIosTest {
     fun forget() {
         covers.clear()
         pickers.clear()
+        files.forEach { NSFileManager.defaultManager.removeItemAtURL(it, null) }
+        files.clear()
     }
 
     @Test
@@ -158,10 +178,69 @@ class PhotosIosTest {
     }
 
     @Test
+    fun aPickedPhotoWhoseHeaderClaimsOver200MegapixelsIsRefused() {
+        val file = newFile("jpeg")
+        file.write(claiming(jpegOf(16, 16), 15_000, 14_000))
+        assertNull(photoAt(file, 1024))
+    }
+
+    @Test
+    fun aPickedPhotoIsGivenOnceOnTheMainThreadAndOneThatCannotBeReadAsNone() {
+        val broken = newFile("jpeg").also { it.write("no picture".encodeToByteArray()) }
+        // No image to load at all: iOS gives no file.
+        val words = newFile("txt").also { it.write("no picture".encodeToByteArray()) }
+        for ((file, size) in listOf(imageFile("public.jpeg", 300, 200) to (300 to 200), broken to null, words to null)) {
+            val heard = mutableListOf<String>()
+            val reads = PhotoReads(1024, { heard += "reading" }) { picture ->
+                heard += "${picture?.let { it.width to it.height }}, on the main thread: ${NSThread.isMainThread}"
+            }
+            reads.read(NSItemProvider(contentsOfURL = file))
+            assertEquals(listOf("reading"), heard)
+            mainUntil { heard.size > 1 }
+            assertEquals(listOf("reading", "$size, on the main thread: true"), heard, file.lastPathComponent)
+        }
+    }
+
+    @Test
+    fun onlyTheLastPickCountsAlsoWhenTheFirstEndsLast() {
+        val given = mutableListOf<Int?>()
+        val reads = PhotoReads(1024, {}) { given += it?.width }
+        val first = SlowPhoto()
+        val second = SlowPhoto()
+        reads.read(first.provider)
+        assertTrue(mainUntil { first.asked }, "the first is read")
+        reads.read(second.provider)
+        assertTrue(mainUntil { second.asked }, "the second is read")
+        second.arrives(imageFile("public.jpeg", 200, 100))
+        mainUntil { given.isNotEmpty() }
+        first.arrives(imageFile("public.jpeg", 300, 200))
+        mainUntil(500.milliseconds) { given.size > 1 }
+        assertEquals(listOf<Int?>(200), given)
+    }
+
+    @Test
+    fun aNewerPickOrTheScreenGoneStopsTheOneBeingRead() {
+        val given = mutableListOf<Int?>()
+        val reads = PhotoReads(1024, {}) { given += it?.width }
+        val first = SlowPhoto()
+        val second = SlowPhoto()
+        reads.read(first.provider)
+        assertTrue(mainUntil { first.asked }, "the first is read")
+        reads.read(second.provider)
+        assertTrue(mainUntil { first.progress.isCancelled() }, "the first is stopped by the second")
+        assertTrue(mainUntil { second.asked }, "the second is read")
+        reads.cancel()
+        assertTrue(mainUntil { second.progress.isCancelled() }, "the second is stopped with its screen")
+        second.arrives(imageFile("public.jpeg", 200, 100))
+        mainUntil(500.milliseconds) { given.isNotEmpty() }
+        assertEquals(emptyList(), given)
+    }
+
+    @Test
     fun cancelOrASwipeDownGivesNothingAndLetsThePickerGo() {
-        val given = mutableListOf<ImageBitmap?>()
-        PhotoPick(1024) { given += it }.picker(PHPickerViewController(PHPickerConfiguration()), emptyList<Any>())
-        val swiped = PhotoPick(1024) { given += it }
+        val given = mutableListOf<NSItemProvider>()
+        PhotoPick { given += it }.picker(PHPickerViewController(PHPickerConfiguration()), emptyList<Any>())
+        val swiped = PhotoPick { given += it }
         swiped.presentationControllerDidDismiss(UIPresentationController(UIViewController(), null))
         assertFalse(swiped in pickers, "a swipe down lets it go at once")
         // A late answer to the picker swiped away is not even read.
@@ -183,6 +262,45 @@ class PhotosIosTest {
         assertFalse(read.first() in covers, "the oldest went")
         assertTrue(read.last() in covers)
     }
+}
+
+/** A photo that comes only when [arrives] brings it, as one from iCloud. */
+private class SlowPhoto {
+    val progress = NSProgress()
+
+    @Volatile
+    private var answer: ((NSURL?, Boolean, NSError?) -> Unit)? = null
+
+    val asked get() = answer != null
+
+    val provider = NSItemProvider().apply {
+        registerFileRepresentationForTypeIdentifier(UTTypeJPEG.identifier, 0, NSItemProviderRepresentationVisibilityAll) { done ->
+            answer = done
+            progress
+        }
+    }
+
+    fun arrives(file: NSURL) = checkNotNull(answer)(file, false, null)
+}
+
+/** The main queue, where a picked photo is given, run until [done]; false when [within] passed first. */
+private fun mainUntil(within: Duration = 5.seconds, done: () -> Boolean): Boolean {
+    val end = TimeSource.Monotonic.markNow() + within
+    while (!done()) {
+        if (end.hasPassedNow()) return false
+        NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(0.02))
+    }
+    return true
+}
+
+/** The files a test made, deleted after it. */
+private val files = mutableListOf<NSURL>()
+
+private fun newFile(extension: String): NSURL =
+    NSURL.fileURLWithPath(NSTemporaryDirectory() + "kjb-photo-${Random.nextLong().toULong()}.$extension").also { files += it }
+
+private fun NSURL.write(bytes: ByteArray) {
+    FileSystem.SYSTEM.write(checkNotNull(path).toPath()) { write(bytes) }
 }
 
 /** ImageIO's [name] for an image property or option, as a dictionary key. */
@@ -213,7 +331,7 @@ private fun imageFile(
     space: CFStringRef? = kCGColorSpaceSRGB,
     properties: Map<Any, Any> = emptyMap(),
 ): NSURL {
-    val url = NSURL.fileURLWithPath(NSTemporaryDirectory() + "kjb-photo-${Random.nextLong().toULong()}")
+    val url = newFile(type.substringAfter('.'))
     val colours = CGColorSpaceCreateWithName(space)
     val context = checkNotNull(
         CGBitmapContextCreate(null, width.convert(), height.convert(), 8u, (width * 4).convert(), colours, CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value or kCGBitmapByteOrder32Big),

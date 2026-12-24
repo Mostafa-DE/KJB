@@ -197,7 +197,7 @@ internal object IosUiGraph : UiGraph {
     /** UIActivityViewController over the key window's top screen; false without a window, and Share link says so. */
     override val shareSheet: ShareSheet = object : ShareSheet {
         override fun shareText(text: String): Boolean =
-            shareFrom(UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController, text)
+            shareFrom(keyRoot(), text)
     }
 
     /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
@@ -216,6 +216,9 @@ internal fun shareFrom(root: UIViewController?, text: String): Boolean {
     top.presentViewController(UIActivityViewController(listOf(text), null), animated = true, completion = null)
     return true
 }
+
+/** The key window's root controller; null without a window. */
+internal fun keyRoot(): UIViewController? = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController
 
 /** The controller shown on top from [root], to present over; null where iOS would show nothing: no window, a controller out of one, one on its way in or out. */
 internal fun topController(root: UIViewController?): UIViewController? {

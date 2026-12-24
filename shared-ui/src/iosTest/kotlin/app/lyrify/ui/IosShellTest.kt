@@ -35,6 +35,7 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.SocketEvents
 import app.lyrify.huddle.SocketLink
 import app.lyrify.huddle.SocketPort
@@ -320,6 +321,23 @@ class IosShellTest {
         onNodeWithText("Invite a friend").assertExists()
         onNodeWithText("Start a Camp").assertDoesNotExist()
         assertEquals("Auk", runBlocking { offline.huddle.state.first().name })
+    }
+
+    @Test
+    fun yourPhotoIsOnYourProfileThroughTheIphonesRoot() = runComposeUiTest {
+        // U2h-c council r1: every face, yours and a friend's, draws its photo from what the root provides.
+        assertTrue(runBlocking { offline.huddle.setName("Auk") && offline.huddle.setPhoto(NowCover(jpegOf(96, 96))) })
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        skipSetup()
+        onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
+        waitFor(hasText("Auk"))
+        onNodeWithText("Auk").performClick()
+        waitFor(hasText("Change photo"))
+        onNodeWithText("Remove photo").assertExists()
     }
 
     @Test
