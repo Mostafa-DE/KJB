@@ -104,6 +104,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.After
@@ -121,6 +122,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.ZoneId
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.datetime.toKotlinYearMonth
 
@@ -388,14 +391,18 @@ class LibrarySmoothnessTest {
         assertEquals(LibrarySettings(listSorts = mapOf(year)), read)
     }
 
-    // With plays off the page's key and the store's are the same: which of them is written is
-    // aSortPickedAndTurnedRoundBeforeThePageShowsItKeepsThePick's.
+    // The page shows what `shownWith` makes of the store, so this can't tell which of the two is written:
+    // aSortPickedAndTurnedRoundBeforeThePageShowsItKeepsThePick does.
     @Test
     fun turningATabsDefaultSortRoundWherePlaysAreNotKeptStoresThatSort() {
         val stored = MutableStateFlow(sortedByPlays)
         sortSheets(stored, stored, playCounts = false) { tab, sort ->
             compose.onAllNodesWithText("Z to A").onFirst().performClick()
             compose.waitUntil(10_000) { sort(stored.value.library) == defaultSortOf(tab) to true }
+            // A tap on the sort already chosen keeps its way round.
+            compose.onNode(hasText(if (tab == LibraryTab.ARTISTS) "Name" else "Title") and isSelected()).performClick()
+            compose.waitForIdle()
+            assertEquals(defaultSortOf(tab) to true, sort(stored.value.library))
         }
     }
 
@@ -538,6 +545,9 @@ class LibrarySmoothnessTest {
         }
         compose.onAllNodesWithText("Z to A").onFirst().performClick()
         compose.waitUntil(10_000) { stored.value.library.listSorts[SongList.FOLDER] == ListSort(SortSongs.FILE_NAME, reversed = true) }
+        compose.onNode(hasText("File name") and isSelected()).performClick()
+        compose.waitForIdle()
+        assertEquals(ListSort(SortSongs.FILE_NAME, reversed = true), stored.value.library.listSorts[SongList.FOLDER])
     }
 
     /** Taps the sort chip that says [chip], the one on the screen: a header measures its chip twice, and a pager places its neighbour's. */
@@ -1304,6 +1314,11 @@ class LibrarySmoothnessTest {
         compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(graph) { PlaylistsPage() } } } }
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Recently added, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
+        // Not played asks on Dispatchers.Default, which starts what this thread gives it in order: with all its
+        // threads held here at once, an ask made before has begun.
+        val threads = maxOf(2, Runtime.getRuntime().availableProcessors())
+        val held = CountDownLatch(threads)
+        runBlocking { repeat(threads) { launch(Dispatchers.Default) { held.countDown(); assertTrue(held.await(10, TimeUnit.SECONDS)) } } }
         assertEquals(0, asked.get())
         // Most played, Recently played, and Not played, which asks for Most played's over all time.
         compose.runOnIdle { graph = counted(playCounts = true) }

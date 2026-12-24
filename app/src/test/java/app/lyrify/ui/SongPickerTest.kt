@@ -138,7 +138,7 @@ class SongPickerTest {
             override val library = read
         })
         shown("Search songs or artists")
-        assertEquals(0, compose.onAllNodesWithText("Can't read your songs").fetchSemanticsNodes().size)
+        listOf("Can't read your songs", "No songs yet").forEach { assertEquals(it, 0, compose.onAllNodesWithText(it).fetchSemanticsNodes().size) }
         // Read as empty first, so the list is there: then its "No songs yet" must go while the library is read again.
         read.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
         shown("No songs yet")
