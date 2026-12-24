@@ -636,11 +636,36 @@ class FolderSourceTest {
 
     @Test
     fun `an import whose copy hangs holds up no other`() = runTest {
-        val hanging = launch(Dispatchers.Unconfined) { source.importFiles(listOf(Picked("iCloud", "Paper Lantern.mp3") { awaitCancellation() })) }
+        var part: Path? = null
+        val hanging = launch(Dispatchers.Unconfined) {
+            source.importFiles(listOf(Picked("iCloud", "Paper Lantern.mp3") { path -> part = path; files.write(path) { writeUtf8("half") }; awaitCancellation() }))
+        }
 
         assertEquals(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), withTimeoutOrNull(1.minutes) { source.importFiles(listOf(picked("Tide Bell.mp3"))) }?.songs)
         hanging.cancelAndJoin()
         assertEquals(setOf("Tide Bell.mp3"), held().keys)
+        assertFalse(files.exists(assertNotNull(part)))
+    }
+
+    @Test
+    fun `an import stopped while it waits for its turn puts nothing in and leaves nothing behind`() = runTest {
+        lateinit var source: FolderSource
+        var part: Path? = null
+        var second: Job? = null
+        source = moving { from, to ->
+            if (part == null) {
+                second = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+                    source.importFiles(listOf(Picked("Rips", "Paper Lantern.mp3") { path -> part = path; files.write(path) { writeUtf8("lantern") } }))
+                }.also { it.cancel() }
+            }
+            files.atomicMove(from, to).let { true }
+        }
+
+        source.importFiles(listOf(picked("Tide Bell.mp3")))
+        second?.join()
+
+        assertEquals(setOf("Tide Bell.mp3"), held().keys)
+        assertFalse(files.exists(assertNotNull(part)))
     }
 
     /** KJB's folder, a copy put in its place by [move]. */
@@ -759,6 +784,18 @@ class FolderSourceTest {
             assertEquals(1, source.importFiles(listOf(picked("Tide Bell.mp3", "bell"))).alreadyThere.size, type)
             assertEquals(listOf("bell"), held().values.toList(), type)
             files.delete(root / "Tide Bell.$type")
+        }
+    }
+
+    @Test
+    fun `lyrics put in by hand with their type in capitals are the song's`() = runTest {
+        for (type in listOf("LRC", "Lrc")) {
+            files.write(root / "Tide Bell.$type") { writeUtf8("words") }
+
+            assertEquals(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), source.importFiles(listOf(picked("Tide Bell.mp3"), picked("Tide Bell.lrc", "words"))), type)
+            assertEquals(listOf("Tide Bell.lrc"), source.importFiles(listOf(picked("Tide Bell.mp3"), picked("Tide Bell.lrc", "new words"))).failed, type)
+            assertEquals(listOf("Tide Bell.mp3", "words"), held().values.sorted(), type)
+            held().keys.forEach { files.delete(root / it) }
         }
     }
 
