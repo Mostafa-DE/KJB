@@ -281,15 +281,12 @@ class SlotEngine(
         if (!playWhenReady && graph.running) graph.rest()
     }
 
-    /** On to a new [graph], the old one released (a media services reset): at the place and speed it had, playing if it was. */
-    fun replace(graph: NodeGraph) = entry {
-        promoteIfStarted()
-        heldMs = positionMs
-        val played = current != null
+    /** On to a new [graph], the old one released (a media services reset): paused, at the place and speed it had. */
+    fun replace(graph: NodeGraph) {
+        setPlayWhenReady(false)
         release()
         this.graph = graph
         graph.setRate(rate, pitch, keepPitch)
-        if (played) begin()
     }
 
     /** Stopped for good, its [graph] too. */

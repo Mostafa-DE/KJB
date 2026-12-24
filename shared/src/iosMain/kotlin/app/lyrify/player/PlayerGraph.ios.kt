@@ -85,8 +85,11 @@ internal class IosPlayerGraph(
         }
     }
 
-    /** After a media services reset: a new graph, what played playing on from its place. */
-    fun rebuild() = engine.replace(newNodes())
+    /** After a media services reset: a new graph, paused at its place till a Play, as Apple asks. */
+    fun rebuild() {
+        engine.replace(newNodes())
+        savePlace()
+    }
 
     /** Its work stopped, the job over once all of it is: for tests, as the process's graph lives as long as KJB. */
     fun close(): Job {
