@@ -225,17 +225,17 @@ class BackupScreensTest {
     @Test
     fun `Huddle's friends restore with no passphrase when the backup holds them plain, and the passphrase row says what it locks`() {
         val screens = File("src/main/java/app/lyrify/ui/BackupScreens.kt").readText()
-        val huddle = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
+        val huddle = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText()
         // The passphrase field only for friends locked with one; a plain part restores as it is, and says so if it cannot.
         // Whether it is locked is read with the backup, off the main thread: the part may be megabytes.
         assertTrue(screens.contains("withContext(Dispatchers.Default) { read.contents.huddle?.let(HuddleBackup::locked) == true }"))
         assertFalse(screens.contains("remember(contents) { contents.huddle?.let(HuddleBackup::locked)"))
         assertTrue(screens.contains("locked = sheet.locked,"))
         assertTrue(huddle.contains("if (checked && locked) PassphraseField("))
-        assertTrue(huddle.contains("if (wrong) Text(stringResource(if (locked) R.string.huddle_restore_wrong else R.string.huddle_restore_failed)"))
+        assertTrue(huddle.contains("if (wrong) Text(stringResource(if (locked) Res.string.huddle_restore_wrong else Res.string.huddle_restore_failed)"))
         // Huddle is always in backups: the row is the passphrase's, and says what it locks.
-        assertTrue(huddle.contains("MenuRow(stringResource(R.string.huddle_passphrase_title), R.drawable.ic_lock, detail = stringResource(if (state.backupKey != null) R.string.huddle_backup_on else R.string.huddle_backup_off)"))
-        val texts = Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(File("src/main/res/values/strings_huddle.xml").readText())
+        assertTrue(huddle.contains("MenuRow(stringResource(Res.string.huddle_passphrase_title), glyph(Glyph.LOCK), detail = stringResource(if (state.backupKey != null) Res.string.huddle_backup_on else Res.string.huddle_backup_off)"))
+        val texts = Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText())
             .associate { it.groupValues[1] to it.groupValues[2].replace("\\'", "'") }
         assertFalse(texts.containsKey("huddle_backup"))
         assertEquals("On. Backups lock your friends and keys", texts["huddle_backup_on"])

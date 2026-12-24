@@ -65,4 +65,8 @@
     <string name="sweep_count">%1$s/%2$s</string>
     <string name="retry_failed">Retry</string>
     <string name="songs_no_match">No matches</string>
+    <!-- App shell -->
+    <string name="menu_more">More options</string>
+    <string name="header_today">Today</string>
+    <string name="header_yesterday">Yesterday</string>
 </resources>
