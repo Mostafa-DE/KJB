@@ -128,9 +128,12 @@ internal class IosPhoneFiles(
 
     override fun canSave(): Boolean = true
 
-    override fun room(size: Long): Boolean =
-        (NSURL.fileURLWithPath(folder.toString()).resourceValuesForKeys(listOf(NSURLVolumeAvailableCapacityForImportantUsageKey), null)?.get(NSURLVolumeAvailableCapacityForImportantUsageKey) as? NSNumber)
-            ?.let { it.longLongValue - size > FilePhone.SPARE_BYTES } == true
+    override fun room(size: Long): Boolean {
+        val free = (NSURL.fileURLWithPath(folder.toString()).resourceValuesForKeys(listOf(NSURLVolumeAvailableCapacityForImportantUsageKey), null)?.get(NSURLVolumeAvailableCapacityForImportantUsageKey) as? NSNumber)?.longLongValue
+        // Not known is not full: a write that finds the disk full is tried again.
+        if (free == null) phoneLog("song file: the disk's room not known")
+        return free == null || free - size > FilePhone.SPARE_BYTES
+    }
 
     override fun receiveLater(fileId: String, wifiOnly: Boolean, follow: Boolean) = jobs.receive(fileId, wifiOnly, follow)
 
