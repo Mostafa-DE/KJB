@@ -121,13 +121,15 @@ class LibraryRepository(
         .mapLatest { (all, filters, books) -> if (all == null) LibraryState.Unreadable else LibraryState.Ready(withContext(compute) { Library.of(all, filters, books) }) }
         .stateIn(scope, SharingStarted.Eagerly, LibraryState.Loading)
 
-    /** Reads the songs again if they may have changed ([LibrarySource.stamp]): a song copied into the iPhone's folder while KJB is in front is told to nobody. */
-    fun look() = Unit
+    /** Reads the songs again if [LibrarySource.stamp] moved: the iPhone isn't told of a song copied in while KJB is in front. */
+    fun look() {
+        asked.tryEmit(Unit)
+    }
 
     /** Reads the songs again even if MediaStore says nothing changed: after All files access is granted, say. */
     fun refresh() {
         force.value = true
-        asked.tryEmit(Unit)
+        look()
     }
 
     companion object {

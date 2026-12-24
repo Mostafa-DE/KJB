@@ -17,9 +17,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -54,8 +57,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
- * comes to the front, as the Files app and Finder change them behind it. Public for :shared-ui's Library tab, never in
- * Swift's header.
+ * comes to the front, as the Files app and Finder change them behind it, and [NEXT_LOOK] after each change. Public for
+ * :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
 class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>) {
@@ -72,6 +75,16 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
     )
 
     val repository = LibraryRepository(source, settings, scope, log = phoneLog)
+
+    init {
+        // A copy from a computer may still be going on: another look after each change, until one finds nothing new.
+        scope.launch {
+            repository.state.collectLatest {
+                delay(NEXT_LOOK)
+                repository.look()
+            }
+        }
+    }
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()
