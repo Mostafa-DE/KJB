@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -272,7 +273,7 @@ class LibraryIosTest {
         var sort by mutableStateOf(ListSort.OWN)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
-                LyrifyTheme { ListSortSheet(SongList.PLAYLIST, sort, "Custom order", onSort = { sort = it }, onDismiss = {}) }
+                LyrifyTheme { ListSortSheet(SongList.PLAYLIST, sort, "Custom order", onSort = { sort = it(sort) }, onDismiss = {}) }
             }
         }
         onNodeWithText("Custom order").assertExists()
@@ -366,13 +367,18 @@ class LibraryIosTest {
     fun theAlbumsAndArtistsTabsShowTheirListsAndNoSortByPlays() = runComposeUiTest {
         val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
         val library = Library.of(listOf(song), Settings())
+        // Its line on names that may be the same draws, so the tabs must not ask for it.
+        val graph = object : UiGraph by IosUiGraph {
+            @Composable
+            override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = Text("2 may be the same")
+        }
         var artists by mutableStateOf(false)
         coverPort = IosCovers
         setContent {
             val ledger = remember { mutableStateOf(LedgerState()) }
             CompositionLocalProvider(
                 LocalToasts provides rememberToastState(null),
-                LocalUiGraph provides IosUiGraph,
+                LocalUiGraph provides graph,
                 LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
                 LocalLedger provides ledger,
             ) {
@@ -387,6 +393,7 @@ class LibraryIosTest {
             artists = tab
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
             onNodeWithContentDescription(row).assertExists()
+            assertEquals(0, onAllNodesWithText("2 may be the same").fetchSemanticsNodes().size)
             // The placed one: the header measures its chip with its word and without.
             onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Date added").fetchSemanticsNodes().isNotEmpty() }
