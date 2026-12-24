@@ -94,6 +94,7 @@ class PlayerFrameIosTest {
     @Test
     fun theHandleOpensTheQueueAndTheBackSwipeOrVoiceOversDismissShutsItNeverThePlayer() = runComposeUiTest {
         showPlayer()
+        onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Player")).assertExists()
         pane().assertDoesNotExist()
         handle().performClick()
         waitForIdle()
