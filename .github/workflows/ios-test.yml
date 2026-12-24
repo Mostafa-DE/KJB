@@ -49,6 +49,8 @@ jobs:
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
           echo 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          # Only the modules asked for are configured, here and in Xcode's build: :taglib's would install the NDK.
+          echo 'org.gradle.configureondemand=true' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.konan
