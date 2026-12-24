@@ -3,8 +3,13 @@ package app.lyrify.ui
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.settings.Settings
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 
@@ -52,5 +57,11 @@ class SongListTest {
             ),
             sections(SongSort.TITLE),
         )
+    }
+
+    @Test
+    fun aLibraryStillBeingReadIsNotAnEmptyOneToTheSongPicker() {
+        assertFalse(librarySongs(LibraryState.Loading).readable)
+        assertTrue(librarySongs(LibraryState.Ready(Library.of(emptyList(), Settings()))).readable)
     }
 }
