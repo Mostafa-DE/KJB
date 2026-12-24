@@ -221,11 +221,13 @@ class OkioPlaylistsTest {
     @Test
     fun `a write of playlists_json that cannot be put on storage makes no playlist and the file before stays`() = runBlocking {
         write(file, ANDROID_PLAYLISTS)
-        val store = store(sync = { throw IOException("not synced") })
+        val first = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val store = store(scope = first, sync = { throw IOException("not synced") })
         assertNull(store.create("Kitchen", listOf(bell)))
         assertEquals(4, logged.count { it == "playlists not written: IOException" })
         assertEquals(ANDROID_PLAYLISTS, read(file))
-        assertEquals(PlaylistsJson.decode(ANDROID_PLAYLISTS), store.state.first())
+        first.coroutineContext.job.cancelAndJoin()
+        assertEquals(PlaylistsJson.decode(ANDROID_PLAYLISTS), store().state.first())
     }
 
     @Test
@@ -245,9 +247,9 @@ class OkioPlaylistsTest {
         /** Every part of a playlists.json, as KJB on Android writes it. */
         const val ANDROID_PLAYLISTS: String =
             """{"schemaVersion":1,"playlists":[""" +
-                """{"id":"p1","name":"Road trip","createdAt":1799913600000,"songs":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13},{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3"}]},""" +
+                """{"id":"p1","name":"Road trip","createdAt":1799913600000,"songs":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","mediaStoreId":13},{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3"}]},""" +
                 """{"id":"p3","name":"Kitchen","createdAt":1799917200000,"songs":[]}],""" +
-                """"favourites":{"songs":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13}],"collections":[{"kind":"ALBUM","key":"[\"Kit Calloway\",\"Harbour Glass\"]"},{"kind":"PLAYLIST","key":"p1"}],""" +
+                """"favourites":{"songs":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","mediaStoreId":13}],"collections":[{"kind":"ALBUM","key":"[\"Kit Calloway\",\"Harbour Glass\"]"},{"kind":"PLAYLIST","key":"p1"}],""" +
                 """"added":{"/storage/emulated/0/Music/Odds/Glass Steps.mp3":1799913600000}}}"""
     }
 }
