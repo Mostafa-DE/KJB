@@ -122,7 +122,7 @@ private fun takeOne(copies: MutableMap<String, Int>, song: String): Boolean {
 
 /** Playlists and Favourites: `playlists.json` in the app ([PlaylistsRepository]), a fake in other features' tests. */
 interface PlaylistStore : FavouritesPort {
-    /** The playlists and Favourites now and after every change; empty while the file cannot be read. */
+    /** The playlists and Favourites now and after every change; [PlaylistsState.UNREADABLE], which is empty, until the file can be read. */
     val state: Flow<PlaylistsState>
 
     /** A new playlist named [name] (trimmed) holding [songs]; null when the name is blank or it could not be stored. */
