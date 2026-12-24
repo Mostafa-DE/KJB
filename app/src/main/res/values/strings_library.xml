@@ -30,10 +30,8 @@
     <!-- Not played's own order: the songs never played first, the newest added first, then those played longest ago. -->
     <string name="lib_sort_never_played_first">Never played first</string>
     <string name="lib_done">Done</string>
-    <!-- The heading for songs without an artist or album, when sorted by them. -->
 
     <!-- Song rows -->
-    <!-- TalkBack name of a row's "⋯". -->
     <string name="lib_select">Select</string>
 
     <!-- The tabs and their pages -->
