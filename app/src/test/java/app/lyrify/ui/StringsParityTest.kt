@@ -68,10 +68,10 @@ class StringsParityTest {
         assertEquals(digits, String.format(resources.configuration.locales[0], "%d", 1234))
         assertEquals(minusFive, String.format(resources.configuration.locales[0], "%d", -5))
         val strings = sharedResources<StringResource>("getAllStringResources")
-        // The strings Status.kt, IndexStrip.kt, OnboardingScreen.kt, BottomBar.kt, Lists.kt, Sheets.kt, Controls.kt, Huddle.kt, Camp.kt, HuddleParts.kt, HuddleInvite.kt, HuddleProfile.kt, CampSheets.kt, CampScreen.kt, CampRecap.kt, InsightsParts.kt, HuddleSheets.kt, SentToYou.kt, HuddleScreen.kt, HuddleHistory.kt, HuddleEverywhere.kt, NowBar.kt, PlayerControls.kt, SongFilter.kt and ArtistNames.kt read.
-        val read = uiSources().filter { it.name in setOf("Status.kt", "IndexStrip.kt", "OnboardingScreen.kt", "BottomBar.kt", "Lists.kt", "Sheets.kt", "Controls.kt", "Huddle.kt", "Camp.kt", "HuddleParts.kt", "HuddleInvite.kt", "HuddleProfile.kt", "CampSheets.kt", "CampScreen.kt", "CampRecap.kt", "InsightsParts.kt", "HuddleSheets.kt", "SentToYou.kt", "HuddleScreen.kt", "HuddleHistory.kt", "HuddleEverywhere.kt", "NowBar.kt", "PlayerControls.kt", "SongFilter.kt", "ArtistNames.kt") }
+        // The strings Status.kt, IndexStrip.kt, OnboardingScreen.kt, BottomBar.kt, Lists.kt, Sheets.kt, Controls.kt, Huddle.kt, Camp.kt, HuddleParts.kt, HuddleInvite.kt, HuddleProfile.kt, CampSheets.kt, CampScreen.kt, CampRecap.kt, InsightsParts.kt, HuddleSheets.kt, SentToYou.kt, HuddleScreen.kt, HuddleHistory.kt, HuddleEverywhere.kt, NowBar.kt, PlayerControls.kt, SongFilter.kt, ArtistNames.kt and ShareSheets.kt read.
+        val read = uiSources().filter { it.name in setOf("Status.kt", "IndexStrip.kt", "OnboardingScreen.kt", "BottomBar.kt", "Lists.kt", "Sheets.kt", "Controls.kt", "Huddle.kt", "Camp.kt", "HuddleParts.kt", "HuddleInvite.kt", "HuddleProfile.kt", "CampSheets.kt", "CampScreen.kt", "CampRecap.kt", "InsightsParts.kt", "HuddleSheets.kt", "SentToYou.kt", "HuddleScreen.kt", "HuddleHistory.kt", "HuddleEverywhere.kt", "NowBar.kt", "PlayerControls.kt", "SongFilter.kt", "ArtistNames.kt", "ShareSheets.kt") }
             .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
-        assertEquals(751, read.size)
+        assertEquals(759, read.size)
         assertEquals(read, strings.keys.toSortedSet())
         assertEquals(emptyList<String>(), strings.filter { runBlocking { getString(it.value) }.isBlank() }.map { it.key })
         val (kept, onlyShared) = strings.entries.partition { resources.getIdentifier(it.key, "string", context.packageName) != 0 }

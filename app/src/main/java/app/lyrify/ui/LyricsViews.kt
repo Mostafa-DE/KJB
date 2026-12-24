@@ -93,7 +93,6 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.knownBookPart
 import app.lyrify.data.LedgerEntry
-import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFiles
@@ -101,7 +100,6 @@ import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LocalTrack
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.LrcLine
-import app.lyrify.lyrics.LyricsPipeline
 import app.lyrify.lyrics.PlainLyrics
 import app.lyrify.lyrics.readSidecar
 import app.lyrify.player.PlayerGraph
@@ -155,15 +153,6 @@ fun LyricsLook.style(base: TextStyle, playing: Boolean, still: Boolean = false):
         else -> other
     },
 )
-
-/**
- * The LRCLIB record whose plain lyrics stand in for a missing `.lrc`: a song LRCLIB has only plain lyrics for. They are
- * fetched when shown ([LyricsPipeline.plainLyrics]) and kept in memory only. Null for any other song.
- */
-fun plainRecord(entry: LedgerEntry?): Long? = entry?.takeIf { it.status == LyricsStatus.PLAIN_ONLY }?.lrclibId
-
-/** Whether [entry]'s plain lyrics (PLAIN_ONLY) are the song's own, in its file's tags ([LedgerEntry.plainInTags]). */
-fun plainInTags(entry: LedgerEntry?): Boolean = entry?.status == LyricsStatus.PLAIN_ONLY && entry.plainInTags
 
 /** The plain words the song at [path] holds in its own tags ([EmbeddedLyrics]), read when shown, never kept; null without. Blocking. */
 fun tagPlainText(path: String): String? = EmbeddedLyrics.read(File(path))?.words?.takeIf(String::isNotBlank)
