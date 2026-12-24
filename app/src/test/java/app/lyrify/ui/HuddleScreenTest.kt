@@ -692,7 +692,8 @@ class HuddleScreenTest {
         assertEquals(Have.MAYBE, haveOf(Match.Maybe(mine), null, FileStage.RECEIVING))
         // The card opened tells its file's words on the chip, once, and a card alone keeps Get <name>'s copy.
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText().also { assertTrue("private fun ReceivedSheet(", "private fun ReceivedSheet(" in it) }.substringAfter("private fun ReceivedSheet(").also { assertTrue("return\n    }\n    LyrifySheet(", "return\n    }\n    LyrifySheet(" in it) }.substringBefore("return\n    }\n    LyrifySheet(")
-        assertTrue(sheet.contains("file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })"))
+        // Changed on purpose (U2h-c): the stage shown, which is a failed one for a file the iPhone can't play; on Android it is the file's own.
+        assertTrue(sheet.contains("file = arriving?.let { it.shown to copyWords(CopyState.File(it), from, wifiOnly) })"))
         // A had copy asked for again as a new file (Grok review): the chip's had is the file it shows, not the card's first.
         assertTrue(sheet.contains("had = arriving?.had == true,"))
         assertFalse(sheet.contains("Text(copyWords(CopyState.File(arriving)"))
