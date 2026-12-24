@@ -71,8 +71,8 @@ import org.jetbrains.compose.resources.stringResource
  * press selects (none without [onLongPress]). Search passes its [shownTitle] with the match highlighted, and for a song
  * found in its lyrics the matching [line] under the artist. While selecting, a tap on the row or on its round check
  * ([onCheck], 48 dp) picks or unpicks it, and a picked row has its own rounded fill ([rowFill]). In a custom order the
- * row starts with its [handle], before the cover, and TalkBack gets the row's [moves]. A suggested song may carry the suggestion [mark] before
- * its artist and its [reason] in grey under it (suggestions/). The song's length ends the artist's line ([SongLength]).
+ * row starts with its [handle], before the cover, and TalkBack gets the row's [moves]. A suggested song may carry its [reason] in
+ * grey under it (suggestions/). The song's length ends the artist's line ([SongLength]).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -91,7 +91,6 @@ fun SongRow(
     note: String? = null,
     shownTitle: AnnotatedString? = null,
     line: AnnotatedString? = null,
-    mark: String? = null,
     reason: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -106,7 +105,7 @@ fun SongRow(
         LyricsMark.NONE -> null
     }
     // TalkBack says the length in words, "5 minutes 7 seconds".
-    val description = songRowWords(title, artist, markWords, note, line?.text, if (marks.playing) stringResource(R.string.lib_playing) else null, mark, reason, lengthWords(song.durationMs).ifEmpty { null })
+    val description = songRowWords(title, artist, markWords, note, line?.text, if (marks.playing) stringResource(R.string.lib_playing) else null, reason, lengthWords(song.durationMs).ifEmpty { null })
     val tapLabel = stringResource(if (selecting) R.string.lib_select else R.string.lib_play)
     val holdLabel = if (onLongPress != null) stringResource(R.string.lib_select) else null
     val tap = rememberWaitingTap(onTap)
@@ -164,7 +163,6 @@ fun SongRow(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         // Only the song playing has the green dot.
                         RowMark(playing, reduced) { PlayingDot(Modifier.padding(end = 6.dp)) }
-                        if (mark != null) SuggestedMark(mark, Modifier.padding(end = 6.dp))
                         Text(
                             artist,
                             style = MaterialTheme.typography.bodyMedium,
@@ -211,10 +209,10 @@ fun SongRow(
 
 /**
  * What TalkBack says for a song's row: its title, artist, lyrics, note, [length] in words and lyrics line, ([playing]) that
- * it plays, and a suggestion's [mark] and [reason].
+ * it plays, and a suggestion's [reason].
  */
-fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, mark: String? = null, reason: String? = null, length: String? = null): String =
-    listOfNotNull(title, artist, lyrics, note, length, line, playing, mark, reason).joinToString(", ")
+fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, reason: String? = null, length: String? = null): String =
+    listOfNotNull(title, artist, lyrics, note, length, line, playing, reason).joinToString(", ")
 
 /**
  * The path of the song KJB's own player has loaded; the shell provides it, so its row shows it playing. A song change

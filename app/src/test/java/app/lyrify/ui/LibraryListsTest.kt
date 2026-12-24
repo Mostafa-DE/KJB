@@ -420,7 +420,7 @@ class LibraryListsTest {
         // No Compose renderer on the JVM: the format and the words are the tests above.
         val row = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("fun SongRow(").substringBefore("\n}\n")
         // The length and its words as every row shows them (SongLength, lengthWords: LN2).
-        assertTrue(row.contains("mark, reason, lengthWords(song.durationMs).ifEmpty { null })"))
+        assertTrue(row.contains("null, reason, lengthWords(song.durationMs).ifEmpty { null })"))
         // The artist, the note and the lyrics icon share, in a row of their own, what the length leaves; the artist is cut
         // first, a note never.
         val shrinking = row.substringAfter("Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {").substringBefore("\n                    }\n")
