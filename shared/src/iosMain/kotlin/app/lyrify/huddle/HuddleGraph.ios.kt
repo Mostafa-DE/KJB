@@ -4,6 +4,7 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
+import app.lyrify.library.SongRef
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
 import app.lyrify.stats.PlaysSchema
@@ -71,11 +72,11 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches: no Camp and no song files yet (design I2c-D1); Android's SharedPlays, unmetered and
- * matcher come with the items that bring plays, Camp and song files. Its files are in [folder] (I2c-D3): plays.db with the
+ * ([graph]), made as KJB launches: an idle Camp ([camp]) and no song files yet (design I2c-D1); Android's SharedPlays,
+ * unmetered and matcher come with the items that bring plays, Camp and song files. Its files are in [folder] (I2c-D3): plays.db with the
  * started-over notes, and huddle-photos; huddle.json, which holds the keys, in a folder of its own that iCloud backups
  * leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with DataStore's
- * next write, which puts a new file in its place. Public for :shared-ui's debug screen (I2c-c), never in Swift's header.
+ * next write, which puts a new file in its place. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's header.
  */
 @HiddenFromObjC
 class IosHuddleGraph(
@@ -120,6 +121,12 @@ class IosHuddleGraph(
         photos = photos,
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
     )
+
+    /**
+     * The Camp the screens read until I2d's song files (U2h-b): never plugged into [huddle], so no Camp message reaches it
+     * and it stays idle, offering no invite to join. Its log is [history], as Android's.
+     */
+    val camp = Camp(campLink(huddle), NoCampFiles, scope, ticks = ::sinceBootNanos, bootMs = { sinceBootNanos() / 1_000_000 }, log = log)
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
@@ -249,4 +256,23 @@ fun startHuddle() {
  */
 fun pushToken(token: String?) {
     IosHuddleGraph.graph().tokens.trySend(token)
+}
+
+/** No Camp song files until I2d: nothing goes, nothing comes, and no room for any. */
+private object NoCampFiles : CampFiles {
+    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+    override fun uploading(hash: String): Boolean = false
+
+    override fun room(size: Long): Boolean = false
+
+    override fun fetch(file: SongFile, how: CampFetch) = Unit
+
+    override fun playable(hash: String): SongRef? = null
+
+    override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = false
+
+    override fun played(hash: String) = Unit
+
+    override fun ended() = Unit
 }
