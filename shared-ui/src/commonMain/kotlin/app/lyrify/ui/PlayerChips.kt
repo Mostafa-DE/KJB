@@ -108,7 +108,7 @@ import org.jetbrains.compose.resources.stringResource
 
 // The player's extras on the player itself (milestone P2): the chips row (speed, A-B, and the sleep timer while it runs;
 // its row is in the player's "⋯" since 3.1), the A and B handles above the progress bar, and the bar's bookmark ticks
-// and part. Their sheets and actions are in PlayerSheets.kt.
+// and part. Their sheets and actions are :app's: PlayerSheets.kt, and SuggestionSheets.kt for Why this?.
 
 // What the chips say
 
@@ -232,7 +232,7 @@ fun ExtrasChips(ui: PlayerUi, extras: PlayerExtras, camp: Boolean, onSpeed: () -
     val pill = !camp && why != null && !mood && ui.song != null && ui.queue.suggests(ui.item)
     val timer = extras.sleep.collectAsStateWithLifecycle().value
     val path = ui.path()
-    // A book's own speed (BooksScreen.kt).
+    // A book's own speed.
     val speed = rememberBookSpeed(ui)?.speed ?: state.speedOf(path)
     val part = partShown(state.part, path) && !camp
     val reduced = LocalReducedMotion.current
@@ -247,7 +247,6 @@ fun ExtrasChips(ui: PlayerUi, extras: PlayerExtras, camp: Boolean, onSpeed: () -
             }
             AnimatedVisibility(mood, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 Box {
-                    // Before the song is known there is no drawer to open, and none opens later by itself.
                     LyrifyChip(selected = true, onClick = { why?.open() }, role = Role.Button, icon = glyph(Glyph.GRAPHIC_EQ)) {
                         Text(stringResource(if (lost) Res.string.suggest_mood_lost else Res.string.suggest_keep_mood))
                         Icon(painterOf(glyph(Glyph.CLOSE)), contentDescription = null, modifier = Modifier.size(16.dp))
