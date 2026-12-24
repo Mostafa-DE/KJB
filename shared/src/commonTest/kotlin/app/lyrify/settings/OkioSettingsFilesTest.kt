@@ -112,7 +112,7 @@ class OkioSettingsFilesTest {
         // A folder where the note goes: it cannot be made.
         files.createDirectory(folder / "settings-started-over")
         val store = store()
-        assertEquals(Settings(), store.settings.first())
+        assertEquals(Settings(), runCatching { store.settings.first() }.getOrNull())
         assertFalse(store.update(::asked))
         assertEquals("not settings", read(file))
         assertEquals(setOf("datastore", "settings-started-over"), names())
