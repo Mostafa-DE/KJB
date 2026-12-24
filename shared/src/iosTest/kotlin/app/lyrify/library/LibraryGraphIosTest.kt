@@ -80,12 +80,14 @@ class LibraryGraphIosTest {
 
     private fun songs(tags: TagReader): List<Song> = (FolderSource(FileSystem.SYSTEM, folder, tags, emptyFlow()).read() as SongsRead.Songs).songs
 
-    /** What a song lists, and what AVFoundation gave for it should that be wrong. */
-    private fun assertTags(expected: String, path: Path) {
+    /** What a song lists, and what AVFoundation gave for it should that be wrong. Returns the items the reader loaded. */
+    private fun assertTags(expected: String, path: Path): List<AVMetadataItem> {
         val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(path.toString()), options = null)
         val song = (AvTagReader { asset }.read(path, songs({ _, song, _ -> TagsRead.Read(song) }).single { it.fileName == path.name }, 10_000) as? TagsRead.Read)?.song
-        val given = asset.metadata.map { item -> (item as AVMetadataItem).identifier ?: "${item.key()} of ${item.keySpace()}" }
+        val items = asset.metadata.map { it as AVMetadataItem }
+        val given = items.map { it.identifier ?: "${it.key()} of ${it.keySpace()}" }
         assertEquals(expected, song?.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, "${path.name}: $given")
+        return items
     }
 
     /** KJB comes to the front, again until it has [count] songs: the repository listens on a thread of its own, from when isn't told. */
@@ -165,14 +167,14 @@ class LibraryGraphIosTest {
         }
         assertTags("Paper Lantern, Kit, Tides, Wren, 3, 1, 1999, Folk", flac("small.flac", "title" to "Paper Lantern", "artist" to "Kit", "album" to "Tides", "album artist" to "Wren", "tracknumber" to "3", "discnumber" to "1", "date" to "2004-05-06", "year" to "1999", "genre" to "Folk"))
         assertTags("twice, Kit, null, null, null, null, 2004, Folk", flac("twice.flac", "ARTIST" to "Rook", "ARTIST" to "Kit", "DATE" to "05/2004", "GENRE" to "Rock", "GENRE" to "Folk"))
-        // The song's own names win over any near them, which come last here, as the last counts.
+        // Names near the song's own aren't taken for them; they come last here, as the last counts.
         assertTags("Paper Lantern, Kit, Tides, Wren, null, null, null, null", flac("capitals.flac", "TITLE" to "Paper Lantern", "ARTIST" to "Kit", "ALBUM" to "Tides", "ALBUMARTIST" to "Wren", "PERFORMER" to "Rook", "SUBTITLE" to "Tide Bell", "DISCSUBTITLE" to "Tin Roof"))
         assertTags("group, Wren, null, Wren, null, null, null, null", flac("group.flac", "ALBUM ARTIST" to "Wren"))
 
-        // iOS gives the common keys to these three alone, not to ALBUMARTIST, so a name and its common key are one item.
-        val common = AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "salt-clock.flac").toString()), options = null).metadata.map { it as AVMetadataItem }
-            .filter { it.commonKey() in setOf(AVMetadataCommonKeyTitle, AVMetadataCommonKeyArtist, AVMetadataCommonKeyAlbumName) }
-        assertEquals(listOf("vorb/TITLE", "vorb/ARTIST", "vorb/ALBUM"), common.map { it.identifier })
+        // iOS gives each of the three common keys to one item here, its own name's, so either finds the same.
+        val common = assertTags("Salt Clock, Mira Solen, Glass Harbour Sessions, Mira Solen, 4, null, 2021, null", write("salt-clock.flac", salt)).map { it.commonKey() to it.identifier }
+            .filter { it.first in setOf(AVMetadataCommonKeyTitle, AVMetadataCommonKeyArtist, AVMetadataCommonKeyAlbumName) }
+        assertEquals(listOf(AVMetadataCommonKeyAlbumName to "vorb/ALBUM", AVMetadataCommonKeyArtist to "vorb/ARTIST", AVMetadataCommonKeyTitle to "vorb/TITLE"), common.sortedBy { it.second })
     }
 
     @Test
