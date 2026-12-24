@@ -75,6 +75,8 @@ class PhoneStates(
     private val nowMs: () -> Long,
     private val log: (String) -> Unit,
     private val camp: CampHold? = null,
+    /** KJB is in front: not when iOS started it in the background. */
+    private var front: Boolean = true,
 ) {
     /** Who made the last pause. */
     var pausedFor: PausedBy = PausedBy.USER
@@ -104,13 +106,15 @@ class PhoneStates(
 
     /** The output KJB last played on, or the person last chose. */
     private var output = phone.output
-    private var front = true
 
     /** The background task runs. */
     private var tasked = false
 
     /** A call's [FollowPort.SUPPRESS_LIMIT_MS]. */
     private var limit: Job? = null
+
+    /** A Play waits for its songs. */
+    private var loading: Job? = null
 
     /** The wait after a configuration change, or a start the engine did not make. */
     private var settling: Job? = null
@@ -127,9 +131,24 @@ class PhoneStates(
     private var stops = 0
 
     fun play() {
+        if (engine.loaded.isEmpty()) return playOnceLoaded()
         if (!phone.activate()) return refused()
         stops = 0
         start()
+    }
+
+    /**
+     * The queues or the library are not read yet: a Play waits [LOAD_MS] for its songs and no longer. They may come at the
+     * phone's first unlock, hours later, and KJB never starts by itself then.
+     */
+    private fun playOnceLoaded() {
+        loading?.cancel()
+        val until = nowMs() + LOAD_MS
+        loading = scope.launch {
+            while (engine.loaded.isEmpty() && nowMs() < until) delay(LOAD_LOOK_MS)
+            // KJB may have been suspended in the wait.
+            if (nowMs() < until) play() else log("a Play found no song to play")
+        }
     }
 
     /**
@@ -231,6 +250,7 @@ class PhoneStates(
     /** The output changed: the device before went away ([lost]), or another one came or was chosen. */
     fun outputChanged(lost: Boolean) {
         output = phone.output
+        if (lost) loading?.cancel()
         if (!lost || !held && !engine.playWhenReady && (front || !holds)) return
         held = false
         resumes = false
@@ -335,6 +355,7 @@ class PhoneStates(
     }
 
     private fun stopWaiting() {
+        loading?.cancel()
         limit?.cancel()
         settling?.cancel()
         leaving?.cancel()
@@ -390,6 +411,10 @@ class PhoneStates(
     }
 
     companion object {
+        /** How long a Play with nothing loaded waits for its songs: the queues and the library are read well within it. */
+        const val LOAD_MS: Long = 5_000
+        private const val LOAD_LOOK_MS: Long = 50
+
         /** After a configuration change or a failed start, how long KJB waits for what else the phone tells of it. A guess (I6). */
         const val SETTLE_MS: Long = 250
 

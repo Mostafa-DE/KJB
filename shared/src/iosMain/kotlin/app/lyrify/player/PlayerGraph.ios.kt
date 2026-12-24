@@ -3,6 +3,7 @@ package app.lyrify.player
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.sinceBootNanos
 import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,9 @@ import kotlinx.coroutines.plus
 import okio.FileSystem
 import okio.Path
 import platform.Foundation.NSLog
+import platform.Foundation.NSNotificationCenter
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationState
 import kotlin.time.Clock
 
 /**
@@ -42,6 +46,10 @@ internal class IosPlayerGraph(
     private val following: () -> Boolean = { false },
     /** The queue of the Camp live now, by the Camp's id (CampPart.liveCamp on Android). */
     liveCamp: StateFlow<String?> = MutableStateFlow(null),
+    /** The phone, told what to call when iOS ends the background task early. */
+    newPhone: (() -> Unit) -> Phone = ::IosPhone,
+    /** KJB is in front as the player is made. */
+    front: Boolean = true,
 ) {
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
@@ -53,7 +61,22 @@ internal class IosPlayerGraph(
 
     val engine = SlotEngine(newNodes(), Follower(), log, following)
 
-    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) { engine.setPlayWhenReady(false) }
+    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) { states.pause() }
+
+    /** What calls, outputs and the background do to the player ([phoneNotices] tells it). */
+    val states: PhoneStates = PhoneStates(
+        engine,
+        newPhone { states.taskExpired() },
+        scope,
+        player = ::drive,
+        rebuild = ::rebuild,
+        refused = { log("a Play refused: a call holds the sound") },
+        nowMs = { sinceBootNanos() / 1_000_000 },
+        log = log,
+        front = front,
+    )
+
+    private val notices = phoneNotices(states, log)
 
     private var ticks: Job? = null
 
@@ -62,7 +85,11 @@ internal class IosPlayerGraph(
         scope.launch {
             combine(core.ready.filter { it }, core.book, library) { _, book, songs -> book to songs }
                 .distinctUntilChanged { (was, wasSongs), (now, songs) -> songs === wasSongs && movedOnly(was, now) }
-                .collect { (book, songs) -> if (songs != null) bridge.sync(book, songs.resolver::find) }
+                .collect { (book, songs) ->
+                    if (songs != null) bridge.sync(book, songs.resolver::find)
+                    // Still asked to play, the next queue would start by itself.
+                    if (engine.loaded.isEmpty() && engine.playWhenReady && !following()) states.pause()
+                }
         }
         scope.launch {
             combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
@@ -70,8 +97,11 @@ internal class IosPlayerGraph(
         scope.launch { savePlaces(playing, save = ::savePlace) }
     }
 
+    /** The person's Play or Pause. */
+    fun setPlayWhenReady(play: Boolean) = if (play) states.play() else states.pause()
+
     /** Play or pause; while it plays, the engine is ticked, and once its last sound is out it rests. */
-    fun setPlayWhenReady(play: Boolean) {
+    private fun drive(play: Boolean) {
         engine.setPlayWhenReady(play)
         // A pause before the first tick is no change of [playing].
         if (!play) return savePlace()
@@ -94,7 +124,8 @@ internal class IosPlayerGraph(
 
     /** Its work stopped, the job over once all of it is: for tests, as the process's graph lives as long as KJB. */
     fun close(): Job {
-        setPlayWhenReady(false)
+        notices.forEach(NSNotificationCenter.defaultCenter::removeObserver)
+        drive(false)
         engine.release()
         return scope.coroutineContext.job.also { it.cancel() }
     }
@@ -122,15 +153,33 @@ internal class IosPlayerGraph(
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */
         override fun onEnded() {
             if (engine.loaded.isEmpty() || following()) return
-            engine.setPlayWhenReady(false)
+            states.pause()
             engine.seek(0, 0)
             // The pause stored the end, and a queue of one song starts no other.
             savePlace()
         }
+
+        override fun onError(error: SlotError, next: Int) {
+            // No song of the queue could be read: the engine stopped by itself.
+            if (!engine.playWhenReady) states.pause()
+        }
     }
 
-    private companion object {
+    companion object {
         /** SlotEngine asks for a tick at least every second. */
-        const val TICK_MS: Long = 250
+        private const val TICK_MS: Long = 250
+
+        /** The process's player, over no library until the iPhone's is handed in (U3h). */
+        val graph: IosPlayerGraph by lazy {
+            IosPlayerGraph(MutableStateFlow(null), { null }, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground)
+        }
     }
+}
+
+/**
+ * The player made as KJB launches (KJBApp.swift), on the main thread: what a call, an output or the background does reaches
+ * it from the start, and a launch in the background has it too.
+ */
+fun startPlayer() {
+    IosPlayerGraph.graph
 }
