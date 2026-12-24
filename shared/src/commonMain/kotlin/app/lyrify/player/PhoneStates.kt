@@ -146,6 +146,7 @@ class PhoneStates(
      */
     fun campPlay(release: () -> Unit = {}): Boolean {
         if (untilPerson || yields && phone.othersSound || !phone.activate()) return false
+        forgetOldStarts()
         start(release)
         return true
     }
@@ -256,8 +257,8 @@ class PhoneStates(
     }
 
     private fun settled() {
-        // A seek or another song started it.
-        if (engine.running) return endTask()
+        // A seek or another song started it, or the Camp's hold in front will.
+        if (engine.running || holds && front) return endTask()
         // Fallen back to the speaker, and no notice told why.
         if (output.kind != OutputKind.SPEAKER && phone.output.kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
         if (holds) {
