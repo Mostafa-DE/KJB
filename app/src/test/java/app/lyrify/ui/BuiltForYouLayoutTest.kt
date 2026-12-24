@@ -264,21 +264,27 @@ class BuiltForYouLayoutTest {
         val before = kept.takeIf { it.isFile }?.readText()
         // It keeps this week's mix in memory too: forgotten under its lock, before for this test and after for the later ones.
         fun forget() = runBlocking { (field("lock").get(suggestions) as Mutex).withLock { field("thisWeek").set(suggestions, null) } }
-        kept.parentFile?.mkdirs()
-        // Today is the mix day and this week's mix is kept, as the day the mix is made reads it.
-        runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(forYouCard = false, weeklyDay = today.dayOfWeek.toKotlinDayOfWeek())) } }
-        forget()
-        kept.writeText("""{"day":"$today","songs":[]}""")
         try {
+            kept.parentFile?.mkdirs()
+            // Today is the mix day and this week's mix is kept, as the day the mix is made reads it.
+            runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(forYouCard = false, weeklyDay = today.dayOfWeek.toKotlinDayOfWeek())) } }
+            forget()
+            kept.writeText("""{"day":"$today","songs":[]}""")
             compose.setContent { Shell { BuiltForYouShelf(ui(weeklyOn)) } }
             val line = compose.activity.resources.getQuantityString(R.plurals.suggest_weekly_new, 0, 0)
             fun words() = compose.onAllNodes(cardNode("Weekly mix")).fetchSemanticsNodes().firstOrNull()?.config?.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
             runCatching { compose.waitUntil(10_000) { words()?.contains(line) == true } }
             assertEquals("Weekly mix, ${compose.activity.getString(R.string.suggest_new)}, $line", words())
         } finally {
-            if (before == null) kept.delete() else kept.writeText(before)
-            runBlocking { Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) } }
-            forget()
+            try {
+                if (before == null) kept.delete() else kept.writeText(before)
+            } finally {
+                try {
+                    runBlocking { Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) } }
+                } finally {
+                    forget()
+                }
+            }
         }
     }
 

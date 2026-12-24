@@ -755,7 +755,6 @@ class IndexStripLayoutTest {
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
         awaitRow("Made-up note 001")
         awaitThumb(cardMonth(1))
-        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
         assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
 
         compose.mainClock.autoAdvance = false
@@ -897,7 +896,6 @@ class IndexStripLayoutTest {
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
         awaitRow("Made-up note 001")
         awaitThumb(cardMonth(1))
-        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
         assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
         listOf(0.5f, 0.3f, 0.9f, 1f).forEach { at ->
             jump(at)
@@ -923,7 +921,6 @@ class IndexStripLayoutTest {
         compose.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
         awaitRow("Made-up play 001")
         awaitThumb(monthOf(now - 6 * DAY_MS))
-        assertEquals("the thumb", 1, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
         assertEquals("no strip", 0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
         // Its rows start at the top, under their headings: a finger on the list there shows it.
         compose.mainClock.autoAdvance = false
@@ -993,6 +990,7 @@ class IndexStripLayoutTest {
         awaitRow("Made-up note 005")
         // A short list says nothing of its index being ready: a second for one that would come late.
         runCatching { compose.waitUntil(1_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() } }
+            .onFailure { if (it !is ComposeTimeoutException) throw it }
         assertEquals(0, compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().size)
     }

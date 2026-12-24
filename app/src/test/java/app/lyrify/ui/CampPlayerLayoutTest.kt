@@ -28,6 +28,7 @@ import coil3.request.transitionFactory
 import coil3.transition.Transition
 import coil3.request.SuccessResult
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -3528,7 +3529,7 @@ class CampPlayerLayoutTest {
                         compose.mainClock.advanceTimeByFrame()
                         heartsSent() > 1
                     }
-                }
+                }.onFailure { if (it !is ComposeTimeoutException) throw it }
                 assertEquals("the heart counted once", 1, heartsSent())
                 passed = true
             } finally {
