@@ -4,8 +4,6 @@
          only song details travel, sealed on the phone. Labels are 3 words or fewer; sentences only in sheets and
          dialogs. Never the words key, encrypt or relay in the main flow. -->
 
-    <!-- Tools row -->
-
     <!-- The Huddle page -->
     <string name="huddle_invite">Invite a friend</string>
     <string name="huddle_paste">Paste invite</string>

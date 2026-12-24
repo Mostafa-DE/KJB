@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Settings (ui/SettingsScreen.kt). Labels are three words or fewer; sentences only in sheets. -->
+<!-- Settings (ui/AndroidSettings.kt). Labels are three words or fewer; sentences only in sheets. -->
 <resources>
-    <!-- Sections -->
-    <!-- A section's title, for TalkBack: whether its rows show, and what a double tap does. -->
     <string name="settings_not_saved">Couldn\'t save that setting. Try again.</string>
-    <!-- The search box at the top (item 90) -->
 
     <!-- Playback -->
     <string name="set_skips_value">Back %1$d s · Forward %2$d s</string>
@@ -27,8 +24,6 @@
 
     <!-- Backup -->
     <string name="set_auto_backup_detail">Weekly while charging</string>
-
-    <!-- About -->
 
     <!-- Advanced -->
     <string name="set_offload_detail">Saves battery</string>
