@@ -470,20 +470,24 @@ class IosShellTest {
     fun anInviteWaitsWhileTheIphoneCannotReadTheHuddleAndShowsOnceItCan() = runComposeUiTest {
         // As before the first unlock (U1g's settings test), here huddle.json.
         val graph = OfflineGraph(state = HuddleState(name = "Auk"), locked = true)
+        val toasts = ToastState()
         try {
             openedInvite.value = inviteLink("Rook")
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
                     IosApp(DisplaySettings.DEFAULT_DOCK)
                 }
             }
             skipSetup()
             runCatching { waitUntil(timeoutMillis = 5_000) { openedInvite.value == null } }
             assertNull(openedInvite.value, "taken")
+            // The waiting sheet's own words, so its read has failed by now.
+            runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
+            assertEquals("Couldn't read Huddle", toasts.current?.toast?.text)
             onNodeWithText("Rook invites you to Huddle").assertDoesNotExist()
             graph.unlock()
-            // Read again on its backoff, as the settings are.
-            waitFor(hasText("Rook invites you to Huddle"), timeout = 10_000)
+            // Read again on its backoff, up to 30 s between two tries (ReadAgain).
+            waitFor(hasText("Rook invites you to Huddle"), timeout = 40_000)
         } finally {
             graph.close()
         }

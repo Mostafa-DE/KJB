@@ -485,7 +485,7 @@ class PeekSheetTest {
         var closed = 0
         compose.setContent { OnHuddle(files, log) { ReceivedHost("c-tide", onPlayer = {}, onSendBack = {}) { closed++ } } }
         // Not on screen, it is still New.
-        runCatching { compose.waitUntil(1_000) { seen() } }
+        runCatching { compose.waitUntil(5_000) { seen() } }
         assertFalse("opened before it is on screen", seen())
         assertEquals("closed", 0, closed)
         assertEquals(1, compose.onAllNodes(isRoot()).fetchSemanticsNodes().size)
@@ -593,7 +593,7 @@ class PeekSheetTest {
         restored.emulateSavedInstanceStateRestore()
         waits { unread }
         compose.runOnIdle { assertTrue("drawn while it can't be read", unread) }
-        assertEquals("cards counted while it can't be read", 0, counts("0 cards"))
+        assertEquals("cards counted while it can't be read", 0 to 0, counts("0 cards") to counts("1 card"))
         readAgain(newer)
         waits { from("Wren").fetchSemanticsNodes().isNotEmpty() }
         assertTrue("kept", from("Wren").fetchSemanticsNodes().isNotEmpty())
@@ -650,10 +650,13 @@ class PeekSheetTest {
     @Test
     fun anInviteThatOpenedKjbWaitsWhileTheHuddleCannotBeReadAndShowsOnceItIs() {
         val files = huddleFiles("""{"schemaVersion":99}""")
+        val toasts = ToastState()
         opened = inviteLink("Kit")
-        compose.setContent { OnHuddle(files) { Host() } }
+        compose.setContent { OnHuddle(files, toasts = toasts) { Host() } }
         runCatching { compose.waitUntil(5_000) { opened == null } }
         assertNull("taken", opened)
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals("Couldn't read Huddle", toasts.current?.toast?.text)
         assertEquals(0, count(sharedWords("huddle_accept_title", "Kit")))
         readAgain()
         waits(sharedWords("huddle_accept_title", "Kit"))
@@ -752,6 +755,24 @@ class PeekSheetTest {
         readAgain()
         waits("Me")
         assertEquals(0, count("Couldn't read Huddle"))
+    }
+
+    @Test
+    fun theHistoryPagesSaySoWhileTheHuddleCannotBeReadAndShowTheirsOnceItIs() {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        val pages = listOf(Page.HuddleThread(wren.id) to "You and Wren", Page.HuddlePlays(wren.id) to "Wren's recent plays", Page.HuddleCards to sharedWords("huddle_cards_empty"), Page.HuddlePast to "No past friends")
+        var page by mutableStateOf<Page>(Page.HuddlePast)
+        compose.setContent { OnHuddle(files) { key(page) { HuddleHistoryPage(page) } } }
+        // Whether each says it, and shows its own.
+        fun says(told: Pair<Boolean, Boolean>) = pages.forEach { (to, own) ->
+            compose.runOnIdle { page = to }
+            fun shown() = (count("Couldn't read Huddle") > 0) to (count(own) > 0)
+            runCatching { compose.waitUntil(5_000) { shown() == told } }
+            assertEquals("$to", told, shown())
+        }
+        says(true to false)
+        readAgain()
+        says(false to true)
     }
 
     @Test

@@ -3473,7 +3473,7 @@ class CampPlayerLayoutTest {
             compose.waitForIdle()
             assertEquals("Rejoin", 0, compose.onAllNodesWithText(sharedWords("camp_rejoin")).fetchSemanticsNodes().size)
             camp(member.copy(suggestAnswer = CampSuggestAnswer("sg-1", added = true)))
-            runCatching { compose.waitUntil(1_000) { toasts.current != null } }
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
             assertNull(toasts.current?.toast?.text)
         } finally {
             camp(CampView())
