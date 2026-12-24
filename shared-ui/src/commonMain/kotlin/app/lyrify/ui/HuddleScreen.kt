@@ -233,7 +233,8 @@ fun rememberHuddleInbox(): List<Received>? = rememberHuddle().inbox.collectAsSta
  * joined your invite is greeted once ([JoinedDialog]), with Send a song (the song picker reads [ledger]); a friend who
  * says your name is taken in their list asks for another, once a run of KJB (the Huddle page keeps asking until it is
  * done). Android 13 and later asks once for notifications when the first friend is here (or KJB 4.2 first opens with
- * friends), so their songs and Camps reach the phone while KJB is closed.
+ * friends), so their songs and Camps reach the phone while KJB is closed; the iPhone asks again while iOS itself has not
+ * ([UiGraph.noticesUndecided]).
  */
 @Composable
 fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit, ledger: LedgerState) {
@@ -266,7 +267,7 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null) { sheet = it }
     val state = rememberHuddleState() ?: return
     LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
-        if (state.friends.isEmpty() || notificationsAsked) return@LaunchedEffect
+        if (state.friends.isEmpty() || notificationsAsked && !graph.noticesUndecided()) return@LaunchedEffect
         // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns.
         askNotifications()
         settings.update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }

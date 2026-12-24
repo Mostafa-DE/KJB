@@ -651,6 +651,7 @@ class ChromeTest {
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
         override fun huddleInFront(): Job = Job()
+        override suspend fun noticesUndecided(): Boolean = false
         override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 

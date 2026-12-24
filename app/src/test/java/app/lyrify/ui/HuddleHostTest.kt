@@ -424,6 +424,23 @@ class HuddleHostTest {
     }
 
     @Test
+    fun huddleAsksToNotifyWhileThePhoneItselfHasNotWhateverTheAskedMarkSays() {
+        val activity = compose.activity
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) }
+            Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
+        }
+        // An iPhone restored from an iCloud backup: the asked mark came back, iOS's own answer did not.
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override suspend fun noticesUndecided() = true } }) {
+                HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState())
+            }
+        }
+        runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
+        assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
+    }
+
+    @Test
     fun aPhoneWithoutTheCampOffersNoCampToStart() = startEntries(camp = false)
 
     @Test

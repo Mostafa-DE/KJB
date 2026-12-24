@@ -25,6 +25,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import platform.UIKit.UIPasteboard
+import platform.UserNotifications.UNAuthorizationStatusNotDetermined
+import platform.UserNotifications.UNUserNotificationCenter
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 /** Idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
 internal object IosUiGraph : UiGraph {
@@ -67,6 +71,13 @@ internal object IosUiGraph : UiGraph {
 
     /** None till U2h: Huddle is off on the iPhone, so nothing to keep quiet. */
     override fun huddleInFront(): Job = Job()
+
+    /** iOS's own answer: an iPhone restored from an iCloud backup brings KJB's asked mark without having been asked. */
+    override suspend fun noticesUndecided(): Boolean = suspendCoroutine { done ->
+        UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings ->
+            done.resume(settings?.authorizationStatus == UNAuthorizationStatusNotDetermined)
+        }
+    }
 
     override val player: PlayerUiPort
         get() = error("No player on the iPhone's screens yet: IosUiGraph gets I3's engine at U3h (u-plan.md D4).")

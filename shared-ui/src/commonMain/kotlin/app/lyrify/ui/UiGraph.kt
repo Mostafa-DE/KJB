@@ -96,6 +96,12 @@ interface UiGraph {
      */
     fun huddleInFront(): Job
 
+    /**
+     * Whether the phone itself has not yet asked to let KJB notify, whatever KJB's asked mark says ([HuddleHost]): the
+     * iPhone's settings come back from an iCloud backup with the mark of a phone that asked. Android keeps its mark alone.
+     */
+    suspend fun noticesUndecided(): Boolean
+
     /** The phone's share sheet ([InviteTicketSheet]'s Share link). */
     val shareSheet: ShareSheet
 

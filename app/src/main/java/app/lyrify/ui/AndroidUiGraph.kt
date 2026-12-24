@@ -72,6 +72,8 @@ class AndroidUiGraph(
 
     override fun huddleInFront(): Job = HuddleGraph.push(context).inFront()
 
+    override suspend fun noticesUndecided(): Boolean = false
+
     override val player: PlayerUiPort get() = PlayerGraph.connection(context)
 
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
