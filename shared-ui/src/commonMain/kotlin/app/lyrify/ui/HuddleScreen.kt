@@ -329,7 +329,8 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     val incoming by files.cards.collectAsStateWithLifecycle()
     // A friend's ask asks again whether its song is here once the library can be read (fx16).
     val library by graph.library.collectAsStateWithLifecycle()
-    val state = rememberHuddleState()
+    // While huddle.json can't be read the page waits, blank, as before it is read: nobody is asked their name again.
+    val state = rememberHuddleState()?.takeUnless { it.standIn }
     val cards = rememberHuddleInbox()
     val now by rememberNow()
     val matcher = rememberCardMatcher()

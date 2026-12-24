@@ -325,7 +325,8 @@ fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (String) -> U
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val huddle = rememberHuddle()
-    val state = rememberHuddleState() ?: return
+    // Waits, not drawn, while huddle.json can't be read: nobody is asked their name again.
+    val state = rememberHuddleState()?.takeUnless { it.standIn } ?: return
     val invite = remember(link) { huddle.parse(link) }
     if (invite == null) {
         HelpSheet(stringResource(Res.string.huddle_title), stringResource(Res.string.huddle_accept_bad), onDismiss = onDismiss)

@@ -202,7 +202,8 @@ fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?, to: Stri
     val files = graph.songFiles
     val settings = rememberSettings()
     val change = rememberSettingsChange()
-    val state = rememberHuddleState() ?: return
+    // Waits, not drawn, while huddle.json can't be read: nobody is asked their name again.
+    val state = rememberHuddleState()?.takeUnless { it.standIn } ?: return
     if (songs.isEmpty()) {
         // Nothing to send: the songs left the library meanwhile, or the playlist is empty.
         LaunchedEffect(Unit) { onDismiss() }
