@@ -57,6 +57,11 @@ class ComposeStabilityTest {
             "app.lyrify.books.BookEntry",
             // U4a
             "app.lyrify.stats.NoPlays",
+            "app.lyrify.stats.WhenPlayed.DaysAgo",
+            "app.lyrify.stats.WhenPlayed.Never",
+            "app.lyrify.stats.WhenPlayed.OnDate",
+            "app.lyrify.stats.WhenPlayed.Today",
+            "app.lyrify.stats.WhenPlayed.Yesterday",
         )
     }
 }

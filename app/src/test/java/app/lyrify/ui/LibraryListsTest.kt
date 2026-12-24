@@ -13,13 +13,13 @@ import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.SortSongs
 import app.lyrify.stats.SongPlays
 import app.lyrify.uiSources
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Locale
@@ -75,7 +75,7 @@ class LibraryListsTest {
     fun `headings follow the sort, with digits and symbols under one mark`() {
         val settings = LibrarySettings()
         val now = LocalDateTime.of(2026, 11, 10, 12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
-        val zone = ZoneId.of("UTC")
+        val zone = TimeZone.of("UTC")
         assertEquals(ListSection.Letter("P"), listSection(song("Music/a/x.mp3", title = "paper Lantern"), SortSongs.TITLE, settings, now, zone))
         assertEquals(ListSection.Letter("E"), listSection(song("Music/a/x.mp3", title = "Écume"), SortSongs.TITLE, settings, now, zone))
         assertEquals(ListSection.Letter("#"), listSection(clock, SortSongs.TITLE, settings, now, zone))
@@ -93,7 +93,7 @@ class LibraryListsTest {
 
     @Test
     fun `both song lists keep their days over a clock change and a year's end, whatever the phone's calendar and digits`() {
-        val berlin = ZoneId.of("Europe/Berlin")
+        val berlin = TimeZone.of("Europe/Berlin")
         fun at(text: String) = ZonedDateTime.parse("$text[Europe/Berlin]").toInstant().toEpochMilli()
         fun heading(on: String, now: String) =
             (listSection(song("Music/a/x.mp3", addedAt = at(on)), SortSongs.RECENTLY_ADDED, LibrarySettings(), at(now), berlin) as ListSection.Added).time
@@ -132,7 +132,7 @@ class LibraryListsTest {
     fun `the new keys head their runs by year, by when last played, by the file's first letter, and length and plays by none`() {
         val settings = LibrarySettings()
         val now = LocalDateTime.of(2026, 11, 10, 12, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
-        val zone = ZoneId.of("UTC")
+        val zone = TimeZone.of("UTC")
         assertEquals(ListSection.Year(2019), listSection(song("Music/a/x.mp3", year = 2019), SortSongs.YEAR, settings, now, zone))
         assertEquals(ListSection.Year(null), listSection(clock, SortSongs.YEAR, settings, now, zone))
         assertEquals(ListSection.Letter("T"), listSection(song("Music/a/track 2.mp3", title = "Low Water"), SortSongs.FILE_NAME, settings, now, zone))
@@ -164,7 +164,7 @@ class LibraryListsTest {
     @Test
     fun `title order and headings skip leading punctuation and brackets, digits under hash first, Arabic after Z`() {
         val settings = LibrarySettings(songSort = SortSongs.TITLE)
-        val zone = ZoneId.of("UTC")
+        val zone = TimeZone.of("UTC")
         val titles = listOf(
             "سفينة الملح", "Dune Lights", "'Til Morning", "(Dear Tide) Harbour", "Amber Field", "باب الضباب", "12 Paper Moons",
             "Écume", "& Copper Wings", "Dawn Engines", "...Ashen Bell", "أمواج نحاسية",

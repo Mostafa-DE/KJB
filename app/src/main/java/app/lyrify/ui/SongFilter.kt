@@ -12,10 +12,12 @@ import app.lyrify.library.Library
 import app.lyrify.library.nameLetter
 import app.lyrify.library.nameOrder
 import app.lyrify.lyrics.TrackNames
+import app.lyrify.stats.dateOf
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 import java.text.Collator
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 
 /** The Songs tab's order: newest first by day, or by title or artist with a section per first letter. */
 enum class SongSort(@StringRes val label: Int) {
@@ -88,7 +90,7 @@ data class SongList(
  * selected group has two or more statuses with songs (the selected status counts as one), so each of the statuses can
  * still be shown, one chip for the statuses that read the same ([sameChip]).
  */
-fun songList(ledger: LedgerState, query: SongQuery, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): SongList {
+fun songList(ledger: LedgerState, query: SongQuery, now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.currentSystemDefault()): SongList {
     val words = TrackNames.normalize(query.text)
     val found = ledger.entries.values.filter { words.isEmpty() || matches(it, words) }
     val counted = found.groupingBy { it.status }.eachCount()
@@ -130,7 +132,7 @@ fun checkList(ledger: LedgerState): List<LedgerEntry> =
         .filter { it.status == LyricsStatus.NEEDS_CHECK && it.candidates.isNotEmpty() }
         .sortedWith(compareByDescending<LedgerEntry> { it.updatedAt }.thenBy { it.path })
 
-private fun sections(songs: List<LedgerEntry>, sort: SongSort, today: LocalDate, zone: ZoneId): List<SongSection> = when (sort) {
+private fun sections(songs: List<LedgerEntry>, sort: SongSort, today: LocalDate, zone: TimeZone): List<SongSection> = when (sort) {
     SongSort.RECENT -> songs
         .sortedWith(compareByDescending<LedgerEntry> { it.updatedAt }.thenBy { it.path })
         .groupBy { day(dateOf(it.updatedAt, zone), today) }
@@ -146,12 +148,10 @@ private fun byLetter(songs: List<LedgerEntry>, name: (LedgerEntry) -> String): L
         .groupBy { nameLetter(name(it)) }
         .map { (letter, inIt) -> SongSection(Section.Letter(letter), inIt) }
 
-private fun dateOf(millis: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
-
 private fun day(date: LocalDate, today: LocalDate): Section = when {
-    !date.isBefore(today) -> Section.Today
-    date == today.minusDays(1) -> Section.Yesterday
-    !date.isBefore(today.minusDays(WEEK_DAYS - 1)) -> Section.ThisWeek
+    date >= today -> Section.Today
+    date == today.minus(1, DateTimeUnit.DAY) -> Section.Yesterday
+    date >= today.minus(WEEK_DAYS - 1, DateTimeUnit.DAY) -> Section.ThisWeek
     else -> Section.Earlier
 }
 

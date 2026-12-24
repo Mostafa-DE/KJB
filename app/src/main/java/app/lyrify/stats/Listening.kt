@@ -6,7 +6,6 @@ import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
-import app.lyrify.settings.ListPeriod
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -20,7 +19,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.atomic.AtomicLong
 
@@ -50,14 +48,6 @@ fun periodOf(period: ListeningPeriod, now: Long, zone: ZoneId, firstDayOfWeek: D
 }
 
 private fun startOf(day: LocalDate, zone: ZoneId): Long = day.atStartOfDay(zone).toInstant().toEpochMilli()
-
-/**
- * Where a list's [period] chip starts as of [now] (Recently added, Recently played, Most played): the first moment of the
- * earliest of its days in the phone's calendar ([zone]), today one of them, as the Songs tab counts its last 30 days
- * (midnight, or that day's first hour where a clock change skips midnight). It has no end, so a song added or played
- * "later" than now (the clock was changed) is in it. Null for all time.
- */
-fun sinceOf(period: ListPeriod, now: Long, zone: ZoneId): Long? = period.days?.let { startOf(dateOf(now, zone).minusDays(it - 1L), zone) }
 
 /** A day of the phone's calendar: its [date], and the first moment of the next day ([nextStart], wall-clock millis). */
 data class Day(val date: LocalDate, val nextStart: Long)
@@ -412,35 +402,5 @@ class PlayStats(
         const val PAGE_FRESH_MS: Long = 60_000
     }
 }
-
-/** When a song was last played, as Song info and Recently played say it. */
-sealed interface WhenPlayed {
-    data object Never : WhenPlayed
-
-    /** Today, at [at]'s time. */
-    data class Today(val at: Long) : WhenPlayed
-
-    data object Yesterday : WhenPlayed
-
-    /** 2 to 6 days ago. */
-    data class DaysAgo(val days: Int) : WhenPlayed
-
-    /** A week ago or more: [at]'s date. */
-    data class OnDate(val at: Long) : WhenPlayed
-}
-
-/** How long ago [at] was, in days of the phone's calendar ([zone]) as of [now]; a time after now (the clock was changed) is today. */
-fun whenPlayed(at: Long?, now: Long, zone: ZoneId): WhenPlayed {
-    if (at == null) return WhenPlayed.Never
-    val days = ChronoUnit.DAYS.between(dateOf(at, zone), dateOf(now, zone))
-    return when {
-        days <= 0 -> WhenPlayed.Today(at)
-        days == 1L -> WhenPlayed.Yesterday
-        days < WEEK_DAYS -> WhenPlayed.DaysAgo(days.toInt())
-        else -> WhenPlayed.OnDate(at)
-    }
-}
-
-private const val WEEK_DAYS = 7
 
 private fun dateOf(millis: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()

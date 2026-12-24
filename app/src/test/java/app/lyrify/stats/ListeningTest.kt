@@ -356,29 +356,29 @@ class ListeningTest {
     @Test
     fun `a period of days runs from the first moment of its earliest day, today one of them, in the phone's calendar`() {
         val now = at("2026-11-22T15:00+01:00[Europe/Berlin]")
-        assertEquals(at("2026-11-08T00:00+01:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_15, now, berlin))
+        assertEquals(at("2026-11-08T00:00+01:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_15, now, berlin.toKotlinTimeZone()))
         // Across the clock change of 25 October: midnight in summer time.
-        assertEquals(at("2026-10-24T00:00+02:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_30, now, berlin))
-        assertEquals(at("2026-09-24T00:00+02:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_60, now, berlin))
-        assertEquals(at("2025-11-23T00:00+01:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_365, now, berlin))
-        assertNull(sinceOf(ListPeriod.ALL_TIME, now, berlin))
+        assertEquals(at("2026-10-24T00:00+02:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_30, now, berlin.toKotlinTimeZone()))
+        assertEquals(at("2026-09-24T00:00+02:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_60, now, berlin.toKotlinTimeZone()))
+        assertEquals(at("2025-11-23T00:00+01:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_365, now, berlin.toKotlinTimeZone()))
+        assertNull(sinceOf(ListPeriod.ALL_TIME, now, berlin.toKotlinTimeZone()))
         // At the first moment of today, the same days.
-        assertEquals(at("2026-11-08T00:00+01:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_15, at("2026-11-22T00:00+01:00[Europe/Berlin]"), berlin))
+        assertEquals(at("2026-11-08T00:00+01:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_15, at("2026-11-22T00:00+01:00[Europe/Berlin]"), berlin.toKotlinTimeZone()))
     }
 
     @Test
     fun `a period's days are the phone's, so half an hour after its midnight the days have moved on`() {
         // 00:30 on the 22nd in Berlin, still 23:30 on the 21st in UTC.
         val now = Instant.parse("2026-11-21T23:30:00Z").toEpochMilli()
-        assertEquals(at("2026-11-08T00:00+01:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_15, now, berlin))
-        assertEquals(Instant.parse("2026-11-07T00:00:00Z").toEpochMilli(), sinceOf(ListPeriod.DAYS_15, now, ZoneId.of("UTC")))
+        assertEquals(at("2026-11-08T00:00+01:00[Europe/Berlin]"), sinceOf(ListPeriod.DAYS_15, now, berlin.toKotlinTimeZone()))
+        assertEquals(Instant.parse("2026-11-07T00:00:00Z").toEpochMilli(), sinceOf(ListPeriod.DAYS_15, now, ZoneId.of("UTC").toKotlinTimeZone()))
     }
 
     @Test
     fun `a period whose first day has no midnight starts at that day's first hour`() {
         // São Paulo's clocks jumped from midnight to 01:00 on Sunday 4 November 2018.
         val saoPaulo = ZoneId.of("America/Sao_Paulo")
-        assertEquals(Instant.parse("2018-11-04T03:00:00Z").toEpochMilli(), sinceOf(ListPeriod.DAYS_15, at("2018-11-18T12:00-02:00[America/Sao_Paulo]"), saoPaulo))
+        assertEquals(Instant.parse("2018-11-04T03:00:00Z").toEpochMilli(), sinceOf(ListPeriod.DAYS_15, at("2018-11-18T12:00-02:00[America/Sao_Paulo]"), saoPaulo.toKotlinTimeZone()))
     }
 
     /** The past 15 days as of [lateToday]: from midnight on 8 November 2026 in Berlin. */
@@ -526,14 +526,14 @@ class ListeningTest {
     @Test
     fun `last played reads today with its time, yesterday, some days ago, then the date`() {
         val now = at("2026-11-11T15:00+01:00[Europe/Berlin]")
-        assertEquals(WhenPlayed.Never, whenPlayed(null, now, berlin))
-        assertEquals(WhenPlayed.Today(at("2026-11-11T00:05+01:00[Europe/Berlin]")), whenPlayed(at("2026-11-11T00:05+01:00[Europe/Berlin]"), now, berlin))
-        assertEquals(WhenPlayed.Yesterday, whenPlayed(at("2026-11-10T23:55+01:00[Europe/Berlin]"), now, berlin))
-        assertEquals(WhenPlayed.DaysAgo(2), whenPlayed(at("2026-11-09T08:00+01:00[Europe/Berlin]"), now, berlin))
-        assertEquals(WhenPlayed.DaysAgo(6), whenPlayed(at("2026-11-05T08:00+01:00[Europe/Berlin]"), now, berlin))
-        assertEquals(WhenPlayed.OnDate(at("2026-11-04T23:00+01:00[Europe/Berlin]")), whenPlayed(at("2026-11-04T23:00+01:00[Europe/Berlin]"), now, berlin))
+        assertEquals(WhenPlayed.Never, whenPlayed(null, now, berlin.toKotlinTimeZone()))
+        assertEquals(WhenPlayed.Today(at("2026-11-11T00:05+01:00[Europe/Berlin]")), whenPlayed(at("2026-11-11T00:05+01:00[Europe/Berlin]"), now, berlin.toKotlinTimeZone()))
+        assertEquals(WhenPlayed.Yesterday, whenPlayed(at("2026-11-10T23:55+01:00[Europe/Berlin]"), now, berlin.toKotlinTimeZone()))
+        assertEquals(WhenPlayed.DaysAgo(2), whenPlayed(at("2026-11-09T08:00+01:00[Europe/Berlin]"), now, berlin.toKotlinTimeZone()))
+        assertEquals(WhenPlayed.DaysAgo(6), whenPlayed(at("2026-11-05T08:00+01:00[Europe/Berlin]"), now, berlin.toKotlinTimeZone()))
+        assertEquals(WhenPlayed.OnDate(at("2026-11-04T23:00+01:00[Europe/Berlin]")), whenPlayed(at("2026-11-04T23:00+01:00[Europe/Berlin]"), now, berlin.toKotlinTimeZone()))
         // Played "later" than now (the clock was changed): today.
-        assertEquals(WhenPlayed.Today(now + 60_000), whenPlayed(now + 60_000, now, berlin))
+        assertEquals(WhenPlayed.Today(now + 60_000), whenPlayed(now + 60_000, now, berlin.toKotlinTimeZone()))
     }
 
     @Test
@@ -541,14 +541,14 @@ class ListeningTest {
         // 00:30 on the 11th in Berlin, still 23:30 on the 10th in UTC.
         val now = Instant.parse("2026-11-10T23:30:00Z").toEpochMilli()
         val played = Instant.parse("2026-11-10T22:30:00Z").toEpochMilli()
-        assertEquals(WhenPlayed.Yesterday, whenPlayed(played, now, berlin))
-        assertEquals(WhenPlayed.Today(played), whenPlayed(played, now, ZoneId.of("UTC")))
+        assertEquals(WhenPlayed.Yesterday, whenPlayed(played, now, berlin.toKotlinTimeZone()))
+        assertEquals(WhenPlayed.Today(played), whenPlayed(played, now, ZoneId.of("UTC").toKotlinTimeZone()))
     }
 
     @Test
     fun `a list's period and last played keep their days over a clock change and a year's end, whatever the phone's calendar and digits`() = onEveryPhone { phone ->
-        fun since(period: ListPeriod, now: String) = sinceOf(period, at(now), berlin)
-        fun played(on: String, now: String) = whenPlayed(at(on), at(now), berlin)
+        fun since(period: ListPeriod, now: String) = sinceOf(period, at(now), berlin.toKotlinTimeZone())
+        fun played(on: String, now: String) = whenPlayed(at(on), at(now), berlin.toKotlinTimeZone())
 
         // Clocks go forward on 29 March 2026, and back on 25 October.
         assertEquals(phone, at("2026-03-22T00:00+01:00[Europe/Berlin]"), since(ListPeriod.DAYS_15, "2026-04-05T12:00+02:00[Europe/Berlin]"))
