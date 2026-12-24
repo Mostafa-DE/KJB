@@ -16,7 +16,6 @@
     <string name="set_bar_full">The bar is full. Switch one off to add another.</string>
     <string name="set_bar_library">Always on the bar</string>
     <string name="set_bar_left_off">No room on the bar. Switch another off to show it.</string>
-    <string name="set_bar_hide">Hide while scrolling</string>
     <string name="set_bar_hide_detail">Scroll down and the bar slides away</string>
 
     <!-- Settings > Library tabs: where Library opens. -->

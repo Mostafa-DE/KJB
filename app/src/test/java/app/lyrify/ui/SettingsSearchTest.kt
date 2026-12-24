@@ -1,7 +1,7 @@
 package app.lyrify.ui
 
-import app.lyrify.R
 import app.lyrify.settings.SettingsSection
+import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -10,6 +10,8 @@ import java.io.File
 
 /** Settings' search box (item 90): what it finds and in which order, and that its index is the rows Settings draws. */
 class SettingsSearchTest {
+    private val words = sharedResources<StringResource>("getAllStringResources")
+
     private fun text(item: SettingItem, title: String, line: String? = null, section: String = "Playback") = SettingText(item, title, line, section)
 
     private val rows = listOf(
@@ -89,11 +91,11 @@ class SettingsSearchTest {
     @Test
     fun `Huddle's Song requests from friends and Pause sound analysis are rows search finds, by their titles, as their lines change`() {
         assertEquals(SettingsSection.HUDDLE, SettingItem.HUDDLE_ASK.section)
-        assertEquals(R.string.set_huddle_ask, SettingItem.HUDDLE_ASK.title)
+        assertEquals(words["set_huddle_ask"], SettingItem.HUDDLE_ASK.title)
         // Changed on purpose (fx13): a choice of two, found by its sheet's line too, as Remember my place is.
-        assertEquals(R.string.set_huddle_ask_sheet, SettingItem.HUDDLE_ASK.words)
+        assertEquals(words["set_huddle_ask_sheet"], SettingItem.HUDDLE_ASK.words)
         assertEquals(SettingsSection.SUGGESTIONS, SettingItem.SOUND_PAUSE.section)
-        assertEquals(R.string.set_sound_pause, SettingItem.SOUND_PAUSE.title)
+        assertEquals(words["set_sound_pause"], SettingItem.SOUND_PAUSE.title)
         assertNull(SettingItem.SOUND_PAUSE.words)
         val rows = listOf(text(SettingItem.SOUND_PAUSE, "Pause sound analysis", section = "Suggestions"), text(SettingItem.HUDDLE_ASK, "Song requests from friends", section = "Huddle"))
         assertEquals(listOf(SettingItem.SOUND_PAUSE), findSettings("sound", rows))
@@ -104,8 +106,8 @@ class SettingsSearchTest {
     fun `the Weekly mix's rows are found by their titles and lines, its day by its title, and its day and note only while the mix is on`() {
         val weekly = listOf(SettingItem.WEEKLY_MIX, SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY)
         weekly.forEach { assertEquals(it.name, SettingsSection.SUGGESTIONS, it.section) }
-        assertEquals(listOf(R.string.set_weekly, R.string.set_weekly_day, R.string.set_weekly_notify), weekly.map { it.title })
-        assertEquals(listOf(R.string.set_weekly_detail, null, R.string.set_weekly_notify_detail), weekly.map { it.words })
+        assertEquals(listOf("set_weekly", "set_weekly_day", "set_weekly_notify").map(words::getValue), weekly.map { it.title })
+        assertEquals(listOf(words["set_weekly_detail"], null, words["set_weekly_notify_detail"]), weekly.map { it.words })
         val rows = listOf(
             text(SettingItem.WEEKLY_MIX, "Weekly mix", "A new mix of 30 songs each week", section = "Suggestions"),
             text(SettingItem.WEEKLY_DAY, "Mix day", section = "Suggestions"),

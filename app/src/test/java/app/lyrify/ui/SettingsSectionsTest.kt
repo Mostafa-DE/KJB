@@ -8,6 +8,7 @@ import app.lyrify.settings.AudioSettings
 import app.lyrify.settings.Levelling
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
+import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,7 +33,7 @@ class SettingsSectionsTest {
         val lyrics = screen.substring(screen.indexOf("section(SettingsSection.LYRICS"), screen.indexOf("section(SettingsSection.AI"))
         // The row is drawn from its item (SettingsSearch.kt), whose title is All files access.
         assertTrue(lyrics.contains("SettingItem.FILES"))
-        assertEquals(R.string.setup_files_title, SettingItem.FILES.title)
+        assertEquals(sharedResources<StringResource>("getAllStringResources")["setup_files_title"], SettingItem.FILES.title)
         assertEquals("Turn on All files access in Settings.", strings("strings_library.xml").getValue("lib_unreadable"))
     }
 

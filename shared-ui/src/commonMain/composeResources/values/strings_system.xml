@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="open_queue">Opened file</string>
+    <string name="set_updates_now">Check for updates</string>
+    <string name="set_crashes">Crash reports</string>
+    <string name="crashes_sentence">KJB keeps the last 10 crashes on your phone, without song names, paths or lyrics. Nothing is sent unless you share one.</string>
 </resources>

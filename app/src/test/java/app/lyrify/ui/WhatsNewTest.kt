@@ -400,7 +400,7 @@ class WhatsNewTest {
 
     @Test
     fun `Settings' About row What's new opens the sheet with every release, and search finds it`() {
-        val found = findSettings("new", listOf(SettingText(SettingItem.WHATS_NEW, text(R.string.whats_new_show), null, text(R.string.settings_about))))
+        val found = findSettings("new", listOf(SettingText(SettingItem.WHATS_NEW, sharedWords(SettingItem.WHATS_NEW.title), null, sharedWords(SettingsSection.ABOUT.title))))
         assertEquals(listOf(SettingItem.WHATS_NEW), found)
         assertEquals(SettingsSection.ABOUT, SettingItem.WHATS_NEW.section)
         val screen = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()

@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Songs with several artists (Settings > Split artists) and Edit tags' suggestions (KJB 3.1, TA1). -->
 <resources>
-    <!-- Settings > Library -->
-    <string name="set_artists">Split artists</string>
-    <string name="set_artists_sentence">A song whose artist tag names several artists shows on each artist\'s page and in Search. Your files keep their tags.</string>
-
     <!-- Edit tags: a value from the library, under the field being typed in -->
     <string name="edit_suggestion_use">Use %1$s</string>
 </resources>

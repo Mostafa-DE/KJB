@@ -20,4 +20,8 @@
     <string name="lib_open_first">Open here first</string>
     <string name="lib_opens_on">Library opens on %1$s</string>
     <string name="lib_tab_hold">Choose where Library opens</string>
+    <string name="set_bar">Bottom bar</string>
+    <string name="set_bar_icons_sheet">Up to 6, in the order you like. Use the arrows to move one. Library always stays.</string>
+    <string name="set_bar_hide">Hide while scrolling</string>
+    <string name="set_bar_hide_detail">Scroll down and the bar slides away</string>
 </resources>

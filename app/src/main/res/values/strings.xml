@@ -46,11 +46,9 @@
     <string name="ledger_unreadable">KJB pauses until it can read it again. If your phone is low on space, free some up.</string>
 
     <!-- First run -->
-    <string name="setup_notifications_title">See what\'s playing</string>
     <string name="setup_notifications_action">Open notification access</string>
     <!-- No Settings screen opened for a permission. -->
     <string name="access_no_settings">Open Settings &gt; Apps &gt; KJB on your phone to turn this on.</string>
-    <string name="setup_files_title">Save lyrics files</string>
     <string name="setup_allow">Allow</string>
     <string name="setup_not_now">Not now</string>
     <string name="setup_done">On</string>
@@ -261,7 +259,6 @@
     <string name="settings_turn_on">Turn on</string>
     <string name="settings_unrestricted">Unrestricted</string>
     <string name="settings_restricted">Restricted</string>
-    <string name="settings_about">About</string>
     <string name="version_label">Version %1$s</string>
 
     <!-- Notifications -->

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Suggestions (v4): Autoplay, Smart shuffle, For you, More like this, Why this?, Settings and Suggestions health. -->
-    <string name="settings_suggestions">Suggestions</string>
 
     <!-- The mark on a suggested song, and its reason in grey under it (suggestions/Picks.kt's Reason). -->
     <string name="suggest_mark">Suggested</string>
@@ -166,22 +165,15 @@
     <string name="set_autoplay_detail">When your queue ends</string>
     <string name="set_smart_shuffle">Smart shuffle</string>
     <string name="set_smart_shuffle_detail">Tap Shuffle twice in the player</string>
-    <string name="set_adventure">How adventurous</string>
     <string name="set_adventure_detail">Where your mix starts</string>
-    <string name="set_reasons">Show reasons</string>
     <string name="set_reasons_detail">A line under each suggestion</string>
-    <string name="set_weekly">Weekly mix</string>
     <string name="set_weekly_detail">A new mix of 30 songs each week</string>
-    <string name="set_weekly_day">Mix day</string>
-    <string name="set_weekly_notify">Tell me when it\'s ready</string>
     <string name="set_weekly_notify_detail">One quiet notification on the mix day</string>
-    <string name="set_sound_pause">Pause sound analysis</string>
     <plurals name="set_sound_progress">
         <item quantity="one">Sound analysis: %1$s of %2$s song. Runs while your phone charges.</item>
         <item quantity="other">Sound analysis: %1$s of %2$s songs. Runs while your phone charges.</item>
     </plurals>
     <string name="set_sound_counting">Sound analysis: counting your songs</string>
-    <string name="set_never">Songs you said never to suggest</string>
     <plurals name="set_never_value">
         <item quantity="one">%d song</item>
         <item quantity="other">%d songs</item>

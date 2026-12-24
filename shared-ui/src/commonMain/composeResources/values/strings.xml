@@ -96,4 +96,10 @@
     <string name="songs_clear_all">Clear search and filters</string>
     <string name="tones_back">Back</string>
     <string name="tones_choose_song">Choose song</string>
+    <string name="setup_notifications_title">See what's playing</string>
+    <string name="setup_files_title">Save lyrics files</string>
+    <string name="setup_battery_title">Keep running</string>
+    <string name="settings_files">All files access</string>
+    <string name="settings_battery">Battery use</string>
+    <string name="settings_about">About</string>
 </resources>

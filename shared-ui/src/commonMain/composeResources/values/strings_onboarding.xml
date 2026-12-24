@@ -29,4 +29,7 @@
     <string name="ob_ready_more">You can turn on more in Settings. Lock screen lyrics, headphones and the AI each ask when you use them.</string>
     <string name="ob_take_tour">Take the tour</string>
     <string name="ob_skip_tour">Skip tour</string>
+    <string name="tour_show">Show tour</string>
+    <string name="tour_show_line">Quick look around</string>
+    <string name="whats_new_show">What's new</string>
 </resources>

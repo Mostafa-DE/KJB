@@ -25,7 +25,6 @@
     <string name="tour_play_song">Play %1$s</string>
     <string name="tour_open_player">Open the player</string>
     <!-- Settings > About. -->
-    <string name="tour_show">Show tour</string>
     <string name="tour_show_line">Quick look around</string>
 
     <!-- What's new (ui/WhatsNew.kt): once after an update, and from Settings > About. "New in KJB 4.2". -->
@@ -34,7 +33,6 @@
     <string name="whats_new_try">Try it</string>
     <!-- TalkBack, as the cards turn: "Card 2 of 5". -->
     <string name="whats_new_card_count">Card %1$d of %2$d</string>
-    <string name="whats_new_show">What\'s new</string>
     <!-- "See what came in KJB 4.2": the newest release. -->
     <string name="whats_new_show_line">See what came in KJB %1$s</string>
     <!-- KJB 4.2's cards. -->

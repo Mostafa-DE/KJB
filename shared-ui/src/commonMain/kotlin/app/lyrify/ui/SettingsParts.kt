@@ -1,6 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -28,8 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
@@ -38,14 +37,33 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
 import app.lyrify.settings.SettingsSection
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.set_huddle
+import app.lyrify.sharedui.set_section_collapse
+import app.lyrify.sharedui.set_section_collapsed
+import app.lyrify.sharedui.set_section_expand
+import app.lyrify.sharedui.set_section_expanded
+import app.lyrify.sharedui.settings_about
+import app.lyrify.sharedui.settings_ai
+import app.lyrify.sharedui.settings_backup
+import app.lyrify.sharedui.settings_display
+import app.lyrify.sharedui.settings_downloads
+import app.lyrify.sharedui.settings_library
+import app.lyrify.sharedui.settings_lyrics
+import app.lyrify.sharedui.settings_playback
+import app.lyrify.sharedui.settings_suggestions
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 // What Settings' own page and its other pages share: the sections, the rows and a choice.
 
 /** Settings' sections on this visit: whether each shows its rows ([open]), the row search went to ([found]), and [toggle] for a tap on its title. */
+@HiddenFromObjC
 @Stable
-internal class SettingsSections(val open: (SettingsSection) -> Boolean, val found: FoundSetting? = null, private val onToggle: (section: SettingsSection, open: Boolean) -> Unit) {
+class SettingsSections(val open: (SettingsSection) -> Boolean, val found: FoundSetting? = null, private val onToggle: (section: SettingsSection, open: Boolean) -> Unit) {
     /** Shows [section]'s rows when they are hidden, else hides them. */
     fun toggle(section: SettingsSection) = onToggle(section, !open(section))
 }
@@ -57,13 +75,13 @@ internal class SettingsSections(val open: (SettingsSection) -> Boolean, val foun
  * as it grows instead of easing after it.
  */
 @Composable
-internal fun SettingsSectionCard(section: SettingsSection, sections: SettingsSections, first: Boolean = false, rows: @Composable () -> Unit) {
+fun SettingsSectionCard(section: SettingsSection, sections: SettingsSections, first: Boolean = false, rows: @Composable () -> Unit) {
     val open = sections.open(section)
     val reduced = LocalReducedMotion.current
     val colors = MaterialTheme.colorScheme
     val turn by animateFloatAsState(if (open) 180f else 0f, motion(tween(Motion.SETTLE_MS, easing = Motion.Standard), reduced), label = "section chevron")
-    val state = stringResource(if (open) R.string.set_section_expanded else R.string.set_section_collapsed)
-    val action = stringResource(if (open) R.string.set_section_collapse else R.string.set_section_expand)
+    val state = stringResource(if (open) Res.string.set_section_expanded else Res.string.set_section_collapsed)
+    val action = stringResource(if (open) Res.string.set_section_collapse else Res.string.set_section_expand)
     val toggle = { sections.toggle(section) }
     Column {
         Row(
@@ -84,7 +102,7 @@ internal fun SettingsSectionCard(section: SettingsSection, sections: SettingsSec
                 .padding(start = 4.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
         ) {
             Text(stringResource(section.title), style = SectionLabel, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
-            Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = turn })
+            Icon(painterOf(glyph(Glyph.EXPAND_MORE)), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = turn })
         }
         AnimatedVisibility(open, enter = expandIn(reduced), exit = shrinkOut(reduced)) { CompositionLocalProvider(LocalFoundSetting provides sections.found) { rows() } }
     }
@@ -93,11 +111,11 @@ internal fun SettingsSectionCard(section: SettingsSection, sections: SettingsSec
 private val SectionTitleShape = RoundedCornerShape(12.dp)
 
 @Composable
-internal fun neutralTile(): Pair<Color, Color> = MaterialTheme.colorScheme.let { it.surfaceContainerHighest to it.onSurfaceVariant }
+fun neutralTile(): Pair<Color, Color> = MaterialTheme.colorScheme.let { it.surfaceContainerHighest to it.onSurfaceVariant }
 
 /** A row that opens a sheet or a page, with its value under its title. */
 @Composable
-internal fun ValueRow(item: SettingItem, value: String, first: Boolean = false, onClick: () -> Unit) {
+fun ValueRow(item: SettingItem, value: String, first: Boolean = false, onClick: () -> Unit) {
     val (tile, onTile) = neutralTile()
     GroupedRow(
         item.icon,
@@ -108,13 +126,13 @@ internal fun ValueRow(item: SettingItem, value: String, first: Boolean = false, 
         first = first,
         supporting = { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         onClick = onClick,
-        trailing = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(20.dp)) },
+        trailing = { Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, modifier = Modifier.size(20.dp)) },
     )
 }
 
 /** A row with a switch: one TalkBack stop with its name, its line and its state. */
 @Composable
-internal fun SwitchRow(
+fun SwitchRow(
     item: SettingItem,
     detail: String?,
     checked: Boolean,
@@ -137,7 +155,7 @@ internal fun SwitchRow(
 
 /** One choice: its label and line; the chosen one on the brand's container with a check. */
 @Composable
-internal fun ChoiceRow(label: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+fun ChoiceRow(label: String, detail: String, selected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val brand = LocalBrandColors.current
     val content = if (selected) brand.onHighlightContainer else colors.onSurface
@@ -156,21 +174,21 @@ internal fun ChoiceRow(label: String, detail: String, selected: Boolean, onClick
             Text(label, style = MaterialTheme.typography.bodyLarge, color = content)
             Text(detail, style = MaterialTheme.typography.bodyMedium, color = if (selected) content else colors.onSurfaceVariant)
         }
-        if (selected) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
+        if (selected) Icon(painterOf(glyph(Glyph.CHECK)), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
     }
 }
 
-@get:StringRes
-internal val SettingsSection.title: Int
+@HiddenFromObjC
+val SettingsSection.title: StringResource
     get() = when (this) {
-        SettingsSection.PLAYBACK -> R.string.settings_playback
-        SettingsSection.SUGGESTIONS -> R.string.settings_suggestions
-        SettingsSection.LIBRARY -> R.string.settings_library
-        SettingsSection.DISPLAY -> R.string.settings_display
-        SettingsSection.LYRICS -> R.string.settings_lyrics
-        SettingsSection.AI -> R.string.settings_ai
-        SettingsSection.DOWNLOADS -> R.string.settings_downloads
-        SettingsSection.HUDDLE -> R.string.set_huddle
-        SettingsSection.BACKUP -> R.string.settings_backup
-        SettingsSection.ABOUT -> R.string.settings_about
+        SettingsSection.PLAYBACK -> Res.string.settings_playback
+        SettingsSection.SUGGESTIONS -> Res.string.settings_suggestions
+        SettingsSection.LIBRARY -> Res.string.settings_library
+        SettingsSection.DISPLAY -> Res.string.settings_display
+        SettingsSection.LYRICS -> Res.string.settings_lyrics
+        SettingsSection.AI -> Res.string.settings_ai
+        SettingsSection.DOWNLOADS -> Res.string.settings_downloads
+        SettingsSection.HUDDLE -> Res.string.set_huddle
+        SettingsSection.BACKUP -> Res.string.settings_backup
+        SettingsSection.ABOUT -> Res.string.settings_about
     }

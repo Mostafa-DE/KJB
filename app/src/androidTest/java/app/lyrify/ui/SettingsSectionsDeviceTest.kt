@@ -17,6 +17,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.lyrify.R
 import app.lyrify.settings.SettingsSection
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -41,7 +43,7 @@ class SettingsSectionsDeviceTest {
             }
             SettingsSectionCard(SettingsSection.LYRICS, sections) { Text("A made-up row") }
         }
-        val title = compose.onNodeWithText(context.getString(R.string.settings_lyrics))
+        val title = compose.onNodeWithText(runBlocking { getString(SettingsSection.LYRICS.title) })
         title.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         title.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.set_section_collapsed)))
         compose.onNodeWithText("A made-up row").assertDoesNotExist()

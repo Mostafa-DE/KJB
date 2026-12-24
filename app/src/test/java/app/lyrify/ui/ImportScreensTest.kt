@@ -17,6 +17,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -41,9 +42,9 @@ class ImportScreensTest {
         val import = settings.indexOf("SettingItem.IMPORT, stringResource(R.string.import_row_detail), onClick = backup.importFromApp")
         assertTrue(restore in 0 until import)
         // The row is drawn from its item (SettingsSearch.kt), which holds its title.
-        assertEquals(R.string.import_row, SettingItem.IMPORT.title)
+        assertEquals(sharedResources<StringResource>("getAllStringResources")["import_row"], SettingItem.IMPORT.title)
         assertTrue(backup.contains("importFromApp = importFromApp"))
-        assertEquals("Import from app", strings().getValue("import_row"))
+        assertTrue("""<string name="import_row">Import from app</string>""" in File("../shared-ui/src/commonMain/composeResources/values/strings_import.xml").readText())
     }
 
     @Test
@@ -185,7 +186,7 @@ class ImportScreensTest {
     @Test
     fun `labels are three words or fewer, the copy says your phone, and no text has an em-dash`() {
         val labels = listOf(
-            "import_row", "import_title", "import_pick_file", "import_pick_folder", "import_phone_title", "import_phone_button", "import_where_title", "import_reading",
+            "import_title", "import_pick_file", "import_pick_folder", "import_phone_title", "import_phone_button", "import_where_title", "import_reading",
             "import_found_file", "import_found_files", "import_found_folder", "import_found_phone", "import_kind_playlists", "import_kind_favourites", "import_kind_plays",
             "import_now", "import_cancel", "import_not_recognised", "import_too_big", "import_unreadable", "import_empty", "import_none", "import_close",
             "import_done_other", "import_nothing_new", "import_done_created", "import_done_songs", "import_done_favourites", "import_done_plays",

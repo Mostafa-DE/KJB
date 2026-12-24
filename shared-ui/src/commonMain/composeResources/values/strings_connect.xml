@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_autostart">Start when connected</string>
+    <string name="connect_sheet">Plays when these connect</string>
+</resources>

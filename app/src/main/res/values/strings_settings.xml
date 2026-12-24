@@ -2,11 +2,6 @@
 <!-- Settings (ui/SettingsScreen.kt). Labels are three words or fewer; sentences only in sheets. -->
 <resources>
     <!-- Sections -->
-    <string name="settings_playback">Playback</string>
-    <string name="settings_library">Library</string>
-    <string name="settings_lyrics">Lyrics</string>
-    <string name="settings_ai">AI</string>
-    <string name="settings_backup">Backup</string>
     <string name="settings_advanced">Advanced</string>
     <!-- A section's title, for TalkBack: whether its rows show, and what a double tap does. -->
     <string name="set_section_expanded">Expanded</string>
@@ -17,7 +12,6 @@
     <string name="settings_done">Done</string>
     <!-- The search box at the top (item 90) -->
     <string name="set_search">Search settings</string>
-    <string name="set_search_none">No setting matches</string>
 
     <!-- Playback -->
     <string name="set_remember">Remember my place</string>
@@ -28,9 +22,7 @@
     <string name="set_remember_all_detail">Every song</string>
     <string name="set_remember_off">Off</string>
     <string name="set_remember_off_detail">Always from the start</string>
-    <string name="set_headset">Headset buttons</string>
     <string name="set_headset_detail">Play, skip, back</string>
-    <string name="set_clips">Skip short clips</string>
     <string name="set_clips_detail">Under 30 seconds</string>
     <string name="set_playpct">Count plays after</string>
     <string name="set_playpct_value">%1$d%% heard</string>
@@ -71,30 +63,22 @@
     <string name="library_tab_folders">Folders</string>
     <string name="library_tab_playlists">Playlists</string>
     <string name="library_tab_genres">Genres</string>
-    <string name="set_skip">Folders to skip</string>
     <string name="set_skip_none">None</string>
     <plurals name="set_skip_value">
         <item quantity="one">%d folder</item>
         <item quantity="other">%d folders</item>
     </plurals>
-    <string name="set_filenames">Show file names</string>
     <string name="set_filenames_detail">Instead of titles</string>
 
     <!-- Lyrics -->
     <string name="set_notifications_detail">Other apps and tag changes</string>
-    <string name="set_lock">Show when locked</string>
     <string name="set_lock_on">Automatically</string>
     <string name="set_lock_off">From the notification</string>
 
     <!-- AI -->
-    <string name="set_ai">Use AI lyrics</string>
-    <string name="set_ai_download">AI download</string>
     <string name="set_ai_not_downloaded">Not downloaded</string>
 
     <!-- Backup -->
-    <string name="set_backup_now">Back up now</string>
-    <string name="set_restore">Restore</string>
-    <string name="set_auto_backup">Automatic backup</string>
     <string name="set_auto_backup_detail">Weekly while charging</string>
 
     <!-- About -->
@@ -104,9 +88,7 @@
     <string name="lic_unreadable">This licence can\'t be opened.</string>
 
     <!-- Advanced -->
-    <string name="set_gapless">Gapless playback</string>
     <string name="set_gapless_detail">No pause between songs</string>
-    <string name="set_offload">Audio offload</string>
     <string name="set_offload_detail">Saves battery</string>
     <!-- Audio offload greyed out: what keeps it from running now (offloadWanted), the first that applies. -->
     <string name="set_offload_levelling">Only with Volume levelling off</string>
@@ -121,6 +103,5 @@
     <string name="set_boost">Levelling boost</string>
     <string name="set_boost_value">%1$+d dB</string>
     <string name="set_boost_sheet">Added to what Volume levelling does, for songs that still sound too quiet or too loud.</string>
-    <string name="set_albums_gapless">Keep albums gapless</string>
     <string name="set_albums_gapless_detail">No crossfade in albums</string>
 </resources>

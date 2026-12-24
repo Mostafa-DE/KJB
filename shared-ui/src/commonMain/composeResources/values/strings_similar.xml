@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_similar">Find similar artists online</string>
+    <string name="set_similar_detail">Asks MusicBrainz and ListenBrainz</string>
+</resources>

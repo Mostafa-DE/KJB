@@ -108,6 +108,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toJavaDayOfWeek
 import kotlinx.datetime.toJavaLocalDate
 import kotlinx.datetime.toKotlinDayOfWeek
+import org.jetbrains.compose.resources.stringResource
 
 // Suggestions' pages (SG1, the approved mockup suggest/preview-suggestions-v2.html): For you (the Library card, its page
 // and the Insights section), More like this, Settings > Suggestions, Never suggest and Suggestions health. The mark, the

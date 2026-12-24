@@ -181,7 +181,6 @@
     <string name="dl_open_downloads">Open Downloads</string>
 
     <!-- Settings > Downloads -->
-    <string name="settings_downloads">Downloads</string>
     <string name="set_dl_quality">Audio quality</string>
     <string name="set_dl_quality_sheet">How songs are saved, unless the share sheet picks another.</string>
     <string name="dl_q_mp3_320">MP3 320 kbps</string>
@@ -192,7 +191,6 @@
     <string name="dl_q_mp3_v0_detail">Variable bitrate, about 245 kbps, smaller files.</string>
     <string name="dl_q_mp3_192_detail">Smaller files that still sound good.</string>
     <string name="dl_q_original_detail">M4A or Opus as the site has it, never converted.</string>
-    <string name="set_dl_language">Original language</string>
     <string name="set_dl_language_detail">Never a dubbed track</string>
     <string name="set_dl_audio_folder">Audio folder</string>
     <string name="set_dl_video_folder">Video folder</string>
@@ -201,11 +199,8 @@
     <string name="set_dl_folder">Folder</string>
     <string name="set_dl_folder_save">Save</string>
     <string name="set_dl_folder_invalid">Use a folder in one of those, with plain names and no signs like : ? or *.</string>
-    <string name="set_dl_copies">Warn about copies</string>
     <string name="set_dl_copies_detail">When a song is on your phone</string>
-    <string name="set_dl_clipboard">Check clipboard</string>
     <string name="set_dl_clipboard_detail">Offer a copied link</string>
-    <string name="set_dl_update">Update downloader</string>
     <string name="set_dl_update_value">yt-dlp %1$s</string>
     <string name="set_dl_update_none">Get Downloads first</string>
     <string name="dl_updated">Downloader updated</string>

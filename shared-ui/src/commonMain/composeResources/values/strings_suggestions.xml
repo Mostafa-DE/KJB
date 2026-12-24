@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_suggestions">Suggestions</string>
+    <string name="suggest_autoplay">Autoplay</string>
+    <string name="set_autoplay_detail">When your queue ends</string>
+    <string name="set_smart_shuffle">Smart shuffle</string>
+    <string name="set_smart_shuffle_detail">Tap Shuffle twice in the player</string>
+    <string name="set_adventure">How adventurous</string>
+    <string name="set_adventure_detail">Where your mix starts</string>
+    <string name="set_reasons">Show reasons</string>
+    <string name="set_reasons_detail">A line under each suggestion</string>
+    <string name="set_weekly">Weekly mix</string>
+    <string name="set_weekly_detail">A new mix of 30 songs each week</string>
+    <string name="set_weekly_day">Mix day</string>
+    <string name="set_weekly_notify">Tell me when it's ready</string>
+    <string name="set_weekly_notify_detail">One quiet notification on the mix day</string>
+    <string name="set_sound_pause">Pause sound analysis</string>
+    <string name="set_never">Songs you said never to suggest</string>
+    <string name="set_health">Suggestions health</string>
+    <string name="never_sentence">Songs you said never to suggest. KJB leaves them out of Autoplay, Smart shuffle, For you and More like this. They still play when you pick them.</string>
+    <string name="health_sentence">Your last 30 days, worked out on your phone.</string>
+</resources>

@@ -94,11 +94,8 @@ class BackupScreensTest {
             "SettingItem.AUTO_BACKUP, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic",
         ).forEach { assertTrue(it, settings.contains(it)) }
         // The rows are drawn from their items (SettingsSearch.kt), which hold their titles.
-        assertEquals(listOf(R.string.set_backup_now, R.string.set_restore, R.string.set_auto_backup), listOf(SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.AUTO_BACKUP).map { it.title })
+        assertEquals(listOf("Back up now", "Restore", "Automatic backup"), listOf(SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.AUTO_BACKUP).map { sharedWords(it.title) })
         assertTrue(shell.contains("rememberBackupActions {"))
-        assertEquals("Back up now", setting("set_backup_now"))
-        assertEquals("Restore", setting("set_restore"))
-        assertEquals("Automatic backup", setting("set_auto_backup"))
         // The stub is gone: the save dialog (or a folder), the open dialog and the folder for automatic backup.
         assertFalse(screens.contains("Milestone B2 replaces this body"))
         listOf("ActivityResultContracts.CreateDocument(", "ActivityResultContracts.OpenDocument(", "ActivityResultContracts.OpenDocumentTree(").forEach { assertTrue(it, screens.contains(it)) }
@@ -252,9 +249,6 @@ class BackupScreensTest {
 
     private fun strings(): Map<String, String> =
         Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(FILE.readText()).associate { it.groupValues[1] to it.groupValues[2].replace("\\'", "'") }
-
-    private fun setting(name: String): String? =
-        Regex("""<string name="$name">([^<]*)</string>""").find(File("src/main/res/values/strings_settings.xml").readText())?.groupValues?.get(1)
 
     private companion object {
         /** Unit tests run in the module's folder. */

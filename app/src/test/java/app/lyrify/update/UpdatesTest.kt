@@ -889,7 +889,7 @@ class UpdatesTest {
         assertTrue(privacy, "github.com every hour" in privacy)
         assertFalse(privacy, "turn that off" in privacy)
         val system = File("src/main/res/values/strings_system.xml").readText()
-        assertEquals("Check for updates", Regex("""<string name="set_updates_now">(.*?)</string>""").find(system)!!.groupValues[1])
+        assertEquals("Check for updates", Regex("""<string name="set_updates_now">(.*?)</string>""").find(File("../shared-ui/src/commonMain/composeResources/values/strings_system.xml").readText())!!.groupValues[1])
         assertFalse("name=\"set_updates_detail\"" in system)
     }
 

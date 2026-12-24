@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_row">Import from app</string>
+    <string name="import_row_detail">Playlists and favourites from other players</string>
+</resources>

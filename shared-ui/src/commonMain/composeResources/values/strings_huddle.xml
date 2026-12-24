@@ -750,4 +750,10 @@
     <string name="huddle_file_gone">The song isn't on your phone any more.</string>
     <!-- Sent to you: filter by sender, and play several cards at once. -->
     <string name="huddle_select_cards">Select cards</string>
+    <string name="set_huddle">Huddle</string>
+    <string name="set_huddle_wifi">Download received songs on Wi-Fi only</string>
+    <string name="set_huddle_download">Download songs friends send me</string>
+    <string name="set_huddle_ask">Song requests from friends</string>
+    <string name="set_huddle_open_camps">Friends' open Camps</string>
+    <string name="set_huddle_ask_sheet">When a friend asks for your copy of a song</string>
 </resources>

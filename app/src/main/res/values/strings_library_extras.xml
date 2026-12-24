@@ -7,13 +7,11 @@
 
     <!-- Hide a song or a folder (features 2026-11-15, item 6). -->
     <string name="lib_hide">Hide</string>
-    <string name="set_hidden">Hidden songs</string>
     <string name="set_hidden_none">None</string>
     <plurals name="set_hidden_value">
         <item quantity="one">%1$d song</item>
         <item quantity="other">%1$d songs</item>
     </plurals>
-    <string name="lib_hidden_sentence">Hidden songs stay on your phone and keep their plays, but no list, search, shuffle or stats shows them.</string>
     <!-- The index handle's place (items 143 and 146). :shared-ui's copy is the one shown; this one, with Android's %d, is the tests' digit oracle. -->
     <string name="index_row_state">%1$d of %2$d</string>
 </resources>
