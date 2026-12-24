@@ -795,6 +795,9 @@ class FolderSourceTest {
             assertEquals(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), source.importFiles(listOf(picked("Tide Bell.mp3"), picked("Tide Bell.lrc", "words"))), type)
             assertEquals(listOf("Tide Bell.lrc"), source.importFiles(listOf(picked("Tide Bell.mp3"), picked("Tide Bell.lrc", "new words"))).failed, type)
             assertEquals(listOf("Tide Bell.mp3", "words"), held().values.sorted(), type)
+            // Another song of that name comes in under the next one, with its own.
+            assertEquals(listOf(SongRef("kjb-docs:/Tide Bell (2).flac")), source.importFiles(listOf(picked("Tide Bell.flac"), picked("Tide Bell.lrc", "new words"))).songs, type)
+            assertEquals("new words", held()["Tide Bell (2).lrc"], type)
             held().keys.forEach { files.delete(root / it) }
         }
     }
