@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import app.lyrify.R
@@ -399,6 +401,33 @@ class LyricsFollowTest {
         compose.onNodeWithText(compose.activity.getString(R.string.player_full_screen)).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
         val layout = layouts.single()
         assertTrue("Full screen: ${layout.lineCount} lines, ellipsized ${layout.isLineEllipsized(0)}", layout.lineCount == 1 && !layout.isLineEllipsized(0))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun rightToLeftLinesAtTextTwiceTheSizeKeepTheLinePlayingAtItsPlace() {
+        // U3f-3: words long enough to wrap at this size, from right to left.
+        val words = { line: Int -> "\u0641\u0648\u0642 \u0632\u062C\u0627\u062C \u0627\u0644\u0645\u064A\u0646\u0627\u0621 \u0627\u0644\u0647\u0627\u062F\u0626 \u0633\u0637\u0631 $line" }
+        val arabic = (0 until 60).map { LrcLine(it * 4_000L, words(it)) }
+        var position by mutableLongStateOf(160_500L)
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                LyrifyTheme {
+                    Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
+                        SyncedLyrics(arabic, { position }, playing = false, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val anchor = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot.height * PanelFrame.anchor
+        assertEquals(anchor, middleOf(words(40))!!, 2f)
+        position = 164_500L
+        compose.waitForIdle()
+        assertEquals(anchor, middleOf(words(41))!!, 2f)
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(words(41)).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        assertTrue("the line did not wrap", layouts.single().lineCount > 1)
     }
 
     private companion object {
