@@ -128,7 +128,7 @@ class HuddleHostTest {
         inTime("forget()'s clean-up") {
             HuddleFiles.of(activity).change { HuddleState() }
             Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false), huddle = it.huddle.copy(wifiOnly = false)) }
-            history.forget(wren.id)
+            listOf(wren.id, "f-gone").forEach { history.forget(it) }
         }
     }
 
