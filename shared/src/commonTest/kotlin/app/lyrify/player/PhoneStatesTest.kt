@@ -1116,6 +1116,34 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `the Camp's Play has its own tries once the starts before it are old and plays on after the wait`() {
+        playing()
+        repeat(PhoneStates.MAX_STARTS) {
+            configurationChanges()
+            after(1_000)
+        }
+        states.campPause()
+        after(PhoneStates.STARTS_IN_MS)
+        graph.refuses = true
+        assertTrue(states.campPlay())
+        graph.refuses = false
+        after(1_000)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a hold that begins in front in the wait after a configuration change starts no silence there`() {
+        playing()
+        configurationChanges()
+        camp.holds = true
+        after(5_000)
+        assertEquals(emptyList(), asked)
+        assertEquals(emptyList(), starts)
+        assertTrue(engine.playWhenReady)
+    }
+
+    @Test
     fun `the Camp's Play lets its held start go with the session its own and before anything sounds and one the engine makes in none of its tries is paused for the phone`() {
         playing()
         states.campPause()
