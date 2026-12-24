@@ -105,7 +105,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 LocalNavigator provides nav,
                 LocalLedger provides ledger,
                 LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()),
-                LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value,
+                LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value.let { if (mutant(15)) emptyMap() else it },
             ) {
                 SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     Box(Modifier.fillMaxSize()) {

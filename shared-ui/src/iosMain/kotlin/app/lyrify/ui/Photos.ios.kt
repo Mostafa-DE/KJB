@@ -98,7 +98,7 @@ actual val NowCover.picture: ImageBitmap?
     get() {
         coversLock.lock()
         try {
-            if (this in covers) return covers[this]
+            if (this in covers && !mutant(5)) return covers[this]
         } finally {
             coversLock.unlock()
         }
@@ -106,7 +106,7 @@ actual val NowCover.picture: ImageBitmap?
         coversLock.lock()
         try {
             covers[this] = picture
-            while (covers.size > COVERS_KEPT) covers.remove(covers.keys.first())
+            while (covers.size > COVERS_KEPT && !mutant(4)) covers.remove(covers.keys.first())
         } finally {
             coversLock.unlock()
         }
@@ -131,7 +131,7 @@ private fun coverPicture(jpeg: ByteArray): ImageBitmap? {
     val data = jpeg.usePinned { CFDataCreate(null, it.addressOf(0).reinterpret(), jpeg.size.convert()) } ?: return null
     val source = CGImageSourceCreateWithData(data, null)
     CFRelease(data)
-    return source?.let { picture(it, turned = false) { _, longer -> if (longer > COVER_CLAIM_MAX) null else coverSample(longer, longer, Messages.COVER_PX)?.let { longer / it } } }
+    return source?.let { picture(it, turned = false) { _, longer -> if (longer > COVER_CLAIM_MAX && !mutant(3)) null else coverSample(longer, longer, Messages.COVER_PX)?.let { longer / it } } }
 }
 
 /**
@@ -144,13 +144,13 @@ internal fun photoAt(url: NSURL, px: Int): ImageBitmap? {
     val source = CGImageSourceCreateWithURL(file.reinterpret(), null)
     CFRelease(file)
     return source?.let {
-        picture(it, turned = true) { shorter, longer -> pickedSide(shorter, longer, px) }
+        picture(it, turned = !mutant(2)) { shorter, longer -> pickedSide(shorter, longer, px) }
     }
 }
 
 /** The longer side [photoAt] reads a photo of [shorter] by [longer] at; null over [PICKED_PIXELS_MAX]. */
 internal fun pickedSide(shorter: Int, longer: Int, px: Int): Int? =
-    if (shorter.toLong() * longer > PICKED_PIXELS_MAX) null else min(if (shorter <= px) longer else ((longer.toLong() * px + shorter - 1) / shorter).toInt(), LONGEST_PX)
+    if (shorter.toLong() * longer > PICKED_PIXELS_MAX && !mutant(10)) null else min(if (shorter <= px && !mutant(7)) longer else ((longer.toLong() * px + shorter - 1) / shorter).toInt(), if (mutant(6)) Int.MAX_VALUE else LONGEST_PX)
 
 /** A panorama's longest side: 4096 x 1024 x 4 bytes is 16 MB at most. */
 internal const val LONGEST_PX = 4096
@@ -191,8 +191,8 @@ internal fun rememberPhotoReads(px: Int, onReading: () -> Unit, onPicked: suspen
     val scope = rememberCoroutineScope()
     val reading by rememberUpdatedState(onReading)
     val picked by rememberUpdatedState(onPicked)
-    val reads = remember(px, scope) { PhotoReads(px, { reading() }) { picture -> scope.launch { picked(picture) } } }
-    DisposableEffect(reads) { onDispose(reads::cancel) }
+    val reads = remember(px, scope) { PhotoReads(px, { if (!mutant(16)) reading() }) { picture -> scope.launch { picked(picture) } } }
+    DisposableEffect(reads) { onDispose { if (!mutant(17)) reads.cancel() } }
     return reads
 }
 
@@ -205,14 +205,14 @@ internal class PhotoReads(private val px: Int, private val onReading: () -> Unit
     fun read(provider: NSItemProvider) {
         cancel()
         val pick = last
-        onReading()
+        if (!mutant(13)) onReading()
         loading = provider.loadFileRepresentationForTypeIdentifier(UTTypeImage.identifier) { url, _ ->
             // The file goes when this returns, so it is read here, off the main thread; an iCloud photo may take long.
             val picture = url?.let { photoAt(it, px) }
             dispatch_async(dispatch_get_main_queue()) {
-                if (pick == last) {
+                if (pick == last || mutant(11) && pick < last) {
                     last++
-                    deliver(picture)
+                    if (picture != null || !mutant(14)) deliver(picture)
                 }
             }
         }
@@ -220,7 +220,7 @@ internal class PhotoReads(private val px: Int, private val onReading: () -> Unit
 
     fun cancel() {
         last++
-        loading?.cancel()
+        if (!mutant(12)) loading?.cancel()
         loading = null
     }
 }
@@ -233,14 +233,14 @@ internal class PhotoPick(private val read: (NSItemProvider) -> Unit) :
     }
 
     override fun picker(picker: PHPickerViewController, didFinishPicking: List<*>) {
-        if (!pickers.remove(this)) return
+        if (!pickers.remove(this) && !mutant(9)) return
         picker.dismissViewControllerAnimated(true, completion = null)
         (didFinishPicking.firstOrNull() as? PHPickerResult)?.let { read(it.itemProvider) }
     }
 
     /** A swipe down, which ends it as Cancel does; not called when [picker] dismisses it. */
     override fun presentationControllerDidDismiss(presentationController: UIPresentationController) {
-        pickers -= this
+        if (!mutant(8)) pickers -= this
     }
 }
 
@@ -280,7 +280,7 @@ private fun thumbnail(source: CGImageSourceRef, side: Int, turned: Boolean): CGI
     val size = alloc<IntVar>().also { it.value = side }
     val number = CFNumberCreate(null, kCFNumberIntType, size.ptr)
     CFDictionarySetValue(options, kCGImageSourceThumbnailMaxPixelSize, number)
-    CFDictionarySetValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)
+    if (!mutant(1)) CFDictionarySetValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)
     CFDictionarySetValue(options, kCGImageSourceShouldCacheImmediately, kCFBooleanTrue)
     if (turned) CFDictionarySetValue(options, kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue)
     try {
