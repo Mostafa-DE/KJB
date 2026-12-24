@@ -4062,6 +4062,7 @@ class CampTest {
         assertEquals(listOf("kit", "auk"), net["wren"].view.state!!.members.map { it.name }, "the sheet still lists Kit")
 
         assertFalse(net["wren"].camp.leave(handTo = "f-kit"))
+        assertEquals(listOf(false, true), listOf("f-kit", "f-auk").map { net["wren"].camp.has(it) })
         advanceTimeBy(200)
         assertEquals(CampPhase.HOSTING, net["wren"].view.phase)
         assertEquals(CampPhase.LISTENING, net["auk"].view.phase)

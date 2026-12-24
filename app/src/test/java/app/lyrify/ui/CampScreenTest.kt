@@ -525,6 +525,7 @@ class CampScreenTest {
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
         assertTrue(sheet.substringBefore("} else {").contains("Res.string.camp_handed"))
         assertTrue(sheet.substringAfter("} else {").contains("Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO))"))
+        assertTrue(sheet.substringAfter("camp.has(friend.id) ->").substringBefore("\n").contains("Res.string.camp_not_handed_yet"))
     }
 
     @Test
