@@ -41,7 +41,7 @@ function decoded(part: string) {
 }
 
 describe("wake-ups", () => {
-  it("wakes the friend's phone with an empty high-priority message, kept a day for a card and 10 minutes for a signal", async () => {
+  it("wakes an Android phone with an empty high-priority message, kept a day for a card and 10 minutes for a signal", async () => {
     const token = pushToken()
     const card = await sendWith(token, "card")
     const signal = await sendWith(token, "signal")

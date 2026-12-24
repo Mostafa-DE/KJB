@@ -95,7 +95,9 @@ describe("the built server", () => {
 
       expect(response.status).toBe(200)
       expect(response.headers["content-type"]).toBe("application/json")
-      expect(JSON.parse(response.body).applinks.details[0].appIDs).toEqual(["ABCDE12345.app.lyrify.kjb"])
+      expect(JSON.parse(response.body).applinks.details).toEqual([
+        { appIDs: ["ABCDE12345.app.lyrify.kjb"], components: [{ "/": "/i" }] },
+      ])
     },
   )
 

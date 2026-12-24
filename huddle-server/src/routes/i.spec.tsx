@@ -53,6 +53,7 @@ describe("GET /i (the invite landing page)", () => {
     )
 
     expect(html).toContain("Open this link in Messages or Safari to join in KJB.")
+    expect(html).toContain("In WhatsApp, tap Copy code and paste it in KJB.")
     expect(html).toContain("Ask your friend for a TestFlight invite.")
     expect(html).toContain("AbC-123_x.YZ")
     expect(html).toContain("Copy code")
