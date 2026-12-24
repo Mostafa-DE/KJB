@@ -47,6 +47,7 @@ class AudioProbeIosTest {
         })
         val out = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u)
         val heard = mutableListOf<Float>()
+        val right = mutableListOf<Float>()
 
         init {
             if (manual) say("manual on ${engine.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, out, 512u, null)}")
@@ -77,7 +78,8 @@ class AudioProbeIosTest {
                 val status = engine.renderOffline(frames, buffer, null)
                 if (status != AVAudioEngineManualRenderingStatusSuccess) say("render status $status")
                 val data = checkNotNull(checkNotNull(buffer.floatChannelData)[0])
-                for (i in 0 until buffer.frameLength.toInt()) heard += data[i]
+                val other = checkNotNull(checkNotNull(buffer.floatChannelData)[1])
+                for (i in 0 until buffer.frameLength.toInt()) { heard += data[i]; right += other[i] }
             }
         }
     }
@@ -126,274 +128,177 @@ class AudioProbeIosTest {
         say("$tag breaks " + breaks.joinToString { "${it.first}:${(it.second * 10000).toInt()}" })
     }
 
-    @Test
-    fun `a1 files`() {
-        say("dir $dir cwd ${NSFileManager.defaultManager.currentDirectoryPath}")
-        for (name in listOf("first-48-mono.wav", "first-44-stereo.wav", "first-44-stereo.flac", "first-44-mono.m4a", "first-44-mono.mp3", "second-44-mono.mp3")) {
-            val f = file(name)
-            say("$name length ${f.length} rate ${f.processingFormat.sampleRate} ch ${f.processingFormat.channelCount} file rate ${f.fileFormat.sampleRate} trim ${PayloadHash.mp3Gapless("$dir/$name".toPath())}")
-            val buffer = AVAudioPCMBuffer(pCMFormat = f.processingFormat, frameCapacity = f.length.toUInt() + 4000u)
-            say("$name read ${f.readIntoBuffer(buffer, null)} frames ${buffer.frameLength}")
-            val data = checkNotNull(checkNotNull(buffer.floatChannelData)[0])
-            shape(name, List(buffer.frameLength.toInt()) { data[it] }, rate = f.processingFormat.sampleRate)
-        }
+    /** Phase of the tone in [heard] where the first song's frame 0 would sit at [zero], in frames at 48 kHz: 0 when exact. */
+    private fun offset(heard: List<Float>, at: Int, zero: Double): String {
+        if (at + 1088 > heard.size) return "past"
+        val (amp, phase, miss) = fit(heard, at, 1088)
+        val period = 48_000.0 / 441
+        var off = (phase + zero) % period
+        if (off > period / 2) off -= period
+        if (off < -period / 2) off += period
+        return "$at:${(off * 100).toInt() / 100.0}/${(amp * 1000).toInt()}/${(miss * 10000).toInt()}"
     }
 
-    @Test
-    fun `a2 session`() {
-        val s = AVAudioSession.sharedInstance()
-        say("session io ${s.IOBufferDuration} latency ${s.outputLatency} rate ${s.sampleRate} category ${s.category}")
+    private inner class Song(name: String, val first: Long = 0, count: Long? = null) {
+        val f = file(name)
+        val frames = count ?: f.length
+        val rate = f.processingFormat.sampleRate
+        val out = frames * 48_000.0 / rate
+        fun on(node: AVAudioPlayerNode) = node.scheduleSegment(f, first, frames.toUInt(), null, null)
     }
 
-    @Test
-    fun `b1 times of idle and playing nodes`() {
-        for (speed in listOf(false, true)) {
-            val rig = Rig(speed)
-            val one = file("first-48-mono.wav")
-            val two = file("first-44-stereo.wav")
-            rig.plug(rig.a, 0u, one)
-            rig.plug(rig.b, 1u, two)
-            at(rig, "speed $speed before start")
-            if (!rig.start()) return
-            say("latency pitch ${rig.pitch.latency} vari ${rig.vari.latency} eq ${rig.eq.latency} limiter ${rig.limiter.latency} mix ${rig.mix.latency} | presentation a ${rig.a.outputPresentationLatency} mix ${rig.mix.outputPresentationLatency} pitch ${rig.pitch.outputPresentationLatency} out ${rig.engine.outputNode.presentationLatency}")
-            at(rig, "speed $speed started")
-            rig.render(1); at(rig, "speed $speed 1 block")
-            rig.render(1); at(rig, "speed $speed 2 blocks")
-            rig.render(7); at(rig, "speed $speed 9 blocks")
-            rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, null)
-            rig.a.playAtTime(null)
-            at(rig, "speed $speed played null, not rendered")
-            rig.render(1); at(rig, "speed $speed played 1 block")
-            rig.render(3); at(rig, "speed $speed played 4 blocks")
-            rig.a.stop()
-            at(rig, "speed $speed stopped")
-            rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, null)
-            val now = rig.a.lastRenderTime
-            if (now != null && now.sampleTimeValid) {
-                rig.a.playAtTime(AVAudioTime(sampleTime = now.sampleTime + 3_000, atRate = 48_000.0))
-                at(rig, "speed $speed played at +3000, not rendered")
-                rig.render(1); at(rig, "speed $speed future 1 block")
-                rig.render(8); at(rig, "speed $speed future 9 blocks")
-            }
-            rig.engine.stop()
-            at(rig, "speed $speed engine stopped")
-            say("a playing ${rig.a.playing}")
-        }
-    }
-
-    @Test
-    fun `b2 times after a reconnect while running`() {
-        for (speed in listOf(false, true)) {
-            val rig = Rig(speed)
-            val one = file("first-48-mono.wav")
-            val two = file("first-44-stereo.wav")
-            rig.plug(rig.a, 0u, one)
-            rig.plug(rig.b, 1u, one)
-            rig.start()
-            rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, null)
-            rig.a.playAtTime(null)
-            rig.render(5); at(rig, "speed $speed 5 blocks")
-            rig.plug(rig.b, 1u, two)
-            at(rig, "speed $speed B now 44")
-            rig.render(1); at(rig, "speed $speed B now 44, 1 block")
-            rig.render(1); at(rig, "speed $speed B now 44, 2 blocks")
-            rig.render(5); at(rig, "speed $speed B now 44, 7 blocks")
-            rig.plug(rig.b, 1u, one)
-            at(rig, "speed $speed B back 48")
-            rig.render(1); at(rig, "speed $speed B back 48, 1 block")
-            rig.render(20)
-            shape("speed $speed reconnects beside A", rig.heard)
-        }
-    }
-
-    @Test
-    fun `b3 a play before the first render`() {
-        for (speed in listOf(false, true)) for (start in listOf<Long?>(null, 0, 480, 4_800)) {
-            val rig = Rig(speed)
-            val one = file("first-48-mono.wav")
-            val two = file("second-44-stereo.wav")
-            rig.plug(rig.a, 0u, one)
-            rig.plug(rig.b, 1u, two)
-            rig.start()
-            val tag = "fresh speed $speed start $start"
-            rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, null)
-            rig.a.playAtTime(start?.let { AVAudioTime(sampleTime = it, atRate = 48_000.0) })
-            // The second on its own clock from the same zero.
-            rig.b.scheduleSegment(two, 0, two.length.toUInt(), null, null)
-            rig.b.playAtTime(AVAudioTime(sampleTime = 13_230 + (start ?: 0) * 441 / 480, atRate = 44_100.0))
-            rig.render(1); at(rig, "$tag 1")
-            rig.render(1); at(rig, "$tag 2")
-            rig.render(10); at(rig, "$tag 12")
-            rig.render(70)
-            shape(tag, rig.heard)
-        }
-    }
-
-    /** [first] then [second] on the other node started by [start], on a graph whose B was connected [early] or just now. */
-    private fun boundary(tag: String, first: String, second: String, speed: Boolean, early: Boolean, blocks: Int, rate: Float? = null, start: (Rig, Long, AVAudioFile, AVAudioFile) -> AVAudioTime?) {
+    /** Song [one] from node sample [from], [two] on the other node right after; both nodes connected as [format] says. */
+    private fun fixed(tag: String, one: Song, two: Song, speed: Boolean, ones: Int = 1, format: (Song) -> AVAudioFormat) {
         val rig = Rig(speed)
-        val one = file(first)
-        val two = file(second)
-        rig.plug(rig.a, 0u, one)
-        rig.plug(rig.b, 1u, if (early) two else one)
+        rig.engine.connect(rig.a, rig.mix, 0u, 0u, format(one))
+        rig.engine.connect(rig.b, rig.mix, 0u, 1u, format(two))
         rig.start()
-        rig.render(4)
-        rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, null)
-        rig.a.playAtTime(null)
+        repeat(ones) { one.on(rig.a) }
+        val from = 960L
+        val ra = format(one).sampleRate
+        val rb = format(two).sampleRate
+        rig.a.playAtTime(AVAudioTime(sampleTime = (from * ra / 48_000).toLong(), atRate = ra))
+        two.on(rig.b)
+        val end = from + ones * one.out
+        rig.b.playAtTime(AVAudioTime(sampleTime = kotlin.math.round(end * rb / 48_000).toLong(), atRate = rb))
+        rig.render(1); at(rig, "$tag 1")
+        rig.render(9); at(rig, "$tag 10")
+        val blocks = ((end + two.out) / 512).toInt() + 10
         rig.render(blocks)
-        if (!early) rig.plug(rig.b, 1u, two)
-        val left = one.length - (pt(rig.a) ?: return say("$tag A has no player time")).sampleTime
-        at(rig, tag)
-        rig.b.scheduleSegment(two, 0, two.length.toUInt(), null, null)
-        val time = start(rig, left, one, two)
-        rig.b.playAtTime(time)
-        say("$tag left $left start ${t(time)}")
-        if (rate != null) rig.pitch.rate = rate
-        rig.render(1); at(rig, "$tag +1")
-        rig.render(80)
-        shape(tag, rig.heard)
+        val lat = if (speed) 136 else 0
+        val h = rig.heard
+        val last = h.indexOfLast { abs(it) > 1e-3 }
+        say("$tag first ${h.indexOfFirst { abs(it) > 1e-3 }} end ${end + lat} last $last want ${end + two.out + lat}")
+        val zeroOne = from + lat + (ones - 1) * one.out
+        val zeroTwo = end + lat - 0.3 * 48_000
+        say("$tag one " + listOf(300, 3000, 9000, 13_000).joinToString(" ") { offset(h, (zeroOne + it).toInt(), zeroOne) })
+        say("$tag two " + listOf(300, 3000, 9000, 13_000).joinToString(" ") { offset(h, (end + lat + it).toInt(), zeroTwo) })
+        val near = ((end + lat).toInt() - 60)..((end + lat).toInt() + 60)
+        say("$tag near " + near.map { it to abs(h[it + 1] - 2 * h[it] + h[it - 1]) }.sortedByDescending { it.second }.take(6).joinToString { "${it.first - (end + lat).toInt()}:${(it.second * 10000).toInt()}" })
+        say("$tag samples " + ((end + lat).toInt() - 24..(end + lat).toInt() + 24).joinToString(" ") { (h[it] * 1000).toInt().toString() })
+        say("$tag right channel same as left ${rig.heard.indices.maxOf { abs(rig.heard[it] - rig.right[it]) }}")
     }
 
-    private fun byOwn(rig: Rig, left: Long, one: AVAudioFile, two: AVAudioFile): AVAudioTime? {
-        val own = rig.b.lastRenderTime?.takeIf { it.sampleTimeValid } ?: return null.also { say("no own time") }
-        val r = two.processingFormat.sampleRate
-        return AVAudioTime(sampleTime = own.sampleTime + (left * r / one.processingFormat.sampleRate).toLong(), atRate = r)
-    }
-
-    private fun byOther(rig: Rig, left: Long, one: AVAudioFile, two: AVAudioFile): AVAudioTime? =
-        AVAudioTime(sampleTime = checkNotNull(rig.a.lastRenderTime).sampleTime + left, atRate = one.processingFormat.sampleRate)
-
-    private fun byScaled(rig: Rig, left: Long, one: AVAudioFile, two: AVAudioFile): AVAudioTime? {
-        val r = two.processingFormat.sampleRate
-        return AVAudioTime(sampleTime = ((checkNotNull(rig.a.lastRenderTime).sampleTime + left) * r / one.processingFormat.sampleRate).toLong(), atRate = r)
-    }
+    private val stereo48 = AVAudioFormat(standardFormatWithSampleRate = 48_000.0, channels = 2u)
 
     @Test
-    fun `c1 boundaries at one rate`() {
+    fun `a1 both nodes at the mixer's rate`() {
+        val at48: (Song) -> AVAudioFormat = { AVAudioFormat(standardFormatWithSampleRate = 48_000.0, channels = it.f.processingFormat.channelCount) }
+        val stereo: (Song) -> AVAudioFormat = { stereo48 }
         for (speed in listOf(false, true)) {
-            boundary("same own speed $speed", "first-48-mono.wav", "second-48-mono.wav", speed, true, 10, start = ::byOwn)
-            boundary("same other speed $speed", "first-48-mono.wav", "second-48-mono.wav", speed, true, 10, start = ::byOther)
-        }
-        boundary("flac44 own", "first-44-stereo.flac", "second-44-stereo.flac", true, true, 10, start = ::byOwn)
-        boundary("flac44 own nospeed", "first-44-stereo.flac", "second-44-stereo.flac", false, true, 10, start = ::byOwn)
-        boundary("m4a own", "first-44-mono.m4a", "second-44-mono.m4a", false, true, 10, start = ::byOwn)
-        boundary("rate change", "first-48-mono.wav", "second-48-mono.wav", true, true, 10, 1.04f, start = ::byOwn)
-    }
-
-    @Test
-    fun `c2 boundaries across rates`() {
-        for (early in listOf(true, false)) for ((first, second) in listOf("first-48-mono.wav" to "second-44-stereo.wav", "first-44-stereo.wav" to "second-48-mono.wav")) {
-            for (speed in listOf(false, true)) {
-                boundary("$first early $early speed $speed own", first, second, speed, early, 11, start = ::byOwn)
-                boundary("$first early $early speed $speed other", first, second, speed, early, 11, start = ::byOther)
-                boundary("$first early $early speed $speed scaled", first, second, speed, early, 11, start = ::byScaled)
-            }
+            fixed("H flac44-44 $speed", Song("first-44-stereo.flac"), Song("second-44-stereo.flac"), speed, format = at48)
+            fixed("H wav48-44 $speed", Song("first-48-mono.wav"), Song("second-44-stereo.wav"), speed, format = at48)
+            fixed("H wav44-48 $speed", Song("first-44-stereo.wav"), Song("second-48-mono.wav"), speed, format = at48)
+            fixed("H m4a $speed", Song("first-44-mono.m4a"), Song("second-44-mono.m4a"), speed, format = at48)
+            fixed("H mp3 $speed", Song("first-44-mono.mp3", 576, 13_230), Song("second-44-mono.mp3", 576, 13_230), speed, format = at48)
+            fixed("S mono48-44 $speed", Song("first-48-mono.wav"), Song("second-44-stereo.wav"), speed, format = stereo)
+            fixed("S mono48-48 $speed", Song("first-48-mono.wav"), Song("second-48-mono.wav"), speed, format = stereo)
         }
     }
 
     @Test
-    fun `d1 rates and pitch`() {
-        for ((name, set) in listOf<Pair<String, (Rig) -> Unit>>(
-            "plain" to {}, "pitch 1.04" to { it.pitch.rate = 1.04f }, "vari 1.04" to { it.vari.rate = 1.04f }, "pitch 0.98" to { it.pitch.rate = 0.98f }, "pitch 2" to { it.pitch.rate = 2f },
+    fun `a2 long waits`() {
+        val own: (Song) -> AVAudioFormat = { it.f.processingFormat }
+        val at48: (Song) -> AVAudioFormat = { AVAudioFormat(standardFormatWithSampleRate = 48_000.0, channels = it.f.processingFormat.channelCount) }
+        fixed("native 44-44 one", Song("first-44-stereo.flac"), Song("second-44-stereo.flac"), true, format = own)
+        fixed("native 44-44 long", Song("first-44-stereo.flac"), Song("second-44-stereo.flac"), true, ones = 12, format = own)
+        fixed("H 44-44 long", Song("first-44-stereo.flac"), Song("second-44-stereo.flac"), true, ones = 12, format = at48)
+        fixed("H 48-44 long", Song("first-48-mono.wav"), Song("second-44-stereo.flac"), true, ones = 12, format = at48)
+    }
+
+    @Test
+    fun `a3 seeks`() {
+        // Half way into the first song, then the second: the tone's zero is 6615 frames before the start.
+        for ((name, skip) in listOf("first-44-stereo.flac" to 0L, "first-44-mono.m4a" to 0L, "first-44-mono.mp3" to 576L, "first-44-stereo.wav" to 0L)) {
+            val rig = Rig(false)
+            val song = Song(name, skip + 6_615, 6_615)
+            rig.engine.connect(rig.a, rig.mix, 0u, 0u, stereo48)
+            rig.start()
+            song.on(rig.a)
+            rig.a.playAtTime(AVAudioTime(sampleTime = 960, atRate = 48_000.0))
+            rig.render(30)
+            say("seek $name first ${rig.heard.indexOfFirst { abs(it) > 1e-3 }} last ${rig.heard.indexOfLast { abs(it) > 1e-3 }} " + listOf(200, 2000, 5000).joinToString(" ") { offset(rig.heard, 960 + it, 960.0 - 7_200) })
+        }
+    }
+
+    /** Where a node sample is heard for each speed, and how far the nodes run ahead of the output. */
+    @Test
+    fun `a4 the speed units' look-ahead`() {
+        for (frames in listOf(256u, 480u, 512u)) for ((name, set) in listOf<Pair<String, (Rig) -> Unit>>(
+            "1" to {}, "pitch 1.04" to { it.pitch.rate = 1.04f }, "pitch 0.96" to { it.pitch.rate = 0.96f }, "pitch 0.5" to { it.pitch.rate = 0.5f }, "pitch 2" to { it.pitch.rate = 2f },
+            "semitone" to { it.pitch.pitch = 100f }, "vari 1.04" to { it.vari.rate = 1.04f }, "vari 0.5" to { it.vari.rate = 0.5f }, "vari 2" to { it.vari.rate = 2f },
         )) {
             val rig = Rig()
-            val one = file("first-48-mono.wav")
-            rig.plug(rig.a, 0u, one)
+            val one = Song("first-48-mono.wav")
+            rig.engine.connect(rig.a, rig.mix, 0u, 0u, stereo48)
             set(rig)
             rig.start()
-            rig.render(2)
-            repeat(3) { rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, null) }
-            rig.a.playAtTime(null)
-            repeat(4) { rig.render(1); at(rig, "$name block") }
-            rig.render(110)
-            shape(name, rig.heard)
-            shape("$name at 1.04 Hz", rig.heard, hz = 441 * 1.04)
-        }
-    }
-
-    @Test
-    fun `e1 completions`() {
-        for ((name, type) in listOf("consumed" to AVAudioPlayerNodeCompletionDataConsumed, "rendered" to AVAudioPlayerNodeCompletionDataRendered, "played" to AVAudioPlayerNodeCompletionDataPlayedBack)) {
-            for (how in listOf("end", "stop", "engine stop", "engine pause")) {
-                val rig = Rig()
-                val one = file("first-48-mono.wav")
-                val told = AtomicInt(0)
-                val main = AtomicInt(-1)
-                rig.plug(rig.a, 0u, one)
-                rig.start()
-                rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, type) { _ ->
-                    main.value = if (NSThread.isMainThread) 1 else 0
-                    told.incrementAndGet()
-                }
-                rig.a.playAtTime(null)
-                rig.render(10)
-                usleep(100_000u)
-                val before = told.value
-                when (how) {
-                    "end" -> rig.render(40)
-                    "stop" -> rig.a.stop()
-                    "engine stop" -> rig.engine.stop()
-                    else -> rig.engine.pause()
-                }
-                usleep(200_000u)
-                say("completion $name $how: before $before after ${told.value} on main ${main.value} playing ${rig.a.playing} running ${rig.engine.running}")
+            rig.a.lastRenderTime
+            one.on(rig.a)
+            rig.a.playAtTime(AVAudioTime(sampleTime = 9_600, atRate = 48_000.0))
+            val ahead = mutableListOf<String>()
+            repeat(20) {
+                rig.render(1, frames)
+                val r = rig.a.lastRenderTime
+                if (it in listOf(0, 1, 2, 5, 10, 19)) ahead += "${rig.heard.size}>${if (r?.sampleTimeValid == true) r.sampleTime else -1}"
             }
+            rig.render(200, frames)
+            say("ahead $name N $frames: ${ahead.joinToString(" ")} | first ${rig.heard.indexOfFirst { abs(it) > 1e-2 }} last ${rig.heard.indexOfLast { abs(it) > 1e-2 }}")
         }
     }
 
     @Test
-    fun `f1 gain`() {
-        val rig = Rig(false)
-        val one = file("first-48-mono.wav")
-        val two = file("second-44-stereo.wav")
-        rig.plug(rig.a, 0u, one)
+    fun `a5 a rate change with a start waiting`() {
+        for (rate in listOf(1.04f, 0.96f)) {
+            val rig = Rig()
+            val one = Song("first-48-mono.wav")
+            val two = Song("second-48-mono.wav")
+            rig.engine.connect(rig.a, rig.mix, 0u, 0u, stereo48)
+            rig.engine.connect(rig.b, rig.mix, 0u, 1u, stereo48)
+            rig.start()
+            one.on(rig.a); two.on(rig.b)
+            rig.a.playAtTime(AVAudioTime(sampleTime = 960, atRate = 48_000.0))
+            rig.b.playAtTime(AVAudioTime(sampleTime = 960 + 14_400, atRate = 48_000.0))
+            rig.render(10)
+            rig.pitch.rate = rate
+            rig.render(1); at(rig, "changed $rate 1")
+            rig.render(70)
+            shape("changed $rate", rig.heard)
+        }
+    }
+
+    @Test
+    fun `a6 a stop then a play from the last render`() {
+        val rig = Rig()
+        val one = Song("first-48-mono.wav")
+        rig.engine.connect(rig.a, rig.mix, 0u, 0u, stereo48)
         rig.start()
-        rig.a.volume = 0.5f
-        rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, null)
-        rig.a.playAtTime(null)
-        rig.render(40)
-        shape("gain half", rig.heard)
+        at(rig, "again started")
+        rig.render(6)
+        at(rig, "again 6")
+        rig.render(1)
+        at(rig, "again 7")
+        val s = checkNotNull(rig.a.lastRenderTime).sampleTime
+        one.on(rig.a)
+        rig.a.playAtTime(AVAudioTime(sampleTime = s, atRate = 48_000.0))
+        at(rig, "again played at last $s")
+        rig.render(1); at(rig, "again 1")
+        rig.render(30)
+        say("again first ${rig.heard.indexOfFirst { abs(it) > 1e-3 }} ${offset(rig.heard, s.toInt() + 136 + 300, s + 136.0)}")
         rig.a.stop()
+        rig.a.volume = 0.25f
+        val p = checkNotNull(rig.a.lastRenderTime).sampleTime
+        one.on(rig.a)
+        // In the past by one block: is its start lost or late?
+        rig.a.playAtTime(AVAudioTime(sampleTime = p - 700, atRate = 48_000.0))
         rig.heard.clear()
-        rig.plug(rig.a, 0u, two)
-        say("volume after reconnect ${rig.a.volume}")
-        rig.a.scheduleSegment(two, 0, two.length.toUInt(), null, null)
-        rig.a.playAtTime(null)
-        rig.render(40)
-        shape("gain half after reconnect", rig.heard)
-    }
-
-    @Test
-    fun `g1 a file that is not audio`() {
-        val path = NSTemporaryDirectory() + "kjb-not-audio.wav"
-        NSFileManager.defaultManager.createFileAtPath(path, NSString.create(string = "not audio at all").dataUsingEncoding(NSUTF8StringEncoding), null)
-        for (p in listOf(path, "$dir/gone.wav")) memScoped {
-            val error = alloc<ObjCObjectVar<NSError?>>()
-            val made = runCatching { AVAudioFile(forReading = NSURL.fileURLWithPath(p), error = error.ptr) }
-            say("bad file ${made.exceptionOrNull()?.let { it::class.qualifiedName + " " + it.message }} error ${error.value?.localizedDescription}")
-            say("bad file value ${made.getOrNull()}")
-        }
-    }
-
-    @Test
-    fun `h1 a real output`() {
-        val rig = Rig(manual = false)
-        val one = file("first-48-mono.wav")
-        rig.plug(rig.a, 0u, one)
-        rig.plug(rig.b, 1u, one)
-        if (!rig.start()) return
-        val told = AtomicInt(0)
-        at(rig, "real started")
-        usleep(100_000u); at(rig, "real 100 ms")
-        say("real latencies pitch ${rig.pitch.latency} limiter ${rig.limiter.latency} a presentation ${rig.a.outputPresentationLatency} out ${rig.engine.outputNode.presentationLatency} session io ${AVAudioSession.sharedInstance().IOBufferDuration} out ${AVAudioSession.sharedInstance().outputLatency}")
-        repeat(4) { rig.a.scheduleSegment(one, 0, one.length.toUInt(), null, AVAudioPlayerNodeCompletionDataPlayedBack) { _ -> told.incrementAndGet() } }
-        rig.a.playAtTime(null)
-        at(rig, "real just played")
-        repeat(8) { usleep(20_000u); at(rig, "real now ${clock_gettime_nsec_np(CLOCK_UPTIME_RAW.toUInt())}") }
-        rig.pitch.rate = 1.04f
-        repeat(4) { usleep(20_000u); at(rig, "real 1.04") }
-        usleep(1_500_000u)
-        say("real told ${told.value}")
+        rig.render(1); at(rig, "again past")
+        rig.render(45)
+        say("again past first ${rig.heard.indexOfFirst { abs(it) > 1e-3 }} last ${rig.heard.indexOfLast { abs(it) > 1e-3 }} p $p")
         rig.engine.stop()
+        say("again restart ${rig.start()}")
+        at(rig, "again restarted")
+        rig.render(1); at(rig, "again restarted 1")
+        say("again a playing ${rig.a.playing}")
     }
 }
