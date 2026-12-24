@@ -61,9 +61,9 @@ interface CampHold {
 
     /**
      * A call outlives the background task: a host's Camp ends or goes to a member before KJB is suspended. Asked with no Camp
-     * too. Cancelled by all that ends KJB's wait in the call: its end, another call, headphones out, a media services reset, the
-     * front, a Play, the person's Pause, iOS ending the task. Not by the Camp's own Pause or end. What must be sent all the
-     * same needs a scope and a task of its own.
+     * too. Cancelled by all that ends KJB's wait in the call: its end, its limit ([FollowPort.SUPPRESS_LIMIT_MS]), another call,
+     * headphones out, a media services reset, the front, a Play, the person's Pause, iOS ending the task. Not by the Camp's own
+     * Pause or end. What must be sent all the same needs a scope and a task of its own.
      */
     suspend fun callOutlived()
 }
@@ -274,8 +274,8 @@ class PhoneStates(
         if (held || engine.running || settling?.isActive == true || !holds && !engine.playWhenReady) return
         // The Camp's silence stopped with the engine.
         camp?.stop()
-        // A player that waits for the Camp's next song had nothing to stop.
-        stops = if ((holds || engine.stalled) && nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
+        // Only the stop of a start KJB made counts: a hold in front makes none, a player waiting for the Camp's next song neither.
+        stops = if ((if (holds) !front else engine.stalled) && nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
         settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
 

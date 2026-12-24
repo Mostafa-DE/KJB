@@ -705,6 +705,51 @@ class PhoneStatesTest {
             }
             assertTrue(engine.playWhenReady, "hold $hold")
             assertEquals(emptyList(), logged)
+            assertEquals(emptyList(), asked.filter { it.startsWith("silence") }, "in front")
+        }
+    }
+
+    @Test
+    fun `new outputs in front while the Camp holds are none of the four stops in the background that end its silence`() {
+        val formats = graph.formats.toMap()
+        for (waiting in listOf(true, false)) {
+            graph.formats += formats
+            following = false
+            camp.holds = false
+            states.inFront(true)
+            playing()
+            states.campPause()
+            if (waiting) {
+                following = true
+                graph.formats.clear()
+                assertTrue(states.campPlay())
+            }
+            camp.holds = true
+            // Three in the background: a count the front ends.
+            states.inFront(false)
+            repeat(PhoneStates.MAX_RETRIES) {
+                configurationChanges()
+                after(PhoneStates.SETTLE_MS)
+            }
+            states.inFront(true)
+            repeat(PhoneStates.MAX_RETRIES + 1) {
+                configurationChanges()
+                after(PhoneStates.SETTLE_MS)
+            }
+            forget()
+            states.inFront(false)
+            repeat(PhoneStates.MAX_RETRIES) {
+                assertTrue(camp.sounds, "waiting $waiting, after $it stops")
+                configurationChanges()
+                after(PhoneStates.SETTLE_MS)
+            }
+            assertTrue(camp.sounds, "waiting $waiting, after the third stop")
+            assertEquals(emptyList(), asked.filter { it.startsWith("deactivate") })
+            // The fourth in a row that hardly ran: KJB leaves.
+            configurationChanges()
+            after(1_000)
+            assertFalse(camp.sounds, "waiting $waiting, after the fourth stop")
+            assertEquals(1, asked.count { it.startsWith("deactivate") })
         }
     }
 
