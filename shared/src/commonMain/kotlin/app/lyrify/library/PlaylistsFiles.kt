@@ -8,6 +8,7 @@ import androidx.datastore.core.okio.OkioSerializer
 import androidx.datastore.core.okio.OkioStorage
 import app.lyrify.data.ReadAgain
 import app.lyrify.data.SyncedMoves
+import app.lyrify.data.asIOException
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeWithRetries
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +26,6 @@ import kotlinx.serialization.json.longOrNull
 import okio.BufferedSink
 import okio.BufferedSource
 import okio.FileSystem
-import okio.IOException
 import okio.Path
 
 /**
@@ -195,8 +195,9 @@ class PlaylistsRepository(
 
     override suspend fun stored(): PlaylistsState? = try {
         store.data.first()
-    } catch (e: IOException) {
-        log("playlists unreadable: ${e::class.simpleName}")
+    } catch (e: Exception) {
+        val failure = e.asIOException() ?: throw e
+        log("playlists unreadable: ${failure::class.simpleName}")
         null
     }
 
