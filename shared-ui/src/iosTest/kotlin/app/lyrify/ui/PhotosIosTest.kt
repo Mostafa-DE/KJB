@@ -3,7 +3,10 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -206,8 +209,8 @@ class PhotosIosTest {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
                 LyrifyTheme {
                     ProfileSheet("Auk", null, onDismiss = {}, photoPicker = { px, onReading, onPicked ->
-                        val reads = rememberPhotoReads(px, onReading, onPicked)
-                        val pick = { reads.read(photos[picks++].provider) }
+                        val read = rememberPhotoReads(px, onReading, onPicked)
+                        val pick = { read(photos[picks++].provider) }
                         pick
                     }, onSave = { _, _ -> })
                 }
@@ -249,8 +252,8 @@ class PhotosIosTest {
             CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) {
                 LyrifyTheme {
                     ProfileSheet("Auk", null, onDismiss = {}, photoPicker = { px, onReading, onPicked ->
-                        val reads = rememberPhotoReads(px, onReading) { picture -> scope.launch { onPicked(picture) } }
-                        val pick = { reads.read(photos[picks++].provider) }
+                        val read = rememberPhotoReads(px, onReading) { picture -> scope.launch { onPicked(picture) } }
+                        val pick = { read(photos[picks++].provider) }
                         pick
                     }, onSave = { _, _ -> })
                 }
@@ -277,6 +280,21 @@ class PhotosIosTest {
         assertTrue(mainUntil { photos[2].answered }, "the last is answered")
         waitForIdle()
         assertEquals("Couldn't use that photo", toasts.current?.toast?.text)
+    }
+
+    @Test
+    fun aPickerStillOpenOnceItsScreenIsGoneReadsNothing() = runComposeUiTest {
+        var shown by mutableStateOf(true)
+        var readings = 0
+        lateinit var read: (NSItemProvider) -> Unit
+        setContent { if (shown) read = rememberPhotoReads(1024, { readings++ }) {} }
+        waitForIdle()
+        runOnUiThread { read(SlowPhoto().provider) }
+        assertEquals(1, readings, "on screen it reads")
+        shown = false
+        waitForIdle()
+        runOnUiThread { read(SlowPhoto().provider) }
+        assertEquals(1, readings, "with the screen gone it reads nothing")
     }
 
     @Test
