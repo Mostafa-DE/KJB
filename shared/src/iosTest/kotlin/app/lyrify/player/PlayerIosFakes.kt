@@ -13,6 +13,7 @@ import platform.AVFAudio.AVAudioEngineManualRenderingModeOffline
 import platform.AVFAudio.AVAudioEngineManualRenderingStatusSuccess
 import platform.AVFAudio.AVAudioFormat
 import platform.AVFAudio.AVAudioPCMBuffer
+import platform.AVFAudio.AVAudioPlayerNodeCompletionDataRendered
 import platform.Foundation.NSDate
 import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
@@ -54,6 +55,8 @@ internal fun mainUntil(within: Duration = 10.seconds, each: () -> Unit = {}, don
 internal class OfflineOutput {
     private val format = AVAudioFormat(standardFormatWithSampleRate = RATE, channels = 2u)
     val engine = AVAudioEngine().also { assertTrue(it.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, BLOCK.toUInt(), null), "no manual rendering") }
+    fun graph(fileOf: (String) -> Path?) = AvNodeGraph(fileOf, engine, AVAudioPlayerNodeCompletionDataRendered)
+
     val left = mutableListOf<Float>()
     val right = mutableListOf<Float>()
 

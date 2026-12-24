@@ -27,7 +27,7 @@ class AvNodeGraphIosTest {
 
     /** A song's path names its fixture; "broken" ones are in [folder]. */
     private val fileOf: (String) -> Path? = { path -> path.substringAfterLast('/').let { if (it.startsWith("broken")) folder / it else fixture(it) } }
-    private val graph = AvNodeGraph(fileOf, output.engine)
+    private val graph = output.graph(fileOf)
 
     /** Each start asked of the graph: its slot and the other's node sample. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
@@ -130,15 +130,85 @@ class AvNodeGraphIosTest {
     }
 
     @Test
-    fun `the song after one that was converted starts on the boundary sample too`() {
-        load("first-48-mono.wav", "second-44-stereo.wav", "first-48-mono.wav")
+    fun `songs of alternating rates start on the boundary sample at both joins`() {
+        for ((names, starts) in listOf(
+            listOf("first-48-mono.wav", "second-44-stereo.wav", "first-48-mono.wav") to listOf(14_400L, 13_230L),
+            listOf("first-44-stereo.wav", "second-48-mono.wav", "first-44-stereo.wav") to listOf(13_230L, 14_400L),
+        )) {
+            output.left.clear()
+            told.clear()
+            plays.clear()
+            load(*names.toTypedArray())
+            playToEnd()
+            val heard = output.span
+            assertEquals(43_200, heard.count(), 60)
+            assertEquals(listOf(0 to null, 1 to starts[0], 0 to starts[1]), plays)
+            output.assertOneTone(heard.first + 200..heard.first + 28_600, join = heard.first + 14_400, offAt = 0.1)
+            val wave = OfflineOutput.RATE / OfflineOutput.TONE
+            val off = (output.tone(heard.first + 2_000).second - output.tone(heard.first + 30_800).second - 28_800).mod(wave)
+            assertTrue(minOf(off, wave - off) < 0.2, "$names: the third song is $off samples off")
+            engine.setPlayWhenReady(false)
+        }
+    }
+
+    @Test
+    fun `after a stop the graph takes the new song's rate`() {
+        for (names in listOf(listOf("first-48-mono.wav"), listOf("first-44-stereo.flac", "second-44-stereo.flac"), listOf("first-48-mono.wav", "second-48-mono.wav"))) {
+            output.left.clear()
+            load(*names.toTypedArray())
+            engine.setPlayWhenReady(true)
+            if (names.size == 1) {
+                output.render(10)
+                engine.setPlayWhenReady(false)
+                output.render(12)
+                continue
+            }
+            playToEnd()
+            val heard = output.span
+            assertEquals(28_800, heard.count(), 60)
+            // At the other rate their join would ring (0.05).
+            output.assertOneTone(heard.first + 200..heard.last - 200)
+            engine.setPlayWhenReady(false)
+            told.clear()
+        }
+    }
+
+    @Test
+    fun `the centre of a surround song is heard on both sides from the boundary sample on`() {
+        for ((names, start) in listOf(listOf("first-48-mono.wav", "second-48-centre.flac") to 14_400L, listOf("first-44-stereo.wav", "second-44-centre.m4a") to 13_230L)) {
+            output.left.clear()
+            output.right.clear()
+            told.clear()
+            plays.clear()
+            load(*names.toTypedArray())
+            playToEnd()
+            val first = output.span.first
+            assertEquals(listOf(0 to null, 1 to start), plays)
+            val (level, phase) = output.tone(first + 20_000)
+            // A centre goes to each side at 3 dB less.
+            assertEquals(OfflineOutput.LEVEL * 0.707, level, 0.03, "$names: the centre's level")
+            assertEquals(output.tone(first + 4_000).second, phase, 0.5, "$names: the phase over the boundary")
+            assertTrue(output.left.indices.all { abs(output.left[it] - output.right[it]) < 0.001f }, "$names: not the same on both sides")
+            engine.setPlayWhenReady(false)
+        }
+    }
+
+    @Test
+    fun `a surround song starts at once and whole after a long wait and a stereo one after it as before`() {
+        load("first-48-mono.wav")
         playToEnd()
-        val heard = output.span
-        assertEquals(43_200, heard.count(), 60)
-        assertEquals(listOf(0 to null, 1 to 14_400L, 0 to 13_230L), plays)
-        val wave = OfflineOutput.RATE / OfflineOutput.TONE
-        val off = (output.tone(heard.first + 2_000).second - output.tone(heard.first + 30_800).second - 28_800).mod(wave)
-        assertTrue(minOf(off, wave - off) < 0.2, "the third song is $off samples off")
+        engine.setPlayWhenReady(false)
+        output.render(1_000)
+        for (name in listOf("second-48-centre.flac", "second-48-mono.wav")) {
+            output.left.clear()
+            told.clear()
+            load(name)
+            playToEnd()
+            assertTrue(output.span.first in 1 until 6_000, "$name first heard at ${output.span.first}")
+            assertEquals(14_400, output.span.count(), 60)
+            engine.setPlayWhenReady(false)
+        }
+        assertEquals(OfflineOutput.LEVEL, output.tone(output.span.first + 4_000).first, 0.01)
     }
 
     @Test

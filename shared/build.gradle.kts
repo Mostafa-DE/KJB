@@ -2,6 +2,7 @@
 // commonMain, in the packages they had in :app, so a move is a path change. No Compose here (:shared-ui has it), and no JDK
 // or Android imports in commonMain (SharedSourceRulesTest). AGP 9 lets no module apply both KMP and
 // com.android.application, hence the Android-KMP library plugin.
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
 
 plugins {
@@ -89,6 +90,7 @@ tasks.withType<Test>().configureEach {
 // What the first iOS runs print about Apple's providers (HuddleCryptoIosTest, HuddleCryptoTest) reaches CI's log only so.
 tasks.withType<KotlinNativeTest>().configureEach {
     testLogging.showStandardStreams = true
+    testLogging.exceptionFormat = TestExceptionFormat.FULL
     // The player's audio fixtures (AvNodeGraphIosTest): simctl hands the test process what SIMCTL_CHILD_ names.
     val player = layout.projectDirectory.dir("src/iosTest/resources/player")
     inputs.dir(player).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("playerFixtures")
