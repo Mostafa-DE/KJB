@@ -32,14 +32,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,7 +45,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
@@ -623,33 +616,6 @@ fun LazyItemScope.reorderMotion(reorder: SongReorder, key: Any, lift: State<Floa
             if (up > 0f) drawOutline(RowFillShape.createOutline(size, layoutDirection, this), raised, alpha = up)
         }
 }
-
-// Row fills: a highlighted row's, and a held row's lift
-
-/**
- * Where a highlighted row's fill (a selected song, the queue's song here) goes in a row of [size]: its own rounded
- * rectangle, [ROW_FILL_INSET] in from the sides and [ROW_FILL_GAP] from the top and the bottom, corners [ROW_FILL_CORNER],
- * so two highlighted neighbours read as separate rows (user feedback 2026-11-13). The row and its touch target keep their size.
- */
-fun rowFill(size: Size, density: Density): RoundRect = with(density) {
-    val inset = ROW_FILL_INSET.toPx()
-    val gap = ROW_FILL_GAP.toPx()
-    RoundRect(inset, gap, size.width - inset, size.height - gap, CornerRadius(ROW_FILL_CORNER.toPx()))
-}
-
-/** [rowFill] as a shape: the queue's song here, and a held row's lift and shadow. */
-val RowFillShape: Shape = object : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = Outline.Rounded(rowFill(size, density))
-}
-
-/** Draws a highlighted row's fill ([rowFill]); a clear [color] draws nothing. */
-fun DrawScope.drawRowFill(color: Color) {
-    if (color.alpha > 0f) drawOutline(Outline.Rounded(rowFill(size, this)), color)
-}
-
-val ROW_FILL_INSET = 8.dp
-val ROW_FILL_GAP = 2.dp
-val ROW_FILL_CORNER = 12.dp
 
 /** The round check's test tag: TalkBack has it on the row, so device tests find it by this. */
 const val CHECK_TAG: String = "song check"
