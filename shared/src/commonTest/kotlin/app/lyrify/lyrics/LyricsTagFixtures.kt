@@ -79,8 +79,11 @@ object LyricsTagFixtures {
      * An M4A file: ftyp, mdat, then moov (as many encoders leave it at the end) whose `ilst` holds a `©nam` item and a
      * `©lyr` item of [lyrics] (type 1, UTF-8), then [items].
      */
-    fun m4a(lyrics: String, vararg items: ByteArray): ByteArray {
-        val ilst = TagFixtures.box("ilst", TagFixtures.box("©nam", data("Made-up Title")), TagFixtures.box("©lyr", data(lyrics)), *items)
+    fun m4a(lyrics: String, vararg items: ByteArray): ByteArray = m4aOf(TagFixtures.box("©lyr", data(lyrics)), *items)
+
+    /** [m4a] with only a `©nam` item before [items]. */
+    fun m4aOf(vararg items: ByteArray): ByteArray {
+        val ilst = TagFixtures.box("ilst", TagFixtures.box("©nam", data("Made-up Title")), *items)
         val udta = TagFixtures.box("udta", TagFixtures.box("meta", ByteArray(4), TagFixtures.box("hdlr", ByteArray(25)), ilst))
         val ftyp = TagFixtures.box("ftyp", "M4A ".encodeToByteArray(), ByteArray(4), "isomM4A ".encodeToByteArray())
         return ftyp + TagFixtures.box("mdat", ByteArray(2_000) { 3 }) + TagFixtures.box("moov", TagFixtures.box("mvhd", ByteArray(100)), udta)

@@ -11,11 +11,13 @@ import app.lyrify.lyrics.LyricsTagFixtures.freeform
 import app.lyrify.lyrics.LyricsTagFixtures.sylt
 import app.lyrify.lyrics.LyricsTagFixtures.txxx
 import app.lyrify.lyrics.LyricsTagFixtures.uslt
+import app.lyrify.tags.PayloadFile
 import app.lyrify.tags.TagFixtures
 import okio.Buffer
 import okio.Deflater
 import okio.DeflaterSink
 import okio.FileSystem
+import okio.IOException
 import okio.use
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -23,6 +25,9 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTimedValue
 
 /** Lyrics read from a song file's own tags, in each format KJB knows, through Okio's paths as the iPhone reads them. Made-up words only. */
 class EmbeddedLyricsTest {
@@ -150,6 +155,91 @@ class EmbeddedLyricsTest {
     fun `an M4A's lyrics item is read its moov after the audio`() {
         assertEquals(TagLyrics.Plain(plain), read("a.m4a", LyricsTagFixtures.m4a(plain)))
         assertEquals(TagLyrics.Synced(lrcText), read("b.m4a", LyricsTagFixtures.m4a(lrc)))
+    }
+
+    @Test
+    fun `an M4A's UTF-16 lyrics and a box with a 64-bit size are read`() {
+        val text = plain.fold(Buffer().writeInt(2).writeInt(0)) { out, c -> out.writeShort(c.code) }.readByteArray()
+        assertEquals(TagLyrics.Plain(plain), read("a.m4a", LyricsTagFixtures.m4aOf(TagFixtures.box("©lyr", TagFixtures.box("data", text)))))
+        val long = Buffer().writeInt(1).writeUtf8("data").writeLong(16L + text.size).write(text).readByteArray()
+        assertEquals(TagLyrics.Plain(plain), read("b.m4a", LyricsTagFixtures.m4aOf(TagFixtures.box("©lyr", long))))
+        assertNull(read("c.m4a", LyricsTagFixtures.m4aOf(TagFixtures.box("©lyr", long.also { it[8] = 0x7F }))))
+    }
+
+    // How a file is read
+
+    /** [bytes] as an open file that gives [step] bytes at a time, up to [end], where it gives -1 or, when [fails], an error. */
+    private class Opened(private val bytes: ByteArray, private val step: Int = Int.MAX_VALUE, private val end: Int = bytes.size, private val fails: Boolean = false) : PayloadFile {
+        var closed = 0
+        var given = 0L
+
+        override fun size(): Long = bytes.size.toLong()
+
+        override fun read(at: Long, into: ByteArray, offset: Int, length: Int): Int {
+            if (at >= end) return if (fails) throw IOException("made-up") else -1
+            val count = minOf(length, step, end - at.toInt())
+            bytes.copyInto(into, offset, at.toInt(), at.toInt() + count)
+            given += count
+            return count
+        }
+
+        override fun close() {
+            closed++
+        }
+    }
+
+    @Test
+    fun `a file that gives a few bytes at a time is read whole and closed`() {
+        for (step in listOf(1, 3)) {
+            val file = Opened(LyricsTagFixtures.mp3(frame("USLT", uslt(plain))), step)
+            assertEquals(TagLyrics.Plain(plain), EmbeddedLyrics.read("a.mp3") { file })
+            assertEquals(1, file.closed)
+        }
+    }
+
+    @Test
+    fun `a file that ends early or fails while it is read has no lyrics and is closed`() {
+        val bytes = LyricsTagFixtures.mp3(frame("USLT", uslt(plain)))
+        for (fails in listOf(false, true)) {
+            val file = Opened(bytes, end = 40, fails = fails)
+            assertNull(EmbeddedLyrics.read("a.mp3") { file })
+            assertEquals(1, file.closed)
+        }
+        val broken = Opened(LyricsTagFixtures.oggVorbis("LYRICS" to plain).also { it[0] = 0 })
+        assertNull(EmbeddedLyrics.read("a.ogg") { broken })
+        assertEquals(1, broken.closed)
+    }
+
+    // Files made to use up memory or time
+
+    @Test
+    fun `thousands of lyrics frames do not fill the memory and the first is the one read`() {
+        val packed = compressed(uslt("A".repeat(500_000)))
+        val frames = Buffer().write(frame("USLT", uslt(plain), version = 3))
+        repeat(2_000) { frames.write(frame("USLT", packed, version = 3, flags = 0x80)) }
+
+        // An OutOfMemoryError, about 1 GB of text on the JVM's 512 MB, counts as nothing read.
+        assertEquals(TagLyrics.Plain(plain), runCatching { read("a.mp3", LyricsTagFixtures.mp3(frames.readByteArray(), version = 3)) }.getOrNull())
+    }
+
+    @Test
+    fun `the frames after synced lyrics are not read`() {
+        val file = Opened(LyricsTagFixtures.mp3(frame("USLT", uslt(plain)), frame("SYLT", sylt(lines)), frame("USLT", uslt("A".repeat(300_000)))))
+        assertEquals(TagLyrics.Synced(lrc), EmbeddedLyrics.read("a.mp3") { file })
+        assertTrue(file.given < 10_000, "${file.given} bytes")
+    }
+
+    @Test
+    fun `a line of lyrics with a great many times is read in seconds`() {
+        val (read, took) = measureTimedValue { EmbeddedLyrics.fromText("[0:0]".repeat(400_000) + "Made-up dawn") }
+        assertEquals(400_000, read?.words?.lines()?.size)
+        assertTrue(took < 10.seconds, "$took")
+    }
+
+    @Test
+    fun `a long line with a great many times is no lyrics as its words would fill the memory`() {
+        assertNull(read("a.flac", LyricsTagFixtures.flac("LYRICS" to "[0:0]".repeat(1_000) + "A".repeat(100_000))))
+        assertEquals(TagLyrics.Synced("[0:0][0:9]Made-up dawn"), read("b.flac", LyricsTagFixtures.flac("LYRICS" to "[0:0][0:9]Made-up dawn")))
     }
 
     // ReplayGain, by the rules LevellingTagsTest holds Android to
