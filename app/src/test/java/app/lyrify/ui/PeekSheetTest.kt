@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
@@ -50,11 +51,14 @@ import app.lyrify.huddle.FakeServer
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleJson
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.Invite
+import app.lyrify.huddle.Invites
 import app.lyrify.huddle.JdbcHuddleLog
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
@@ -88,6 +92,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -553,6 +558,47 @@ class PeekSheetTest {
         readAgain(newer)
         waits { from("Wren").fetchSemanticsNodes().isNotEmpty() }
         assertTrue("kept", from("Wren").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    /** [content] asks nobody's name while huddle.json can't be read, shows [read] and still asks none once it is, and asks a new person's. */
+    private fun onlyANewPersonIsAskedForAName(read: SemanticsMatcher, content: @Composable () -> Unit) {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        compose.setContent { OnHuddle(files, content = content) }
+        fun asked() = compose.onAllNodes(hasText(sharedWords("huddle_name_title")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        fun shown() = compose.onAllNodes(read).fetchSemanticsNodes().isNotEmpty()
+        compose.waitForIdle()
+        assertFalse("asked while it can't be read", asked())
+        readAgain()
+        runCatching { compose.waitUntil(5_000) { shown() } }
+        assertTrue("read", shown())
+        assertFalse("asked again", asked())
+        // The name kept is still there, and no friend was told another.
+        runBlocking { files.state.first() }.let { assertEquals("Me" to 0, it.name to it.outbox.size) }
+        runBlocking { assertTrue(files.change { HuddleState() }) }
+        runCatching { compose.waitUntil(5_000) { asked() } }
+        assertTrue("a new person is asked", asked())
+    }
+
+    @Test
+    fun theHuddlePageAsksNoNameWhileTheHuddleCannotBeRead() = onlyANewPersonIsAskedForAName(hasText("Me")) { HuddlePage(onBack = {}) }
+
+    @Test
+    fun sendToAFriendAsksNoNameWhileTheHuddleCannotBeRead() =
+        onlyANewPersonIsAskedForAName(hasContentDescription(sharedWords("huddle_send_to", "Wren"))) { SendToFriendSheet(listOf(tide), CardKind.SONG, null, onDismiss = {}) }
+
+    @Test
+    fun anInviteAsksNoNameWhileTheHuddleCannotBeRead() {
+        val random = SecureRandom()
+        val link = Invites.link("kjb-huddle.up.railway.app", Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES) { it.toByte() }, "Kit", null), random)
+        onlyANewPersonIsAskedForAName(hasText(sharedWords("huddle_accept_title", "Kit"))) { AcceptInviteSheet(link, onDismiss = {}, onPlay = {}) }
+    }
+
+    @Test
+    fun aNameIsNotWrittenOverAHuddleThatCannotBeRead() {
+        val newer = """{"schemaVersion":99,"name":"Me"}"""
+        val files = huddleFiles(newer)
+        assertFalse(runBlocking { files.change { it.copy(name = "Kit") } })
+        assertEquals(newer, file.readText())
     }
 
     @Test
