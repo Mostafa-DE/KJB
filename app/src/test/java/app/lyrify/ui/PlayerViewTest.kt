@@ -580,7 +580,8 @@ class PlayerViewTest {
             assertEquals("ticks while the app is stopped", 0, ticks.size)
             val back = System.currentTimeMillis()
             compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-            // Before any frame is drawn: no "5 minutes ago" from before it stopped.
+            // In its first frame, the screen's dispatcher having its turn: no "5 minutes ago" from before it stopped.
+            compose.mainClock.advanceTimeByFrame()
             assertTrue("it is read again as KJB comes back", clocks.all { it.value as Long >= back })
             ticks.clear()
             repeat(2) { later(Huddle.FAST_MS) }

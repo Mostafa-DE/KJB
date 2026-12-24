@@ -90,7 +90,7 @@ class LyricsFollowTest {
         return compose.onAllNodesWithText(words).fetchSemanticsNodes().singleOrNull()?.boundsInRoot?.center?.y?.minus(box.top)
     }
 
-    /** A frame on the screen's clock and on the phone's, where the waits that rest while the app is stopped run. */
+    /** A frame on the screen's clock, where the waits run, and on the phone's, which tells where the song is. */
     private fun frame() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(FRAME_MS))
         compose.mainClock.advanceTimeByFrame()
@@ -200,7 +200,8 @@ class LyricsFollowTest {
 
     @Test(timeout = TIMEOUT_MS)
     fun theLinePlayingChangesAsItsLineStartsNotAtTheClocksNextTick() {
-        // Lines a second apart, off the clock's quarter seconds, the song playing from 0 with the screen's frames. The 250 ms clock alone lit each line up to a tick late (council u5).
+        // Lines a second apart, off the clock's quarter seconds, the song playing from 0 with the screen's frames (a test's
+        // phone time runs on its own). The 250 ms clock alone lit each line up to a tick late (council u5).
         val harbour = (0 until 60).map { LrcLine(it * 1_000L + 130, "Harbour line $it") }
         compose.mainClock.autoAdvance = false
         val start = compose.mainClock.currentTime
@@ -216,9 +217,9 @@ class LyricsFollowTest {
         // A frame at a time, a bounded number of them; the follow shows from its third frame on.
         val late = (2..5).map { n ->
             val time = harbour[n].timeMs
-            repeat(100) { if (compose.mainClock.currentTime - start < time - 100) frame() }
+            repeat(100) { if (compose.mainClock.currentTime - start < time - 100) compose.mainClock.advanceTimeByFrame() }
             val rest = middleOf("Harbour line $n")!!
-            repeat(40) { if (abs(middleOf("Harbour line $n")!! - rest) < 1f) frame() }
+            repeat(40) { if (abs(middleOf("Harbour line $n")!! - rest) < 1f) compose.mainClock.advanceTimeByFrame() }
             compose.mainClock.currentTime - start - time
         }
         assertTrue("late by $late ms", late.all { it <= 80 })
