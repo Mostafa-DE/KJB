@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.test.SemanticsMatcher
@@ -21,8 +22,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.BookStore
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -35,6 +38,8 @@ import app.lyrify.library.NoFavourites
 import app.lyrify.library.NoPlaylists
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.NavSettings
@@ -621,7 +626,7 @@ class ChromeTest {
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, playCounts = false, otherPlayers = false,
+            insights = false, huddle = huddle, photos = false, playCounts = false, otherPlayers = false, suggestions = false,
         )
 
         override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -653,10 +658,20 @@ class ChromeTest {
         override val unmetered = MutableStateFlow(false)
         override fun huddleInFront(): Job = Job()
         override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
+        override val extras: PlayerExtras get() = error("ChromeTest plays nothing")
+        override val books: BookStore get() = error("ChromeTest reads no books")
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 
         @Composable
         override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = error("ChromeTest trashes nothing")
+
+        @Composable
+        override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = error("ChromeTest shows no other app")
+
+        @Composable
+        override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("ChromeTest suggests nothing")
+
+        override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
     }

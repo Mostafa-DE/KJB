@@ -38,9 +38,13 @@ import app.lyrify.library.LibraryRepository
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
+import app.lyrify.player.CampPart
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
+import app.lyrify.player.Repeat
+import app.lyrify.player.ShuffleStep
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.Suggested
@@ -52,12 +56,14 @@ import app.lyrify.suggestions.MoodKeeper
 import app.lyrify.suggestions.MoodNow
 import app.lyrify.suggestions.MoodReason
 import app.lyrify.suggestions.ReasonKind
+import app.lyrify.suggestions.SuggestionsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -128,7 +134,7 @@ class PlayerExtrasRowTest {
                 assertEquals("${PLACES[at]}'s top at font $scale", before.top.value, now.top.value, 0.5f)
                 assertEquals("${PLACES[at]}'s height at font $scale", before.bottom.value - before.top.value, now.bottom.value - now.top.value, 0.5f)
             }
-            compose.onAllNodesWithText(words(R.string.suggest_mood_lost)).assertCountEquals(1)
+            compose.onAllNodesWithText(sharedWords("suggest_mood_lost")).assertCountEquals(1)
             compose.onAllNodesWithText(words(R.string.suggest_keep_mood), substring = true).assertCountEquals(0)
             compose.onAllNodesWithText(words(R.string.suggest_mood_started, seed.title)).assertCountEquals(0)
             for (help in listOf(R.string.suggest_mood_first, R.string.suggest_mood_change)) compose.onAllNodesWithText(words(help)).assertCountEquals(0)
@@ -153,7 +159,7 @@ class PlayerExtrasRowTest {
         val width = compose.onRoot().fetchSemanticsNode().size.width
         // The details column keeps 24 dp each side (PlayerScreen.kt); laid out, not clipped by the row's scroll.
         val side = with(compose.density) { 24.dp.toPx() }
-        val first = compose.onNodeWithText(words(R.string.suggest_mood_lost)).fetchSemanticsNode()
+        val first = compose.onNodeWithText(sharedWords("suggest_mood_lost")).fetchSemanticsNode()
         assertTrue("the first chip's start ${first.positionInRoot.x + first.size.width} is inside the details' ${width - side}", first.positionInRoot.x + first.size.width <= width - side + 0.5f)
         val cross = compose.onNodeWithContentDescription(words(R.string.suggest_keep_mood_stop)).fetchSemanticsNode()
         assertTrue("the cross ${cross.positionInRoot.x}..${cross.positionInRoot.x + cross.size.width} is inside the details", cross.positionInRoot.x >= side - 0.5f && cross.positionInRoot.x + cross.size.width <= width - side + 0.5f)
@@ -161,9 +167,9 @@ class PlayerExtrasRowTest {
 
     /** The words of each chip [everything] turns on. */
     private fun chipWords(): List<String> = listOf(
-        words(R.string.suggest_mood_lost),
+        sharedWords("suggest_mood_lost"),
         words(R.string.speed_value, speedNumber(1.25f)),
-        words(R.string.part_chip),
+        sharedWords("part_chip"),
         compose.activity.resources.getQuantityString(R.plurals.sleep_songs_chip, SONGS_LEFT, SONGS_LEFT),
     )
 
@@ -171,8 +177,8 @@ class PlayerExtrasRowTest {
     fun notFeelingItOpensTheDrawerWithTheHelpFirstThenWhyThisWithTheStartedReason() {
         player(Suggested.MOOD)
         everything(on = true)
-        compose.onNodeWithText(words(R.string.suggest_mood_lost)).performClick()
-        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("suggest_mood_lost")).performClick()
+        whyLoaded()
         val first = compose.onNodeWithText(words(R.string.suggest_mood_first)).getBoundsInRoot()
         val change = compose.onNodeWithText(words(R.string.suggest_mood_change)).getBoundsInRoot()
         val why = compose.onNodeWithText(words(R.string.suggest_why)).getBoundsInRoot()
@@ -188,12 +194,19 @@ class PlayerExtrasRowTest {
         player(Suggested.MOOD)
         everything(on = false)
         compose.onNodeWithText(words(R.string.suggest_keep_mood)).performClick()
-        compose.waitForIdle()
+        whyLoaded()
         val order = listOf(R.string.suggest_why, R.string.suggest_mood_first, R.string.suggest_mood_change, R.string.suggest_keep_mood_stop).map { compose.onNodeWithText(words(it)).getBoundsInRoot().top }
         assertEquals("Why this?, the help, then Stop", order.sorted(), order)
         compose.onNodeWithText(words(R.string.suggest_mood_started, seed.title)).assertExists()
         compose.onNodeWithText(words(R.string.suggest_keep_mood_stop)).performClick()
         stopped()
+    }
+
+    /** Why this? holds its reasons and mix, worked out off the main thread: they grow the sheet, which moves what is read before them. */
+    private fun whyLoaded() {
+        val share = words(R.string.suggest_mix_share, 0).substringBefore('0')
+        compose.waitUntil(30_000) { compose.onAllNodesWithText(share, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
     }
 
     @Test
@@ -231,7 +244,7 @@ class PlayerExtrasRowTest {
     fun anAutoplayPickWithTheMoodOffKeepsItsPillBesideTheSpeedAndItsWhyThisHasNoMoodInIt() {
         player(Suggested.AUTOPLAY)
         everything(on = true)
-        val pill = words(R.string.suggest_pill, words(R.string.suggest_by_autoplay))
+        val pill = sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))
         val top = compose.onNodeWithText(pill).getBoundsInRoot().top
         assertEquals("the pill's top and the speed's", top.value, compose.onNodeWithText(words(R.string.speed_value, speedNumber(1.25f))).getBoundsInRoot().top.value, 1f)
         compose.onAllNodesWithText(words(R.string.suggest_keep_mood), substring = true).assertCountEquals(0)
@@ -310,7 +323,7 @@ class PlayerExtrasRowTest {
     fun neverFromThePillKeepsItsUndoAfterTheNextSongTakesTheRowAway() {
         player(Suggested.AUTOPLAY)
         everything(on = false)
-        compose.onNodeWithText(words(R.string.suggest_pill, words(R.string.suggest_by_autoplay))).performClick()
+        compose.onNodeWithText(sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(words(R.string.suggest_never)).performClick()
         val nevered = words(R.string.suggest_nevered)
@@ -318,8 +331,41 @@ class PlayerExtrasRowTest {
         // Wren's own song comes on: nothing is left in the row, which goes.
         compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.at(it.current!!.items.first().uid, now = 3) } }
         compose.waitForIdle()
-        compose.onAllNodesWithText(words(R.string.suggest_pill, words(R.string.suggest_by_autoplay))).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("suggest_pill", sharedWords("suggest_by_autoplay"))).assertCountEquals(0)
         assertEquals("the Never message with its Undo", nevered, toasts.current?.toast?.text)
+    }
+
+    @Test
+    fun shuffleTurnedToSmartSaysTheMixAsItIsNowAndItsUndoGoesBackToPlainShuffle() {
+        player(Suggested.AUTOPLAY)
+        compose.onNodeWithContentDescription(words(R.string.player_shuffle_off)).performClick()
+        compose.waitUntil(10_000) { toasts.current?.toast?.text == sharedWords("player_shuffled") }
+        compose.onNodeWithContentDescription(words(R.string.player_shuffle_on)).performClick()
+        val said = sharedWords("suggest_smart_on", plainNumber(runBlocking { SuggestionsGraph.suggestions(compose.activity).mix().oneIn }.toLong()))
+        compose.waitUntil(10_000) { toasts.current?.toast?.text == said }
+        compose.onNodeWithContentDescription(sharedWords("player_shuffle_smart")).assertExists()
+        compose.runOnUiThread { toasts.current?.dismiss(acted = true) }
+        compose.waitUntil(10_000) { PlayerGraph.core(compose.activity).book.value.current?.shuffleStep == ShuffleStep.SHUFFLE }
+    }
+
+    @Test
+    fun onTheLiveCampsQueueTheSecondRowOverTheRealPlayerHasNoShuffleAndNoRepeat() {
+        val connection = PlayerGraph.connection(compose.activity)
+        val queue = QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.CAMP, "camp-1", "Kit's Camp"), now = 1).book
+        val ui = PlayerUi(queue, queue.current!!, queue.current!!.items[0], seed, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
+        compose.setContent { Shell(1f) { SecondaryRow(ui, connection, onQueue = {}, onLibrary = {}) } }
+        val toggles = listOf(R.string.player_shuffle_off, R.string.player_repeat_off).map { words(it) }
+        for (toggle in toggles) compose.onNodeWithContentDescription(toggle).assertExists()
+        @Suppress("UNCHECKED_CAST")
+        val live = CampPart::class.java.getDeclaredField("_liveCamp").apply { isAccessible = true }.get(null) as MutableStateFlow<String?>
+        try {
+            live.value = "camp-1"
+            compose.waitForIdle()
+            for (toggle in toggles) compose.onNodeWithContentDescription(toggle).assertDoesNotExist()
+            compose.onNodeWithContentDescription(sharedWords("player_queue")).assertExists()
+        } finally {
+            live.value = null
+        }
     }
 
     @Composable

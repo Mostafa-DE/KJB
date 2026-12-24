@@ -199,6 +199,23 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
     Glyph.QUEUE_PLAY_NEXT -> R.drawable.ic_queue_play_next
     Glyph.GRAPHIC_EQ -> R.drawable.ic_graphic_eq
+    Glyph.CHAPTER_NEXT -> R.drawable.ic_chapter_next
+    Glyph.CHAPTER_PREVIOUS -> R.drawable.ic_chapter_previous
+    Glyph.EXPLORE -> R.drawable.ic_explore
+    Glyph.FORMAT_LIST_NUMBERED -> R.drawable.ic_format_list_numbered
+    Glyph.FORWARD_5 -> R.drawable.ic_forward_5
+    Glyph.FORWARD_10 -> R.drawable.ic_forward_10
+    Glyph.FORWARD_15 -> R.drawable.ic_forward_15
+    Glyph.FORWARD_30 -> R.drawable.ic_forward_30
+    Glyph.REPEAT -> R.drawable.ic_repeat
+    Glyph.REPEAT_ONE -> R.drawable.ic_repeat_one
+    Glyph.REPLAY_5 -> R.drawable.ic_replay_5
+    Glyph.REPLAY_10 -> R.drawable.ic_replay_10
+    Glyph.REPLAY_15 -> R.drawable.ic_replay_15
+    Glyph.REPLAY_30 -> R.drawable.ic_replay_30
+    Glyph.SKIP_PREVIOUS_FILL -> R.drawable.ic_skip_previous_fill
+    Glyph.SNOOZE -> R.drawable.ic_snooze
+    Glyph.SPEED -> R.drawable.ic_speed
 }
 
 @Composable
