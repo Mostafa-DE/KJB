@@ -150,7 +150,7 @@ class HuddleHostTest {
     /** A row or button saying [words], in its text or, merged, in its description. */
     private fun says(words: String) = hasText(words, substring = true) or hasContentDescription(words, substring = true)
 
-    private fun waitFor(words: String) = runCatching { compose.waitUntil(5_000) { compose.onAllNodes(says(words)).fetchSemanticsNodes().isNotEmpty() } }
+    private fun waitFor(words: String) = compose.waitUntil("$words on screen", 10_000) { compose.onAllNodes(says(words)).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
     fun aFriendsCardPlaysTheirSongThroughTheGraphsPlayer() {

@@ -252,7 +252,7 @@ class CampPlayerLayoutTest {
     /** [member] with Wren let control: "You and others" shows once Huddle's state reached the screen: it needs Wren's own self from it. */
     private val memberInControl = member.copy(state = state.copy(members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren", controls = true)))
 
-    /** Waits for [what], which shows only once Huddle's state reached the screen: after its first frame. */
+    /** Waits until [what] is on screen: for what needs Huddle's state, which comes after the first frame. */
     private fun shows(what: SemanticsMatcher, unmerged: Boolean = false) = compose.waitUntil(10_000) { compose.onAllNodes(what, unmerged).fetchSemanticsNodes().isNotEmpty() }
 
     private fun ui(path: String): PlayerUi {
@@ -3069,7 +3069,7 @@ class CampPlayerLayoutTest {
      * The app's song files received, as its downloads set them: the files live on past the test, so it ends with none. The
      * app's start of them, once as they are made, drops a Camp's temporary copies and rows with no time (at = 0), and
      * the end of a Camp left before drops temporary copies too, so they are set once both ran. That end is stored under
-     * the Camp's lock: with the lock free, one that had begun is stored.
+     * the Camp's lock: with the lock free, one that had taken it is stored; a leave that has yet to take it is not seen.
      */
     private fun incoming(files: Map<String, IncomingFile>) {
         val graph = HuddleGraph.files(compose.activity)
