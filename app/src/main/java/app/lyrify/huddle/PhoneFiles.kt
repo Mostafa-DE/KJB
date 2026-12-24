@@ -40,15 +40,14 @@ import app.lyrify.ui.readLrc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
+import okio.Path
 import okio.Path.Companion.toOkioPath
-import okio.Path.Companion.toPath
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -161,7 +160,7 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
         hasher.full(AudioFile(id = 0, path = path, displayName = File(path).name, title = "", durationMs = 0, size = size))
     }
 
-    override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
+    override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
         if (!canSave()) return@withContext null
         // A build that changes only its test folder keeps the same folders inside it, as Downloads does.
         val root = Environment.getExternalStorageDirectory().path.let { if (Lyrify.writes.testFolderOnly) "$it/${SharedWrites.TEST_FOLDER}" else it }
@@ -176,7 +175,7 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
         if (!chosen(target.path)) return@withContext null
         try {
             folder.mkdirs()
-            Files.copy(part.toPath(), hidden.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            Files.copy(part.toNioPath(), hidden.toPath(), StandardCopyOption.REPLACE_EXISTING)
             // The name is taken by creating it, so nothing is ever replaced.
             if (again == null || !target.exists()) Files.createFile(target.toPath())
             try {
@@ -202,6 +201,12 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
         LibraryGraph.repository(context).refresh()
         target.path
     }
+
+    override fun stored(path: String): StoredSong = StoredFile(File(path))
+
+    override fun isFile(path: String): Boolean = File(path).isFile
+
+    override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival = Arrival(File(part), size, keep, waitMs, window, whole)
 
     override fun canSave(): Boolean = Environment.isExternalStorageManager()
 
@@ -255,8 +260,18 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
     }
 }
 
+/**
+ * Where received songs are saved on the volume at [root] (item 139): the kjb folder there is, in any case, at the top or in
+ * Music, the top one first; else a new Music/kjb.
+ */
+fun SongFiles.Companion.kjbFolder(root: File): File = listOf(root, File(root, MUSIC)).firstNotNullOfOrNull { folder ->
+    folder.listFiles().orEmpty().filter { it.isDirectory && it.name.equals(KJB_FOLDER, ignoreCase = true) }.minByOrNull { it.name }
+} ?: File(root, "$MUSIC/$KJB_FOLDER")
+
+private const val MUSIC = "Music"
+
 // Read with java.io: after a short read, Okio 3.18.2's JVM handle writes over the first bytes (JvmFileHandle.protectedRead).
-private class StoredFile(private val file: File) : StoredSong {
+internal class StoredFile(private val file: File) : StoredSong {
     override val size: Long = file.length()
     override val modifiedAt: Long = file.lastModified()
 
@@ -271,8 +286,8 @@ private class StoredFile(private val file: File) : StoredSong {
  * The player reads it meanwhile ([read]): a record not here is asked for first ([next]) and waited for up to [waitMs],
  * then an IOException, and Media3 tries again. Thread-safe.
  */
-class Arrival(private val part: File, override val size: Long, val keep: Boolean, private val waitMs: Long, private val window: Int = WINDOW_RECORDS, whole: Boolean = false) : RecordSource {
-    val records: Int = FileSeal.records(size)
+class Arrival(private val part: File, override val size: Long, override val keep: Boolean, private val waitMs: Long, private val window: Int = SongArrival.WINDOW_RECORDS, whole: Boolean = false) : SongArrival {
+    override val records: Int = FileSeal.records(size)
     private val lock = ReentrantLock()
     private val came = lock.newCondition()
     private val map = File(part.path + MAP)
@@ -295,7 +310,7 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     private var deleted = false
 
     /** The player moved or waits: the fetch looks again ([next]). */
-    val moved = MutableStateFlow(0L)
+    override val moved = MutableStateFlow(0L)
 
     /** The most records a window held at once. */
     @Volatile
@@ -304,7 +319,7 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
 
     /** The file will not come (tampered, gone, or let go): readers and the fetch stop waiting. */
     @Volatile
-    var failed: Boolean = false
+    override var failed: Boolean = false
         set(value) {
             field = value
             lock.withLock { came.signalAll() }
@@ -323,11 +338,11 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     }
 
     /** Records here: on disk, or fetched once. */
-    val count: Int get() = lock.withLock { here.count { it } }
+    override val count: Int get() = lock.withLock { here.count { it } }
 
-    val complete: Boolean get() = lock.withLock { here.all { it } }
+    override val complete: Boolean get() = lock.withLock { here.all { it } }
 
-    fun has(record: Int): Boolean = lock.withLock { if (keep) here[record] else record in held }
+    override fun has(record: Int): Boolean = lock.withLock { if (keep) here[record] else record in held }
 
     /** Whether a window has room for [record]: from where the player reads, [window] on. A file kept has room for all. */
     fun fits(record: Int): Boolean = keep || lock.withLock { record in cursor until cursor + window }
@@ -336,7 +351,7 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
      * Record [record], opened; none once its part is deleted (a Camp's temporary copy let go mid-run, fx14), or once it
      * [failed]: a fetch still under way puts nothing back into a window let go (cs2 item 3).
      */
-    fun put(record: Int, plain: ByteArray) = lock.withLock {
+    override fun put(record: Int, plain: ByteArray) = lock.withLock {
         if (deleted || failed) return@withLock
         if (keep) {
             if (!part.isFile) part.parentFile?.mkdirs()
@@ -359,7 +374,7 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
      * Writes down which records are on disk, after the records themselves: a run stopped goes on from there. None once the
      * part is deleted (a Camp's temporary copy let go mid-run, fx14).
      */
-    fun keepMap() = lock.withLock {
+    override fun keepMap() = lock.withLock {
         if (!keep || deleted) return@withLock
         try {
             // The part's own handle, as Okio flushes none opened to read only.
@@ -374,7 +389,7 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
      * records not here (with room in a window) to the end of its part; while a player reads it, [READ_RUN] records at most,
      * so a record it comes to wait for never waits behind a whole part's GET (camp-sync-audit.md 1).
      */
-    fun runEnd(first: Int): Int = lock.withLock {
+    override fun runEnd(first: Int): Int = lock.withLock {
         if (first in wanted) return first
         val partEnd = minOf(records, (first / FileSeal.PART_RECORDS + 1) * FileSeal.PART_RECORDS) - 1
         val end = if (readers > 0) minOf(partEnd, first + READ_RUN - 1) else partEnd
@@ -387,7 +402,7 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
      * Whether [records] are here, and the first: a Camp song not playing yet plays from them without waiting (C). Till then
      * the fetch takes the first record (its header) and then those, as long as no player reads it (one that does leads).
      */
-    fun readyAt(records: IntRange): Boolean = lock.withLock {
+    override fun readyAt(records: IntRange): Boolean = lock.withLock {
         if (readers == 0 && cursor != records.first) {
             cursor = records.first
             moved.update { it + 1 }
@@ -400,7 +415,7 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     }
 
     /** The record to fetch next: one the player waits for, then from where it reads on (and, for a file kept, the rest). */
-    fun next(): Int? = lock.withLock {
+    override fun next(): Int? = lock.withLock {
         wanted.firstOrNull { !has(it) }?.let { return it }
         if (keep) {
             (cursor until records).firstOrNull { !here[it] } ?: (0 until cursor).firstOrNull { !here[it] }
@@ -458,13 +473,13 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     }
 
     /** Lets go of the file (a window's records too); the files on disk stay. */
-    fun close() = lock.withLock {
+    override fun close() = lock.withLock {
         closeFile()
         held.clear()
     }
 
     /** Deletes its part and map: now, or once the player reading it lets go ([release]). */
-    fun delete() {
+    override fun delete() {
         lock.withLock {
             deleted = true
             if (readers > 0) return
@@ -492,9 +507,6 @@ class Arrival(private val part: File, override val size: Long, val keep: Boolean
     }
 
     companion object {
-        /** A window's records: 4 MiB, the full disk's small cache. */
-        const val WINDOW_RECORDS: Int = 64
-
         /** The most records one fetch takes while a player reads the file: 256 KiB. */
         private const val READ_RUN = 4
         private const val MAP = ".got"

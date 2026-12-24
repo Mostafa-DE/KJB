@@ -31,10 +31,10 @@ class SongFilesDiskTest {
         SongFilesGoldenPhone(folder.newFolder("kit"), server, Friend("f-Wren", "Wren", "o-Wren", "i-Wren", "ok", "ik", "j-Wren", addedAt = 1, level = 2))
 
     /** Kit's phone as Android 11 to 13 has it: File.lastModified in whole seconds, the disk's own time finer. */
-    private class WholeSeconds(kit: SongFilesGoldenPhone) : FilePhone by kit {
+    private class WholeSeconds(private val kit: SongFilesGoldenPhone) : FilePhone by kit {
         var reached = true
 
-        override fun stored(path: String): StoredSong? = super.stored(path)?.takeIf { reached }?.let { song ->
+        override fun stored(path: String): StoredSong? = kit.stored(path)?.takeIf { reached }?.let { song ->
             object : StoredSong by song {
                 override val modifiedAt: Long = song.modifiedAt / 1_000 * 1_000
             }

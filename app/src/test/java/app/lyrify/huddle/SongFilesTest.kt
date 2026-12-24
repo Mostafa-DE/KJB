@@ -29,12 +29,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -51,6 +53,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertArrayEquals
+import okio.Path
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -62,6 +66,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 import java.lang.management.ManagementFactory
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
@@ -2909,6 +2914,9 @@ class SongFilesTest {
     @Test
     fun `A Camp's song that comes while the book cannot be read lands once it can be, end to end`() = runTest {
         val logs = ArrayList<JdbcHuddleLog>()
+        // On real time: while this waits for the disk, the test's own clock runs past the 15 minutes an empty Camp lasts.
+        val live = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        fun boot() = System.nanoTime() / 1_000_000
         try {
             val (wrenPhone, juniperPhone) = huddles(logs)
             val server = FakeFiles { 1_000L }
@@ -2916,10 +2924,10 @@ class SongFilesTest {
             val book = File(wren.root, "huddle-files.json").apply { writeText("{}") }
             val files = wren.files(backgroundScope)
             wrenPhone.plug(files)
-            val camp = Camp(campLink(wrenPhone), files, backgroundScope, ticks = { testScheduler.currentTime * 1_000_000 }, bootMs = { testScheduler.currentTime }).also(wrenPhone::plug)
+            val camp = Camp(campLink(wrenPhone), files, live, ticks = System::nanoTime, bootMs = ::boot).also(wrenPhone::plug)
             val (fileId, card) = sent(server, Random(223).nextBytes(200_000), backgroundScope)
             camp.attach(object : CampPlayer {
-                override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 60_000, true, emptyList(), readMs = testScheduler.currentTime, queue = listOf(lantern to SongRef("Music/HG/Paper Lantern.mp3")))
+                override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 60_000, true, emptyList(), readMs = boot(), queue = listOf(lantern to SongRef("Music/HG/Paper Lantern.mp3")))
                 override suspend fun copy(song: CardSong, hash: String): CampCopy? = null
                 override suspend fun campSong(song: SongRef): CampSong? = null
                 override fun control(action: CampAction, positionMs: Long?) = Unit
@@ -2943,9 +2951,12 @@ class SongFilesTest {
             assertTrue("nothing here yet", files.incoming.value.isEmpty())
             assertTrue(book.setReadable(true))
             withContext(Dispatchers.IO) { withTimeoutOrNull(10_000) { while (files.incoming.value[fileId]?.stage != FileStage.SAVED) delay(5) } }
+            assertEquals("the Camp goes on", CampPhase.HOSTING, camp.view.value.phase)
             assertEquals("the Camp's song landed", FileStage.SAVED, files.incoming.value[fileId]?.stage)
             assertEquals("one copy", 1, wren.phone.saves.size)
         } finally {
+            // Both ended first: a sync still under way would write to a log that is closed.
+            listOf(live, backgroundScope).forEach { it.coroutineContext.job.cancelAndJoin() }
             logs.forEach(JdbcHuddleLog::close)
         }
     }
@@ -6371,7 +6382,7 @@ class SongFilesTest {
         files.resume()
         assertTrue(sender.phone.uploads.isEmpty())
         // In the app a job not running is replaced, so its backoff starts over, as a download's is.
-        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("fun send(context: Context").substringBefore("private fun request(").let { it.contains("none { it.state == WorkInfo.State.RUNNING }") && it.contains("ExistingWorkPolicy.REPLACE") })
+        assertTrue(File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("fun send(context: Context").substringBefore("private fun request(").let { it.contains("none { it.state == WorkInfo.State.RUNNING }") && it.contains("ExistingWorkPolicy.REPLACE") })
     }
 
     @Test
@@ -6410,7 +6421,7 @@ class SongFilesTest {
     fun `a save whose last move fails lets go of the name it took, so no empty song stays in the kjb folder`() {
         // Finding 11: the save takes its name by creating the file, then moves the copy over it; a move that failed left a
         // 0-byte "<Artist> - <Title>.<ext>" in the kjb folder. PhoneFiles needs the phone's storage, so its text is read.
-        val save = File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("override suspend fun save(").substringBefore("\n    override fun room(")
+        val save = File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("override suspend fun save(").substringBefore("\n    override fun room(")
         assertTrue(save.substringAfter("Files.createFile(target.toPath())").substringBefore("return@withContext null").contains("if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()"))
     }
 
@@ -7352,6 +7363,19 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a link to a song counts as the song being there, a folder, a link to nothing and nothing do not`() {
+        val phone = PhoneFiles(object : ContextWrapper(null) {})
+        val song = File(folder.root, "Paper Lantern.mp3").apply { writeBytes(byteArrayOf(1)) }
+        val link = Files.createSymbolicLink(File(folder.root, "link.mp3").toPath(), song.toPath())
+        assertTrue(phone.isFile(song.path))
+        assertTrue(phone.isFile(link.toString()))
+        assertFalse(phone.isFile(folder.root.path))
+        assertTrue(song.delete())
+        assertFalse(phone.isFile(link.toString()))
+        assertFalse(phone.isFile(song.path))
+    }
+
+    @Test
     fun `this phone's audio is the same only with its start and then its whole hash the card's`() = runBlocking {
         val phone = PhoneFiles(object : ContextWrapper(null) {})
         val bytes = Random(47).nextBytes(300_000)
@@ -7674,7 +7698,7 @@ class SongFilesTest {
         }
         // In the app that job is queued after the ack's job while it runs, on either network, never dropped, and only once;
         // never a Wi-Fi only job's follower on any network (council, Grok review, Opus).
-        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("fun receive(context: Context").substringBefore("fun send(").let { it.contains("follow || wifiOnly -> ExistingWorkPolicy.APPEND_OR_REPLACE") && it.contains("!it.state.isFinished && it.constraints.requiredNetworkType == network && !(follow && it.state == WorkInfo.State.RUNNING)") })
+        assertTrue(File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("fun receive(context: Context").substringBefore("fun send(").let { it.contains("follow || wifiOnly -> ExistingWorkPolicy.APPEND_OR_REPLACE") && it.contains("!it.state.isFinished && it.constraints.requiredNetworkType == network && !(follow && it.state == WorkInfo.State.RUNNING)") })
     }
 
     @Test
@@ -7866,7 +7890,7 @@ class SongFilesTest {
             }
         }
         // In the app a job that failed for good is an end too, so a download queued after it still runs (Grok review).
-        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("override suspend fun doWork()").substringBefore("override suspend fun getForegroundInfo").contains("FileStep.DONE, FileStep.FAILED -> Result.success()"))
+        assertTrue(File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("override suspend fun doWork()").substringBefore("override suspend fun getForegroundInfo").contains("FileStep.DONE, FileStep.FAILED -> Result.success()"))
     }
 
     @Test
@@ -8073,8 +8097,8 @@ class SongFilesTest {
             server,
             server,
             phone.also { it.savedIn = File(root, "saved") },
-            dir,
-            File(root, "huddle-files.json"),
+            dir.toOkioPath(),
+            File(root, "huddle-files.json").toOkioPath(),
             host,
             listOf(host),
             clock,
@@ -8086,7 +8110,7 @@ class SongFilesTest {
             io = io,
             askMs = askMs,
             lookMs = lookMs,
-            isFile = onDisk,
+            isFile = { onDisk(File(it)) },
         )
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */
@@ -8199,7 +8223,7 @@ class SongFilesTest {
 
         override suspend fun hash(path: String, size: Long): String? = if (hashFails.also { hashes++ }) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let { hashOf(audioOf(it)) }
 
-        override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
+        override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
             if (saveFails || !access) return null
             val folder = savedIn!!.apply { mkdirs() }
             // As PhoneFiles does: a path written down holding no song taken again, else the first free name, taken by creating it.
@@ -8207,13 +8231,19 @@ class SongFilesTest {
             if (!chosen(to.path)) return null
             to.createNewFile()
             beforeMove()
-            part.copyTo(to, overwrite = true)
+            part.toFile().copyTo(to, overwrite = true)
             afterMove()
             if (!moved(to.path)) return null.also { to.delete() }
             saves += to.path
             afterSave()
             return to.path
         }
+
+        override fun stored(path: String): StoredSong? = StoredFile(File(path))
+
+        override fun isFile(path: String): Boolean = File(path).isFile
+
+        override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival = Arrival(File(part), size, keep, waitMs, window, whole)
 
         override fun room(size: Long): Boolean = room && size <= free
 

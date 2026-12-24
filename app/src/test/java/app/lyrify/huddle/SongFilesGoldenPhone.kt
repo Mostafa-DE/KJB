@@ -4,6 +4,8 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import okio.FileSystem
+import okio.Path
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertTrue
 import java.io.File
 import java.security.MessageDigest
@@ -28,7 +30,7 @@ internal class SongFilesGoldenPhone(val root: File, private val server: GoldenSe
 
     /** KJB started on this phone: a new SongFiles over the same files, reached through [fileSystem]. */
     fun files(scope: CoroutineScope, phone: FilePhone = this, fileSystem: FileSystem = FileSystem.SYSTEM) = SongFiles(
-        this, server, server, phone, File(root, "received"), File(root, BOOK), GoldenServer.HOST, listOf(GoldenServer.HOST),
+        this, server, server, phone, File(root, "received").toOkioPath(), File(root, BOOK).toOkioPath(), GoldenServer.HOST, listOf(GoldenServer.HOST),
         { NOW }, counting, scope, retryMs = listOf(1, 1, 1), fileSystem = fileSystem,
     )
 
@@ -55,13 +57,19 @@ internal class SongFilesGoldenPhone(val root: File, private val server: GoldenSe
 
     override suspend fun hash(path: String, size: Long): String? = File(path).takeIf { it.length() == size }?.let { "test:" + sha(it.readBytes()) }
 
-    override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
+    override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
         val to = File(root, "saved/${song.artist} - ${song.title}.$ext")
         if (!chosen(to.path)) return null
-        part.copyTo(to)
+        part.toFile().copyTo(to)
         afterCopy()
         return to.path.takeIf { moved(it) }
     }
+
+    override fun stored(path: String): StoredSong? = StoredFile(File(path))
+
+    override fun isFile(path: String): Boolean = File(path).isFile
+
+    override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival = Arrival(File(part), size, keep, waitMs, window, whole)
 
     override fun room(size: Long): Boolean = true
 
