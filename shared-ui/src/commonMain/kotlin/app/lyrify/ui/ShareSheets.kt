@@ -88,7 +88,7 @@ private val SPACES = Regex("""\s+""")
 
 /**
  * The LRCLIB record whose plain lyrics stand in for a missing `.lrc`: a song LRCLIB has only plain lyrics for. They are
- * fetched when shown ([LyricsPipeline.plainLyrics]) and kept in memory only. Null for any other song.
+ * fetched when shown (`LyricsPipeline.plainLyrics` in :app) and kept in memory only. Null for any other song.
  */
 @HiddenFromObjC
 fun plainRecord(entry: LedgerEntry?): Long? = entry?.takeIf { it.status == LyricsStatus.PLAIN_ONLY }?.lrclibId
@@ -101,7 +101,7 @@ fun plainInTags(entry: LedgerEntry?): Boolean = entry?.status == LyricsStatus.PL
 
 /**
  * A song's one Share ([content], given what a tap does): with lyrics to share ([lyrics], [lyricsShare]) a tap asks which
- * first, in a small menu under it ([ShareMenu]), as a tag of several artists asks which one ([ArtistLink]); without, it
+ * first, in a small menu under it ([ShareMenu]), as a tag of several artists asks which one; without, it
  * shares the song at once ([onSong]).
  */
 @HiddenFromObjC
@@ -116,7 +116,7 @@ fun ShareChoice(lyrics: Boolean, onSong: () -> Unit, onLyrics: () -> Unit, modif
 
 /**
  * The small menu a song's Share opens while [expanded] (3.1, one row for both): "Song" shares its file ([onSong]),
- * "Lyrics" opens Share lyrics ([onLyrics], [ShareLyricsSheet]); TalkBack hears "Share song" and "Share lyrics".
+ * "Lyrics" opens Share lyrics ([onLyrics], [ShareLyricsSheet]); a screen reader says "Share song" and "Share lyrics".
  */
 @HiddenFromObjC
 @Composable

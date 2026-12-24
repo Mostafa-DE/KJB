@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="share_lyrics">Share lyrics</string>
-    <!-- What one Share offers for a song with lyrics: its file, or its lyrics; TalkBack hears share_song and share_lyrics. -->
+    <!-- What one Share offers for a song with lyrics: its file, or its lyrics; a screen reader says share_song and share_lyrics. -->
     <string name="share_pick_song">Song</string>
     <string name="share_pick_lyrics">Lyrics</string>
     <string name="share_song">Share song</string>

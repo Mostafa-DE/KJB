@@ -22,6 +22,8 @@ class ShareSheetsTest {
         assertEquals(LyricsShare.PLAIN, lyricsShare("First made-up line\nSecond made-up line\n", entry(LyricsStatus.EXISTING_PLAIN)))
         // LRCLIB's plain lyrics, which the player shows without a file.
         assertEquals(LyricsShare.PLAIN, lyricsShare(null, entry(LyricsStatus.PLAIN_ONLY, lrclibId = 42)))
+        // The song's own, in its file's tags.
+        assertEquals(LyricsShare.PLAIN, lyricsShare(null, entry(LyricsStatus.PLAIN_ONLY).copy(plainInTags = true)))
     }
 
     @Test

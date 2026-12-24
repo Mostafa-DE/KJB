@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Share: a song's file, or its lyrics as text or as the .lrc, through your phone's share sheet (ui/Share.kt). -->
+<!-- Share's button, and what it says when songs or lyrics can't go (ui/Share.kt). Its menu and Share lyrics are :shared-ui's. -->
 <resources>
     <string name="share">Share</string>
     <plurals name="share_too_many">

@@ -39,6 +39,9 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +50,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 
 /**
@@ -246,15 +251,11 @@ class SongMenuSheetTest {
             val sheets = SongSheets(null)
             compose.setContent { Shell { SongSheetsHost(sheets, both) } }
 
-            // The `.lrc` is read off the main thread, and nothing shows when: a tap before that shares the song itself and
-            // closes the sheet, so it is opened and tapped again.
             fun shareLyrics(song: Song) {
-                compose.waitUntil(TIMEOUT_MS / 4) {
-                    compose.runOnIdle { sheets.show(OpenSheet.Menu(song.ref, SheetPlace.List)) }
-                    Thread.sleep(100)
-                    compose.onNodeWithText(text(R.string.share)).performClick()
-                    compose.onAllNodesWithContentDescription("Share lyrics").fetchSemanticsNodes().isNotEmpty()
-                }
+                compose.runOnIdle { sheets.show(OpenSheet.Menu(song.ref, SheetPlace.List)) }
+                filesRead()
+                compose.onNodeWithText(text(R.string.share)).performClick()
+                compose.waitForIdle()
                 compose.onNodeWithText("Song").assertExists()
                 compose.onNodeWithContentDescription("Share lyrics").performClick()
                 compose.waitForIdle()
@@ -279,6 +280,19 @@ class SongMenuSheetTest {
         } finally {
             folder.deleteRecursively()
         }
+    }
+
+    /**
+     * Returns once every file read begun on [Dispatchers.IO] is over, and what it read is drawn: the song sheet shows
+     * nothing when it knows the song's `.lrc`. IO runs this many at once, so with all of them here no other is running.
+     */
+    private fun filesRead() {
+        compose.waitForIdle()
+        val slots = maxOf(64, Runtime.getRuntime().availableProcessors())
+        val here = CountDownLatch(slots)
+        repeat(slots) { CoroutineScope(Dispatchers.IO).launch { here.countDown(); here.await(TIMEOUT_MS / 4, TimeUnit.MILLISECONDS) } }
+        compose.waitUntil(TIMEOUT_MS / 4) { shadowOf(Looper.getMainLooper()).idle(); here.count == 0L }
+        settle()
     }
 
     /** The songs as a list page shows them, with its song sheets. */
