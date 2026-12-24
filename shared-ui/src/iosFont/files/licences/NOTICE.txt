@@ -48,7 +48,9 @@ Third-party software built into the app (drawing)
   s.r.o. and contributors. Brought in by Compose Multiplatform, with Skia and the libraries below.
 - Skia m156 (https://skia.org), BSD 3-Clause License, Copyright (c) 2011 Google Inc. Its Spider
   Symbol font, Copyright (c) 2015 Google, is under the SIL Open Font License 1.1.
-- HarfBuzz (https://harfbuzz.github.io), the "Old MIT" License, Copyright its authors, whom its licence names.
+- HarfBuzz (https://harfbuzz.github.io), the "Old MIT" License, Copyright its authors, whom its licence names. Its
+  tables are made from data under the MIT License, Copyright (c) Microsoft Corporation, and the Unicode License V3,
+  Copyright Unicode, Inc.
 - ICU (https://icu.unicode.org), Unicode License V3, Copyright Unicode, Inc. and others.
 - libjpeg-turbo (https://libjpeg-turbo.org), IJG License and BSD 3-Clause License, Copyright D. R. Commander and others.
   This software is based in part on the work of the Independent JPEG Group.
