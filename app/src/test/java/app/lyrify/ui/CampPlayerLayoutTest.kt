@@ -53,7 +53,9 @@ import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.CompletableDeferred
 import java.time.Duration
@@ -4107,6 +4109,51 @@ class CampPlayerLayoutTest {
         compose.waitForIdle()
         Thread.sleep(3_500)
         compose.runOnIdle { assertEquals(emptyList<FullScreen>(), nav.state.views) }
+    }
+
+    /** The app's Camp header, hosting, Huddle's state on it only as [read] tells it. */
+    private fun headerReading(read: Flow<HuddleState>, test: () -> Unit) = inTheAppsCamp {
+        val huddle = HuddleGraph.huddle(compose.activity)
+        val state = Huddle::class.java.getDeclaredField("state").apply { isAccessible = true }
+        val real = state.get(huddle)
+        state.set(huddle, read)
+        try {
+            camp(hosting)
+            compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+            compose.waitForIdle()
+            test()
+        } finally {
+            state.set(huddle, real)
+        }
+    }
+
+    @Test
+    fun momentsThatComeBeforeHuddleIsReadAreSaidOnceItIsInTheirOrderEachOnce() {
+        // Judged before, the phrase and the dedication to Wren are from and to nobody this phone knows: no bubble at all.
+        val read = MutableSharedFlow<HuddleState>(replay = 1)
+        fun bubbles() = compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
+        headerReading(read) {
+            said(CampMoment.Said("camp-1", "s-wren", "riff"))
+            said(CampMoment.Dedicated("camp-1", "s-auk", "s-wren", null, "h-lantern"))
+            compose.waitForIdle()
+            assertEquals(0, bubbles())
+            assertTrue(read.tryEmit(HuddleState(name = "Wren", self = "s-wren")))
+            // The last said is the one that stays.
+            compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_dedicates_you", "Auk")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(sharedWords("camp_thanks")) and hasClickAction()).assertExists()
+            compose.mainClock.advanceTimeBy(10_000)
+            compose.waitForIdle()
+            assertEquals("said once", 0, bubbles())
+        }
+    }
+
+    @Test
+    fun aMomentIsSaidWhenHuddlesFileCannotBeReadToo() {
+        // The state is then an empty stand-in, equal to the one the header draws before it reads any.
+        headerReading(flowOf(HuddleState())) {
+            said(CampMoment.Joined("camp-1", "s-auk"))
+            compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription("Auk's in 🤘"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        }
     }
 
     @Test
