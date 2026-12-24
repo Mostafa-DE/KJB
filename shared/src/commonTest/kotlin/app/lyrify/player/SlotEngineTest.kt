@@ -2037,6 +2037,20 @@ class SlotEngineTest {
     }
 
     @Test
+    fun `a graph kept awake runs with nothing to sound and rests only once let go`() {
+        assertTrue(engine.stayAwake(true))
+        assertTrue(engine.running)
+        assertFalse(engine.rest())
+        assertTrue(engine.running)
+        assertFalse(engine.stayAwake(false))
+        assertTrue(engine.rest())
+        assertFalse(engine.running)
+        graph.refuses = true
+        assertFalse(engine.stayAwake(true))
+        assertTrue(engine.rest())
+    }
+
+    @Test
     fun `a song that plays after a live Camp's wait at a song's end is ticked again`() = runTest {
         atSongEnd()
         engine.campWaits = true

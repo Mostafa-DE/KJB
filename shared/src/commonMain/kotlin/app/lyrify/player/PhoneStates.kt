@@ -47,6 +47,9 @@ interface CampHold {
 
     fun front(on: Boolean)
 
+    /** The output changed: the player's place on the new one is not the old one's. */
+    fun rerouted()
+
     /** The silent sound plays, begun now or already on, the session KJB's by then; false when it did not start. */
     fun start(): Boolean
 
@@ -299,8 +302,8 @@ class PhoneStates(
                 else -> Unit
             }
         }
-        camp?.stop()
         camp?.front(true)
+        camp?.stop()
         untilPerson = false
         // iOS promises no end to an app it suspended; one told later still plays on.
         if (held && !phone.othersSound) {

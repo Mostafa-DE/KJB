@@ -62,6 +62,8 @@ class PhoneStatesTest {
             front = on
         }
 
+        override fun rerouted() = Unit
+
         override fun start(): Boolean {
             if (!sounds) asked += "silence starts $starts"
             sounds = starts

@@ -328,7 +328,10 @@ class SlotEngine(
     val running: Boolean get() = graph.running
 
     /** Just after a start: asked to play a song it opened, and the graph did not start. A held start's let-go starts it. */
-    val stalled: Boolean get() = playWhenReady && current != null && !campHolding && !graph.running
+    val stalled: Boolean get() = sounds && !graph.running
+
+    /** Asked to play and a song to: no held start, nor a wait for a live Camp's next song. */
+    val sounds: Boolean get() = playWhenReady && current != null && !campHolding
 
     /** While the phone holds the sound (a call), nothing starts: a seek, a song chosen or an edit moves the place alone. */
     var suppressed: Boolean = false
@@ -416,7 +419,15 @@ class SlotEngine(
     val restInMs: Long
         get() = (graph.pathDelayUs + END_MARGIN_US) / 1000 + if (pauseAtEnd && atItemEnd) CampFollower.STEP_MS else 0
 
-    /** The graph rests till the next play; false, and it does not, while it is asked to play or a live Camp waits at a song's end. */
+    /**
+     * The graph kept running with nothing to sound, for a live Camp's hold in the background: iOS then keeps KJB going, and
+     * [rest] is refused. False when it did not start.
+     */
+    fun stayAwake(on: Boolean): Boolean {
+        return false
+    }
+
+    /** The graph rests till the next play; false, and it does not, while it is asked to play or a live Camp holds or waits at a song's end. */
     fun rest(): Boolean {
         if (playWhenReady || campWaits && atItemEnd) return false
         if (graph.running) graph.rest()

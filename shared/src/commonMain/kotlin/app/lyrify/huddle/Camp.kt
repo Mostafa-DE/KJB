@@ -1408,6 +1408,9 @@ fun campLink(huddle: Huddle): CampLink = object : CampLink {
  * tests): what plays now, copies of songs by their audio's hash, and a host's controls.
  */
 interface CampPlayer {
+    /** The person started this Camp, joined it or tapped Rejoin: they ask for its sound (the iPhone's session, SlotCamp). */
+    fun asked() = Unit
+
     /** What plays now; null for no song (a book, a podcast, nothing). */
     suspend fun playing(): CampNow?
 

@@ -1,0 +1,450 @@
+package app.lyrify.player
+
+import app.lyrify.audio.OutputKey
+import app.lyrify.audio.OutputKind
+import app.lyrify.huddle.CORRECT_FROM_MS
+import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.CampCopy
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampPlace
+import app.lyrify.huddle.CampSim
+import app.lyrify.huddle.CampSim.Companion.bell
+import app.lyrify.huddle.CampSim.Companion.lantern
+import app.lyrify.huddle.CampSim.Companion.playing
+import app.lyrify.huddle.CampSim.Companion.refs
+import app.lyrify.huddle.CampSim.Companion.wait
+import app.lyrify.huddle.CampSong
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Messages
+import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campPlace
+import app.lyrify.library.Library
+import app.lyrify.library.Song
+import app.lyrify.library.song
+import app.lyrify.settings.CampSettings
+import app.lyrify.settings.Settings
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Kit's iPhone in a Camp with Wren through the Camp's own calls: [SlotCamp] over the real [SlotEngine], queues and
+ * [PhoneStates], its fake graph rendering by the test's clock. Made-up names only.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SlotCampTest {
+    /** Wired as IosPlayerGraph wires one, with the songs of [has] on it. */
+    private inner class IPhone(private val scope: TestScope, val sim: CampSim, has: List<Int> = refs.indices.toList()) {
+        val songs: List<Song> = refs.zip(listOf(lantern.durationMs, bell.durationMs, 180_000L, 180_000L)) { ref, ms -> song("Music/Harbour Glass/${ref.path.substringAfterLast('/')}", durationMs = ms).copy(ref = ref) }
+        val camp: Camp = sim["kit"].camp
+        val link = sim["kit"].link
+        val graph = SlotEngineTest.FakeNodeGraph().apply {
+            pathDelayUs = 40_000
+            prepareMs = 80
+            has.forEach { formats[refs[it].path] = SongFormat(48_000, songs[it].durationMs * 48) }
+        }
+        val library = MutableStateFlow<Library?>(Library.of(has.map(songs::get), Settings()))
+        val core = PlayerCore(QueuePlaceTest.Files(), scope.backgroundScope, { scope.testScheduler.currentTime })
+        val engine: SlotEngine = SlotEngine(graph, object : SlotListener {
+            override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                if (core.book.value.current?.items?.any { it.uid == uid } == true && !lap) core.change { it.at(uid, core.now()) }
+                slot.stir()
+            }
+
+            override fun onPlayingChanged(playing: Boolean) = slot.stir()
+
+            override fun onEnded() = slot.stir()
+        }) { slot.following }
+
+        /** Another app's sound plays: a session made KJB's stops it. */
+        var others = false
+
+        /** How often the session went back. */
+        var given = 0
+        var tasked = false
+        val states: PhoneStates = PhoneStates(
+            engine,
+            object : Phone {
+                override val othersSound get() = others
+                override val output = OutputKey(OutputKind.WIRED)
+                override val taskLeftMs = PhoneStates.TASK_SPARE_MS
+
+                override fun activate(): Boolean {
+                    others = false
+                    return true
+                }
+
+                override fun deactivate() {
+                    given++
+                }
+
+                override fun beginTask() {
+                    tasked = true
+                }
+
+                override fun endTask() {
+                    tasked = false
+                }
+            },
+            scope.backgroundScope,
+            player = engine::setPlayWhenReady,
+            rebuild = {},
+            refused = {},
+            nowMs = { scope.testScheduler.currentTime },
+            log = {},
+            camp = slot,
+        )
+        val slot: SlotCamp by lazy {
+            SlotCamp(
+                camp,
+                engine,
+                core,
+                { states },
+                library,
+                flowOf(listOf(refs[1])),
+                hashOf = { song -> HASHES[refs.indexOf(song.ref)] },
+                preferred = { false },
+                lateMs = { 0 },
+                scope.backgroundScope,
+                sim["kit"].bootMs,
+                awakeNs = { scope.testScheduler.currentTime * 1_000_000 },
+            )
+        }
+
+        init {
+            slot.connect()
+            val bridge = QueueBridge(engine) { states.pause() }
+            scope.backgroundScope.launch { combine(core.ready.filter { it }, core.book) { _, book -> book }.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
+            scope.backgroundScope.launch {
+                var ticked = 0
+                while (true) {
+                    delay(10)
+                    graph.advance(10)
+                    if (engine.playWhenReady && ++ticked % 25 == 0) engine.tick()
+                }
+            }
+            scope.runCurrent()
+        }
+
+        val playing: String? get() = core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path
+        private val place: CampPlace? get() = camp.serverNow()?.let { now -> camp.view.value.timeline?.let { campPlace(it, now) } }
+
+        /** Its own queue of the four songs, the first heard for 10 s. */
+        fun playsOwn() {
+            core.change { it.play(refs, 0, QueueSource(SourceKind.SONGS, "songs", ""), core.now()).book }
+            scope.runCurrent()
+            states.play()
+            scope.wait(10_000)
+        }
+
+        /** Out of the front and back: from then on the Camp's own Play leaves another app its sound. */
+        fun leftAndBack() {
+            states.inFront(false)
+            states.inFront(true)
+        }
+
+        fun assertInStep() {
+            assertTrue(engine.isHeard, "heard")
+            val at = assertNotNull(place, "the Camp's place")
+            assertEquals(refs[HASHES.indexOf(at.hash)].path, playing)
+            assertTrue(abs(engine.positionMs - at.positionMs) < CORRECT_FROM_MS, "${engine.positionMs} at ${at.positionMs}")
+            assertEquals(1f, engine.campGain)
+        }
+    }
+
+    private fun TestScope.sim() = CampSim(this, listOf("wren", "kit"), iphones = setOf("kit"), lengths = playing.queue.associate { (song, ref) -> ref to song.durationMs }, own = setOf("kit"))
+        .also { it["wren"].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
+
+    /** Kit's iPhone, invited to Wren's Camp. */
+    private suspend fun TestScope.invited(has: List<Int> = refs.indices.toList()): IPhone {
+        val sim = sim()
+        sim["wren"].player.now = playing
+        assertTrue(sim["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        return IPhone(this, sim, has)
+    }
+
+    private suspend fun IPhone.joins() = assertTrue(camp.join(sim["wren"].view.campId!!))
+
+    /** Kit's iPhone listening for 15 s. */
+    private suspend fun TestScope.listening(): IPhone = invited().also {
+        it.joins()
+        wait(15_000)
+        it.assertInStep()
+    }
+
+    /** Listening in the background, then paused for everyone for a minute. */
+    private suspend fun TestScope.pausedInBackground(): IPhone = listening().also {
+        it.states.inFront(false)
+        wait(5_000)
+        it.assertInStep()
+        it.sim["wren"].camp.control(CampAction.PAUSE)
+        wait(60_000)
+        assertFalse(it.engine.playWhenReady)
+        assertEquals(CampPhase.LISTENING, it.camp.view.value.phase)
+    }
+
+    @Test
+    fun `a tap on Join plays the Camp's song in step over another app's sound`() = runTest {
+        val kit = invited()
+        kit.leftAndBack()
+        kit.others = true
+        kit.joins()
+        wait(15_000)
+        kit.assertInStep()
+        assertTrue(kit.slot.following)
+        assertEquals(kit.camp.view.value.campId, assertNotNull(kit.slot.liveCamp.value))
+        assertNotNull(kit.slot.speed.value)
+    }
+
+    @Test
+    fun `a tap on Rejoin plays the Camp's song in step over another app's sound`() = runTest {
+        val kit = listening()
+        kit.states.pause()
+        wait(2_000)
+        assertEquals(StepOut.PAUSED, kit.camp.view.value.away)
+        kit.leftAndBack()
+        kit.others = true
+        kit.camp.rejoin()
+        wait(15_000)
+        kit.assertInStep()
+        assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+    }
+
+    @Test
+    fun `a Play from the lock screen is back in step and lets the Camp stop no other app later`() = runTest {
+        val kit = listening()
+        kit.states.pause()
+        wait(2_000)
+        kit.states.inFront(false)
+        kit.states.play()
+        wait(15_000)
+        kit.assertInStep()
+        kit.sim["wren"].camp.control(CampAction.PAUSE)
+        wait(5_000)
+        kit.others = true
+        kit.sim["wren"].camp.control(CampAction.PLAY)
+        wait(15_000)
+        assertTrue(kit.others)
+        assertFalse(kit.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a Camp started here hosts the song playing and its Resume plays over another app's sound`() = runTest {
+        val kit = IPhone(this, sim())
+        kit.playsOwn()
+        kit.leftAndBack()
+        assertTrue(kit.camp.start(listOf("f-wren"), CampSettings()))
+        wait(10_000)
+        kit.assertInStep()
+        assertEquals(CampPhase.HOSTING, kit.camp.view.value.phase)
+        assertEquals(refs[0].path, kit.playing)
+        kit.camp.control(CampAction.PAUSE)
+        wait(3_000)
+        assertFalse(kit.engine.playWhenReady)
+        kit.others = true
+        kit.camp.control(CampAction.PLAY)
+        wait(10_000)
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `a Camp started while paused plays`() = runTest {
+        val kit = IPhone(this, sim())
+        kit.playsOwn()
+        kit.states.pause()
+        wait(1_000)
+        assertTrue(kit.camp.start(listOf("f-wren"), CampSettings()))
+        wait(10_000)
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `a new output's longer way to the ear is no slip for its first two seconds and is then taken back`() = runTest {
+        val kit = listening()
+        kit.graph.pathDelayUs = 240_000
+        kit.states.outputChanged(lost = false)
+        repeat(19) {
+            wait(100)
+            assertEquals(1f, kit.engine.speed, "after ${it * 100 + 100} ms")
+        }
+        wait(20_000)
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `leaving the Camp plays on outside it at the song's own speed`() = runTest {
+        val kit = listening()
+        kit.camp.leave()
+        wait(1_000)
+        assertNull(kit.slot.liveCamp.value)
+        assertNull(kit.slot.speed.value)
+        assertFalse(kit.slot.following)
+        assertTrue(kit.engine.isHeard)
+        assertEquals(1f, kit.engine.speed)
+        assertEquals(1f, kit.engine.campGain)
+    }
+
+    @Test
+    fun `the host's End lets the player go`() = runTest {
+        val kit = listening()
+        kit.sim["wren"].camp.end()
+        wait(1_000)
+        assertNull(kit.slot.liveCamp.value)
+        assertFalse(kit.slot.following)
+        assertTrue(kit.engine.isHeard)
+    }
+
+    @Test
+    fun `with no network the Camp's song plays on and once back the host's Next is caught up`() = runTest {
+        val kit = listening()
+        kit.link.online = false
+        wait(10_000)
+        kit.assertInStep()
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        wait(10_000)
+        assertEquals(refs[0].path, kit.playing)
+        assertTrue(kit.engine.isHeard)
+        kit.link.online = true
+        wait(40_000)
+        assertEquals(refs[1].path, kit.playing)
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `paused for everyone in the background KJB runs on in silence and the Resume is heard in step`() = runTest {
+        val kit = pausedInBackground()
+        assertTrue(kit.graph.running)
+        assertEquals(0, kit.given)
+        assertFalse(kit.tasked)
+        kit.sim["wren"].camp.control(CampAction.PLAY)
+        wait(15_000)
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `a Camp that ends while held in the background lets KJB rest and gives the session back`() = runTest {
+        val kit = pausedInBackground()
+        kit.sim["wren"].camp.end()
+        wait(5_000)
+        assertFalse(kit.graph.running)
+        assertEquals(1, kit.given)
+        assertFalse(kit.tasked)
+    }
+
+    @Test
+    fun `back in front a held Camp needs no silence and no new line`() = runTest {
+        val kit = pausedInBackground()
+        assertTrue(kit.graph.running)
+        kit.states.inFront(true)
+        assertFalse(kit.graph.running)
+        wait(1_000)
+        assertFalse("drop" in kit.link.thawCalls)
+    }
+
+    @Test
+    fun `back in front after another app's sound let KJB sleep the Camp's line is made anew`() = runTest {
+        val kit = listening()
+        kit.sim["wren"].camp.control(CampAction.PAUSE)
+        wait(5_000)
+        kit.others = true
+        kit.states.inFront(false)
+        wait(5_000)
+        assertFalse(kit.graph.running)
+        assertEquals(1, kit.given)
+        assertFalse("drop" in kit.link.thawCalls)
+        kit.states.inFront(true)
+        wait(1_000)
+        assertTrue("drop" in kit.link.thawCalls)
+    }
+
+    @Test
+    fun `a member's own Pause in the background is held to the cap and then leaves the Camp`() = runTest {
+        val kit = listening()
+        kit.states.inFront(false)
+        kit.states.pause()
+        wait(CampDriver.HOLD_CAP_MS - 10_000)
+        assertEquals(CampPhase.STEPPED_OUT, kit.camp.view.value.phase)
+        assertTrue(kit.graph.running)
+        wait(20_000)
+        assertEquals(CampPhase.LEFT, kit.camp.view.value.phase)
+        assertFalse(kit.graph.running)
+        assertEquals(1, kit.given)
+    }
+
+    @Test
+    fun `a Camp's song this iPhone has not is filled with another by its artist`() = runTest {
+        val kit = invited(has = listOf(2, 3))
+        kit.joins()
+        wait(30_000)
+        assertTrue(kit.camp.view.value.filling)
+        assertTrue(kit.engine.isHeard)
+        assertTrue(kit.playing in listOf(refs[2].path, refs[3].path), "${kit.playing}")
+    }
+
+    @Test
+    fun `the Camp reads the song playing with its place and the songs after it`() = runTest {
+        val kit = IPhone(this, sim())
+        assertNull(kit.slot.playing())
+        kit.playsOwn()
+        val now = assertNotNull(kit.slot.playing())
+        assertEquals("h-lantern", now.hash)
+        assertEquals(lantern.title, now.song.title)
+        assertEquals(kit.engine.positionMs, now.positionMs)
+        assertTrue(now.playing)
+        assertFalse(now.buffering || now.held || now.away || now.favourite)
+        assertEquals(HASHES.drop(1), now.next.map { it.hash })
+        assertEquals(listOf(true, false, false), now.next.map { it.favourite })
+        assertEquals(refs, now.queue.map { it.second })
+        assertEquals(0, now.at)
+    }
+
+    @Test
+    fun `a song's copy here is the same audio or another version of it and none is known before the library is read`() = runTest {
+        val kit = IPhone(this, sim())
+        assertEquals(CampCopy(same = refs[0]), kit.slot.copy(lantern, "h-lantern"))
+        assertEquals(CampCopy(other = refs[0]), kit.slot.copy(lantern, "h-other"))
+        assertEquals(CampCopy(), kit.slot.copy(CardSong("Glass Kite", "Rook", null, 180_000), "h-kite"))
+        assertEquals(CampSong(Messages.song(kit.songs[1]), "h-bell", favourite = true), kit.slot.campSong(refs[1]))
+        kit.library.value = null
+        assertNull(kit.slot.copy(lantern, "h-lantern"))
+        assertNull(kit.slot.campSong(refs[1]))
+        assertNull(kit.slot.playing())
+    }
+
+    @Test
+    fun `a Camp's songs still to come go after the song playing or are kept in Recent`() = runTest {
+        val kit = IPhone(this, sim())
+        kit.core.change { it.play(refs.take(1), 0, QueueSource(SourceKind.SONGS, "songs", ""), kit.core.now()).book }
+        kit.slot.endWith(refs.take(3))
+        runCurrent()
+        assertEquals(refs.take(3), kit.core.book.value.current?.items?.map { it.song })
+        kit.slot.keep("c1", "Wren", refs.drop(2))
+        runCurrent()
+        val book = kit.core.book.value
+        assertEquals(refs.take(3), book.current?.items?.map { it.song })
+        val kept = assertNotNull(book.queues.firstOrNull { it.source == QueueSource(SourceKind.CAMP, "c1", "Wren") })
+        assertEquals(refs.drop(2), kept.items.map { it.song })
+        assertTrue(kept.id in book.recent)
+    }
+
+    private companion object {
+        /** Each of [refs]' audio. */
+        val HASHES: List<String> = listOf("h-lantern", "h-bell", "h-kettle", "h-whistle")
+    }
+}
