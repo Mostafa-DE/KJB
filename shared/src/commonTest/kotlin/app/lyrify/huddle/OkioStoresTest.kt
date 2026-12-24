@@ -61,15 +61,15 @@ class OkioStoresTest {
         override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
     }
 
-    /** A phone with no room left while [full]: its files open, and no write to them works. */
-    private inner class Full(var full: Boolean = true) : ForwardingFileSystem(files) {
+    /** A phone with no room left while [full]: its files open, and no write to them works, or only the flush says so ([atFlush]). */
+    private inner class Full(var full: Boolean = true, private val atFlush: Boolean = false) : ForwardingFileSystem(files) {
         override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle {
             val handle = super.openReadWrite(file, mustCreate, mustExist)
             return object : FileHandle(handle.readWrite) {
                 override fun protectedRead(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) = handle.read(fileOffset, array, arrayOffset, byteCount)
                 override fun protectedWrite(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) =
-                    if (full) throw IOException("no room") else handle.write(fileOffset, array, arrayOffset, byteCount)
-                override fun protectedFlush() = handle.flush()
+                    if (full && !atFlush) throw IOException("no room") else handle.write(fileOffset, array, arrayOffset, byteCount)
+                override fun protectedFlush() = if (full && atFlush) throw IOException("no room") else handle.flush()
                 override fun protectedResize(size: Long) = handle.resize(size)
                 override fun protectedSize() = handle.size()
                 override fun protectedClose() = handle.close()
@@ -176,6 +176,7 @@ class OkioStoresTest {
         assertEquals(emptyList(), files.list(checkNotNull(file.parent)))
     }
 
+    /** Holds what a start over does to the file. It passes with the sync at the move too, so it does not prove the close. */
     @Test
     fun `starting over from an unreadable huddle_json leaves it until the new one is on storage`() = runTest {
         write(file, "not huddle")
@@ -199,11 +200,23 @@ class OkioStoresTest {
         val store = store(fileSystem = phone, sync = { synced.update { it + 1 } })
         assertFalse(store.change { it.copy(name = "Auk") })
         assertEquals(0, synced.value)
+        assertEquals(wren, store.state.first())
         assertEquals(HuddleJson.encode(wren), files.read(file) { readUtf8() })
 
         phone.full = false
         assertTrue(store.change { it.copy(name = "Kit") })
         assertEquals(1, synced.value)
+    }
+
+    @Test
+    fun `a huddle_json whose flush fails is a failed write and is not synced either`() = runBlocking {
+        write(file, HuddleJson.encode(wren))
+        val synced = MutableStateFlow(0)
+        val store = store(fileSystem = Full(atFlush = true), sync = { synced.update { it + 1 } })
+        assertFalse(store.change { it.copy(name = "Auk") })
+        assertEquals(0, synced.value)
+        assertEquals(wren, store.state.first())
+        assertEquals(HuddleJson.encode(wren), files.read(file) { readUtf8() })
     }
 
     /** What a screen gets. It may miss a state shown for a moment only; the first() above does not. */
