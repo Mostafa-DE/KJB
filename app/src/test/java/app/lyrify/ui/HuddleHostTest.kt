@@ -821,7 +821,9 @@ class HuddleHostTest {
     @Test
     fun withoutThePlayerACardsSheetStillGetsASongNotHereAndAsksAboutAnotherCopy() {
         // U2h-c council r1: neither needs the player nor Send, so the sheet keeps its buttons.
-        val file = SongFile("h-tide", "mp3", "file-tide", "host", 4_000_000, 1, Long.MAX_VALUE)
+        // The history keeps a card's file only with an id as phones make them and the parts its size takes (Messages.cardOf).
+        val file = SongFile("h-tide", "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "host", 4_000_000, 4, Long.MAX_VALUE)
+        val matcher = MutableStateFlow(cardMatcher(emptyList()))
         val cards = MutableStateFlow(emptyMap<String, IncomingFile>())
         val done = mutableListOf<String>()
         runBlocking {
@@ -833,7 +835,7 @@ class HuddleHostTest {
                 graph = { app ->
                     object : UiGraph by app {
                         override val features = app.features.copy(player = false, sendSongs = false)
-                        override val cardMatcher = MutableStateFlow(cardMatcher(emptyList()))
+                        override val cardMatcher = matcher
                         override val songFiles = object : SongFilesPort by app.songFiles {
                             override val cards = cards
                             override suspend fun getCopy(friendId: String, song: CardSong): Boolean = true.also { done += "copy" }
@@ -850,20 +852,23 @@ class HuddleHostTest {
         showing(copy)
         compose.onNodeWithText(copy).performClick()
         compose.waitForIdle()
+        // Another copy of it is here by now, so the sheet asks about theirs.
+        matcher.value = cardMatcher(listOf(tide))
         cards.value = mapOf(file.fileId to IncomingFile(file.fileId, wren.id, tideCard, file, FileStage.OTHER_COPY))
         showing(get)
         for (button in listOf(no, get)) {
             compose.onNodeWithText(button).performClick()
             compose.waitForIdle()
         }
-        assertEquals(listOf("copy", "no file-tide", "get file-tide"), done)
+        assertEquals(listOf("copy", "no ${file.fileId}", "get ${file.fileId}"), done)
     }
 
     @Test
     fun aCardsSheetWithNoButtonLeavesNoRoomForOne() {
-        // U2h-a council r3 nit 6: a song still matched, and an album, on a phone with neither the player nor Send. With both,
-        // a song's Play has its 52 dp place, an album Send back, over the 24 dp round them.
+        // U2h-a council r3 nit 6: a song still matched, one found, and an album, on a phone with neither the player nor Send.
+        // With them, a song's Play has its 52 dp place, an album Send back, over the 24 dp round them.
         var withBoth by mutableStateOf(true)
+        val matcher = MutableStateFlow<CardMatcher?>(null)
         var id by mutableStateOf("c-tide")
         val now = System.currentTimeMillis()
         runBlocking {
@@ -874,20 +879,21 @@ class HuddleHostTest {
             Shell(
                 graph = { app ->
                     object : UiGraph by app {
-                        override val features get() = app.features.copy(player = withBoth, sendSongs = withBoth)
-                        override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
+                        override val features get() = app.features.copy(player = withBoth, sendSongs = withBoth && id == "c-album")
+                        override val cardMatcher = matcher
                     }
                 },
             ) { ReceivedHost(id, onPlayer = {}, onSendBack = {}, onClose = {}) }
         }
         fun top() = compose.waitForIdle().let { compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y }
-        for ((card, words) in listOf("c-tide" to tideCard.title, "c-album" to "Made-up Reef")) {
+        for ((card, words, here) in listOf(Triple("c-tide", tideCard.title, null), Triple("c-tide", tideCard.title, cardMatcher(listOf(tide))), Triple("c-album", "Made-up Reef", null))) {
             withBoth = true
             id = card
+            matcher.value = here
             showing(words)
             val offered = top()
             withBoth = false
-            assertEquals(card, with(compose.density) { (52.dp + 24.dp).toPx() }, top() - offered, 1f)
+            assertEquals("$card, here: ${here != null}", with(compose.density) { (52.dp + 24.dp).toPx() }, top() - offered, 1f)
         }
     }
 
