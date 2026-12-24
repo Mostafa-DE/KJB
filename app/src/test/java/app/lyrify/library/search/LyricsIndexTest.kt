@@ -4,6 +4,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
+import app.lyrify.lyrics.LrcFormat
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,6 +67,16 @@ class LyricsIndexTest {
         val lines = lrcLines("[00:01]First\n[00:02.5]Second\n[00:03.05]Third\n[00:04.005]Fourth\n[00:05:50]Fifth\n[02:03.4]Sixth\n")
 
         assertEquals(listOf(1_000L, 2_500L, 3_050L, 4_005L, 5_500L, 123_400L), lines.map { it.timeMs })
+    }
+
+    @Test
+    fun `a line has the time the player shows it at, whatever hidden characters stand before, between and in its timestamps`() {
+        val lrc = "\u200F[00:12.00]Harbour lights\n[00:05.00]\u200B[00:02.00]Paper boats\n[00:0\u200B3.00]Hold the line\n\uFEFF[00:04.00]Low\u200Band bright\n[00:06.00]Salt\troad\n"
+
+        val lines = lrcLines(lrc)
+        assertEquals(listOf(2_000L, 3_000L, 4_000L, 6_000L, 12_000L), lines.map { it.timeMs })
+        assertEquals(listOf("paper boats", "hold the line", "lowand bright", "salt road", "harbour lights"), lines.map { it.folded })
+        assertEquals(LrcFormat.parseLrclib(lrc).map { it.timeMs }.filter { it != 5_000L }, lines.map { it.timeMs })
     }
 
     @Test
