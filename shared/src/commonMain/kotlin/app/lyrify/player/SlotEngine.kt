@@ -263,7 +263,8 @@ class SlotEngine(
 
     /**
      * The song goes on from the place last heard, after the phone stopped the graph (a call, a new output): up to a tick's
-     * time of it is heard twice, none is skipped. Nothing while paused, or once the queue ended.
+     * time of it is heard twice, none is skipped; just after a gapless start, the last of the song before may be, no more than
+     * the path's delay. Nothing while paused, or once the queue ended.
      */
     fun playAgain() = entry {
         promoteIfStarted()
@@ -275,6 +276,9 @@ class SlotEngine(
 
     /** Whether the graph renders ([NodeGraph.running]). */
     val running: Boolean get() = graph.running
+
+    /** Just after a start: asked to play a song it opened, and the graph did not start. */
+    val stalled: Boolean get() = playWhenReady && current != null && !graph.running
 
     /** While the phone holds the sound (a call), nothing starts: a seek, a song chosen or an edit moves the place alone. */
     var suppressed: Boolean = false

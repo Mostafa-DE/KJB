@@ -4,11 +4,13 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
 import app.lyrify.library.song
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /** What the iPhone's notices do to the real [SlotEngine] over a fake graph, a fake phone and a clock run by hand. Made-up names only. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -17,12 +19,20 @@ class PhoneStatesTest {
     private val asked = mutableListOf<String>()
 
     private inner class FakePhone : Phone {
-        /** Nothing else holds the sound. */
+        /** iOS lets KJB take the sound: also while [othersSound], whose sound then stops, and in some calls. */
         var free = true
+        override var othersSound = false
         override var output = OutputKey(OutputKind.WIRED)
         override var taskLeftMs = 30_000L
 
-        override fun activate(): Boolean = free.also { asked += "activate $it" }
+        /** How long iOS keeps each start. */
+        var startsInMs = 0L
+
+        override fun activate(): Boolean = free.also {
+            asked += "activate $it"
+            keptMs += startsInMs
+            if (it) othersSound = false
+        }
 
         override fun deactivate() {
             asked += "deactivate, engine running ${engine.running}"
@@ -37,32 +47,83 @@ class PhoneStatesTest {
         }
     }
 
+    /** Its silent sound, started and stopped, joins [asked]. */
+    private inner class FakeCamp : CampHold {
+        override var holds = false
+        override var spareMs = PhoneStates.TASK_SPARE_MS
+        var front = true
+        var starts = true
+        private var sounds = false
+
+        /** A host's last jobs take this long; null with no Camp. */
+        var jobsMs: Long? = null
+
+        override fun front(on: Boolean) {
+            front = on
+        }
+
+        override fun start(): Boolean {
+            if (!sounds) asked += "silence starts $starts"
+            sounds = starts
+            return sounds
+        }
+
+        override fun stop() {
+            if (sounds) asked += "silence stops"
+            sounds = false
+        }
+
+        override suspend fun callOutlived() {
+            val lastMs = jobsMs ?: return
+            asked += "last jobs"
+            delay(lastMs)
+            asked += "last jobs done"
+        }
+    }
+
     private val items = (1..2).map { Projected(it.toLong(), song("Music/Harbour Glass/0$it Paper Lantern $it.flac", album = "Harbour Glass", track = it, durationMs = 180_000)) }
     private val graph = SlotEngineTest.FakeNodeGraph().apply { items.forEach { formats[it.song.path] = SongFormat(48_000, 180 * 48_000L) } }
-    private val engine = SlotEngine(graph, object : SlotListener {})
+    private val engine: SlotEngine = SlotEngine(graph, object : SlotListener {
+        /** As IosPlayerGraph's is to tell each pause the player makes itself (I3f). */
+        override fun onEnded() = states.pause()
+
+        override fun onError(error: SlotError, next: Int) {
+            if (!engine.playWhenReady) states.pause()
+        }
+    }, following = { following })
     private val phone = FakePhone()
+    private val camp = FakeCamp()
     private val time = TestScope()
+
+    /** The clock went on this much more than KJB's waits: a slow start, or KJB suspended. */
+    private var keptMs = 0L
     private val logged = mutableListOf<String>()
     private var refusals = 0
-    private var rebuilt = 0
 
-    /** How long KJB was suspended: the clock went on, its waits did not. */
-    private var asleepMs = 0L
+    /** A live Camp's follower drives the player. */
+    private var following = false
+    private var rebuilt = 0
+    private var newGraph = graph
+
+    /** What iOS tells while a start still runs. */
+    private var inStart = {}
     private val states = PhoneStates(
         engine,
         phone,
         time.backgroundScope,
-        player = engine::setPlayWhenReady,
+        player = {
+            engine.setPlayWhenReady(it)
+            if (it) inStart()
+        },
         rebuild = {
             rebuilt++
-            engine.replace(SlotEngineTest.FakeNodeGraph().apply {
-                formats += graph.formats
-                running = false
-            })
+            newGraph = SlotEngineTest.FakeNodeGraph().apply { formats += graph.formats }
+            engine.replace(newGraph)
         },
         refused = { refusals++ },
-        nowMs = { time.testScheduler.currentTime + asleepMs },
+        nowMs = { time.testScheduler.currentTime + keptMs },
         log = { logged += it },
+        camp = camp,
     )
 
     private fun after(ms: Long) {
@@ -91,6 +152,8 @@ class PhoneStatesTest {
         asked.clear()
     }
 
+    private val activations: List<String> get() = asked.filter { it.startsWith("activate") }
+
     private val starts: List<String> get() = graph.calls.filter { it.startsWith("schedule 0") }
 
     private fun startAt(ms: Long) = "schedule 0 01 from ${ms * 48}"
@@ -98,11 +161,13 @@ class PhoneStatesTest {
     private fun call() {
         graph.stopItself()
         phone.free = false
+        phone.othersSound = true
         states.interruptionBegan(outputLost = false)
     }
 
     private fun callEnds(mayResume: Boolean = true) {
         phone.free = true
+        phone.othersSound = false
         states.interruptionEnded(mayResume)
     }
 
@@ -168,7 +233,7 @@ class PhoneStatesTest {
     fun `songs that come once KJB was suspended in a Play's wait stay silent`() {
         states.play()
         after(1_000)
-        asleepMs = 3 * 60 * 60_000
+        keptMs = 3 * 60 * 60_000
         engine.load(items, 0, 0)
         after(60_000)
         assertFalse(engine.playWhenReady, "started by itself")
@@ -250,20 +315,349 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `back in front with no end told KJB stays paused once the sound is free and held while it is not`() {
+    fun `back in front with no end told KJB is held while something else sounds and paused once nothing does and an end told then plays on`() {
         playing()
         call()
         states.inFront(false)
         states.inFront(true)
         assertTrue(states.suppressed)
-        phone.free = true
+        phone.othersSound = false
         states.inFront(false)
         states.inFront(true)
         assertPaused(PausedBy.PHONE)
-        // The mark is gone: an end told late plays nothing.
-        callEnds()
-        assertPaused(PausedBy.PHONE)
         assertEquals(emptyList(), starts)
+        assertEquals(emptyList(), activations)
+        callEnds()
+        assertEquals(listOf(startAt(100_000)), starts)
+        assertTrue(engine.playWhenReady)
+    }
+
+    @Test
+    fun `opening KJB takes the sound from no other app that interrupted it`() {
+        playing()
+        states.inFront(false)
+        call()
+        phone.free = true
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+        after(1_000)
+        assertPaused(PausedBy.PHONE)
+        states.inFront(true)
+        assertEquals(emptyList(), activations)
+        assertTrue(phone.othersSound)
+        assertPaused(PausedBy.PHONE)
+    }
+
+    @Test
+    fun `opening KJB in a call that lets it take the sound takes none and the call's end plays on`() {
+        playing()
+        call()
+        phone.free = true
+        states.inFront(false)
+        states.inFront(true)
+        assertEquals(emptyList(), activations)
+        assertTrue(states.suppressed)
+        callEnds()
+        assertEquals(listOf(startAt(100_000)), starts)
+    }
+
+    @Test
+    fun `an engine iOS stops for a new output just as a call's end starts it plays on after the wait`() {
+        playing()
+        call()
+        graph.refuses = true
+        callEnds()
+        graph.refuses = false
+        states.configurationChanged()
+        after(1_000)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(listOf(startAt(100_000), startAt(100_000)), starts)
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `an engine iOS stops for a new output just as a Play starts it plays on after the wait and a Pause in the wait stays`() {
+        playing()
+        states.pause()
+        forget()
+        graph.refuses = true
+        states.play()
+        graph.refuses = false
+        states.configurationChanged()
+        assertTrue(engine.playWhenReady)
+        after(PhoneStates.SETTLE_MS - 1)
+        assertEquals(1, starts.size)
+        after(1)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(listOf(startAt(100_000), startAt(100_000)), starts)
+
+        states.pause()
+        forget()
+        graph.refuses = true
+        states.play()
+        graph.refuses = false
+        states.pause()
+        after(1_000)
+        assertPaused(PausedBy.USER)
+        assertEquals(1, starts.size)
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a second new output in the start after the first one's wait gets a wait of its own`() {
+        playing()
+        graph.refuses = true
+        configurationChanges()
+        after(PhoneStates.SETTLE_MS)
+        assertEquals(1, starts.size)
+        graph.refuses = false
+        states.configurationChanged()
+        after(1_000)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(listOf(startAt(100_000), startAt(100_000)), starts)
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a start in the background that needs a second try keeps the task till it plays`() {
+        playing()
+        states.pause()
+        states.inFront(false)
+        after(1_000)
+        forget()
+        graph.refuses = true
+        states.play()
+        assertEquals(listOf("activate true", "task begins"), asked)
+        graph.refuses = false
+        after(1_000)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(listOf("activate true", "task begins", "activate true", "task ends"), asked)
+
+        // A call's own task goes on into the wait.
+        forget()
+        call()
+        graph.refuses = true
+        callEnds()
+        graph.refuses = false
+        after(1_000)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(listOf("task begins", "activate true", "activate true", "task ends"), asked)
+    }
+
+    @Test
+    fun `an engine dead for good after a call or at a Play is tried three times more and paused at the place with one line logged and the session given back`() {
+        playing()
+        call()
+        graph.refuses = true
+        callEnds()
+        after(60_000)
+        assertPaused(PausedBy.PHONE)
+        assertEquals(1 + PhoneStates.MAX_STARTS, starts.size)
+        assertEquals(1, logged.size)
+
+        states.inFront(false)
+        after(1_000)
+        forget()
+        states.play()
+        after(60_000)
+        assertPaused(PausedBy.PHONE)
+        assertEquals(1 + PhoneStates.MAX_STARTS, starts.size)
+        assertEquals(2, logged.size)
+        assertEquals(0, refusals)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked.filter { !it.startsWith("activate") })
+    }
+
+    @Test
+    fun `a new output after a start that played has all its tries however many the start took`() {
+        for (start in listOf({ callEnds() }, { states.play() })) {
+            playing()
+            call()
+            phone.free = true
+            graph.refuses = true
+            start()
+            after(2 * PhoneStates.SETTLE_MS)
+            graph.refuses = false
+            after(PhoneStates.SETTLE_MS)
+            assertTrue(engine.running)
+            assertEquals(1 + PhoneStates.MAX_STARTS, starts.size)
+
+            graph.refuses = true
+            configurationChanges()
+            after(2 * PhoneStates.SETTLE_MS)
+            graph.refuses = false
+            after(PhoneStates.SETTLE_MS)
+            assertTrue(engine.playWhenReady && engine.running)
+            assertEquals(1 + 2 * PhoneStates.MAX_STARTS, starts.size)
+            assertEquals(emptyList(), logged)
+        }
+    }
+
+    @Test
+    fun `starts that iOS stops as soon as they play end too however long each takes and however many fail between them`() {
+        for (tookMs in listOf(5_000L, 0L)) for (failed in 0 until PhoneStates.MAX_STARTS) {
+            phone.startsInMs = tookMs
+            logged.clear()
+            playing()
+            repeat(PhoneStates.MAX_STARTS + 1) {
+                graph.refuses = failed > 0
+                configurationChanges()
+                after(failed * PhoneStates.SETTLE_MS)
+                graph.refuses = false
+                after(PhoneStates.SETTLE_MS)
+            }
+            assertPaused(PausedBy.PHONE)
+            assertEquals(PhoneStates.MAX_STARTS * (failed + 1), starts.size)
+            assertEquals(1, logged.size)
+        }
+    }
+
+    @Test
+    fun `a wait that ends starts no player paused in it and gives the session back in the background`() {
+        playing()
+        configurationChanges()
+        engine.setPlayWhenReady(false)
+        after(1_000)
+        assertFalse(engine.playWhenReady)
+        assertEquals(emptyList(), starts)
+        assertEquals(emptyList(), asked)
+
+        playing()
+        states.inFront(false)
+        configurationChanges()
+        engine.setPlayWhenReady(false)
+        after(1_000)
+        assertEquals(emptyList(), starts)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a new output told while the start it stops still runs leaves one wait that a call ends`() {
+        playing()
+        states.pause()
+        forget()
+        graph.refuses = true
+        inStart = { states.configurationChanged() }
+        states.play()
+        inStart = {}
+        call()
+        after(1_000)
+        assertTrue(states.suppressed)
+        assertEquals(listOf("activate true"), asked)
+        assertEquals(1, starts.size)
+    }
+
+    @Test
+    fun `the front lost in the wait after a start that failed begins the task that keeps KJB going to the next try`() {
+        for (start in listOf({ callEnds() }, { states.play() })) {
+            playing()
+            call()
+            phone.free = true
+            graph.refuses = true
+            start()
+            graph.refuses = false
+            after(100)
+            states.inFront(false)
+            assertEquals(listOf("activate true", "task begins"), asked)
+            after(1_000)
+            assertEquals(listOf("activate true", "task begins", "activate true", "task ends"), asked)
+            assertTrue(engine.playWhenReady && engine.running)
+            states.inFront(true)
+        }
+    }
+
+    @Test
+    fun `a song no one can read that stops the player in the background gives the session back`() {
+        playing()
+        states.inFront(false)
+        graph.formats.clear()
+        engine.seek(1, 0)
+        after(1_000)
+        assertFalse(engine.playWhenReady)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+    }
+
+    @Test
+    fun `starts that fail after seconds each end too`() {
+        playing()
+        graph.refuses = true
+        phone.startsInMs = 5_000
+        configurationChanges()
+        after(60_000)
+        assertPaused(PausedBy.PHONE)
+        assertEquals(PhoneStates.MAX_STARTS, starts.size)
+        assertEquals(1, logged.size)
+    }
+
+    @Test
+    fun `a call's end and a Play have their own tries whatever new outputs took before them`() {
+        for (start in listOf({ callEnds() }, { states.play() })) {
+            playing()
+            repeat(PhoneStates.MAX_STARTS) {
+                configurationChanges()
+                after(1_000)
+            }
+            call()
+            phone.free = true
+            graph.refuses = true
+            start()
+            graph.refuses = false
+            after(1_000)
+            assertTrue(engine.playWhenReady && engine.running)
+            configurationChanges()
+            after(1_000)
+            assertTrue(engine.playWhenReady && engine.running)
+        }
+    }
+
+    @Test
+    fun `a start that waits for the Camp's next song stays asked to play`() {
+        val formats = graph.formats.toMap()
+        for (start in listOf({ configurationChanges() }, { call(); callEnds() }, { states.pause(); states.play() })) {
+            graph.formats += formats
+            following = false
+            playing()
+            following = true
+            graph.formats.clear()
+            start()
+            after(1_000)
+            assertEquals(listOf("activate true"), asked)
+            assertTrue(engine.playWhenReady)
+            assertEquals(emptyList(), logged)
+        }
+    }
+
+    @Test
+    fun `a pause the player made itself and told gives the session back and no call's end undoes it`() {
+        playing()
+        states.inFront(false)
+        engine.setPlayWhenReady(false)
+        states.pause()
+        after(1_000)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+
+        states.inFront(true)
+        playing()
+        call()
+        engine.setPlayWhenReady(false)
+        states.pause()
+        callEnds()
+        after(1_000)
+        assertPaused(PausedBy.USER)
+        assertEquals(emptyList(), starts)
+    }
+
+    @Test
+    fun `a Play in the background that ends the queue at once keeps the task till the session is back`() {
+        playing()
+        states.pause()
+        states.inFront(false)
+        after(1_000)
+        forget()
+        engine.seek(1, 180_000)
+        states.play()
+        after(1_000)
+        assertFalse(engine.playWhenReady)
+        assertEquals(listOf("activate true", "task begins", "deactivate, engine running false", "task ends"), asked)
     }
 
     @Test
@@ -391,6 +785,44 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a seek that starts the engine in the wait in the background ends the task`() {
+        playing()
+        states.inFront(false)
+        configurationChanges()
+        after(100)
+        engine.seek(0, 30_000)
+        after(1_000)
+        assertEquals(listOf(startAt(30_000)), starts)
+        assertEquals(listOf("task begins", "task ends"), asked)
+    }
+
+    @Test
+    fun `the front lost in the wait after a configuration change begins the task that keeps KJB going to its start`() {
+        playing()
+        configurationChanges()
+        after(100)
+        states.inFront(false)
+        assertEquals(listOf("task begins"), asked)
+        after(1_000)
+        assertEquals(listOf("task begins", "activate true", "task ends"), asked)
+        assertEquals(listOf(startAt(100_000)), starts)
+
+        // Back in front in the wait: the start comes all the same.
+        states.inFront(true)
+        forget()
+        configurationChanges()
+        states.inFront(false)
+        after(100)
+        states.inFront(true)
+        assertEquals(listOf("task begins", "task ends"), asked)
+        // And lost again in the same wait.
+        states.inFront(false)
+        after(1_000)
+        assertEquals(listOf("task begins", "task ends", "task begins", "activate true", "task ends"), asked)
+        assertEquals(1, starts.size)
+    }
+
+    @Test
     fun `headphones out after several notices of one configuration change stays silent`() {
         playing()
         configurationChanges()
@@ -448,7 +880,6 @@ class PhoneStatesTest {
             after(1_000)
             assertEquals(listOf(startAt(100_000)), starts)
             assertTrue(engine.playWhenReady)
-            after(PhoneStates.STARTS_IN_MS)
         }
 
         phone.output = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
@@ -467,11 +898,11 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `three starts in five seconds are the most and the fourth pauses with one line logged`() {
+    fun `three starts in a row that iOS stops before they played a while are the most and the fourth stop pauses with one line logged`() {
         playing()
         repeat(3) {
             configurationChanges()
-            after(1_000)
+            after(PhoneStates.SETTLE_MS + PhoneStates.PLAYED_MS - 1)
         }
         assertEquals(3, starts.size)
         assertTrue(engine.playWhenReady)
@@ -482,25 +913,24 @@ class PhoneStatesTest {
         assertEquals(1, logged.size)
         assertEquals(0, refusals)
 
-        // Spread out, each plays on.
+        // Once each played a while, KJB plays on.
         playing()
-        after(PhoneStates.STARTS_IN_MS)
         repeat(5) {
             configurationChanges()
-            after(2_000)
+            after(PhoneStates.SETTLE_MS + PhoneStates.PLAYED_MS)
         }
         assertEquals(5, starts.size)
         assertTrue(engine.playWhenReady)
     }
 
     @Test
-    fun `a start after a configuration change that fails pauses at the place and tries no more`() {
+    fun `starts after a configuration change that all fail pause at the place and one the session refuses does at once`() {
         playing()
         graph.refuses = true
         configurationChanges()
-        after(5_000)
+        after(60_000)
         assertPaused(PausedBy.PHONE)
-        assertEquals(1, starts.size)
+        assertEquals(PhoneStates.MAX_STARTS, starts.size)
         assertEquals(1, logged.size)
 
         graph.refuses = false
@@ -526,6 +956,8 @@ class PhoneStatesTest {
             after(1_000)
             assertPaused(PausedBy.PHONE)
             assertEquals(emptyList(), starts)
+            states.play()
+            assertEquals(listOf(startAt(100_000)), newGraph.calls.filter { it.startsWith("schedule") })
             // The next round plays on the graph the test holds.
             engine.replace(graph)
         }
@@ -565,6 +997,52 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `the front told lost twice leaves no wait behind that takes the session from under a Play`() {
+        playing()
+        states.inFront(false)
+        states.pause()
+        states.inFront(false)
+        states.play()
+        after(5_000)
+        assertEquals(listOf("task begins", "activate true", "task ends"), asked)
+        assertTrue(engine.running)
+    }
+
+    @Test
+    fun `the front told lost twice in a call leaves no wait behind that pauses once it ended`() {
+        playing()
+        states.inFront(false)
+        call()
+        states.inFront(false)
+        callEnds()
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+        after(5_000)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(listOf("task begins", "activate true", "task ends"), asked)
+    }
+
+    @Test
+    fun `back in front in the wait for the last sound or a call's end nothing is given back or paused`() {
+        playing()
+        states.inFront(false)
+        states.pause()
+        after(engine.restInMs - 1)
+        states.inFront(true)
+        after(5_000)
+        assertEquals(listOf("task begins", "task ends"), asked)
+
+        playing()
+        states.inFront(false)
+        call()
+        after(1_000)
+        states.inFront(true)
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+        after(5_000)
+        assertTrue(states.suppressed)
+        assertEquals(listOf("task begins", "task ends"), asked)
+    }
+
+    @Test
     fun `a call in the background pauses for the phone before the task runs out and its end still plays on`() {
         // KJB left the front before the call, or in it.
         for (first in listOf(true, false)) {
@@ -598,5 +1076,550 @@ class PhoneStatesTest {
         after(1_000)
         assertEquals(listOf(startAt(100_000)), starts)
         assertEquals(listOf("task begins", "activate true", "task ends"), asked)
+    }
+
+    /** Paused with the Camp, KJB in the background: held. */
+    private fun held() {
+        phone.free = true
+        camp.holds = false
+        states.inFront(true)
+        playing()
+        states.campPause()
+        camp.holds = true
+        states.inFront(false)
+        assertEquals(listOf("activate true", "silence starts true"), asked)
+        forget()
+    }
+
+    @Test
+    fun `leaving the front while the Camp holds keeps the session and KJB running till the front or a Play`() {
+        held()
+        assertFalse(camp.front)
+        after(60_000)
+        assertEquals(emptyList(), asked)
+        states.inFront(true)
+        assertTrue(camp.front)
+        assertEquals(listOf("silence stops"), asked)
+
+        held()
+        assertTrue(states.campPlay())
+        assertEquals(listOf("activate true", "silence stops"), asked)
+        assertEquals(listOf(startAt(100_000)), starts)
+
+        // The silent sound does not start: as with no hold.
+        playing()
+        camp.starts = false
+        states.campPause()
+        after(1_000)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked.takeLast(3))
+    }
+
+    @Test
+    fun `a hold that begins in the background keeps the session a pause was about to give back`() {
+        playing()
+        states.inFront(false)
+        states.pause()
+        camp.holds = true
+        states.holdBegan()
+        after(5_000)
+        assertEquals(listOf("task begins", "activate true", "silence starts true", "task ends"), asked)
+        // In front nothing is to keep running.
+        states.inFront(true)
+        forget()
+        states.holdBegan()
+        assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `the hold's end in the background gives the session back once`() {
+        held()
+        camp.holds = false
+        states.holdEnded()
+        states.holdEnded()
+        after(5_000)
+        assertEquals(listOf("silence stops", "task begins", "deactivate, engine running false", "task ends"), asked)
+    }
+
+    @Test
+    fun `a call in a hold ends the silence and its end brings it back but plays nothing and without leave to resume KJB goes`() {
+        for (mayResume in listOf(true, false)) {
+            held()
+            call()
+            assertEquals(listOf("silence stops", "task begins"), asked)
+            states.holdBegan()
+            after(3_000)
+            callEnds(mayResume)
+            after(1_000)
+            val then = if (mayResume) listOf("activate true", "silence starts true") else listOf("deactivate, engine running false")
+            assertEquals(listOf("silence stops", "task begins") + then + "task ends", asked)
+            assertPaused(PausedBy.CAMP)
+        }
+        // Ten minutes of it, or KJB back in front in it, are no pause of the phone's either.
+        held()
+        states.inFront(true)
+        call()
+        after(FollowPort.SUPPRESS_LIMIT_MS + 1)
+        phone.othersSound = false
+        states.inFront(false)
+        states.inFront(true)
+        assertPaused(PausedBy.CAMP)
+        callEnds()
+        assertPaused(PausedBy.CAMP)
+        assertEquals(emptyList(), starts)
+    }
+    @Test
+    fun `a Camp paused in a call stays so after it and its own Play plays then`() {
+        playing()
+        call()
+        states.campPause()
+        assertFalse(states.campPlay())
+        assertEquals(0, refusals)
+        callEnds()
+        assertPaused(PausedBy.CAMP)
+        assertEquals(emptyList(), starts)
+        assertTrue(states.campPlay())
+        assertEquals(listOf(startAt(100_000)), starts)
+    }
+
+    @Test
+    fun `the Camp's Play takes no sound from a call iOS would let it end nor in the background from another app`() {
+        playing()
+        call()
+        phone.free = true
+        assertFalse(states.campPlay { fail("let go") })
+        assertEquals(emptyList(), activations)
+        assertTrue(states.suppressed)
+        callEnds()
+        assertEquals(listOf(startAt(100_000)), starts)
+
+        // Another app sounds over a Camp paused in the background, and then stops. In front the Camp may take the sound.
+        playing()
+        states.campPause()
+        states.inFront(false)
+        after(1_000)
+        phone.othersSound = true
+        forget()
+        assertFalse(states.campPlay { fail("let go") })
+        assertEquals(emptyList(), activations)
+        assertPaused(PausedBy.CAMP)
+        phone.othersSound = false
+        assertTrue(states.campPlay())
+        assertEquals(listOf(startAt(100_000)), starts)
+
+        states.inFront(true)
+        playing()
+        states.campPause()
+        phone.othersSound = true
+        assertTrue(states.campPlay())
+    }
+
+    /** The Camp paused, KJB in front again beside another app's sound, which the Camp's next turns leave alone. */
+    private fun backBesideAnotherApp() {
+        states.inFront(true)
+        playing()
+        states.campPause()
+        states.inFront(false)
+        after(1_000)
+        phone.othersSound = true
+        states.inFront(true)
+        forget()
+        repeat(3) {
+            assertFalse(states.campPlay { fail("let go") })
+            after(500)
+        }
+        assertEquals(emptyList(), activations)
+        assertTrue(phone.othersSound)
+        // The button offers Play.
+        assertPaused(PausedBy.CAMP)
+        assertFalse(engine.isPlaying)
+    }
+
+    @Test
+    fun `back in front beside another app's sound the Camp waits for a Play or a join or that app's silence`() {
+        backBesideAnotherApp()
+        states.play()
+        assertEquals(listOf(startAt(100_000)), starts)
+
+        backBesideAnotherApp()
+        states.askedForCamp()
+        assertTrue(states.campPlay())
+        assertEquals(listOf(startAt(100_000)), starts)
+
+        backBesideAnotherApp()
+        phone.othersSound = false
+        assertTrue(states.campPlay())
+        assertEquals(listOf(startAt(100_000)), starts)
+    }
+
+    @Test
+    fun `a Camp joined sounds over another app also after a call without leave to resume or one that iOS lets KJB end`() {
+        // KJB opened beside the other app's sound, nothing played yet.
+        phone.othersSound = true
+        states.inFront(true)
+        engine.load(items, 0, 0)
+        states.askedForCamp()
+        assertTrue(states.campPlay())
+
+        playing()
+        call()
+        callEnds(mayResume = false)
+        states.askedForCamp()
+        assertTrue(states.campPlay())
+
+        playing()
+        call()
+        states.askedForCamp()
+        assertFalse(states.campPlay())
+        phone.free = true
+        assertTrue(states.campPlay())
+
+        // Asked once: played in the background and paused, it leaves the next app its sound.
+        states.inFront(false)
+        states.campPause()
+        phone.othersSound = true
+        assertFalse(states.campPlay())
+    }
+
+    @Test
+    fun `a media services reset in the wait at a song's end waits for the person too`() {
+        playing()
+        // The player pauses itself there, which PhoneStates is not told.
+        engine.setPlayWhenReady(false)
+        camp.holds = true
+        states.servicesReset()
+        assertFalse(states.campPlay())
+        states.play()
+        assertTrue(engine.playWhenReady)
+    }
+
+    @Test
+    fun `the Camp's Play leaves the stops before it counted`() {
+        playing()
+        repeat(3) {
+            configurationChanges()
+            after(1_000)
+        }
+        states.campPlay()
+        configurationChanges()
+        after(1_000)
+        assertPaused(PausedBy.PHONE)
+    }
+
+    @Test
+    fun `the Camp's Play has its own tries whatever new outputs took before it and plays on after the wait`() {
+        playing()
+        repeat(PhoneStates.MAX_STARTS) {
+            configurationChanges()
+            after(1_000)
+        }
+        states.campPause()
+        graph.refuses = true
+        assertTrue(states.campPlay())
+        graph.refuses = false
+        after(1_000)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a hold that begins in front in the wait after a configuration change starts no silence there`() {
+        playing()
+        configurationChanges()
+        camp.holds = true
+        after(5_000)
+        assertEquals(emptyList(), asked)
+        assertEquals(emptyList(), starts)
+        assertTrue(engine.playWhenReady)
+    }
+
+    @Test
+    fun `the Camp's Play lets its held start go with the session its own and before anything sounds and one the engine makes in none of its tries is paused for the phone`() {
+        playing()
+        states.campPause()
+        forget()
+        var letGo = 0
+        // A hold may begin in there too: from a paused player nothing of the song is heard before it.
+        val answer = states.campPlay {
+            letGo++
+            assertEquals(listOf("activate true"), asked)
+            assertEquals(emptyList(), starts)
+            graph.refuses = true
+        }
+        assertEquals(true to 1, answer to letGo)
+        assertTrue(engine.playWhenReady)
+        after(60_000)
+        assertPaused(PausedBy.PHONE)
+        assertEquals(1, logged.size)
+        assertEquals(1, letGo)
+        graph.refuses = false
+        assertTrue(states.campPlay())
+        assertEquals(0, refusals)
+    }
+
+    @Test
+    fun `a call that ends with leave to resume lets the Camp's next Play in and one without waits for a Play or the front`() {
+        // Paused with the Camp as the call began, KJB in the background or in front: the Camp resumes in the call.
+        for (inFront in listOf(false, true)) {
+            held()
+            states.inFront(inFront)
+            call()
+            assertFalse(states.campPlay())
+            callEnds()
+            assertTrue(states.campPlay())
+            assertEquals(listOf(startAt(100_000)), starts)
+
+            held()
+            states.inFront(inFront)
+            call()
+            callEnds(mayResume = false)
+            forget()
+            repeat(3) {
+                assertFalse(states.campPlay())
+                after(500)
+            }
+            assertPaused(PausedBy.CAMP)
+            assertEquals(emptyList(), activations)
+            states.inFront(false)
+            states.inFront(true)
+            assertTrue(states.campPlay())
+        }
+
+        // KJB played as the call began: paused for the phone, till the person's own Play.
+        playing()
+        call()
+        callEnds(mayResume = false)
+        assertFalse(states.campPlay())
+        assertPaused(PausedBy.PHONE)
+        states.play()
+        assertTrue(states.campPlay())
+    }
+
+    @Test
+    fun `leaving the front with the Camp paused starts no silence beside another app's sound and back in front the Camp plays`() {
+        playing()
+        states.campPause()
+        camp.holds = true
+        phone.othersSound = true
+        forget()
+        states.inFront(false)
+        after(5_000)
+        assertFalse(camp.front)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+        states.holdBegan()
+        after(5_000)
+        assertEquals(emptyList(), activations + asked.filter { it.startsWith("silence") })
+        assertTrue(phone.othersSound)
+
+        phone.othersSound = false
+        states.inFront(true)
+        assertTrue(camp.front)
+        assertEquals(emptyList(), starts)
+        assertTrue(states.campPlay())
+        assertEquals(listOf(startAt(100_000)), starts)
+    }
+
+    @Test
+    fun `home in the wait at a song's end keeps the session and the Camp's next song plays`() {
+        for (first in listOf(true, false)) {
+            states.inFront(true)
+            camp.holds = false
+            playing()
+            if (first) states.inFront(false)
+            // The player pauses itself at the song's end, which PhoneStates is not told.
+            engine.setPlayWhenReady(false)
+            camp.holds = true
+            if (first) states.holdBegan() else states.inFront(false)
+            after(5_000)
+            assertEquals(listOf("activate true", "silence starts true"), asked)
+            engine.seek(1, 0)
+            assertTrue(states.campPlay())
+            assertEquals(listOf("schedule 0 02 from 0"), starts)
+        }
+    }
+
+    @Test
+    fun `a call that ended without leave to resume is not made good by the next one's end`() {
+        playing()
+        call()
+        callEnds(mayResume = false)
+        call()
+        callEnds()
+        assertPaused(PausedBy.PHONE)
+        assertEquals(emptyList(), starts)
+    }
+
+    @Test
+    fun `a Camp paused after a call whose end no one told stays paused when it is told`() {
+        playing()
+        call()
+        phone.othersSound = false
+        states.inFront(false)
+        states.inFront(true)
+        assertPaused(PausedBy.PHONE)
+        states.campPause()
+        callEnds()
+        assertPaused(PausedBy.CAMP)
+        assertEquals(emptyList(), starts)
+    }
+    @Test
+    fun `a call that outlives the task lets the Camp's last jobs run before KJB pauses and its end stops waiting for them`() {
+        camp.spareMs = 13_000
+        camp.jobsMs = 4_000
+        playing()
+        states.inFront(false)
+        call()
+        phone.taskLeftMs = 13_000
+        after(1_000)
+        assertEquals(listOf("task begins", "last jobs"), asked)
+        assertTrue(states.suppressed)
+        after(4_000)
+        assertPaused(PausedBy.PHONE)
+        assertEquals(listOf("task begins", "last jobs", "last jobs done", "task ends"), asked)
+
+        phone.free = true
+        playing()
+        call()
+        after(1_000)
+        callEnds()
+        after(10_000)
+        assertEquals(listOf("task begins", "last jobs", "activate true", "task ends"), asked)
+        assertTrue(engine.playWhenReady)
+    }
+
+    @Test
+    fun `a media services reset in a Camp starts nothing by itself and a Play plays`() {
+        for (inHold in listOf(true, false)) {
+            held()
+            if (!inHold) {
+                camp.holds = false
+                assertTrue(states.campPlay())
+                heardTo(100)
+                forget()
+            }
+            states.servicesReset()
+            camp.holds = true
+            states.holdBegan()
+            assertFalse(states.campPlay())
+            after(5_000)
+            assertPaused(PausedBy.PHONE)
+            assertEquals(0, asked.count { it.startsWith("silence starts") })
+            assertEquals("task ends", asked.last())
+            assertEquals(1, asked.count { it.startsWith("deactivate") })
+            states.play()
+            assertTrue(engine.playWhenReady)
+            engine.replace(graph)
+        }
+
+        // The person's own Pause stays theirs, and back in front the Camp may play again.
+        held()
+        states.pause()
+        states.servicesReset()
+        assertEquals(PausedBy.USER, states.pausedFor)
+        states.inFront(true)
+        assertTrue(states.campPlay())
+    }
+
+    @Test
+    fun `a configuration change in a hold brings the silence back after the wait and in front does nothing`() {
+        held()
+        camp.stop()
+        forget()
+        configurationChanges()
+        after(PhoneStates.SETTLE_MS)
+        assertEquals(listOf("task begins", "activate true", "silence starts true", "task ends"), asked)
+        assertPaused(PausedBy.CAMP)
+        // The fourth in a row that hardly ran: KJB leaves.
+        repeat(3) {
+            forget()
+            camp.stop()
+            configurationChanges()
+            after(1_000)
+        }
+        assertEquals("task ends", asked.last())
+        assertEquals(1, asked.count { it.startsWith("deactivate") })
+
+        // A start held in front, asked to play already: the Camp starts it.
+        states.inFront(true)
+        camp.holds = false
+        playing()
+        camp.holds = true
+        configurationChanges()
+        after(5_000)
+        assertEquals(emptyList(), asked)
+        assertEquals(emptyList(), starts)
+        assertTrue(engine.playWhenReady)
+    }
+
+    @Test
+    fun `the Camp's silence comes back after every new output once it ran a while`() {
+        held()
+        repeat(PhoneStates.MAX_STARTS + 2) {
+            camp.stop()
+            configurationChanges()
+            after(PhoneStates.SETTLE_MS + PhoneStates.PLAYED_MS)
+        }
+        assertEquals(PhoneStates.MAX_STARTS + 2, asked.count { it == "silence starts true" })
+        assertEquals(0, asked.count { it.startsWith("deactivate") })
+    }
+
+    @Test
+    fun `after a Play in the background the Camp's own takes no sound from the next app`() {
+        playing()
+        states.inFront(false)
+        states.pause()
+        states.play()
+        states.campPause()
+        phone.othersSound = true
+        assertFalse(states.campPlay())
+        assertTrue(phone.othersSound)
+        assertFalse(engine.playWhenReady)
+    }
+
+    @Test
+    fun `headphones out in a hold is the person's own Pause in the background alone`() {
+        held()
+        states.outputChanged(lost = true)
+        assertPaused(PausedBy.USER)
+        after(5_000)
+        assertEquals(0, asked.count { it.startsWith("deactivate") })
+
+        held()
+        states.inFront(true)
+        states.outputChanged(lost = true)
+        assertPaused(PausedBy.CAMP)
+    }
+
+    @Test
+    fun `a background task iOS ends early ends at once with KJB paused and the session given back`() {
+        playing()
+        states.inFront(false)
+        call()
+        states.taskExpired()
+        assertPaused(PausedBy.PHONE)
+        assertEquals(listOf("task begins", "task ends"), asked)
+        after(60_000)
+        assertEquals(2, asked.size)
+        callEnds()
+        assertTrue(engine.playWhenReady)
+
+        playing()
+        states.pause()
+        states.taskExpired()
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+        after(60_000)
+        assertEquals(3, asked.size)
+        states.taskExpired()
+        assertEquals(3, asked.size)
+
+        // In the wait for another try.
+        playing()
+        call()
+        graph.refuses = true
+        callEnds()
+        states.taskExpired()
+        assertPaused(PausedBy.PHONE)
+        after(60_000)
+        assertEquals(1, starts.size)
+        assertEquals(listOf("task begins", "activate true", "deactivate, engine running false", "task ends"), asked)
     }
 }

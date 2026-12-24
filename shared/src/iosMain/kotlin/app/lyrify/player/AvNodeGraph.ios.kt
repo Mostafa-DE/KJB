@@ -142,8 +142,8 @@ internal class AvNodeGraph(
 
     /**
      * An engine that does not start, or renders nothing, plays nothing: SlotEngine then stays on the song at its place,
-     * asked to play but not playing. Another Play alone does nothing there: a pause then Play, a seek or another song
-     * tries again. A next song waits with it, as one to start after a song that does not play has no start.
+     * asked to play but not playing, till another Play, a seek or another song tries again. A next song waits with it, as one
+     * to start after a song that does not play has no start.
      */
     override fun play(slot: Int, atNodeFrame: Long?): Long {
         val held = slots[slot]
@@ -209,6 +209,7 @@ internal class AvNodeGraph(
 
     override fun rest() = engine.pause()
 
+    /** After a media services reset too: Apple asks that the orphaned objects go, whatever errors that gives (QA1749). */
     override fun release() {
         slots.indices.forEach(::stop)
         engine.stop()

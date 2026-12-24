@@ -10,7 +10,9 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** The iPhone's player end to end: the queue's book on storage, the bridge, the engine and [AvNodeGraph], rendered by hand. On CI only. */
 class PlayerGraphIosTest {
@@ -193,8 +195,8 @@ class PlayerGraphIosTest {
         output.right.clear()
         player.setPlayWhenReady(true)
         until("parked") { !player.engine.playWhenReady }
-        val heard = output.span
-        assertTrue(heard.count() in ((8_100 - at) * 48).toInt().let { it - 200..it + 200 }, "from $at ms ${output.heard()}")
+        output.render(12)
+        val heard = output.assertWholeAfterOldSound(((8_100 - at) * 48).toInt(), "from $at ms")
         output.assertOneTone(heard.first + 200..heard.last - 200)
     }
 
@@ -228,13 +230,21 @@ class PlayerGraphIosTest {
         player.setPlayWhenReady(false)
         val paused = output.span.last
         player.setPlayWhenReady(true)
-        mainUntil(within = 1.seconds, turns = 0, each = { output.render() }) { !engine.running }
+        // A tick tells it, each 250 ms: to just before the second one after, past the first pause's rest. The pause's own wait
+        // is timed below, not the rest of a tick's.
+        until("on again") { player.playing.value || !engine.running }
+        val tick = TimeSource.Monotonic.markNow()
+        until("past the first pause's rest") { !engine.running || tick.elapsedNow() > 450.milliseconds }
         assertTrue(engine.running && player.engine.isPlaying, "rested under a song playing")
 
+        val restIn = player.engine.restInMs
         player.setPlayWhenReady(false)
+        val pausedAt = TimeSource.Monotonic.markNow()
         val again = output.span.last
         assertTrue(again > paused)
         until("at rest") { !engine.running }
+        // A timer may be a millisecond off.
+        assertTrue(pausedAt.elapsedNow().inWholeMilliseconds >= restIn - 5, "at rest after ${pausedAt.elapsedNow()}, not $restIn ms")
         assertTrue(output.span.last - again > 1_000, "only ${output.span.last - again} samples after the pause")
 
         val at = player.engine.positionMs
@@ -242,6 +252,7 @@ class PlayerGraphIosTest {
         output.right.clear()
         player.setPlayWhenReady(true)
         until("parked") { !player.engine.playWhenReady }
+        output.render(12)
         val heard = output.span
         assertTrue(heard.count() in ((8_100 - at) * 48).toInt().let { it - 200..it + 200 }, "from $at ms ${output.heard()}")
         output.assertOneTone(heard.first + 200..heard.last - 200)

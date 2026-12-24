@@ -78,7 +78,7 @@ class SlotEngineTest {
 
         override fun lastRender(slot: Int): Render? = renders[slot]
 
-        override var running = true
+        override var running = false
 
         override fun rest() {
             calls += "rest"
@@ -595,6 +595,22 @@ class SlotEngineTest {
     }
 
     @Test
+    fun `a book's part the phone stops at another speed goes on from the place last heard`() {
+        graph.pathDelayUs = 200_000
+        engine.setSpeed(1.5f, 1f, keepPitch = true)
+        playing(index = 1)
+        graph.render(0, frames(100), atNs = 1_000)
+        engine.tick()
+        graph.stopItself()
+        // The path's 200 ms are 300 ms of the part.
+        assertEquals(99_700L, engine.positionMs)
+        engine.playAgain()
+        assertEquals("schedule 0 02 from ${99_700L * 48}", graph.calls[graph.calls.size - 2])
+        graph.render(0, frames(10), atNs = 2_000)
+        assertEquals(109_400L, engine.positionMs)
+    }
+
+    @Test
     fun `a place read after the last tick is kept too and a seek's before its first render`() {
         playing()
         graph.render(0, frames(10), atNs = 1_000)
@@ -700,6 +716,7 @@ class SlotEngineTest {
     @Test
     fun `a new graph waits paused at the place and speed till a Play and the old one's dones and renders do nothing`() {
         engine.setSpeed(1.25f, 1.5f, keepPitch = true)
+        engine.volume = 0.5f
         playing()
         graph.render(0, frames(100), atNs = 1_000)
         engine.tick()
@@ -719,6 +736,7 @@ class SlotEngineTest {
         assertEquals(listOf("playing false"), heard)
         engine.setPlayWhenReady(true)
         assertEquals(listOf("rate 1.25 1.5 true", "schedule 0 01 from ${frames(100)}", "play 0 now"), new.calls)
+        assertEquals(mapOf(0 to 0.5f), new.gains)
         new.render(0, frames(5), atNs = 3_000)
         assertEquals(105_000L, engine.positionMs)
         assertEquals(listOf("stop 0", "release"), graph.calls)
