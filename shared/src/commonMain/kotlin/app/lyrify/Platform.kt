@@ -79,9 +79,9 @@ expect fun sinceBootNanos(): Long
 expect fun isLetterCodePoint(codePoint: Int): Boolean
 
 /**
- * [text] for a pattern that names letters, digits, marks or format characters (`\p{L}`): as it is on Android. The iPhone's
- * Regex takes the category of a character above U+FFFF from its low 16 bits, so U+1F90D (a white heart) is a letter there
- * and U+2000B (a letter) is none: there each such character stands as two plain ones of its own kind, letters and symbols
+ * [text] for a pattern that names letters, digits, marks or format characters (`\p{L}`, `\b`): as it is on Android. The
+ * iPhone's Regex takes the category of a character above U+FFFF from its low 16 bits, so U+1F90D (a white heart) is a letter
+ * there and U+2000B (a letter) is none: there each such character stands as two plain ones of its own kind, letters and symbols
  * each by a pair of their own. The length is the same, so what matches here is cut from [text] itself ([cutMatches]). A
  * name made into a pattern goes through this too.
  */

@@ -28,8 +28,9 @@ object TrackNames {
 
     /**
      * Android's `\s` and `\w`, spelled out: on the iPhone they are ASCII's alone, as `\d` is, so digits are `\p{Nd}`. `\w`
-     * stays for the circled letters Android has in it. A pattern that names a kind of character is asked through
-     * [cutMatches] or [regexText].
+     * stays for the circled letters Android has in it. A pattern that names a kind of character, or `\b`, is
+     * asked through [cutMatches] or [regexText]; not `\p{Cc}`, `\p{Z}`, `\s` and `\d`: Kotlin/Native asks those of each half
+     * of a rare character, and no half is one.
      */
     private const val SPACE: String = """[\s\p{Z}]"""
     private const val WORD: String = """\w\p{L}\p{M}\p{Nd}\p{Nl}\p{Pc}"""
@@ -231,11 +232,11 @@ object TrackNames {
     fun withoutVersionTags(title: String): String {
         var text = balanced(tidy(title))
         while (true) {
-            val next = GROUP.replace(text) { if (INSTRUMENTAL_WORD.containsMatchIn(it.value)) it.value else "" }
+            val next = GROUP.replace(text) { if (INSTRUMENTAL_WORD.containsMatchIn(regexText(it.value))) it.value else "" }
             if (next == text) break
             text = next
         }
-        val cleaned = trimSeparators(tidy(withoutSuffixes(text) { VERSION.containsMatchIn(it) && !INSTRUMENTAL_WORD.containsMatchIn(it) }))
+        val cleaned = trimSeparators(tidy(withoutSuffixes(text) { VERSION.containsMatchIn(regexText(it)) && !INSTRUMENTAL_WORD.containsMatchIn(regexText(it)) }))
         return cleaned.ifEmpty { tidy(title) }
     }
 
@@ -244,7 +245,7 @@ object TrackNames {
         trimSeparators(tidy(FEAT_TAIL.replace(FEAT_GROUP.replace(text, ""), ""))).ifEmpty { text }
 
     /** The title says this is an instrumental or karaoke version, so it has no lyrics to show. */
-    fun isInstrumental(title: String): Boolean = INSTRUMENTAL_TAG.containsMatchIn(balanced(tidy(title)))
+    fun isInstrumental(title: String): Boolean = INSTRUMENTAL_TAG.containsMatchIn(regexText(balanced(tidy(title))))
 
     /** Comparison key: lowercase, no accents or punctuation, "&" as "and", single spaces. */
     fun normalize(text: String): String =
