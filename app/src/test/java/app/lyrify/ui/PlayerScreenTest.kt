@@ -36,11 +36,11 @@ class PlayerScreenTest {
         assertEquals(R.drawable.ic_replay_30, seekIcon(back = true, seconds = PlaybackSettings().skipBackSeconds))
         assertEquals(R.drawable.ic_forward_10, seekIcon(back = false, seconds = PlaybackSettings().skipForwardSeconds))
         assertEquals(
-            listOf(R.drawable.ic_replay_5, R.drawable.ic_replay_10, R.drawable.ic_replay_15, R.drawable.ic_replay_30),
+            listOf(R.drawable.ic_replay_5, app.lyrify.sharedui.R.drawable.ic_replay_10, app.lyrify.sharedui.R.drawable.ic_replay_15, R.drawable.ic_replay_30),
             PlaybackSettings.SKIP_SECONDS.map { seekIcon(back = true, seconds = it) },
         )
         assertEquals(
-            listOf(R.drawable.ic_forward_5, R.drawable.ic_forward_10, R.drawable.ic_forward_15, R.drawable.ic_forward_30),
+            listOf(app.lyrify.sharedui.R.drawable.ic_forward_5, R.drawable.ic_forward_10, app.lyrify.sharedui.R.drawable.ic_forward_15, app.lyrify.sharedui.R.drawable.ic_forward_30),
             PlaybackSettings.SKIP_SECONDS.map { seekIcon(back = false, seconds = it) },
         )
         assertEquals(R.drawable.ic_replay_30, seekIcon(back = true, seconds = 7))
@@ -165,8 +165,8 @@ class PlayerScreenTest {
         val room = listOf(PlayerButton.ROOM, PlayerButton.QUEUE, PlayerButton.FAVOURITE, PlayerButton.LIBRARY, PlayerButton.ROOM)
         assertEquals(room, secondaryButtons(book = false, chapters = false, camp = true))
         assertEquals(room, secondaryButtons(book = false, chapters = true, camp = true))
-        val controls = java.io.File("src/main/java/app/lyrify/ui/PlayerControls.kt").readText().substringAfter("internal fun SecondaryRow(")
-        assertTrue(controls.contains("val liveCamp by CampPart.liveCamp.collectAsStateWithLifecycle()"))
+        val controls = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerControls.kt").readText().substringAfter("fun SecondaryRow(")
+        assertTrue(controls.contains("val liveCamp by connection.liveCamp.collectAsStateWithLifecycle()"))
         assertTrue(controls.contains("secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp))"))
     }
 
@@ -186,7 +186,7 @@ class PlayerScreenTest {
         }
         // The button draws its icon and its bar in that colour; Off stays the ink.
         assertTrue(
-            java.io.File("src/main/java/app/lyrify/ui/PlayerControls.kt").readText()
+            java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerControls.kt").readText()
                 .contains("on = step != ShuffleStep.OFF, badge = step == ShuffleStep.SMART, onColor = shuffleColor(step, LocalBrandColors.current)"),
         )
     }

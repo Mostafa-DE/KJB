@@ -6,9 +6,13 @@ import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.Dp
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.BookStore
+import app.lyrify.books.BooksGraph
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -24,12 +28,15 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.SettingsStore
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.StatsGraph
+import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.tags.NameKind
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
@@ -47,7 +54,7 @@ class AndroidUiGraph(
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, otherPlayers = true, songSheets = true,
+        huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, otherPlayers = true, songSheets = true, suggestions = true,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) {
@@ -88,6 +95,10 @@ class AndroidUiGraph(
 
     override val player: PlayerUiPort get() = PlayerGraph.connection(context)
 
+    override val extras: PlayerExtras get() = PlayerGraph.extras(context)
+
+    override val books: BookStore get() = BooksGraph.store(context)
+
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
 
     @Composable
@@ -116,6 +127,14 @@ class AndroidUiGraph(
     @Composable
     override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) =
         app.lyrify.ui.SameNamesLine(if (tab == LibraryTab.ALBUMS) NameKind.ALBUM else NameKind.ARTIST, library, modifier)
+
+    @Composable
+    override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = rememberAppIcon(packageName, size)
+
+    @Composable
+    override fun rememberWhyThis(ui: PlayerUi): WhyThis = app.lyrify.ui.rememberWhyThis(ui)
+
+    override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Downloads.answer(context, song, path, yes)
 

@@ -104,7 +104,7 @@ class QueueDragDeviceTest {
                                 Text(TITLE, Modifier.fillMaxWidth().weight(1f).padding(vertical = 16.dp))
                                 QueueSwipe(ui, LibrarySettings(), drag) {
                                     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                        SeekJump(R.drawable.ic_replay_10, BACK) { jumps++ }
+                                        SeekJump(app.lyrify.sharedui.R.drawable.ic_replay_10, BACK) { jumps++ }
                                         RoundButton(R.drawable.ic_skip_previous_fill, PREVIOUS, size = 56.dp) { taps++ }
                                         RoundButton(R.drawable.ic_skip_next_fill, NEXT, size = 56.dp) { taps++ }
                                         SeekJump(R.drawable.ic_forward_10, FORWARD) { jumps++ }

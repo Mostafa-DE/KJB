@@ -179,7 +179,7 @@ fun AboveChrome(content: @Composable () -> Unit) {
  * entries of a list that may hold a song twice, [OrderedEntries]), else each song's path. With [reorder] (a list in its
  * custom order, all of it shown) each row starts with a drag handle and has TalkBack's Move up and Move down. [mark]
  * marks a row, given its song and its tap (the tour's Play a song, on Library's Songs). [reason]: a suggestion's reason
- * under a row (For you, More like this), drawn by [reasonLine].
+ * under a row (For you, More like this).
  */
 @HiddenFromObjC
 fun LazyListScope.songRows(
@@ -192,7 +192,6 @@ fun LazyListScope.songRows(
     reorder: SongReorder? = null,
     mark: @Composable (Song, onTap: () -> Unit) -> Modifier = { _, _ -> Modifier },
     reason: ((Song) -> String?)? = null,
-    reasonLine: @Composable (String) -> Unit = {},
 ) {
     // Places in [shown]: while a row is dragged, in the drag's order.
     val places = reorder?.shown(shown) ?: shown.indices.toList()
@@ -211,7 +210,6 @@ fun LazyListScope.songRows(
             selected = song.path in list.selection.paths,
             note = note?.invoke(song),
             reason = reason?.invoke(song),
-            reasonLine = reasonLine,
             onTap = { list.tap(song, index) },
             onCheck = { list.check(song) },
             onLongPress = if (opens) ({ list.onSelection(SongSelection(setOf(song.path))) }) else null,
