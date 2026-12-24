@@ -117,7 +117,7 @@ class PhoneFilesIosTest {
         )
 
         assertEquals("kjb-docs:/Wren - Paper Lantern.mp3", saved)
-        assertEquals(listOf("chosen $saved with []", "moved $saved with [Wren - Paper Lantern.mp3]"), heard)
+        assertEquals(listOf("chosen $saved with [.Wren - Paper Lantern.mp3.part]", "moved $saved with [Wren - Paper Lantern.mp3]"), heard)
         assertContentEquals(bytes, read(documents / "Wren - Paper Lantern.mp3"))
         assertTrue(files.exists(part), "the part is SongFiles' to delete")
         assertEquals(listOf(saved), withTimeout(10.seconds) { library.state.first { it is LibraryState.Ready && it.library.songs.isNotEmpty() } as LibraryState.Ready }.library.songs.map { it.ref.path }, "listed without KJB coming back to the front")
@@ -146,11 +146,9 @@ class PhoneFilesIosTest {
     }
 
     @Test
-    fun `a save cut short takes the name it wrote down again while that is empty or not there`() = runBlocking {
+    fun `a save cut short takes the name it wrote down again while no file has it`() = runBlocking {
         val at = "kjb-docs:/Wren - Paper Lantern.mp3"
-        assertEquals(at, phone().save(part, lantern, "mp3", at = at), "never made")
-        files.write(documents / "Wren - Paper Lantern.mp3") {}
-        assertEquals(at, phone().save(part, lantern, "mp3", at = at), "made and still empty")
+        assertEquals(at, phone().save(part, lantern, "mp3", at = at))
         assertContentEquals(bytes, read(documents / "Wren - Paper Lantern.mp3"))
         assertEquals("kjb-docs:/Wren - Paper Lantern (2).mp3", phone().save(part, lantern, "mp3", at = at), "a song by now")
 
@@ -185,32 +183,29 @@ class PhoneFilesIosTest {
     }
 
     @Test
-    fun `a save whose last step fails gives the name back`() = runBlocking {
-        var taken = false
-        val disk = object : ForwardingFileSystem(files) {
-            override fun atomicMove(source: Path, target: Path) {
-                taken = files.exists(target)
-                throw IOException("no move")
-            }
-        }
-        assertNull(phone(disk = disk).save(part, lantern, "mp3"))
-        assertTrue(taken, "the name was taken by then")
+    fun `a save whose last step fails leaves nothing behind`() = runBlocking {
+        val hidden = documents / ".Wren - Paper Lantern.mp3.part"
+        assertNull(phone().save(part, lantern, "mp3", chosen = { files.delete(hidden, mustExist = true); true }))
         assertEquals(emptyList(), names())
     }
 
     @Test
-    fun `a file put under the empty name of a save cut short is never replaced`() = runBlocking {
-        val at = "kjb-docs:/Wren - Paper Lantern.mp3"
-        write("Wren - Paper Lantern.mp3", ByteArray(0))
-        assertNull(phone().save(part, lantern, "mp3", at = at, chosen = { write("Wren - Paper Lantern.mp3", byteArrayOf(1)); true }))
-        assertContentEquals(byteArrayOf(1), read(documents / "Wren - Paper Lantern.mp3"))
-        assertEquals(listOf("Wren - Paper Lantern.mp3"), names())
+    fun `a file that takes the name as a song is saved stays and the song gets the next one`() = runBlocking {
+        val chosen = mutableListOf<String>()
+        val saved = phone().save(part, lantern, "mp3", chosen = {
+            if (chosen.isEmpty()) write("Wren - Paper Lantern.mp3", ByteArray(0))
+            chosen.add(it)
+        })
+        assertEquals("kjb-docs:/Wren - Paper Lantern (2).mp3", saved)
+        assertEquals(listOf("kjb-docs:/Wren - Paper Lantern.mp3", saved), chosen, "each written down before it is taken")
+        assertContentEquals(ByteArray(0), read(documents / "Wren - Paper Lantern.mp3"))
+        assertContentEquals(bytes, read(documents / "Wren - Paper Lantern (2).mp3"))
+        assertEquals(2, names().size)
     }
 
     @Test
     fun `what a save cut short left goes as KJB starts and nothing else does`() = runBlocking {
         for (left in listOf(".Wren - Paper Lantern.mp3.part", ".Tide Bell.mp3.part", ".Auk - Ember Gate.lrc.part")) write(left, bytes)
-        write("Wren - Paper Lantern.mp3", ByteArray(0))
         write("Tide Bell.mp3", byteArrayOf(1))
         val kept = listOf(".hidden", "Harbour.part", "Quiet Pier.mp3").onEach { write(it, ByteArray(0)) }
         phone().clearCutShort()
@@ -466,14 +461,6 @@ class PhoneFilesIosTest {
         phone.lyrics(path, lantern, sent)
         assertEquals(listOf("Wren - Paper Lantern.lrc", "Wren - Paper Lantern.mp3"), names())
         assertEquals(sent, phone.lyricsOf(path, lantern.durationMs))
-    }
-
-    @Test
-    fun `an empty lyrics file a write cut short left is written now`() = runBlocking {
-        write("Tide Bell.mp3", bytes)
-        val left = write("Tide Bell.lrc", ByteArray(0))
-        phone().lyrics("kjb-docs:/Tide Bell.mp3", lantern, CardLyrics("[00:10.00]Tide bell", LyricsStatus.SYNCED))
-        assertTrue(read(left).decodeToString().contains("Tide bell"))
     }
 
     @Test
