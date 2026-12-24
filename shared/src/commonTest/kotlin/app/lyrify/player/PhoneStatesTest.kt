@@ -909,22 +909,21 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `the Camp's Play lets its held start go before it looks and one the engine refuses is paused for the phone`() {
+    fun `the Camp's Play lets its held start go with the session its own and before anything sounds and one the engine refuses is paused for the phone`() {
         playing()
         states.campPause()
+        forget()
         var letGo = 0
+        // A hold may begin in there too: from a paused player nothing of the song is heard before it.
         val answer = states.campPlay {
             letGo++
-            assertTrue(engine.playWhenReady)
-            graph.stopItself()
+            assertEquals(listOf("activate true"), asked)
+            assertEquals(emptyList(), starts)
+            graph.refuses = true
         }
         assertEquals(CampStart.FAILED to 1, answer to letGo)
         assertPaused(PausedBy.PHONE)
         assertEquals(1, logged.size)
-
-        graph.refuses = true
-        assertEquals(CampStart.FAILED, states.campPlay())
-        assertPaused(PausedBy.PHONE)
         graph.refuses = false
         assertEquals(CampStart.STARTED, states.campPlay())
         assertEquals(0, refusals)
