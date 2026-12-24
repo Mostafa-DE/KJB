@@ -9,7 +9,6 @@ import app.lyrify.data.ReadAgain
 import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeWithRetries
-import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import okio.BufferedSink
@@ -31,7 +30,7 @@ internal class OkioSettingsFiles(
     private val backupDir: Path,
     scope: CoroutineScope,
     private val clock: () -> Long,
-    sync: (Path) -> Unit = ::syncFile,
+    sync: (Path) -> Unit,
     private val log: (String) -> Unit,
 ) : SettingsStore {
     private val store = DataStoreFactory.create(

@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okio.FileHandle
+import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -252,6 +253,24 @@ class OkioSettingsFilesTest {
         write(file, "not settings")
         assertEquals(Settings(), store().settings.first())
         assertEquals("not settings" to "from before", read(file) to read(before))
+    }
+
+    @Test
+    fun `a copy from before stays when the folder cannot be listed whether or not the copy can be asked for`() = runBlocking {
+        val before = folder / "settings-corrupt-1800000000000.json"
+        write(before, "from before")
+        write(file, "not settings")
+        for (asked in listOf(true, false)) {
+            val unlisted = object : ForwardingFileSystem(files) {
+                override fun listOrNull(dir: Path): List<Path>? = null
+                override fun metadataOrNull(path: Path): FileMetadata? = if (path == before && !asked) throw IOException("not permitted") else super.metadataOrNull(path)
+            }
+            // One store per file at a time.
+            val own = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            assertEquals(Settings(), store(scope = own, fileSystem = unlisted).settings.first())
+            own.coroutineContext.job.cancelAndJoin()
+            assertEquals("not settings" to "from before", read(file) to read(before))
+        }
     }
 
     /** [file] on a disk that takes its first 4 bytes. */

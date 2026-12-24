@@ -11,7 +11,6 @@ import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeSynced
 import app.lyrify.data.writeWithRetries
-import app.lyrify.syncFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -67,7 +66,7 @@ internal class OkioQueueFiles(
     scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val clock: () -> Long,
-    sync: (Path) -> Unit = ::syncFile,
+    sync: (Path) -> Unit,
     private val log: (String) -> Unit,
 ) : QueueStorage {
     private val store = DataStoreFactory.create(

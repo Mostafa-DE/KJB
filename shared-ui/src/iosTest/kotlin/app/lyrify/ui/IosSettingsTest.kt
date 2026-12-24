@@ -68,7 +68,8 @@ class IosSettingsTest {
     fun aScreenOpenBeforeTheFileCanBeReadShowsTheKeptSettingsOnceItCan() = runBlocking {
         val kept = Settings(huddle = HuddleSettings(wifiOnly = true))
         own.start(SettingsJson.encode(kept))
-        // As the phone has it before its first unlock after a restart: there, but not to be read.
+        // As the phone has it before its first unlock after a restart: there, but not to be read. The graph's own store reads
+        // it again in real time, so the waits here are real too.
         chmod(own.file.toString(), 0u)
         val shown = MutableStateFlow<Settings?>(null)
         val screen = launch(Dispatchers.Default) { IosUiGraph.settings.settings.collect { shown.value = it } }

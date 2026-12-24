@@ -127,7 +127,8 @@ class HuddleGraphIosTest {
         FileSystem.SYSTEM.write(file) { writeUtf8(text) }
         FileSystem.SYSTEM.createDirectories(folder / "huddle-photos")
         FileSystem.SYSTEM.write(folder / "huddle-photos" / "f-kit.jpg") { write(ByteArray(64)) }
-        // As the phone has it before its first unlock after a restart: there, but not to be read.
+        // As the phone has it before its first unlock after a restart: there, but not to be read. The graph's own store reads
+        // it again in real time, so the waits here are real too.
         chmod(file.toString(), 0u)
         val huddle = graph().huddle
         val shown = MutableStateFlow<HuddleState?>(null)

@@ -357,12 +357,18 @@ internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, b
     val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }
     copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
     val copy = backupDir / "$store-corrupt-${clock()}.json"
+    // Asked just before the write: a folder that cannot be listed may hold one of this name. No answer: as if it does.
+    val before = try {
+        fileSystem.exists(copy)
+    } catch (_: IOException) {
+        true
+    }
     // On storage before the store starts over.
     try {
         writeSynced(fileSystem, copy, bytes, mustCreate = true)
     } catch (e: IOException) {
         // The part a full disk took would stay, and another with each try. Never one that was there before.
-        if (copy !in copies) {
+        if (!before) {
             try {
                 fileSystem.delete(copy, mustExist = false)
             } catch (left: IOException) {

@@ -36,7 +36,7 @@ internal class ReadAgain {
     /** The store was read or written. */
     fun worked() = works.update { it + 1 }
 
-    /** [data], with what [failed] gives in its place while it cannot be read, asked once for failures in a row. */
+    /** [data], with what [failed] gives in its place while it cannot be read, asked once per collection. */
     fun <T> reading(data: Flow<T>, failed: (IOException) -> T): Flow<T> = flow {
         var seen = works.value
         emitAll(

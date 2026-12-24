@@ -621,7 +621,7 @@ internal class OkioHuddleFiles(
     private val backupDir: Path,
     scope: CoroutineScope,
     private val clock: () -> Long,
-    sync: (Path) -> Unit = ::syncFile,
+    sync: (Path) -> Unit,
     private val log: (String) -> Unit,
 ) : HuddleStorage {
     private val store = DataStoreFactory.create(

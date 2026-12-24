@@ -4,6 +4,7 @@ package app.lyrify.settings
 
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.phoneLog
+import app.lyrify.syncFile
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +33,7 @@ object IosSettings {
         val (store, _) = made ?: folder().let { kjb ->
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             // Left in iCloud backups on purpose: the settings hold no key, and people expect them back on a new iPhone.
-            OkioSettingsFiles(FileSystem.SYSTEM, kjb / "datastore" / "settings.json", kjb, scope, { Clock.System.now().toEpochMilliseconds() }, log = phoneLog) to scope
+            OkioSettingsFiles(FileSystem.SYSTEM, kjb / "datastore" / "settings.json", kjb, scope, { Clock.System.now().toEpochMilliseconds() }, ::syncFile, phoneLog) to scope
         }.also { made = it }
         store
     }
