@@ -23,7 +23,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** The process's playlists ([IosPlaylists]) over a folder of their own. OkioPlaylistsTest holds the file itself. */
-class IosPlaylistsTest {
+class PlaylistsIosTest {
     private val files = FileSystem.SYSTEM
     private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-playlists-${Random.nextLong().toULong()}"
     private val file = folder / "datastore" / "playlists.json"
