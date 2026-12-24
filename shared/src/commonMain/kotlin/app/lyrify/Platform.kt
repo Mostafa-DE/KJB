@@ -3,7 +3,13 @@ package app.lyrify
 // What shared code needs from each platform (lyrify-bench handoff/ios/design.md 5.7): one expect per need, its Android
 // and iPhone actuals in Platform.android.kt and Platform.ios.kt.
 
+import okio.Buffer
+import okio.IOException
+import okio.Inflater
+import okio.InflaterSource
 import okio.Path
+import okio.Source
+import okio.use
 
 /** The Unicode normal forms KJB folds text with. */
 enum class NormalForm { NFC, NFD, NFKC, NFKD }
@@ -81,6 +87,15 @@ expect fun isLetterCodePoint(codePoint: Int): Boolean
 /** [codePoint]'s simple upper case, one code point in and one out, as Character.toUpperCase(int): "ß" stays "ß". */
 expect fun upperCodePoint(codePoint: Int): Int
 
+/** [bytes] as ISO-8859-1. */
+internal expect fun latin1(bytes: ByteArray): String
+
+/** [bytes] as UTF-16 of one byte order: a byte order mark is not read, and malformed units are U+FFFD. */
+internal expect fun utf16(bytes: ByteArray, littleEndian: Boolean): String
+
+/** zlib's [data] inflated; null when broken, cut short or larger than [maxBytes]. */
+internal expect fun inflate(data: ByteArray, maxBytes: Long): ByteArray?
+
 /** Whether [codePoint] is of Unicode's Latin script. */
 expect fun isLatin(codePoint: Int): Boolean
 
@@ -115,3 +130,52 @@ private val LATIN_SCRIPT = intArrayOf(
     0xAB30, 0xAB5A, 0xAB5C, 0xAB64, 0xAB66, 0xAB69, 0xFB00, 0xFB06, 0xFF21, 0xFF3A, 0xFF41, 0xFF5A, 0x10780, 0x10785,
     0x10787, 0x107B0, 0x107B2, 0x107BA, 0x1DF00, 0x1DF1E, 0x1DF25, 0x1DF2A,
 )
+
+/** ISO-8859-1 for the iPhone's [latin1]. EmbeddedLyricsParityTest holds this and the two below to the JDK's. */
+internal fun decodeLatin1(bytes: ByteArray): String = CharArray(bytes.size) { (bytes[it].toInt() and 0xFF).toChar() }.concatToString()
+
+/**
+ * UTF-16 for the iPhone's [utf16], as java.nio's UTF_16LE and UTF_16BE decode it: a lone low surrogate, a high surrogate
+ * with the unit after it, or what is left at the end is one U+FFFD each.
+ */
+internal fun decodeUtf16(bytes: ByteArray, littleEndian: Boolean): String {
+    fun unit(at: Int): Char {
+        val first = bytes[at].toInt() and 0xFF
+        val second = bytes[at + 1].toInt() and 0xFF
+        return (if (littleEndian) second shl 8 or first else first shl 8 or second).toChar()
+    }
+    val text = StringBuilder(bytes.size / 2)
+    var at = 0
+    while (bytes.size - at >= 2) {
+        val unit = unit(at)
+        when {
+            unit.isHighSurrogate() && bytes.size - at < 4 -> break
+            unit.isHighSurrogate() -> {
+                val next = unit(at + 2)
+                if (next.isLowSurrogate()) text.append(unit).append(next) else text.append(REPLACEMENT)
+                at += 4
+            }
+            else -> {
+                text.append(if (unit.isLowSurrogate()) REPLACEMENT else unit)
+                at += 2
+            }
+        }
+    }
+    if (at < bytes.size) text.append(REPLACEMENT)
+    return text.toString()
+}
+
+private const val REPLACEMENT: Char = '\uFFFD'
+
+/** Okio's inflater for the iPhone's [inflate]. */
+internal fun inflateWithOkio(data: Source, maxBytes: Long): ByteArray? {
+    val out = Buffer()
+    return try {
+        InflaterSource(data, Inflater()).use { source ->
+            while (source.read(out, 8 * 1024) != -1L) if (out.size > maxBytes) return null
+        }
+        out.readByteArray()
+    } catch (_: IOException) {
+        null
+    }
+}

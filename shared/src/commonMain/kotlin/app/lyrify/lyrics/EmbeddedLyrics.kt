@@ -1,14 +1,16 @@
 package app.lyrify.lyrics
 
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileInputStream
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.channels.FileChannel
-import java.util.zip.DataFormatException
-import java.util.zip.Inflater
+import app.lyrify.audio.ReplayGainTags
+import app.lyrify.audio.TagField
+import app.lyrify.inflate
+import app.lyrify.latin1
+import app.lyrify.tags.PayloadFile
+import app.lyrify.tags.PayloadHash
+import app.lyrify.utf16
+import okio.Buffer
+import okio.IOException
+import okio.Path
+import okio.use
 
 /** Lyrics a song file holds in its own tags ([EmbeddedLyrics]). Read when needed, never stored or logged. */
 sealed interface TagLyrics {
@@ -32,31 +34,59 @@ sealed interface TagLyrics {
  * tag has them. Only the formats KJB knows, by the file's extension, as [app.lyrify.tags.PayloadHash] reads them.
  *
  * The file is opened read-only and never changed; only the tag's headers and the lyrics themselves are read, never a
- * cover. Null for no lyrics, a file that cannot be read, or one not well formed. Blocking.
+ * cover. Null for no lyrics, a file that cannot be read, or one not well formed. Blocking. Android reads by java.io.File
+ * (EmbeddedLyrics.android.kt), the iPhone by [Path].
  */
 object EmbeddedLyrics {
-    fun read(file: File): TagLyrics? = try {
-        readOrThrow(file)
+    fun read(path: Path): TagLyrics? = read(path.name) { PayloadHash.handle(path) }
+
+    /** The lyrics of the file named [name] that [open] opens. */
+    internal fun read(name: String, open: () -> PayloadFile): TagLyrics? = try {
+        readOrThrow(name, open)
     } catch (_: IOException) {
         null
     }
 
     /** [read], but a file that cannot be read now throws its IOException, told apart from one without lyrics. Blocking. */
     @Throws(IOException::class)
-    fun readOrThrow(file: File): TagLyrics? = try {
-        FileInputStream(file).use { input ->
-            val reader = Reader(input.channel)
-            val found = when (file.extension.lowercase()) {
-                "mp3" -> id3(reader, 0)
-                "flac" -> id3(reader, 0) + flac(reader)
+    internal fun readOrThrow(name: String, open: () -> PayloadFile): TagLyrics? = try {
+        open().use { handle ->
+            val reader = Reader(handle)
+            val found = when (name.substringAfterLast('.', "").lowercase()) {
+                "mp3" -> id3(reader, 0, ::lyricsFrame)
+                "flac" -> id3(reader, 0, ::lyricsFrame) + flac(reader, ::lyricsField)
                 "m4a" -> m4a(reader)
-                "ogg", "opus" -> ogg(reader)
+                "ogg", "opus" -> ogg(reader, ::lyricsField)
                 else -> emptyList()
             }
             found.firstOrNull { it is TagLyrics.Synced } ?: found.firstOrNull()
         }
     } catch (_: Malformed) {
         null
+    }
+
+    /**
+     * The ReplayGain tags of the song at [path], for the iPhone (Media3 reads Android's): ID3v2 TXXX frames, Vorbis
+     * comments and MP4 freeform items, by [ReplayGainTags]' rules. A FLAC's comments come before an ID3v2 tag's frames, as
+     * Media3 lists them. None for a file that cannot be read or is not well formed. Blocking.
+     */
+    fun replayGain(path: Path): ReplayGainTags = try {
+        PayloadHash.handle(path).use { handle ->
+            val reader = Reader(handle)
+            ReplayGainTags.from(
+                when (path.name.substringAfterLast('.', "").lowercase()) {
+                    "mp3" -> id3(reader, 0, ::userText)
+                    "flac" -> flac(reader, ::vorbisField) + id3(reader, 0, ::userText)
+                    "m4a", "m4b" -> freeform(reader)
+                    "ogg", "opus" -> ogg(reader, ::vorbisField)
+                    else -> emptyList()
+                },
+            )
+        }
+    } catch (_: IOException) {
+        ReplayGainTags.NONE
+    } catch (_: Malformed) {
+        ReplayGainTags.NONE
     }
 
     /** [text] as lyrics: synced when it has timed lines with words, plain otherwise; null when blank. */
@@ -71,8 +101,8 @@ object EmbeddedLyrics {
 
     // ID3v2
 
-    /** The lyrics frames of the ID3v2 tag at [at], in order; none without a tag there. */
-    private fun id3(file: Reader, at: Long): List<TagLyrics> {
+    /** What [read] makes of the frames of the ID3v2 tag at [at], in order; none without a tag there. */
+    private fun <T : Any> id3(file: Reader, at: Long, read: (id: String, data: () -> ByteArray?) -> T?): List<T> {
         if (file.size - at < ID3_HEADER) return emptyList()
         val header = file.read(at, ID3_HEADER)
         if (!header.startsWith(ID3_MAGIC)) return emptyList()
@@ -85,13 +115,16 @@ object EmbeddedLyrics {
         if (wholeUnsync && major < 4) {
             if (size > MAX_UNSYNCED_TAG) return emptyList()
             val bytes = resync(file.read(at + ID3_HEADER, size.toInt()))
-            return frames(ArraySource(bytes), 0, bytes.size.toLong(), major, flags)
+            return frames(ArraySource(bytes), 0, bytes.size.toLong(), major, flags, read)
         }
-        return frames(file, at + ID3_HEADER, at + ID3_HEADER + size, major, flags)
+        return frames(file, at + ID3_HEADER, at + ID3_HEADER + size, major, flags, read)
     }
 
-    /** The lyrics in the frames of [source] from [start] to [end]; reading stops at the padding or a frame that does not fit. */
-    private fun frames(source: Source, start: Long, end: Long, major: Int, flags: Int): List<TagLyrics> {
+    /**
+     * What [read] makes of the frames of [source] from [start] to [end], by their id and their data, which is read only when
+     * asked for (null for a frame too big, encrypted or broken); reading stops at the padding or a frame that does not fit.
+     */
+    private fun <T : Any> frames(source: Source, start: Long, end: Long, major: Int, flags: Int, read: (id: String, data: () -> ByteArray?) -> T?): List<T> {
         var at = start
         if (major >= 3 && flags and TAG_EXTENDED != 0 && end - at >= 4) {
             val extended = source.read(at, 4)
@@ -99,10 +132,10 @@ object EmbeddedLyrics {
         }
         val idLength = if (major == 2) 3 else 4
         val headerLength = if (major == 2) 6 else 10
-        val found = ArrayList<TagLyrics>()
+        val found = ArrayList<T>()
         while (at + headerLength <= end) {
             val head = source.read(at, headerLength)
-            val id = String(head, 0, idLength, Charsets.ISO_8859_1)
+            val id = latin1(head.copyOf(idLength))
             if (!id.all { it in 'A'..'Z' || it in '0'..'9' }) break
             val size = when (major) {
                 2 -> int24(head, 3)
@@ -112,13 +145,10 @@ object EmbeddedLyrics {
             }
             val bodyAt = at + headerLength
             if (size < 0 || bodyAt + size > end) break
-            val kind = LYRICS_FRAMES[id]
-            if (kind != null && size <= MAX_FRAME_BYTES) {
-                val format = if (major == 2) 0 else head[9].toInt() and 0xFF
-                frameData(source.read(bodyAt, size.toInt()), major, format, wholeUnsync = flags and TAG_UNSYNC != 0)
-                    ?.let { if (kind == USLT) uslt(it) else sylt(it) }
-                    ?.let(found::add)
-            }
+            val format = if (major == 2) 0 else head[9].toInt() and 0xFF
+            read(id) {
+                if (size > MAX_FRAME_BYTES) null else frameData(source.read(bodyAt, size.toInt()), major, format, wholeUnsync = flags and TAG_UNSYNC != 0)
+            }?.let(found::add)
             at = bodyAt + size
         }
         return found
@@ -147,7 +177,22 @@ object EmbeddedLyrics {
         }
         if (offset > body.size) return null
         val data = body.copyOfRange(offset, body.size).let { if (unsync) resync(it) else it }
-        return if (compressed) inflate(data) else data
+        return if (compressed) inflate(data, MAX_FRAME_BYTES) else data
+    }
+
+    private fun lyricsFrame(id: String, data: () -> ByteArray?): TagLyrics? = when (id) {
+        "USLT", "ULT" -> data()?.let(::uslt)
+        "SYLT", "SLT" -> data()?.let(::sylt)
+        else -> null
+    }
+
+    /** TXXX (2.2's TXX): encoding, a description, then the values, of which the first counts. */
+    private fun userText(id: String, data: () -> ByteArray?): TagField? {
+        if (id != "TXXX" && id != "TXX") return null
+        val body = data()?.takeIf { it.isNotEmpty() } ?: return null
+        val strings = Strings(body[0].toInt(), body)
+        strings.at = 1
+        return TagField(strings.next() ?: return null, strings.next() ?: return null, vorbis = false)
     }
 
     /** USLT: encoding, language, a description, the text. */
@@ -226,22 +271,21 @@ object EmbeddedLyrics {
         }
 
         private fun decode(bytes: ByteArray): String = when (encoding) {
-            LATIN1 -> String(bytes, Charsets.ISO_8859_1)
+            LATIN1 -> latin1(bytes)
             UTF16 -> {
                 val bom = bytes.size >= 2 && ((bytes[0] == FF && bytes[1] == FE) || (bytes[0] == FE && bytes[1] == FF))
                 if (bom) littleEndian = bytes[0] == FF
-                val text = if (bom) bytes.copyOfRange(2, bytes.size) else bytes
-                String(text, if (littleEndian) Charsets.UTF_16LE else Charsets.UTF_16BE)
+                utf16(if (bom) bytes.copyOfRange(2, bytes.size) else bytes, littleEndian)
             }
-            UTF16BE -> String(bytes, Charsets.UTF_16BE)
-            else -> String(bytes, Charsets.UTF_8)
+            UTF16BE -> utf16(bytes, littleEndian = false)
+            else -> bytes.decodeToString()
         }.trimEnd('\u0000')
     }
 
     // FLAC
 
-    /** The lyrics in a FLAC file's comment block (after an ID3v2 tag before it, if any). */
-    private fun flac(file: Reader): List<TagLyrics> {
+    /** What [read] makes of the fields of a FLAC file's comment block (after an ID3v2 tag before it, if any). */
+    private fun <T : Any> flac(file: Reader, read: (name: String, value: String) -> T?): List<T> {
         var at = id3End(file)
         if (file.size - at < 4 || !file.read(at, 4).contentEquals(FLAC_MAGIC)) return emptyList()
         at += 4
@@ -249,7 +293,7 @@ object EmbeddedLyrics {
             val head = file.read(at, 4)
             val length = int24(head, 1)
             if (head[0].toInt() and 0x7F == FLAC_COMMENT) {
-                return if (length <= MAX_COMMENT_BYTES) vorbisComment(file.read(at + 4, length.toInt()), 0) else emptyList()
+                return if (length <= MAX_COMMENT_BYTES) vorbisComment(file.read(at + 4, length.toInt()), 0, read) else emptyList()
             }
             if (head[0].toInt() and 0x80 != 0) break
             at += 4 + length
@@ -265,42 +309,43 @@ object EmbeddedLyrics {
         return ID3_HEADER + size + if (header[5].toInt() and ID3_FOOTER != 0) ID3_HEADER else 0
     }
 
-    /** The lyrics fields ([LYRICS_FIELDS]) of the Vorbis comment at [from] in [data], in order. */
-    private fun vorbisComment(data: ByteArray, from: Int): List<TagLyrics> {
-        val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+    /** What [read] makes of the fields of the Vorbis comment at [from] in [data], in order; a field without a `=` has no name. */
+    private fun <T : Any> vorbisComment(data: ByteArray, from: Int, read: (name: String, value: String) -> T?): List<T> {
+        val buffer = Buffer().write(data, from, data.size - from)
         /** A length, a count of bytes or of fields: each field is at least 4 bytes long. */
         fun number(unit: Int): Int {
-            if (buffer.remaining() < 4) throw Malformed()
-            val number = buffer.int
-            if (number < 0 || number > buffer.remaining() / unit) throw Malformed()
+            if (buffer.size < 4) throw Malformed()
+            val number = buffer.readIntLe()
+            if (number < 0 || number > buffer.size / unit) throw Malformed()
             return number
         }
-        buffer.position(from)
-        val vendor = number(1)
-        buffer.position(buffer.position() + vendor)
+        buffer.skip(number(1).toLong())
         val count = number(4)
-        val found = ArrayList<TagLyrics>()
+        val found = ArrayList<T>()
         repeat(count) {
-            val field = ByteArray(number(1)).also(buffer::get).toString(Charsets.UTF_8)
-            val name = field.substringBefore('=', missingDelimiterValue = "").uppercase()
-            if (name in LYRICS_FIELDS) fromText(field.substringAfter('='))?.let(found::add)
+            val field = buffer.readByteArray(number(1).toLong()).decodeToString()
+            read(field.substringBefore('=', missingDelimiterValue = ""), field.substringAfter('='))?.let(found::add)
         }
         return found
     }
 
+    private fun lyricsField(name: String, value: String): TagLyrics? = if (name.uppercase() in LYRICS_FIELDS) fromText(value) else null
+
+    private fun vorbisField(name: String, value: String): TagField = TagField(name, value, vorbis = true)
+
     // Ogg
 
-    /** The lyrics in an Ogg Vorbis or Opus stream's comment header, its second packet. */
-    private fun ogg(file: Reader): List<TagLyrics> {
+    /** What [read] makes of the fields of an Ogg Vorbis or Opus stream's comment header, its second packet. */
+    private fun <T : Any> ogg(file: Reader, read: (name: String, value: String) -> T?): List<T> {
         var at = 0L
         var packet = 0
         var serial: Int? = null
-        val current = ByteArrayOutputStream()
+        val current = Buffer()
         while (file.size - at >= OGG_HEADER) {
-            val head = ByteBuffer.wrap(file.read(at, OGG_HEADER)).order(ByteOrder.LITTLE_ENDIAN)
+            val head = file.read(at, OGG_HEADER)
             if (!file.read(at, 4).contentEquals(OGG_MAGIC)) throw Malformed()
-            val pageSerial = head.getInt(14)
-            val lacing = file.read(at + OGG_HEADER, head.get(26).toInt() and 0xFF)
+            val pageSerial = Buffer().write(head, 14, 4).readIntLe()
+            val lacing = file.read(at + OGG_HEADER, head[26].toInt() and 0xFF)
             var bodyAt = at + OGG_HEADER + lacing.size
             if (serial == null) serial = pageSerial
             for (value in lacing) {
@@ -308,33 +353,38 @@ object EmbeddedLyrics {
                 if (pageSerial == serial) current.write(file.read(bodyAt, length))
                 bodyAt += length
                 if (pageSerial != serial || length == 255) continue
-                if (packet == 1) return comments(current.toByteArray())
+                if (packet == 1) return comments(current.readByteArray(), read)
                 packet++
-                current.reset()
+                current.clear()
             }
             // Pictures kept as text make a comment header this big: not read further.
-            if (current.size() > MAX_COMMENT_BYTES) return emptyList()
+            if (current.size > MAX_COMMENT_BYTES) return emptyList()
             at = bodyAt
         }
         return emptyList()
     }
 
-    private fun comments(packet: ByteArray): List<TagLyrics> = when {
-        packet.startsWith(VORBIS_COMMENT) -> vorbisComment(packet, VORBIS_COMMENT.size)
-        packet.startsWith(OPUS_TAGS) -> vorbisComment(packet, OPUS_TAGS.size)
+    private fun <T : Any> comments(packet: ByteArray, read: (name: String, value: String) -> T?): List<T> = when {
+        packet.startsWith(VORBIS_COMMENT) -> vorbisComment(packet, VORBIS_COMMENT.size, read)
+        packet.startsWith(OPUS_TAGS) -> vorbisComment(packet, OPUS_TAGS.size, read)
         else -> emptyList()
     }
 
     // M4A
 
-    /** The `©lyr` item of an M4A's `moov/udta/meta/ilst`. */
-    private fun m4a(file: Reader): List<TagLyrics> {
-        val moov = child(file, 0, file.size, "moov") ?: return emptyList()
-        val udta = child(file, moov.bodyStart, moov.end, "udta") ?: return emptyList()
-        val meta = child(file, udta.bodyStart, udta.end, "meta") ?: return emptyList()
+    /** An M4A's `moov/udta/meta/ilst`. */
+    private fun ilst(file: Reader): Box? {
+        val moov = child(file, 0, file.size, "moov") ?: return null
+        val udta = child(file, moov.bodyStart, moov.end, "udta") ?: return null
+        val meta = child(file, udta.bodyStart, udta.end, "meta") ?: return null
         // iTunes' meta is a full box (4 bytes of version and flags); QuickTime's is not.
         val children = if (meta.end - meta.bodyStart >= 4 && file.read(meta.bodyStart, 4).all { it.toInt() == 0 }) meta.bodyStart + 4 else meta.bodyStart
-        val ilst = child(file, children, meta.end, "ilst") ?: return emptyList()
+        return child(file, children, meta.end, "ilst")
+    }
+
+    /** The `©lyr` item of an M4A. */
+    private fun m4a(file: Reader): List<TagLyrics> {
+        val ilst = ilst(file) ?: return emptyList()
         val lyrics = child(file, ilst.bodyStart, ilst.end, LYRICS_ITEM) ?: return emptyList()
         val data = child(file, lyrics.bodyStart, lyrics.end, "data") ?: return emptyList()
         val length = data.end - data.bodyStart - 8
@@ -342,31 +392,50 @@ object EmbeddedLyrics {
         val type = int32(file.read(data.bodyStart, 4), 0) and 0xFFFFFFL
         val bytes = file.read(data.bodyStart + 8, length.toInt())
         val text = when (type) {
-            MP4_UTF8 -> String(bytes, Charsets.UTF_8)
-            MP4_UTF16 -> String(bytes, Charsets.UTF_16BE)
+            MP4_UTF8 -> bytes.decodeToString()
+            MP4_UTF16 -> utf16(bytes, littleEndian = false)
             else -> return emptyList()
         }
         return listOfNotNull(fromText(text))
     }
 
-    private class Box(val bodyStart: Long, val end: Long)
+    /** iTunes' freeform items: a `mean` (the domain), a `name` and a `data`, the last of each as Media3 takes them. */
+    private fun freeform(file: Reader): List<TagField> {
+        val ilst = ilst(file) ?: return emptyList()
+        return boxes(file, ilst.bodyStart, ilst.end).filter { it.type == "----" }.mapNotNull { item ->
+            val parts = boxes(file, item.bodyStart, item.end).associateBy { it.type }
+            /** The text of [type]'s box after its [skip] bytes of version, flags and locale, up to a NUL. */
+            fun text(type: String, skip: Int): String? {
+                val box = parts[type] ?: return null
+                val length = box.end - box.bodyStart - skip
+                if (length < 0 || length > MAX_FRAME_BYTES) return null
+                return file.read(box.bodyStart + skip, length.toInt()).decodeToString().substringBefore('\u0000')
+            }
+            if (text("mean", 4) != ITUNES_DOMAIN) return@mapNotNull null
+            TagField(text("name", 4) ?: return@mapNotNull null, text("data", 8) ?: return@mapNotNull null, vorbis = false)
+        }.toList()
+    }
 
-    /** The first box of [type] from [from] to [to], one level; a size that runs past [to] makes the file malformed. */
-    private fun child(file: Reader, from: Long, to: Long, type: String): Box? {
+    private class Box(val type: String, val bodyStart: Long, val end: Long)
+
+    /** The first box of [type] from [from] to [to], one level. */
+    private fun child(file: Reader, from: Long, to: Long, type: String): Box? = boxes(file, from, to).firstOrNull { it.type == type }
+
+    /** The boxes from [from] to [to], one level, read as they are asked for; a size that runs past [to] makes the file malformed. */
+    private fun boxes(file: Reader, from: Long, to: Long): Sequence<Box> = sequence {
         var at = from
         while (to - at >= 8) {
             val header = file.read(at, 8)
             val size32 = int32(header, 0) and 0xFFFFFFFFL
             val (bodyStart, size) = when (size32) {
                 0L -> at + 8 to to - at
-                1L -> at + 16 to ByteBuffer.wrap(file.read(at + 8, 8)).long
+                1L -> at + 16 to Buffer().write(file.read(at + 8, 8)).readLong()
                 else -> at + 8 to size32
             }
             if (size < bodyStart - at || at + size > to) throw Malformed()
-            if (String(header, 4, 4, Charsets.ISO_8859_1) == type) return Box(bodyStart, at + size)
+            yield(Box(latin1(header.copyOfRange(4, 8)), bodyStart, at + size))
             at += size
         }
-        return null
     }
 
     // Bytes
@@ -376,16 +445,19 @@ object EmbeddedLyrics {
         fun read(at: Long, length: Int): ByteArray
     }
 
-    private class Reader(private val channel: FileChannel) : Source {
-        val size: Long = channel.size()
+    private class Reader(private val handle: PayloadFile) : Source {
+        val size: Long = handle.size()
 
         override fun read(at: Long, length: Int): ByteArray {
             if (length < 0 || at < 0 || at + length > size) throw Malformed()
-            val buffer = ByteBuffer.allocate(length)
-            while (buffer.hasRemaining()) {
-                if (channel.read(buffer, at + buffer.position()) < 0) throw Malformed()
+            val bytes = ByteArray(length)
+            var done = 0
+            while (done < length) {
+                val read = handle.read(at + done, bytes, done, length - done)
+                if (read < 0) throw Malformed()
+                done += read
             }
-            return buffer.array()
+            return bytes
         }
     }
 
@@ -401,35 +473,14 @@ object EmbeddedLyrics {
 
     /** [bytes] with ID3v2 unsynchronisation undone: each 0xFF 0x00 is 0xFF. */
     private fun resync(bytes: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream(bytes.size)
+        val out = Buffer()
         var i = 0
         while (i < bytes.size) {
-            out.write(bytes[i].toInt())
+            out.writeByte(bytes[i].toInt())
             if (bytes[i] == FF && i + 1 < bytes.size && bytes[i + 1].toInt() == 0) i++
             i++
         }
-        return out.toByteArray()
-    }
-
-    /** [data] inflated (zlib), at most [MAX_FRAME_BYTES]; null when broken or larger. */
-    private fun inflate(data: ByteArray): ByteArray? {
-        val inflater = Inflater()
-        return try {
-            inflater.setInput(data)
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(BUFFER_BYTES)
-            while (!inflater.finished()) {
-                val read = inflater.inflate(buffer)
-                if (read == 0 && (inflater.needsInput() || inflater.needsDictionary())) return null
-                out.write(buffer, 0, read)
-                if (out.size() > MAX_FRAME_BYTES) return null
-            }
-            out.toByteArray()
-        } catch (_: DataFormatException) {
-            null
-        } finally {
-            inflater.end()
-        }
+        return out.readByteArray()
     }
 
     private fun ByteArray.startsWith(prefix: ByteArray): Boolean = size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
@@ -446,11 +497,6 @@ object EmbeddedLyrics {
     private const val TAG_UNSYNC: Int = 0x80
     private const val TAG_EXTENDED: Int = 0x40
     private const val ID3_FOOTER: Int = 0x10
-    private const val USLT: String = "USLT"
-    private const val SYLT: String = "SYLT"
-
-    /** The lyrics frames, 2.2's three-letter ids included, by the kind they are. */
-    private val LYRICS_FRAMES: Map<String, String> = mapOf("USLT" to USLT, "ULT" to USLT, "SYLT" to SYLT, "SLT" to SYLT)
 
     private const val LATIN1: Int = 0
     private const val UTF16: Int = 1
@@ -466,6 +512,7 @@ object EmbeddedLyrics {
     private const val MP4_UTF8: Long = 1
     private const val MP4_UTF16: Long = 2
     private const val LYRICS_ITEM: String = "©lyr"
+    private const val ITUNES_DOMAIN: String = "com.apple.iTunes"
 
     /** Larger than any lyrics: a frame or item this big is skipped. */
     private const val MAX_FRAME_BYTES: Long = 512 * 1024
@@ -475,7 +522,6 @@ object EmbeddedLyrics {
 
     /** A tag unsynchronised as a whole is read into memory, up to this size. */
     private const val MAX_UNSYNCED_TAG: Long = 4L * 1024 * 1024
-    private const val BUFFER_BYTES: Int = 8 * 1024
     private const val FF: Byte = 0xFF.toByte()
     private const val FE: Byte = 0xFE.toByte()
     private val ID3_MAGIC = "ID3".encodeToByteArray()

@@ -6,6 +6,9 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
+import okio.Buffer
+import okio.EOFException
+import okio.ForwardingSource
 import okio.IOException
 import okio.Path
 import platform.Foundation.NSCharacterSet
@@ -154,6 +157,19 @@ actual fun upperCodePoint(codePoint: Int): Int {
 }
 
 actual fun isLatin(codePoint: Int): Boolean = inLatinScript(codePoint)
+
+internal actual fun latin1(bytes: ByteArray): String = decodeLatin1(bytes)
+
+internal actual fun utf16(bytes: ByteArray, littleEndian: Boolean): String = decodeUtf16(bytes, littleEndian)
+
+// Okio's native inflater ends a stream cut short quietly, so the end of the data throws here. It asks for no more once the
+// stream is whole; the JVM's does, but throws on a cut by itself.
+internal actual fun inflate(data: ByteArray, maxBytes: Long): ByteArray? = inflateWithOkio(
+    object : ForwardingSource(Buffer().write(data)) {
+        override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { if (it == -1L) throw EOFException("stream cut short") }
+    },
+    maxBytes,
+)
 
 /** KJB's lines in the phone's log. The line as the format, no varargs: a Kotlin String through NSLog's "%@" crashed the simulator (signal 11). */
 internal val phoneLog: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }

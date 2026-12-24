@@ -63,27 +63,28 @@ class FolderSource(
         null
     }
 
-    /** The files listed with S-7 instead of being dropped: KJB can't play them here (A-12). Blocking. */
+    /** The files listed with S-7 instead of being dropped, relative to [root]: KJB can't play them here (A-12). Blocking. */
     fun notPlayable(): List<String> = try {
-        scan().map { it.first }.filter { it.type in NOT_PLAYABLE }.map { it.toString() }
+        scan().map { it.first }.filter { it.type in NOT_PLAYABLE }.map { it.relativeTo(root).toString() }
     } catch (e: IOException) {
         emptyList()
     }
 
     /**
-     * The file [ref] names in today's [root]; null for a ref this source did not make (an Android path in a backup), one
-     * that leads out of [root] (refs come from backups and Huddle too, and delete uses this), or a file that isn't there.
+     * The file [ref] names in today's [root], by its real path; null for a ref this source did not make (an Android path in
+     * a backup), one that leads out of [root] (refs come from backups and Huddle too, and delete uses this), a folder, or a
+     * file that isn't there.
      */
     fun fileOf(ref: SongRef): Path? {
-        val file = root / (ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return null)
+        val path = ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return null
         return try {
-            file.takeIf { files.canonicalize(it).isUnder(files.canonicalize(root)) }
+            files.canonicalize(root / path).takeIf {
+                it.toString().startsWith("${files.canonicalize(root)}${Path.DIRECTORY_SEPARATOR}") && files.metadata(it).isRegularFile
+            }
         } catch (e: IOException) {
             null
         }
     }
-
-    private fun Path.isUnder(folder: Path): Boolean = toString().startsWith(folder.toString() + Path.DIRECTORY_SEPARATOR)
 
     /** Every song file and not-playable file under [root] with its metadata, by path. Throws when a folder it enters can't be listed. */
     private fun scan(): List<Pair<Path, FileMetadata>> {
