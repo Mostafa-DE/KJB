@@ -332,7 +332,8 @@ class SongActions(
 
     /**
      * The heart for [songs]: all of them favourites already in [now], they all stop being one; else the others become
-     * one. [now] has none after a failed read, so Undo takes back only what the stored ones say was changed: no read, no Undo.
+     * one. [now] has none after a failed read, so Undo takes back only what the stored ones say was changed: with no read,
+     * nothing put on, as any of them may have been one, and all that was taken off, as a heart shows on only once read.
      */
     suspend fun favourite(songs: List<SongRef>, now: List<SongRef>): Outcome {
         val known = now.mapTo(HashSet()) { it.path }
@@ -340,28 +341,31 @@ class SongActions(
         val change = (if (adding) songs.filterNot { it.path in known } else songs).distinctBy { it.path }
         val stored = playlists.stored()?.favouriteSongs?.mapTo(HashSet()) { it.path }
         if (!favourites.setSongs(change, adding)) return Outcome(Said.NotSaved)
-        val changed = if (stored == null) emptyList() else change.filter { (it.path in stored) != adding }
+        val changed = change.filter { (stored == null || it.path in stored) != adding }
         return Outcome(Said.Favourites(adding), suspend { favourites.setSongs(changed, !adding) }.takeIf { changed.isNotEmpty() })
     }
 
-    /** The heart on a collection page. */
+    /** The heart on a collection page. Its Undo after a failed read is as the songs' above. */
     suspend fun favourite(collection: FavouriteCollection, on: Boolean): Outcome {
-        val was = playlists.stored()?.favouriteCollections?.contains(collection)
+        val was = playlists.stored()?.favouriteCollections?.contains(collection) ?: true
         if (!favourites.setCollection(collection, on)) return Outcome(Said.NotSaved)
-        return Outcome(Said.Favourites(on), suspend { favourites.setCollection(collection, !on) }.takeIf { was == !on })
+        return Outcome(Said.Favourites(on), suspend { favourites.setCollection(collection, !on) }.takeIf { was != on })
     }
 
     /**
      * A double tap's heart ([FavouriteTarget]), which only ever adds: one not a favourite in [now] becomes one, with
      * Undo; one that is already (an artist also through a whole tag's heart, [artistHearts], read in [library]) stays as
-     * it is, and the toast says so.
+     * it is, and the toast says so. With no [now], as nothing could be read, nobody knows which: nothing is saved, and the
+     * toast says that.
      */
     suspend fun addFavourite(target: FavouriteTarget, now: PlaylistsState?, library: Library?): Outcome = when (target) {
-        is FavouriteTarget.Song ->
-            if (now?.favouriteSongs.orEmpty().any { it.path == target.ref.path }) Outcome(Said.AlreadyFavourite) else favourite(listOf(target.ref), now?.favouriteSongs.orEmpty())
+        is FavouriteTarget.Song -> {
+            val stored = now?.favouriteSongs ?: return Outcome(Said.NotSaved)
+            if (stored.any { it.path == target.ref.path }) Outcome(Said.AlreadyFavourite) else favourite(listOf(target.ref), stored)
+        }
         is FavouriteTarget.Collection -> {
             val collection = target.collection
-            val stored = now?.favouriteCollections.orEmpty()
+            val stored = now?.favouriteCollections ?: return Outcome(Said.NotSaved)
             val on = if (collection.kind == CollectionKind.ARTIST && library != null) artistHearts(collection.key, stored, library).isNotEmpty() else collection in stored
             if (on) Outcome(Said.AlreadyFavourite) else favourite(collection, on = true)
         }
