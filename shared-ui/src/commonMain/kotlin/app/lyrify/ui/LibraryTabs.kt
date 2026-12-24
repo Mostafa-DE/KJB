@@ -124,10 +124,10 @@ fun AlbumsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Padd
             stringResource(Res.string.lib_sort_albums),
             SortAlbums.entries.filter { graph.features.playCounts || it != SortAlbums.PLAY_COUNT && it != SortAlbums.LAST_PLAYED }.map { it to stringResource(it.words) },
             order,
-            onSelect = { sort -> if (sort != order) change { it.copy(library = it.library.copy(albumSort = sort, albumReversed = false)) } },
+            onSelect = { sort -> change { if (sort == it.library.albumSort) it else it.copy(library = it.library.copy(albumSort = sort, albumReversed = false)) } },
             onDismiss = { sorting = false },
         ) {
-            SortWayChips(order.ways, reversed) { way -> change { it.copy(library = it.library.copy(albumSort = order, albumReversed = way)) } }
+            SortWayChips(order.ways, reversed) { way -> change { it.copy(library = it.library.copy(albumSort = it.library.shownWith(graph.features).albumSort, albumReversed = way)) } }
         }
     }
 }
@@ -189,10 +189,10 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
             stringResource(Res.string.lib_sort_artists),
             SortArtists.entries.filter { graph.features.playCounts || it != SortArtists.PLAY_COUNT && it != SortArtists.LAST_PLAYED }.map { it to stringResource(it.words) },
             order,
-            onSelect = { sort -> if (sort != order) change { it.copy(library = it.library.copy(artistSort = sort, artistReversed = false)) } },
+            onSelect = { sort -> change { if (sort == it.library.artistSort) it else it.copy(library = it.library.copy(artistSort = sort, artistReversed = false)) } },
             onDismiss = { sorting = false },
         ) {
-            SortWayChips(order.ways, reversed) { way -> change { it.copy(library = it.library.copy(artistSort = order, artistReversed = way)) } }
+            SortWayChips(order.ways, reversed) { way -> change { it.copy(library = it.library.copy(artistSort = it.library.shownWith(graph.features).artistSort, artistReversed = way)) } }
         }
     }
 }
