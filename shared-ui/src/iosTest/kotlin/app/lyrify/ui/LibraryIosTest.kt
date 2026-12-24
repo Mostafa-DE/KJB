@@ -225,7 +225,7 @@ class LibraryIosTest {
         var sort by mutableStateOf(ListSort.OWN)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
-                LyrifyTheme { ListSortSheet(SongList.PLAYLIST, sort, "Custom order", onSort = { sort = it }, onDismiss = {}) }
+                LyrifyTheme { ListSortSheet(SongList.PLAYLIST, sort, "Custom order", onSort = { sort = it(sort) }, onDismiss = {}) }
             }
         }
         onNodeWithText("Custom order").assertExists()
