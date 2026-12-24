@@ -153,7 +153,7 @@ class AccessTest {
         for (part in listOf("LRCLIB", "MusicBrainz", "Cover Art Archive", "ListenBrainz")) assertTrue("$part: $privacy", part in privacy)
         for (part in listOf("github.com", "Huddle")) assertFalse("$part: $privacy", part in privacy)
         compose.onNodeWithText("Get started").performClick()
-        compose.onNodeWithText("Put your music in KJB's folder: in the Files app it is On My iPhone > KJB. Or add songs from Files or your Music app.").assertExists()
+        compose.onNodeWithText("Put your music in KJB's folder: open the Files app, tap Browse and look for KJB. Or add songs from Files or your Music app.").assertExists()
         compose.onNodeWithText("KJB is scanning your music now. Take a short tour, or start listening.").assertDoesNotExist()
 
         // Android's own stay as they were.
