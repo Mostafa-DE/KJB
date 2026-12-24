@@ -22,16 +22,20 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
@@ -566,6 +570,49 @@ class FolderSourceTest {
         assertEquals(Imported(listOf(SongRef("kjb-docs:/Paper Lantern.mp3")), emptyList(), listOf("notes.pdf"), listOf("Tide Bell.mp3", "Tide Bell.lrc")), imported)
         assertEquals(mapOf("Paper Lantern.mp3" to "Paper Lantern.mp3"), held())
         assertFalse(files.exists(assertNotNull(part)))
+    }
+
+    @Test
+    fun `an import ends at the first song with no room and counts those it left out`() = runTest {
+        val asked = mutableListOf<String>()
+        fun full(name: String) = Picked("Rips", name) { path ->
+            asked += name
+            files.write(path) { writeUtf8("half") }
+            throw NoRoomException()
+        }
+
+        val imported = source.importFiles(listOf(picked("Paper Lantern.mp3"), full("Tide Bell.mp3"), picked("Tide Bell.lrc"), full("Glass Harbour.flac"), picked("Kite.mp3"), picked("notes.pdf")))
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Paper Lantern.mp3")), emptyList(), listOf("notes.pdf"), emptyList(), noRoom = 3), imported)
+        assertEquals(listOf("Tide Bell.mp3"), asked)
+        assertEquals(mapOf("Paper Lantern.mp3" to "Paper Lantern.mp3"), held())
+    }
+
+    @Test
+    fun `an import tells how far it is and a cancelled one has told what came in`() = runTest {
+        val told = mutableListOf<Triple<Int, Int, Imported>>()
+        val lantern = SongRef("kjb-docs:/Paper Lantern.mp3")
+        val songs = listOf(picked("Paper Lantern.mp3"), picked("Paper Lantern.lrc"), picked("Tide Bell.mp3"), picked("notes.pdf"))
+
+        val whole = source.importFiles(songs) { done, of, soFar -> told += Triple(done, of, soFar) }
+
+        val none = Imported(emptyList(), emptyList(), listOf("notes.pdf"), emptyList())
+        assertEquals(listOf(Triple(0, 2, none), Triple(1, 2, none.copy(songs = listOf(lantern))), Triple(2, 2, whole)), told)
+
+        told.clear()
+        val stopped = launch {
+            val stop = Picked("Rips", "Kite.mp3") { path ->
+                files.write(path) { writeUtf8("half") }
+                awaitCancellation()
+            }
+            source.importFiles(listOf(picked("Glass Harbour.mp3"), stop, picked("Wren.mp3"))) { done, of, soFar ->
+                told += Triple(done, of, soFar)
+            }
+        }
+        while (told.size < 2) yield()
+        stopped.cancelAndJoin()
+        assertEquals(Triple(1, 3, Imported(listOf(SongRef("kjb-docs:/Glass Harbour.mp3")), emptyList(), emptyList(), emptyList())), told.last())
+        assertEquals(setOf("Paper Lantern.mp3", "Paper Lantern.lrc", "Tide Bell.mp3", "Glass Harbour.mp3"), held().keys)
     }
 
     @Test

@@ -60,8 +60,14 @@ class Picked(
     internal val type: String get() = name.substringAfterLast('.', "").lowercase()
 }
 
-/** The songs an import added, those that were there already, and the names of the files it left out: those KJB can't play here (S-7) and those that couldn't be copied. */
-data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>)
+/** The phone has no room for a file ([Picked.copyTo]). */
+class NoRoomException : IOException("no room")
+
+/**
+ * The songs an import added, those that were there already, and the names of the files it left out: those KJB can't play
+ * here (S-7) and those that couldn't be copied. [noRoom] counts the songs it did not get to once the phone was full.
+ */
+data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val noRoom: Int = 0)
 
 /**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
@@ -170,9 +176,10 @@ class FolderSource(
      * Copies [picked] into [root], songs and their .lrc files, in the folders they were in, with names both phones can have
      * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
      * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
-     * itself keeps its name, so it finds its song.
+     * itself keeps its name, so it finds its song. The first song there is no room for ends it. [onSong] hears before each
+     * song, and at the end, how many are done, of how many, and what came of them: all there is to tell once it's cancelled.
      */
-    suspend fun importFiles(picked: List<Picked>): Imported = withContext(reads) {
+    suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = withContext(reads) {
         val (wanted, others) = picked.partition { it.type in PLAYABLE || it.type == LYRICS }
         val songs = mutableListOf<SongRef>()
         val there = mutableListOf<SongRef>()
