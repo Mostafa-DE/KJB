@@ -1,6 +1,8 @@
 package app.lyrify.library
 
+import app.lyrify.NormalForm
 import app.lyrify.books.inAudiobooksFolder
+import app.lyrify.normalize
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -34,10 +36,12 @@ fun interface TagReader {
 /**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
  * is relative to [root], as MediaStore's RELATIVE_PATH is to its volume, and its [SongRef.path] is [DOCUMENTS] and its path
- * relative to [root], because iOS moves the app's container on reinstall and on updates; [fileOf] finds the file again.
+ * relative to [root], because iOS moves the app's container on reinstall and on updates, with its names in NFC, as a copy or
+ * a restore may write them in another form; [fileOf] finds the file again, as an iPhone's files answer to every form.
  * [stamp] moves when a file is added, removed or rewritten. Dot files and folders are skipped, and so is an Application
  * Support folder at the top; the walk never enters them. A song's tags are read once, and again when its path, size or date
- * changes. Tags that can't be read are tried [TRIES] times while KJB runs, and [stamp] is null until then. A song has
+ * changes (the date to the millisecond, as Okio gives it). Tags that can't be read are tried [TRIES] times while KJB runs,
+ * often both at launch, as iOS says then too that KJB comes to the front, and [stamp] is null until then. A song has
  * [SONG_MS], or [SHORT_MS] once [MANY_HUNG] have hung in the same scan, so many files that hang don't hold the library back
  * for minutes; one that only had the short time isn't given up, as it may be slow and no more.
  */
@@ -61,11 +65,11 @@ class FolderSource(
         tagged = runBlocking {
             scan().mapNotNull { (path, file) ->
                 val mimeType = PLAYABLE[path.type] ?: return@mapNotNull null
-                val relative = path.relativeTo(root).segments
+                val relative = path.relativeTo(root).segments.map { normalize(it, NormalForm.NFC) }
                 val folder = relative.dropLast(1).joinToString("") { "$it/" }
                 val song = Song(
                     ref = SongRef(DOCUMENTS + relative.joinToString("/")),
-                    title = path.name.substringBeforeLast('.'),
+                    title = relative.last().substringBeforeLast('.'),
                     artist = null,
                     album = null,
                     albumArtist = null,

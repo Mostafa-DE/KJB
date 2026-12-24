@@ -61,9 +61,15 @@ object EmbeddedLyrics {
                 if (lyrics is TagLyrics.Synced) synced = lyrics else plain = plain ?: lyrics
                 return null
             }
-            var left = MAX_COMMENT_BYTES
-            /** Lyrics past the first 4 MB of them aren't unpacked, as that alone would take minutes. */
-            fun frame(id: String, data: () -> ByteArray?): Nothing? = keep { if (left <= 0) null else lyricsFrame(id) { data()?.also { left -= it.size } } }
+            var left = MAX_LYRICS
+            /**
+             * Frames past the first 4 MB of lyrics aren't unpacked, as that alone would take minutes. One that gives nothing
+             * counts as the largest there is, since it may have been unpacked that far.
+             */
+            fun frame(id: String, data: () -> ByteArray?): Nothing? = keep {
+                if (left <= 0) return@keep null
+                lyricsFrame(id) { data().also { left -= it?.size?.toLong() ?: MAX_FRAME_BYTES } }
+            }
             fun field(name: String, value: String): Nothing? = keep { lyricsField(name, value) }
             // Walked to the end even so: a file broken further on has no lyrics.
             when (name.substringAfterLast('.', "").lowercase()) {
@@ -84,7 +90,8 @@ object EmbeddedLyrics {
     /**
      * The ReplayGain tags of the song at [path], for the iPhone (Media3 reads Android's): ID3v2 TXXX frames, Vorbis
      * comments and MP4 freeform items, by [ReplayGainTags]' rules. A FLAC's comments come before an ID3v2 tag's frames, as
-     * Media3 lists them. None for a file that cannot be read or is not well formed. Blocking.
+     * Media3 lists them, and a compressed frame gives none, as Media3 1.11.1 skips it (Id3Decoder.decodeFrame). None for a file
+     * that cannot be read or is not well formed. Blocking.
      */
     fun replayGain(path: Path): ReplayGainTags = try {
         PayloadHash.handle(path).use { handle ->
@@ -99,8 +106,8 @@ object EmbeddedLyrics {
             fun comment(name: String, value: String): TagField? = field(name, vorbis = true) { value }
             ReplayGainTags.from(
                 when (path.name.substringAfterLast('.', "").lowercase()) {
-                    "mp3" -> id3(reader, 0, ::frame)
-                    "flac" -> flac(reader, ::comment) + id3(reader, 0, ::frame)
+                    "mp3" -> id3(reader, 0, ::frame, unpack = false)
+                    "flac" -> flac(reader, ::comment) + id3(reader, 0, ::frame, unpack = false)
                     "m4a", "m4b" -> freeform(reader, ::field)
                     "ogg", "opus" -> ogg(reader, ::comment)
                     else -> emptyList()
@@ -114,19 +121,38 @@ object EmbeddedLyrics {
     }
 
     /**
-     * The first picture of the FLAC file at [path], for the iPhone, whose AVFoundation gives a FLAC's comments but not its
-     * pictures. Null for none, another format, or a file that cannot be read or is not well formed. Blocking.
+     * The front cover of the FLAC file at [path], or its first other picture, for the iPhone, whose AVFoundation gives a
+     * FLAC's comments but not its pictures. Null for none, another format, or a file that cannot be read. Blocking.
      */
     fun flacPicture(path: Path): ByteArray? = try {
-        PayloadHash.handle(path).use { handle -> flacBlock(Reader(handle), FLAC_PICTURE) }?.let { block ->
-            // Its kind, its type and description after their lengths, its size and colours in 16 bytes, then the image.
-            val buffer = Buffer().write(block)
-            fun length(): Long = (buffer.readInt().toLong() and 0xFFFFFFFFL).also { if (it > buffer.size) throw Malformed() }
-            buffer.skip(4)
-            repeat(2) { buffer.skip(length()) }
-            buffer.skip(16)
-            buffer.readByteArray(length())
+        PayloadHash.handle(path).use { handle ->
+            val file = Reader(handle)
+            var other: ByteArray? = null
+            for ((at, length) in flacBlocks(file, FLAC_PICTURE)) {
+                if (length > MAX_PICTURE_BYTES) continue
+                val (kind, image) = flacImage(file.read(at, length)) ?: continue
+                if (kind == FRONT_COVER) return@use image
+                if (other == null) other = image
+            }
+            other
         }
+    } catch (_: IOException) {
+        null
+    } catch (_: Malformed) {
+        null
+    }
+
+    /** A FLAC picture [block]'s kind and image; null for a file icon, one that is no image (a link), an empty one or one not well formed. */
+    private fun flacImage(block: ByteArray): Pair<Int, ByteArray>? = try {
+        // Its kind, its type and description after their lengths, its size and colours in 16 bytes, then the image.
+        val buffer = Buffer().write(block)
+        fun length(): Long = (buffer.readInt().toLong() and 0xFFFFFFFFL).also { if (it > buffer.size) throw Malformed() }
+        val kind = buffer.readInt()
+        val type = buffer.readUtf8(length())
+        buffer.skip(length())
+        buffer.skip(16)
+        val image = buffer.readByteArray(length())
+        (kind to image).takeUnless { kind in FILE_ICONS || (type.isNotEmpty() && !type.startsWith("image/", ignoreCase = true)) || image.isEmpty() }
     } catch (_: IOException) {
         null
     } catch (_: Malformed) {
@@ -139,17 +165,19 @@ object EmbeddedLyrics {
         val lines = LrcFormat.parseLrclib(tidy)
         return when {
             tidy.isEmpty() -> null
-            // A line's words count once for each of its times: thousands on one long line are gigabytes.
-            lines.sumOf { it.text.length.toLong() } > MAX_COMMENT_BYTES -> null
-            lines.any { it.text.isNotBlank() } -> TagLyrics.Synced(tidy)
+            lines.any { it.text.isNotBlank() } -> synced(tidy, lines)
             else -> TagLyrics.Plain(tidy)
         }
     }
 
+    /** LRC [text] and its [lines] as lyrics; null when a line's words, once for each of its times, come to gigabytes. */
+    private fun synced(text: String, lines: List<LrcLine> = LrcFormat.parseLrclib(text)): TagLyrics? =
+        TagLyrics.Synced(text).takeIf { lines.sumOf { it.text.length.toLong() } <= MAX_LYRICS }
+
     // ID3v2
 
-    /** What [read] makes of the frames of the ID3v2 tag at [at], in order; none without a tag there. */
-    private fun <T : Any> id3(file: Reader, at: Long, read: (id: String, data: () -> ByteArray?) -> T?): List<T> {
+    /** What [read] makes of the frames of the ID3v2 tag at [at], in order, compressed ones only when [unpack]; none without a tag there. */
+    private fun <T : Any> id3(file: Reader, at: Long, read: (id: String, data: () -> ByteArray?) -> T?, unpack: Boolean = true): List<T> {
         if (file.size - at < ID3_HEADER) return emptyList()
         val header = file.read(at, ID3_HEADER)
         if (!header.startsWith(ID3_MAGIC)) return emptyList()
@@ -162,16 +190,17 @@ object EmbeddedLyrics {
         if (wholeUnsync && major < 4) {
             if (size > MAX_UNSYNCED_TAG) return emptyList()
             val bytes = resync(file.read(at + ID3_HEADER, size.toInt()))
-            return frames(ArraySource(bytes), 0, bytes.size.toLong(), major, flags, read)
+            return frames(ArraySource(bytes), 0, bytes.size.toLong(), major, flags, read, unpack)
         }
-        return frames(file, at + ID3_HEADER, at + ID3_HEADER + size, major, flags, read)
+        return frames(file, at + ID3_HEADER, at + ID3_HEADER + size, major, flags, read, unpack)
     }
 
     /**
      * What [read] makes of the frames of [source] from [start] to [end], by their id and their data, which is read only when
-     * asked for (null for a frame too big, encrypted or broken); reading stops at the padding or a frame that does not fit.
+     * asked for (null for a frame too big, encrypted, broken, or compressed unless [unpack]); reading stops at the padding or a
+     * frame that does not fit.
      */
-    private fun <T : Any> frames(source: Source, start: Long, end: Long, major: Int, flags: Int, read: (id: String, data: () -> ByteArray?) -> T?): List<T> {
+    private fun <T : Any> frames(source: Source, start: Long, end: Long, major: Int, flags: Int, read: (id: String, data: () -> ByteArray?) -> T?, unpack: Boolean): List<T> {
         var at = start
         if (major >= 3 && flags and TAG_EXTENDED != 0 && end - at >= 4) {
             val extended = source.read(at, 4)
@@ -194,15 +223,15 @@ object EmbeddedLyrics {
             if (size < 0 || bodyAt + size > end) break
             val format = if (major == 2) 0 else head[9].toInt() and 0xFF
             read(id) {
-                if (size > MAX_FRAME_BYTES) null else frameData(source.read(bodyAt, size.toInt()), major, format, wholeUnsync = flags and TAG_UNSYNC != 0)
+                if (size > MAX_FRAME_BYTES) null else frameData(source.read(bodyAt, size.toInt()), major, format, wholeUnsync = flags and TAG_UNSYNC != 0, unpack)
             }?.let(found::add)
             at = bodyAt + size
         }
         return found
     }
 
-    /** A frame's data, its extra header bytes, unsynchronisation and compression undone; null when encrypted or broken. */
-    private fun frameData(body: ByteArray, major: Int, format: Int, wholeUnsync: Boolean): ByteArray? {
+    /** A frame's data, its extra header bytes, unsynchronisation and compression undone; null when encrypted, broken, or compressed unless [unpack]. */
+    private fun frameData(body: ByteArray, major: Int, format: Int, wholeUnsync: Boolean, unpack: Boolean): ByteArray? {
         var offset = 0
         val compressed: Boolean
         var unsync = false
@@ -222,7 +251,7 @@ object EmbeddedLyrics {
             }
             else -> compressed = false
         }
-        if (offset > body.size) return null
+        if (offset > body.size || (compressed && !unpack)) return null
         val data = body.copyOfRange(offset, body.size).let { if (unsync) resync(it) else it }
         return if (compressed) inflate(data, MAX_FRAME_BYTES) else data
     }
@@ -282,7 +311,7 @@ object EmbeddedLyrics {
         }
         line?.let { lines += LrcLine(lineAt, it.toString().trim()) }
         if (lines.none { it.text.isNotBlank() }) return null
-        return TagLyrics.Synced(LrcFormat.render(lines.sortedBy { it.timeMs }))
+        return synced(LrcFormat.render(lines.sortedBy { it.timeMs }))
     }
 
     /**
@@ -336,21 +365,20 @@ object EmbeddedLyrics {
 
     /** What [read] makes of the fields of a FLAC file's comment block. */
     private fun <T : Any> flac(file: Reader, read: (name: String, value: String) -> T?): List<T> =
-        flacBlock(file, FLAC_COMMENT, MAX_COMMENT_BYTES)?.let { vorbisComment(it, 0, read) }.orEmpty()
+        flacBlocks(file, FLAC_COMMENT).firstOrNull()?.takeIf { (_, length) -> length <= MAX_COMMENT_BYTES }?.let { (at, length) -> vorbisComment(file.read(at, length), 0, read) }.orEmpty()
 
-    /** A FLAC file's first metadata block of [type] (after an ID3v2 tag before it, if any); null for none, or one over [max]. */
-    private fun flacBlock(file: Reader, type: Int, max: Long = Long.MAX_VALUE): ByteArray? {
+    /** Where a FLAC file's metadata blocks of [type] start and how long they are, after an ID3v2 tag before them, if any. */
+    private fun flacBlocks(file: Reader, type: Int): Sequence<Pair<Long, Int>> = sequence {
         var at = id3End(file)
-        if (file.size - at < 4 || !file.read(at, 4).contentEquals(FLAC_MAGIC)) return null
+        if (file.size - at < 4 || !file.read(at, 4).contentEquals(FLAC_MAGIC)) return@sequence
         at += 4
         while (file.size - at >= 4) {
             val head = file.read(at, 4)
             val length = int24(head, 1)
-            if (head[0].toInt() and 0x7F == type) return if (length <= max) file.read(at + 4, length.toInt()) else null
+            if (head[0].toInt() and 0x7F == type) yield(at + 4 to length.toInt())
             if (head[0].toInt() and 0x80 != 0) break
             at += 4 + length
         }
-        return null
     }
 
     private fun id3End(file: Reader): Long {
@@ -559,6 +587,13 @@ object EmbeddedLyrics {
     private val LYRICS_FIELDS: Set<String> = setOf("LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS")
     private const val FLAC_COMMENT: Int = 4
     private const val FLAC_PICTURE: Int = 6
+
+    /** The most a cover may hold, as OpenedFiles' MAX_COVER_BYTES on Android. */
+    private const val MAX_PICTURE_BYTES: Int = 8 * 1024 * 1024
+
+    /** A picture's kinds, by ID3v2's APIC, which FLAC's pictures follow. */
+    private const val FRONT_COVER: Int = 3
+    private val FILE_ICONS: IntRange = 1..2
     private const val OGG_HEADER: Int = 27
     private const val MP4_UTF8: Long = 1
     private const val MP4_UTF16: Long = 2
@@ -571,6 +606,12 @@ object EmbeddedLyrics {
 
     /** Far more than a song has, broken and repeated ones too. */
     private const val MAX_GAIN_FIELDS: Int = 100
+
+    /**
+     * The most lyrics read from one file, far more than any song's: bytes out of its ID3 frames, and characters with each line's
+     * words counted once for each of its times.
+     */
+    private const val MAX_LYRICS: Long = 4L * 1024 * 1024
 
     /** A comment block or packet this big holds pictures as text: skipped. */
     private const val MAX_COMMENT_BYTES: Long = 4L * 1024 * 1024
