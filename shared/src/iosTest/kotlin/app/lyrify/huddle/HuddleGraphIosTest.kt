@@ -2,6 +2,11 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
+import app.lyrify.library.IosLibraryGraph
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.library.TagsRead
+import app.lyrify.settings.Settings
 import app.lyrify.stats.DriverSql
 import io.ktor.http.HttpHeaders
 import io.ktor.server.request.uri
@@ -15,12 +20,17 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path
 import platform.Foundation.NSDate
@@ -53,8 +63,9 @@ import kotlin.time.TimeSource
 
 /**
  * The iPhone's Huddle graph (I2c-b) over a folder of its own: KJB's launch ([IosHuddleGraph.graph] with Info.plist and
- * the app's state as seams), where its files go, the push entry and its one writer, the front rule, the host it asks, and
- * an unreadable plays.db at launch (I2c-a's rule, end to end). On CI only, on the simulator.
+ * the app's state as seams), where its files go, the push entry and its one writer, the front rule, the host it asks,
+ * an unreadable plays.db at launch (I2c-a's rule, end to end), and friends' song files (I2d) with a [SongServer]. On CI
+ * only, on the simulator.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HuddleGraphIosTest {
@@ -69,12 +80,89 @@ class HuddleGraphIosTest {
         override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Unsent.also { asked += request.url }
     }
 
-    private fun graph(host: String = "kjb-huddle.test", http: HttpPort = offline, retryMs: Long = 60_000) = IosHuddleGraph(folder, host, "kjb.test", "4.6.0", http, retryMs = retryMs).also { graphs += it }
+    private val libraries = mutableListOf<IosLibraryGraph>()
+
+    /** What KJB asked iOS for in the background, and gave back; [expire] is iOS ending the last one. */
+    private val tasks = mutableListOf<String>()
+    private var expire: () -> Unit = {}
+
+    private fun library(home: Path = folder): IosLibraryGraph {
+        FileSystem.SYSTEM.createDirectories(home / "Documents")
+        return IosLibraryGraph(home / "Documents", { _, song, _ -> TagsRead.Read(song) }, flowOf(Settings())).also { libraries += it }
+    }
+
+    private fun graph(host: String = "kjb-huddle.test", http: HttpPort = offline, retryMs: Long = 60_000, home: Path = folder, library: IosLibraryGraph = library(home)) =
+        IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), host, "kjb.test", "4.6.0", http, retryMs = retryMs).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
-    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline) = IosHuddleGraph.graph({ folder }, info::get, { http }) {
+    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library()) = IosHuddleGraph.graph(
+        { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings()) },
+        awake = { expired ->
+            tasks += "asked"
+            expire = expired
+            { tasks += "given back" }
+        },
+    ) {
         startedAsked++
         started
+    }
+
+    private val key = ByteArray(32) { 7 }
+
+    /** A friend on KJB 4.2: a song sent to them goes up at once. */
+    private val kit = Friend("f-kit", "Kit", "out-kit", "in-kit", HuddleCrypto.encode(key), HuddleCrypto.encode(key), "join-kit", addedAt = 1, level = Messages.FILE_LEVEL)
+
+    /** Huddle in [home] with Kit as its friend. */
+    private fun befriend(home: Path = folder) {
+        FileSystem.SYSTEM.createDirectories(home / "huddle")
+        FileSystem.SYSTEM.write(home / "huddle" / "huddle.json") { writeUtf8(HuddleJson.encode(HuddleState(name = "Wren", self = "s-wren", level = Messages.LEVEL, friends = listOf(kit)))) }
+    }
+
+    /** [size] bytes, never 0xFF, so no MPEG frame: their hash is by the bytes. */
+    private fun audio(size: Int) = ByteArray(size) { (it % 251).toByte() }
+
+    /** The one song in [library], once it is read. */
+    private suspend fun song(library: IosLibraryGraph): Song = withTimeout(10.seconds) { library.repository.state.first { (it as? LibraryState.Ready)?.library?.songs?.size == 1 } as LibraryState.Ready }.library.songs.single()
+
+    /**
+     * Huddle's server and its bucket for one song file of [size] bytes: each part PUT waits till [let] has let it through,
+     * and [sealed] is what a download gives. [inbox] is handed out to the first read.
+     */
+    private class SongServer(private val size: Long, private val sealed: List<ByteArray> = emptyList(), private var inbox: String? = null, let: Int = Int.MAX_VALUE) : HttpPort {
+        private val parts = (FileSeal.records(size) + FileSeal.PART_RECORDS - 1) / FileSeal.PART_RECORDS
+        val let = MutableStateFlow(let)
+
+        /** Parts whose PUT began, and the bodies that went up, by part. */
+        val begun = MutableStateFlow(0)
+        val up = MutableStateFlow<Map<Int, ByteArray>>(emptyMap())
+
+        /** The calls answered, by name. */
+        val calls = MutableStateFlow<List<String>>(emptyList())
+
+        override suspend fun exchange(request: HttpRequest): HttpAnswer {
+            val name = request.url.substringAfterLast("/api/v1/")
+            val links = (0 until parts).joinToString(",") { "\"https://bucket.test/$it\"" }
+            return when {
+                request.method == "PUT" -> {
+                    val place = begun.updateAndGet { it + 1 }
+                    let.first { it >= place }
+                    up.update { it + (request.url.substringAfterLast('/').toInt() to checkNotNull(request.body)) }
+                    answer(200, "")
+                }
+                request.method == "GET" -> {
+                    val (from, to) = request.headers.getValue("Range").removePrefix("bytes=").split('-').map(String::toInt)
+                    HttpAnswer.Answered(206, emptyMap(), sealed[request.url.substringAfterLast('/').toInt()].copyOfRange(from, to + 1))
+                }
+                name == "files/create" -> answer(201, """{"file":"F1","parts":$parts,"expiresAt":4000000000000,"urls":[$links]}""")
+                name == "files/download" -> answer(200, """{"size":$size,"parts":$parts,"expiresAt":4000000000000,"complete":true,"urls":[$links]}""")
+                name == "messages/inbox" -> inbox?.let { answer(200, it) }.also { inbox = null } ?: HttpAnswer.Unsent
+                name == "messages/send" -> answer(201, "{}")
+                name.startsWith("files/") || name == "messages/ack" -> answer(200, "{}")
+                else -> HttpAnswer.Unsent
+            }.also { if (it is HttpAnswer.Answered) calls.update { all -> all + name } }
+        }
+
+        private fun answer(status: Int, body: String) = HttpAnswer.Answered(status, emptyMap(), body.encodeToByteArray())
     }
 
     /** The main queue, where the front rule lives, run until [done]; false when [within] passed first. */
@@ -103,6 +191,7 @@ class HuddleGraphIosTest {
         IosHuddleGraph.made?.close()
         IosHuddleGraph.made = null
         graphs.forEach { it.close() }
+        libraries.forEach { it.close() }
         FileSystem.SYSTEM.deleteRecursively(folder)
     }
 
@@ -303,6 +392,141 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `a song sent before an app update goes up whole from the container KJB has after it`() = runBlocking {
+        val bytes = audio(300_000)
+        val (before, after) = folder / "before" to folder / "after"
+        befriend(before)
+        FileSystem.SYSTEM.createDirectories(before / "Documents")
+        FileSystem.SYSTEM.write(before / "Documents" / "Paper Lantern.mp3") { write(bytes) }
+        val server = SongServer(bytes.size.toLong())
+        val old = library(before)
+        // No network: the song waits in the book.
+        val first = graph(http = server, home = before, library = old)
+        assertEquals(SendAnswer.SENT, first.files.send(song(old), listOf("f-kit"), note = null))
+        first.close()
+        old.close()
+        assertEquals(0, server.begun.value)
+        FileSystem.SYSTEM.atomicMove(before, after)
+
+        val book = FileSystem.SYSTEM.read(after / "huddle" / "huddle-files.json") { readUtf8() }
+        assertTrue("kjb-docs:/Paper Lantern.mp3" in book, book)
+        assertFalse("before" in book, "no container's path is kept")
+        val second = graph(http = server, home = after)
+        second.network.value = FileNetwork.WIFI
+        second.front.value = true
+        assertNotNull(withTimeoutOrNull(20_000) { server.calls.first { "messages/send" in it } }, "Kit's card goes once the song is up")
+        val fileKey = checkNotNull(HuddleCrypto.decode(checkNotNull(Regex(""""key":"([^"]+)"""").find(book)).groupValues[1]))
+        val sealed = server.up.value.getValue(0)
+        val records = FileSeal.records(bytes.size.toLong())
+        val opened = (0 until records).map { record ->
+            val from = FileSeal.offset(record).toInt()
+            checkNotNull(FileSeal.open(fileKey, record, record == records - 1, sealed.copyOfRange(from, minOf(sealed.size, from + FileSeal.SEALED_RECORD_BYTES))))
+        }
+        assertContentEquals(bytes, opened.reduce(ByteArray::plus))
+    }
+
+    @Test
+    fun `a friend's song comes into Documents under its name and is listed`() = runBlocking {
+        befriend()
+        val bytes = audio(300_000)
+        val size = bytes.size.toLong()
+        val fileKey = ByteArray(32) { 9 }
+        val sealed = sealPart({ offset, into -> bytes.copyInto(into, 0, offset.toInt(), offset.toInt() + into.size) }, fileKey, size, 0).second
+        val file = SongFile("bytes:$size:${bytes.toByteString().sha256().hex()}", "mp3", "F1", "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), "token-wren")
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Rook", null, 200_000)), file = file))
+        val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(card), "in-kit".encodeToByteArray(), SecureRandom()))
+        val library = library()
+        val made = launch(started = true, http = SongServer(size, listOf(sealed), """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"1","sentAt":1800000000000,"data":"$data"}]}]}"""), library = library)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+
+        assertTrue(mainUntil(20.seconds) { (library.repository.state.value as? LibraryState.Ready)?.library?.songs?.isNotEmpty() == true }, "${made.files.incoming.value}")
+        assertEquals("kjb-docs:/Rook - Paper Lantern.mp3", song(library).path)
+        assertContentEquals(bytes, FileSystem.SYSTEM.read(folder / "Documents" / "Rook - Paper Lantern.mp3") { readByteArray() })
+        assertTrue(mainUntil { FileSystem.SYSTEM.list(folder / "huddle" / "received").isEmpty() }, "its part goes")
+        assertEquals(listOf("Rook - Paper Lantern.mp3"), FileSystem.SYSTEM.list(folder / "Documents").map { it.name })
+    }
+
+    /** KJB in front, sending Kit a song of five parts to [server], three of them under way. */
+    private suspend fun sending(server: SongServer): IosHuddleGraph {
+        befriend()
+        val library = library()
+        FileSystem.SYSTEM.write(folder / "Documents" / "Paper Lantern.mp3") { write(audio(FIVE_PARTS)) }
+        library.repository.refresh()
+        val made = launch(started = true, http = server, library = library)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+        assertEquals(SendAnswer.SENT, made.files.send(song(library), listOf("f-kit"), note = null))
+        assertTrue(mainUntil(20.seconds) { server.begun.value == 3 }, "three at a time")
+        return made
+    }
+
+    @Test
+    fun `parts under way as KJB leaves the front are finished in the background and the rest go up once it is back`() = runBlocking {
+        val server = SongServer(FIVE_PARTS.toLong(), let = 0)
+        sending(server)
+        assertEquals(emptyList(), tasks, "nothing is asked for while KJB is in front")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
+        assertFalse(mainUntil(500.milliseconds) { tasks.size > 1 }, "kept while they are under way")
+        server.let.value = 5
+        assertTrue(mainUntil { server.up.value.size == 3 && tasks.size == 2 }, "$tasks")
+        assertFalse(mainUntil(500.milliseconds) { server.begun.value > 3 }, "no new part in the background")
+        assertEquals(listOf("asked", "given back"), tasks)
+
+        post(UIApplicationWillEnterForegroundNotification)
+        assertTrue(mainUntil(20.seconds) { "messages/send" in server.calls.value }, "${server.calls.value}")
+        assertEquals((0 until 5).toSet(), server.up.value.keys)
+        assertEquals(listOf("asked", "given back"), tasks)
+    }
+
+    @Test
+    fun `the last part under way in the background sends the song's card too`() = runBlocking {
+        val server = SongServer(FIVE_PARTS.toLong(), let = 2)
+        sending(server)
+        assertTrue(mainUntil(20.seconds) { server.begun.value == 5 })
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        server.let.value = 5
+        assertTrue(mainUntil(20.seconds) { "messages/send" in server.calls.value }, "${server.calls.value}")
+        assertTrue(mainUntil { tasks.lastOrNull() == "given back" }, "$tasks")
+        assertEquals(tasks.count { it == "asked" }, tasks.count { it == "given back" })
+    }
+
+    @Test
+    fun `iOS's time up gives it back at once and no more is asked for till KJB was in front`() = runBlocking {
+        val server = SongServer(FIVE_PARTS.toLong(), let = 0)
+        sending(server)
+        post(UIApplicationDidEnterBackgroundNotification)
+        expire()
+        assertEquals(listOf("asked", "given back"), tasks)
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertFalse(mainUntil(500.milliseconds) { tasks.size > 2 }, "$tasks")
+
+        post(UIApplicationWillEnterForegroundNotification)
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertEquals(listOf("asked", "given back", "asked"), tasks)
+    }
+
+    @Test
+    fun `while music plays song files go on in the background and as it stops only what is under way`() = runBlocking {
+        val server = SongServer(FIVE_PARTS.toLong(), let = 0)
+        val made = sending(server)
+        made.playing.value = true
+        post(UIApplicationDidEnterBackgroundNotification)
+        server.let.value = 1
+        assertTrue(mainUntil { server.begun.value == 4 }, "the next part goes")
+        assertEquals(emptyList(), tasks)
+
+        made.playing.value = false
+        assertTrue(mainUntil { tasks == listOf("asked") }, "$tasks")
+        server.let.value = 5
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertFalse(mainUntil(500.milliseconds) { server.begun.value > 4 }, "no new part in the background")
+    }
+
+    @Test
     fun `the history writes into plays db in Application Support`() = runBlocking {
         assertTrue(IosHuddleGraph.kjbFolder().toString().endsWith("/Library/Application Support/KJB"), IosHuddleGraph.kjbFolder().toString())
         val card = Sent("m1", "f1", 4_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)), note = "for the drive"))
@@ -348,5 +572,10 @@ class HuddleGraphIosTest {
         assertEquals(listOf("plays.db", "plays.db-started-over"), names.drop(1), "$names")
         assertTrue(names.first().matches(Regex("""plays-unreadable-\d+\.db""")), "$names")
         assertContentEquals(junk, FileSystem.SYSTEM.read(folder / names.first()) { readByteArray() })
+    }
+
+    private companion object {
+        /** A song of four whole parts and a little. */
+        const val FIVE_PARTS = 4 * FileSeal.PART_RECORDS * FileSeal.RECORD_BYTES + 10
     }
 }

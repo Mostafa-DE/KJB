@@ -3,6 +3,7 @@
 package app.lyrify.huddle
 
 import app.lyrify.data.LyricsStatus
+import app.lyrify.data.writeSynced
 import app.lyrify.library.FolderSource
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
@@ -80,7 +81,7 @@ class PhoneFilesIosTest {
 
     private fun phone(folder: Path = documents, settings: Settings = Settings()): IosPhoneFiles {
         val source = FolderSource(files, folder, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend")
+        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend", files)
     }
 
     private fun IosPhoneFiles.arriving(keep: Boolean = true, waitMs: Long = 5_000) = arrival(arrived.toString(), song.size.toLong(), keep, waitMs, window = 2)
@@ -98,12 +99,28 @@ class PhoneFilesIosTest {
     private fun key(content: ByteArray) = "bytes:${content.size}:${content.toByteString().sha256().hex()}"
 
     @Test
+    fun `the book a part and its map are marked readable while locked before anything is in them`() {
+        val marked = mutableListOf<String>()
+        val kept = UnlockedFiles { marked += "${it.name} ${files.metadata(it).size}" }
+        val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
+        val arrival = IosPhoneFiles(container, documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", kept).arriving()
+
+        arrival.put(0)
+        arrival.keepMap()
+        writeSynced(kept, container / "huddle-files.json.new", bytes)
+        arrival.close()
+
+        assertEquals(listOf("F1.mp3 0", "F1.mp3.got 0", "huddle-files.json.new 0"), marked)
+        assertContentEquals(bytes, read(container / "huddle-files.json.new"))
+    }
+
+    @Test
     fun `a received song is saved in Documents under its artist and title and its path is no container's`() = runBlocking {
         val heard = mutableListOf<String>()
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
         val library = repository(source)
         withTimeout(10.seconds) { library.state.first { it is LibraryState.Ready } }
-        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), jobs, "Song from a friend")
+        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), jobs, "Song from a friend", files)
 
         val saved = phone.save(
             part,
