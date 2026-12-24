@@ -25,6 +25,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
@@ -224,6 +225,7 @@ class EmbeddedLyricsTest {
 
         assertNull(EmbeddedLyrics.read("a.mp3") { file })
         assertNull(PayloadHash.of("a.mp3", { file }))
+        assertFailsWith<IOException> { PayloadHash.fileHash(file) }
     }
 
     // Files made to use up memory or time

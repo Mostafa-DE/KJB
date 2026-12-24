@@ -186,11 +186,11 @@ class FolderSource(
      * Copies [picked] into [root], songs and their .lrc files, in the folders they were in, with names both phones can have
      * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
      * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
-     * itself keeps its name, so it finds its song. The first song there is no room for ends it. One import at a time: another
-     * waits for this one. [onSong] hears before each song, and at the end, how many are done, of how many, and what came of
-     * them: all there is to tell once it's cancelled.
+     * itself keeps its name, so it finds its song. The first song there is no room for ends it. Songs are put in one import at
+     * a time, but none waits for another's copy. [onSong] hears before each song, and at the end, how many are done, of how
+     * many, and what came of them: all there is to tell once it's cancelled.
      */
-    suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = importing.withLock { withContext(reads) {
+    suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = withContext(reads) {
         val (wanted, others) = picked.partition { it.type in PLAYABLE || it.type == LYRICS }
         val songs = mutableListOf<SongRef>()
         val there = mutableListOf<SongRef>()
@@ -215,51 +215,55 @@ class FolderSource(
             val base = safeStem(song.third, "Song")
             // Whole before it's in [root], so a copy cut short is never listed.
             val parts = group.associateWith { FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-import-${Random.nextLong().toULong()}.${it.type}" }
-            val (words, music) = group.partition { it.type == LYRICS }
-            val left = group.toMutableList()
+            val left = group.sortedBy { it.type == LYRICS }.toMutableList()
             try {
-                for (file in music + words) {
+                for (file in left.toList()) {
                     currentCoroutineContext().ensureActive()
                     try {
                         file.copyTo(parts.getValue(file))
                     } catch (e: IOException) {
-                        if (file in music || e is NoRoomException) throw e
+                        if (e is NoRoomException) throw e
                         failed += file.name
                         left -= file
+                        // Its lyrics don't come in without it, unless another song of their name does.
+                        if (file.type != LYRICS && left.all { it.type == LYRICS }) throw e
                     }
                 }
-                fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/"))
-                fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
-                fun same(at: Path, file: Picked): Boolean = files.exists(at) && content(at) == content(parts.getValue(file))
-                /** Where [file]'s song is already under [name]; Finder may have put it in with its type in capitals. */
-                fun held(name: String, file: Picked): Path? = listOf(file.type, file.type.uppercase()).map { folder / "$name.$it" }.firstOrNull { same(it, file) }
-                val names = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
-                val free = names.first { name -> music.all { held(name, it) != null } || left.all { file -> at(name, file).let { !files.exists(it) || same(it, file) } } }
-                var own = free
-                val before = songs.size
-                for (file in music) {
-                    // Another app may have taken the name by now.
-                    val placed = names.dropWhile { it != free }.first { name ->
-                        val held = held(name, file)
-                        when {
-                            held != null -> there += ref(held)
-                            put(parts.getValue(file), at(name, file)) -> songs += ref(at(name, file))
-                            else -> return@first false
+                val (words, music) = left.partition { it.type == LYRICS }
+                importing.withLock {
+                    fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/"))
+                    fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
+                    fun same(at: Path, file: Picked): Boolean = files.exists(at) && content(at) == content(parts.getValue(file))
+                    /** Where [file]'s song is already under [name]; Finder may have put it in with capitals in its type. */
+                    fun held(name: String, file: Picked): Path? = file.type.fold(listOf("")) { made, char -> made.flatMap { listOf(it + char, it + char.uppercaseChar()) } }.distinct().map { folder / "$name.$it" }.firstOrNull { same(it, file) }
+                    val names = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
+                    val free = names.first { name -> music.all { held(name, it) != null } || left.all { file -> at(name, file).let { !files.exists(it) || same(it, file) } } }
+                    var own = free
+                    val before = songs.size
+                    for (file in music) {
+                        // Another app may have taken the name by now.
+                        val placed = names.dropWhile { it != free }.first { name ->
+                            val held = held(name, file)
+                            when {
+                                held != null -> there += ref(held)
+                                put(parts.getValue(file), at(name, file)) -> songs += ref(at(name, file))
+                                else -> return@first false
+                            }
+                            true
                         }
-                        true
+                        if (file == music.first()) own = placed
+                        left -= file
                     }
-                    if (file == music.first()) own = placed
-                    left -= file
-                }
-                for (file in words.filter { it in left }) {
-                    val to = at(own, file)
-                    when {
-                        same(to, file) -> Unit
-                        put(parts.getValue(file), to) -> if (songs.size == before) lyrics++
-                        // Its song has other lyrics here, which stay.
-                        else -> failed += file.name
+                    for (file in words) {
+                        val to = at(own, file)
+                        when {
+                            same(to, file) -> Unit
+                            put(parts.getValue(file), to) -> if (songs.size == before) lyrics++
+                            // Its song has other lyrics here, which stay.
+                            else -> failed += file.name
+                        }
+                        left -= file
                     }
-                    left -= file
                 }
             } catch (_: NoRoomException) {
                 noRoom++
@@ -276,7 +280,7 @@ class FolderSource(
             }
         }
         soFar().also { onSong(groups.size, groups.size, it) }
-    } }
+    }
 
     /**
      * What tells the file at [path] from others: a song's audio, so new tags or another export of it make no difference, else

@@ -141,6 +141,14 @@ class FileChaptersTest {
     }
 
     @Test
+    fun `ID3 chapters with huge ids still come as the root table lists them`() = runTest {
+        val (one, two) = listOf("a", "b").map { it.repeat(2_000) }
+        val tag = LyricsTagFixtures.mp3(frame("CHAP", chap(one, 0, 4_000, title("Lantern One"))), frame("CHAP", chap(two, 0, 6_000, title("Lantern Two"))), frame("CTOC", ctoc(two, one)))
+
+        assertEquals(listOf("Lantern Two", "Lantern One"), read(tag)?.map { it.title })
+    }
+
+    @Test
     fun `an ID3 chapter cut short or that ends before it starts is left out and the others kept`() = runTest {
         val tag = LyricsTagFixtures.mp3(
             frame("CHAP", chap("a", 4_000, 3_000, title("Backwards"))),

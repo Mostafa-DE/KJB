@@ -121,8 +121,8 @@ private class LocalizedKey(private val name: String) : CollationKey() {
 }
 
 /**
- * Moves the file [from] to [to] in one step, so it's never seen there in part or empty. False when something has that name;
- * an [IOException] for anything else, such as another volume. Either way both files stay as they were.
+ * Moves the file [from] to [to] in one step, so it's never seen there in part or empty. When something has that name (false),
+ * or it can't be moved (an [IOException]), such as to another volume, both files stay as they were.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun moveWithoutReplacing(from: Path, to: Path): Boolean {
