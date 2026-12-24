@@ -23,7 +23,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
-import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -655,9 +654,6 @@ class ChromeTest {
 
         @Composable
         override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = error("ChromeTest trashes nothing")
-
-        @Composable
-        override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = error("ChromeTest picks no song")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
     }

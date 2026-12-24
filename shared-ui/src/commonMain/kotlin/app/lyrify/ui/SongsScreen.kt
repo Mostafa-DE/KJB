@@ -1,6 +1,5 @@
 package app.lyrify.ui
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,85 +41,88 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
-import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.lyrics.TrackNames
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.check_no_artist
+import app.lyrify.sharedui.filter_count
+import app.lyrify.sharedui.header_earlier
+import app.lyrify.sharedui.header_today
+import app.lyrify.sharedui.header_week
+import app.lyrify.sharedui.header_yesterday
+import app.lyrify.sharedui.search_clear
+import app.lyrify.sharedui.search_hint
+import app.lyrify.sharedui.songs_clear_all
+import app.lyrify.sharedui.songs_clear_filters
+import app.lyrify.sharedui.songs_count
+import app.lyrify.sharedui.songs_empty
+import app.lyrify.sharedui.songs_empty_title
+import app.lyrify.sharedui.songs_no_match
+import app.lyrify.sharedui.songs_title
+import app.lyrify.sharedui.sort_cd
+import app.lyrify.sharedui.tones_back
+import app.lyrify.sharedui.tones_choose_song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
+
+/** The song picker: the songs with their search, filters and covers, full screen; a tap picks one (a tone's, a song for a friend). */
+@Composable
+fun SongPickerScreen(ledger: LedgerState, onDismiss: () -> Unit, onPick: (LedgerEntry) -> Unit) {
+    FullScreen(onDismiss) {
+        var query by rememberSaveable(stateSaver = SongQuery.Saver) { mutableStateOf(SongQuery()) }
+        Column(Modifier.fillMaxSize()) {
+            SongSearchBar(query, { query = it }, onBack = onDismiss)
+            Box(Modifier.weight(1f)) { SongsScreen(ledger, query, { query = it }, onPick) }
+            // Messages float over the end of the list, above the keyboard.
+            ToastSlot(Modifier.navigationBarsPadding().imePadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
+        }
+    }
+}
 
 /**
- * The Songs tab's top bar: a capsule search field that filters in place (no expanded search view), with Clear while
- * there is text, else Sort and More options. Clear at rest; a glass band fades in while the list is [under] it.
- * [navigation]: the Tone picker's back button before the field.
+ * The song picker's top bar: [onBack]'s button, then a capsule search field that filters in place (no expanded search
+ * view), with Clear while there is text, else Sort.
  */
 @Composable
-fun SongSearchBar(
-    query: SongQuery,
-    onQuery: (SongQuery) -> Unit,
-    focus: FocusRequester,
-    onSettings: (() -> Unit)?,
-    under: Boolean = false,
-    backdrop: GlassBackdrop? = null,
-    navigation: (@Composable () -> Unit)? = null,
-) {
+private fun SongSearchBar(query: SongQuery, onQuery: (SongQuery) -> Unit, onBack: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
     var sortMenu by remember { mutableStateOf(false) }
-    var moreMenu by remember { mutableStateOf(false) }
-    TopBand(under, backdrop) {
+    TopBand(under = false, backdrop = null) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.statusBarsPadding().heightIn(min = 64.dp).padding(start = if (navigation != null) 12.dp else ScreenPadding, end = ScreenPadding, top = 4.dp, bottom = 8.dp),
+            modifier = Modifier.statusBarsPadding().heightIn(min = 64.dp).padding(start = 12.dp, end = ScreenPadding, top = 4.dp, bottom = 8.dp),
         ) {
-            navigation?.let {
-                it()
-                Spacer(Modifier.width(4.dp))
-            }
+            ChromeIconButton(glyph(Glyph.ARROW_BACK), stringResource(Res.string.tones_back), onBack)
+            Spacer(Modifier.width(4.dp))
             LyrifySearchField(
                 value = query.text,
                 onValueChange = { onQuery(query.copy(text = it)) },
-                placeholder = stringResource(R.string.search_hint),
-                focus = focus,
+                placeholder = stringResource(Res.string.search_hint),
                 onSearch = { keyboard?.hide() },
                 modifier = Modifier.weight(1f),
             ) {
                 if (query.text.isNotEmpty()) {
-                    ChromeIconButton(R.drawable.ic_close, stringResource(R.string.search_clear), { onQuery(query.copy(text = "")) }, glass = false, size = 36.dp)
+                    ChromeIconButton(glyph(Glyph.CLOSE), stringResource(Res.string.search_clear), { onQuery(query.copy(text = "")) }, glass = false, size = 36.dp)
                 } else {
                     Box {
-                        ChromeIconButton(R.drawable.ic_sort, stringResource(R.string.sort_cd), { sortMenu = true }, glass = false, size = 36.dp)
+                        ChromeIconButton(glyph(Glyph.SORT), stringResource(Res.string.sort_cd), { sortMenu = true }, glass = false, size = 36.dp)
                         SortMenu(sortMenu, query.sort, onDismiss = { sortMenu = false }) {
                             sortMenu = false
                             onQuery(query.copy(sort = it))
-                        }
-                    }
-                    // No More options in the Tones song picker (onSettings null).
-                    if (onSettings != null) Box {
-                        ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.menu_more), { moreMenu = true }, glass = false, size = 36.dp)
-                        LyrifyMenu(expanded = moreMenu, onDismiss = { moreMenu = false }) {
-                            MenuRow(
-                                stringResource(R.string.menu_settings),
-                                R.drawable.ic_settings,
-                                onClick = {
-                                    moreMenu = false
-                                    onSettings()
-                                },
-                            )
                         }
                     }
                 }
@@ -130,38 +133,24 @@ fun SongSearchBar(
 
 /** Recent first, Title A to Z, Artist A to Z; the selected one on the brand's container with a check. */
 @Composable
-internal fun SortMenu(expanded: Boolean, selected: SongSort, onDismiss: () -> Unit, onSort: (SongSort) -> Unit) {
+private fun SortMenu(expanded: Boolean, selected: SongSort, onDismiss: () -> Unit, onSort: (SongSort) -> Unit) {
     LyrifyMenu(expanded = expanded, onDismiss = onDismiss) {
         SongSort.entries.forEach { sort -> MenuRow(stringResource(sort.label), icon = null, onClick = { onSort(sort) }, selected = sort == selected) }
     }
 }
 
 /**
- * The Songs tab under its search bar: the four-part status bar, the status chips of a group with several statuses, the
- * result line, and the songs in sections (only the banner while the song list cannot be read). A song opens its sheet,
- * or with [picker] (the Tones song picker) is picked. [reselect] grows when the tab is tapped again: back to the top.
+ * The song picker's list: the four-part status bar, the status chips of a group with several statuses, the result line,
+ * and the songs in sections (nothing while the song list cannot be read). A tap picks a song.
  */
 @Composable
-fun SongsScreen(
-    ledger: LedgerState,
-    query: SongQuery,
-    onQuery: (SongQuery) -> Unit,
-    timing: PlainTiming,
-    removal: RemovalState,
-    retrying: Boolean,
-    connected: Boolean,
-    reselect: Int,
-    onRetryFailed: () -> Unit,
-    onPickLyrics: (String) -> Unit,
-    banner: @Composable () -> Unit,
-    picker: SongPicker? = null,
-) {
+private fun SongsScreen(ledger: LedgerState, query: SongQuery, onQuery: (SongQuery) -> Unit, onPick: (LedgerEntry) -> Unit) {
     // Up to a few thousand songs: filtered off the main thread. Null until the first list is ready.
     val list by produceState<SongList?>(null, ledger, query) {
         value = withContext(Dispatchers.Default) { songList(ledger, query) }
     }
     val listState = rememberLazyListState()
-    // A new filter or order starts at the top; coming back to the tab keeps the place.
+    // A new filter or order starts at the top; a rotation keeps the place.
     var shownQuery by rememberSaveable(stateSaver = SongQuery.Saver) { mutableStateOf(query) }
     LaunchedEffect(query) {
         if (query != shownQuery) {
@@ -169,40 +158,16 @@ fun SongsScreen(
             listState.scrollToItem(0)
         }
     }
-    // Only a new tap goes to the top: coming back to the tab composes this again with the same count.
-    var handledReselect by rememberSaveable { mutableIntStateOf(reselect) }
-    LaunchedEffect(reselect) {
-        if (reselect != handledReselect) {
-            handledReselect = reselect
-            listState.animateScrollToItem(0)
-        }
-    }
-    var sheet by rememberSaveable { mutableStateOf<String?>(null) }
-    val title = stringResource(R.string.songs_title)
+    val title = stringResource(Res.string.songs_title)
 
     Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
-        banner()
-        // An unreadable song list is not an empty library: nothing is known, so the banner alone says why.
+        // An unreadable song list is not an empty library: nothing is known, so nothing shows.
         list?.takeIf { ledger.readable }?.let { songs ->
             StatusBar(songs, query, onQuery, Modifier.padding(horizontal = ScreenPadding))
             if (songs.statuses.isNotEmpty()) StatusChips(songs, query, onQuery)
             ResultLine(songs.shown, query, onQuery)
-            SongSections(songs, ledger.entries.isEmpty(), query, onQuery, listState, picker?.label ?: R.string.song_open) { path ->
-                if (picker != null) ledger.entries[path]?.let(picker.onPick) else sheet = path
-            }
+            SongSections(songs, ledger.entries.isEmpty(), query, onQuery, listState) { path -> ledger.entries[path]?.let(onPick) }
         }
-    }
-
-    sheet?.let { ledger.entries[it] }?.let { entry ->
-        LyricsSheet(
-            entry = entry,
-            song = null,
-            onPickLyrics = {
-                sheet = null
-                onPickLyrics(entry.path)
-            },
-            onDismiss = { sheet = null },
-        )
     }
 }
 
@@ -229,7 +194,7 @@ private fun StatusSegment(group: SongGroup, count: Int, selected: Boolean, modif
     val highlight = LocalBrandColors.current.highlight
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val label = stringResource(group.label)
-    val description = stringResource(R.string.filter_count, label, formatCount(count))
+    val description = stringResource(Res.string.filter_count, label, formatCount(count))
     val enabled = count > 0 || selected
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -254,7 +219,7 @@ private fun StatusSegment(group: SongGroup, count: Int, selected: Boolean, modif
             else -> muted.copy(alpha = DISABLED)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Icon(painterResource(group.icon), contentDescription = null, tint = if (selected) tone.onContainer else tone.accent.copy(alpha = if (enabled) 1f else DISABLED), modifier = Modifier.size(17.dp))
+            Icon(painterOf(group.icon), contentDescription = null, tint = if (selected) tone.onContainer else tone.accent.copy(alpha = if (enabled) 1f else DISABLED), modifier = Modifier.size(17.dp))
             Text(formatCount(count), style = MaterialTheme.typography.titleSmall.tabular(), color = content, maxLines = 1)
         }
         Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) tone.onContainer else muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -271,7 +236,7 @@ private fun StatusChips(list: SongList, query: SongQuery, onQuery: (SongQuery) -
             val selected = query.status?.let { sameChip(it, status) } == true
             val label = stringResource(style.label)
             val count = list.chipCount(status)
-            val description = stringResource(R.string.filter_count, label, formatCount(count))
+            val description = stringResource(Res.string.filter_count, label, formatCount(count))
             LyrifyChip(
                 selected = selected,
                 onClick = { onQuery(query.copy(status = if (selected) null else status)) },
@@ -291,12 +256,12 @@ private fun StatusChips(list: SongList, query: SongQuery, onQuery: (SongQuery) -
 private fun ResultLine(shown: Int, query: SongQuery, onQuery: (SongQuery) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = ScreenPadding, end = 4.dp)) {
         Text(
-            pluralStringResource(R.plurals.songs_count, shown, formatCount(shown)),
+            pluralStringResource(Res.plurals.songs_count, shown, formatCount(shown)),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        if (query.filtered) LyrifyButton(stringResource(R.string.songs_clear_filters), onClick = { onQuery(SongQuery(sort = query.sort)) }, kind = ButtonKind.GHOST, compact = true)
+        if (query.filtered) LyrifyButton(stringResource(Res.string.songs_clear_filters), onClick = { onQuery(SongQuery(sort = query.sort)) }, kind = ButtonKind.GHOST, compact = true)
     }
 }
 
@@ -307,7 +272,6 @@ private fun SongSections(
     query: SongQuery,
     onQuery: (SongQuery) -> Unit,
     state: LazyListState,
-    @StringRes openLabel: Int,
     onOpen: (String) -> Unit,
 ) {
     val reduced = LocalReducedMotion.current
@@ -315,13 +279,13 @@ private fun SongSections(
         if (list.sections.isEmpty()) {
             item(key = "empty", contentType = "empty") {
                 if (noSongs) {
-                    EmptyState(EmptyArt.Glyph, stringResource(R.string.songs_empty_title), rowMotion(reduced), text = stringResource(R.string.songs_empty))
+                    EmptyState(EmptyArt.Glyph, stringResource(Res.string.songs_empty_title), rowMotion(reduced), text = stringResource(Res.string.songs_empty))
                 } else {
                     EmptyState(
-                        EmptyArt.Icon(R.drawable.ic_search_off),
-                        stringResource(R.string.songs_no_match),
+                        EmptyArt.Icon(glyph(Glyph.SEARCH_OFF)),
+                        stringResource(Res.string.songs_no_match),
                         rowMotion(reduced),
-                        action = stringResource(R.string.songs_clear_all),
+                        action = stringResource(Res.string.songs_clear_all),
                         onAction = { onQuery(SongQuery(sort = query.sort)) },
                     )
                 }
@@ -329,7 +293,7 @@ private fun SongSections(
         }
         list.sections.forEach { section ->
             stickyHeader(key = "section ${section.section}", contentType = "section") { SectionHeader(section.section) }
-            items(section.songs, key = { it.path }, contentType = { "song" }) { entry -> SongRow(entry, rowMotion(reduced), openLabel) { onOpen(entry.path) } }
+            items(section.songs, key = { it.path }, contentType = { "song" }) { entry -> SongRow(entry, rowMotion(reduced)) { onOpen(entry.path) } }
         }
     }
 }
@@ -337,10 +301,10 @@ private fun SongSections(
 @Composable
 private fun SectionHeader(section: Section) {
     val text = when (section) {
-        Section.Today -> stringResource(R.string.header_today)
-        Section.Yesterday -> stringResource(R.string.header_yesterday)
-        Section.ThisWeek -> stringResource(R.string.header_week)
-        Section.Earlier -> stringResource(R.string.header_earlier)
+        Section.Today -> stringResource(Res.string.header_today)
+        Section.Yesterday -> stringResource(Res.string.header_yesterday)
+        Section.ThisWeek -> stringResource(Res.string.header_week)
+        Section.Earlier -> stringResource(Res.string.header_earlier)
         is Section.Letter -> section.letter
     }
     // A small capsule at the start, over the rows as they scroll under it.
@@ -358,7 +322,7 @@ private fun SectionHeader(section: Section) {
 
 /** One TalkBack stop: "title, artist, status, length"; the cover and its badge are decorative. */
 @Composable
-private fun SongRow(entry: LedgerEntry, modifier: Modifier, @StringRes openLabel: Int, onOpen: () -> Unit) {
+private fun SongRow(entry: LedgerEntry, modifier: Modifier, onOpen: () -> Unit) {
     val artist = artistOf(entry)
     val description = listOfNotNull(entry.title, artist, stringResource(entry.status.style.label), lengthWords(entry.durationMs).ifEmpty { null }).joinToString(", ")
     Row(
@@ -369,7 +333,7 @@ private fun SongRow(entry: LedgerEntry, modifier: Modifier, @StringRes openLabel
             // The press tints a pill inside the gutter, not a band across the screen.
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClickLabel = stringResource(openLabel), onClick = onOpen)
+            .clickable(onClickLabel = stringResource(Res.string.tones_choose_song), onClick = onOpen)
             .semantics { contentDescription = description }
             .heightIn(min = 64.dp)
             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -384,5 +348,9 @@ private fun SongRow(entry: LedgerEntry, modifier: Modifier, @StringRes openLabel
         }
     }
 }
+
+/** The song's artist, or "No artist" when its tags name none. */
+@Composable
+fun artistOf(entry: LedgerEntry): String = entry.artist?.takeIf { TrackNames.cleanArtist(it) != null } ?: stringResource(Res.string.check_no_artist)
 
 private const val DISABLED = 0.38f

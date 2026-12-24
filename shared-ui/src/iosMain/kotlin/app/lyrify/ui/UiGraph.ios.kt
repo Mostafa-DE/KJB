@@ -3,7 +3,6 @@ package app.lyrify.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.lyrify.audio.OutputKey
-import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -77,10 +76,6 @@ internal object IosUiGraph : UiGraph {
 
         override fun show(songs: List<SongRef>) = Unit
     }
-
-    /** None till U4b moves the song picker: Huddle is off on the iPhone. */
-    @Composable
-    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = Unit
 
     /** None till U2h: Huddle is off on the iPhone; U2h keeps the answer for the iPhone's matcher. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit

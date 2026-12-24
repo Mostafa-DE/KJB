@@ -363,24 +363,13 @@ class PeekSheetTest {
     }
 
     @Test
-    fun sendWrenASongPicksItInTheGraphsSongPicker() {
-        // u-plan.md U2e: the song picker is UiGraph's slot (Android's SongPickerScreen; the iPhone draws none till U4b).
+    fun sendWrenASongPicksItInTheSongPicker() {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
+        val ledger = LedgerState(entries = mapOf(tide.path to LedgerEntry(tide.path, "Made-up Tide", "Made-up Band", durationMs = 300_000, status = LyricsStatus.SYNCED, updatedAt = 0)))
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
-        compose.setContent {
-            Shell(graph = { app ->
-                object : UiGraph by app {
-                    @Composable
-                    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = LyrifyButton("The graph's picker", onClick = { onPick(tide.path) })
-                }
-            }) {
-                HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it }
-            }
-        }
-        // Bounded, so a picker of its own fails by the count below.
-        runCatching { compose.waitUntil(5_000) { count("The graph's picker") > 0 } }
-        assertEquals(1, count("The graph's picker"))
-        compose.onNodeWithText("The graph's picker").performClick()
+        compose.setContent { Shell { HuddleSheetsHost(sheet, remember { mutableStateOf(ledger) }, onPlayer = {}, onPage = {}) { sheet = it } } }
+        runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
+        compose.onNodeWithText("Made-up Tide").performClick()
         compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet) }
     }
 
@@ -438,16 +427,6 @@ class PeekSheetTest {
         // A minute may turn while the sheet opens.
         val words = setOf(before, until())
         assertEquals(words.toString(), 1, words.sumOf { count(it) })
-    }
-
-    @Test
-    fun androidsSongPickerIsTodaysPickerAndGivesThePickedSongsPath() {
-        val picked = mutableListOf<String>()
-        val ledger = LedgerState(entries = mapOf(tide.path to LedgerEntry(tide.path, "Made-up Tide", "Made-up Band", durationMs = 300_000, status = LyricsStatus.SYNCED, updatedAt = 0)))
-        compose.setContent { Shell { LocalUiGraph.current.SongPicker(ledger, onDismiss = {}) { picked += it } } }
-        runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
-        compose.onNodeWithText("Made-up Tide").performClick()
-        compose.runOnIdle { assertEquals(listOf(tide.path), picked) }
     }
 
     @Test

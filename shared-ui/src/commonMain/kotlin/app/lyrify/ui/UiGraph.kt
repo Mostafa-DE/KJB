@@ -5,7 +5,6 @@ package app.lyrify.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import app.lyrify.audio.OutputKey
-import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -74,14 +73,6 @@ interface UiGraph {
      */
     @Composable
     fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
-
-    /**
-     * The song picker, full screen, for a song to send a friend (Huddle's Send <name> a song); [onPick] gets the song's
-     * path. A slot (u-plan.md 8.1's Slots rule): Android's is TonesScreen.kt's SongPickerScreen, till U4b moves it and
-     * drops this; the iPhone draws none.
-     */
-    @Composable
-    fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit)
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)

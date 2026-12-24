@@ -33,10 +33,6 @@
     <string name="tones_gone">This tone is no longer here.</string>
     <string name="tones_not_played">Couldn\'t play it</string>
 
-    <!-- Song picker -->
-    <string name="tones_back">Back</string>
-    <string name="tones_choose_song">Choose song</string>
-
     <!-- Editor -->
     <string name="tones_editor_title">New tone</string>
     <string name="tones_close">Close</string>

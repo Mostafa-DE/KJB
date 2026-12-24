@@ -14,7 +14,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -101,5 +103,23 @@ class LibraryIosTest {
             onNodeWithText("Music/Night Ferry").performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Music/Night Ferry").fetchSemanticsNodes().isEmpty() }
         }
+    }
+
+    @Test
+    fun theSongPickerFiltersByGroupAndATapPicks() = runComposeUiTest {
+        val tide = LedgerEntry("Music/tide.mp3", "Made-up Tide", "Wren", durationMs = 300_000, status = LyricsStatus.SYNCED, updatedAt = 0)
+        val bell = LedgerEntry("Music/bell.mp3", "Tide Bell", null, durationMs = 120_000, status = LyricsStatus.NEEDS_CHECK, updatedAt = 0)
+        val picked = mutableListOf<LedgerEntry>()
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme { SongPickerScreen(LedgerState(entries = listOf(tide, bell).associateBy { it.path }), onDismiss = {}) { picked += it } }
+            }
+        }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("2 songs").fetchSemanticsNodes().size == 1 }
+        onNodeWithContentDescription("To check, 1 songs").performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("1 song").fetchSemanticsNodes().size == 1 }
+        onNodeWithContentDescription("Tide Bell, No artist, To check, 2 minutes").performClick()
+        waitForIdle()
+        assertEquals(listOf(bell), picked)
     }
 }

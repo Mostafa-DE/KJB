@@ -8,7 +8,6 @@ import androidx.compose.runtime.remember
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
-import app.lyrify.data.LedgerState
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -88,9 +87,6 @@ class AndroidUiGraph(
             }
         }
     }
-
-    @Composable
-    override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = SongPickerScreen(ledger, onDismiss) { onPick(it.path) }
 
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Downloads.answer(context, song, path, yes)
 

@@ -538,7 +538,7 @@ class LibraryListsTest {
             assertFalse(length, body.substringAfter(length).lineSequence().first().contains("weight("))
         }
         // The lyrics' Songs list, which the song pickers show too (a tone's song, a song for a friend).
-        val ledger = body("SongsScreen.kt", "private fun SongRow(entry: LedgerEntry")
+        val ledger = uiSources().single { it.name == "SongsScreen.kt" }.readText().substringAfter("private fun SongRow(entry: LedgerEntry").substringBefore("\n}\n")
         ends(ledger, "Text(artist, ", "SongLength(entry.durationMs, Modifier.padding(start = 8.dp))")
         assertTrue(ledger.contains("lengthWords(entry.durationMs).ifEmpty { null }"))
         // Hidden songs and those kept out of suggestions, the phone's trash, Duplicates' groups.
