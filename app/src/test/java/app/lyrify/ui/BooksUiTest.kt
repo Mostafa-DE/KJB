@@ -55,7 +55,7 @@ class BooksUiTest {
         val lines = setOf("book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_no_lyrics")
         val sentences = setOf("speed_book_sentence", "book_looks_like", "book_cover")
         strings.filterKeys { it !in lines + sentences }.forEach { (name, text) -> assertTrue("$name: $text", text.split(' ').size <= 3) }
-        assertEquals("Chapter 7 of 22", strings.getValue("book_chapter_of").replace("%1\$d", "7").replace("%2\$d", "22"))
+        assertEquals("Chapter 7 of 22", strings.getValue("book_chapter_of").replace("%1\$s", "7").replace("%2\$s", "22"))
         assertEquals("2 h 10 m left", strings.getValue("book_left").replace("%1\$s", strings.getValue("book_hours_minutes").replace("%1\$d", "2").replace("%2\$d", "10")))
         assertEquals("No lyrics for books", strings["book_no_lyrics"])
         // A book's cover never flips: its label offers no lyrics.

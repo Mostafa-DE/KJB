@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -87,6 +88,12 @@ class LyricsFollowTest {
     private fun middleOf(words: String): Float? {
         val box = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot
         return compose.onAllNodesWithText(words).fetchSemanticsNodes().singleOrNull()?.boundsInRoot?.center?.y?.minus(box.top)
+    }
+
+    /** A frame on the screen's clock, where the waits run, and on the phone's, which tells where the song is. */
+    private fun frame() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(FRAME_MS))
+        compose.mainClock.advanceTimeByFrame()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -216,6 +223,37 @@ class LyricsFollowTest {
             compose.mainClock.currentTime - start - time
         }
         assertTrue("late by $late ms", late.all { it <= 80 })
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theLinesStopWakingTheAppOnceItIsStoppedAndAreAtTheLinePlayingAsItComesBack() {
+        // U3b-5: the wait for the next line was a plain `delay`, which woke the app for it in the background.
+        var looks = 0
+        compose.mainClock.autoAdvance = false
+        val start = SystemClock.elapsedRealtime()
+        compose.setContent {
+            LyrifyTheme {
+                Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
+                    SyncedLyrics(lines, { now -> looks++; 40_000L + now - start }, playing = true, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
+                }
+            }
+        }
+        fun later(ms: Long) = repeat((ms / FRAME_MS).toInt()) { frame() }
+        later(1_000)
+        assertTrue("the song's place is looked at while the app is started", looks > 1)
+        val anchor = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot.height * PanelFrame.anchor
+        assertEquals(anchor, middleOf("Lantern line 10")!!, 2f)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        later(100)
+        looks = 0
+        // Two lines go by.
+        later(8_000)
+        assertEquals("looks at the song's place while the app is stopped", 0, looks)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        later(1_000)
+        assertEquals(anchor, middleOf("Lantern line 12")!!, 2f)
+        later(4_000)
+        assertEquals("and goes on", anchor, middleOf("Lantern line 13")!!, 2f)
     }
 
     /**
@@ -366,5 +404,6 @@ class LyricsFollowTest {
     private companion object {
         /** Each test ends within this or fails: a wait on the song's clock that never settles once held the build for half an hour. */
         const val TIMEOUT_MS = 60_000L
+        const val FRAME_MS = 16L
     }
 }
