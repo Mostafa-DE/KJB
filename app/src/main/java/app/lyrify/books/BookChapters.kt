@@ -78,7 +78,7 @@ fun chapterTime(text: String): Long? {
 }
 
 /** `H:MM:SS` with an optional `.fraction`. */
-private val CHAPTER_TIME = Regex("""(\d{1,4}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?""")
+private val CHAPTER_TIME = Regex("""(\p{Nd}{1,4}):(\p{Nd}{2}):(\p{Nd}{2})(?:\.(\p{Nd}{1,9}))?""")
 
 /**
  * The chapters Media3 found in a file, from its tracks' metadata [entries]: its `Chapter` entries (MP4, ID3 `CHAP` with

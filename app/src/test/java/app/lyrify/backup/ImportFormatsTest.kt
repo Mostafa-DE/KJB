@@ -133,6 +133,15 @@ class ImportFormatsTest {
     }
 
     @Test
+    fun `a pls index is read only from digits that make a number, and the entries around it are kept`() {
+        val text = "[playlist]\nFile1=$MUSIC/a.mp3\nFile\uD835\uDFD0=$MUSIC/x.mp3\nFile\u0663=$MUSIC/b.mp3\n"
+
+        val read = ImportFormats.read(text.encodeToByteArray(), "Evening.pls", null) as ImportRead.Read
+
+        assertEquals(listOf("$MUSIC/a.mp3", "$MUSIC/b.mp3"), read.bundle.playlists.single().songs.map { it.path })
+    }
+
+    @Test
     fun `a pls with more than 10,000 entries or a line over 4 KB is too big`() {
         val many = (1..10_001).joinToString("\n", prefix = "[playlist]\n") { "File$it=/storage/emulated/0/Music/$it.mp3" }
         val long = "[playlist]\nFile1=/storage/emulated/0/Music/${"a".repeat(5_000)}.mp3\n"
