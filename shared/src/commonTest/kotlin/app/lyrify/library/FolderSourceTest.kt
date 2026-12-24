@@ -142,6 +142,8 @@ class FolderSourceTest {
 
         assertEquals(listOf(opus.toString(), ogg.toString()), source.notPlayable().sorted())
         assertEquals(listOf("Paper Lantern"), songs().map { it.title })
+        val paths = listOf("kjb-docs:/Music/Tide Bell.ogg", "kjb-docs:/Kit Tin Roof.OPUS", "kjb-docs:/Paper Lantern.m4a", "kjb-docs:/opus", "/storage/emulated/0/Music/Tide Bell.ogg")
+        assertEquals(listOf(true, true, false, false, false), paths.map { FolderSource.notPlayable(it) })
     }
 
     @Test

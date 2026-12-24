@@ -103,9 +103,12 @@ class FolderSource(
 
     private val Path.type: String get() = name.substringAfterLast('.', "").lowercase()
 
-    private companion object {
+    companion object {
+        /** Whether [path] is a song in [DOCUMENTS] that KJB can't play here ([NOT_PLAYABLE]), so [read] never lists it. */
+        fun notPlayable(path: String): Boolean = path.startsWith(DOCUMENTS) && path.substringAfterLast('.', "").lowercase() in NOT_PLAYABLE
+
         /** What AVAudioFile plays (A-12), by extension, with its MIME type as dupes/DuplicateGrouping.kt lists it. */
-        val PLAYABLE: Map<String, String> = mapOf(
+        private val PLAYABLE: Map<String, String> = mapOf(
             "mp3" to "audio/mpeg",
             "m4a" to "audio/mp4",
             "m4b" to "audio/mp4",
@@ -116,11 +119,11 @@ class FolderSource(
             "aiff" to "audio/aiff",
         )
 
-        val NOT_PLAYABLE: Set<String> = setOf("ogg", "opus")
+        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "opus")
 
-        const val APP_DATA: String = "Application Support"
+        private const val APP_DATA: String = "Application Support"
 
         /** Can't be an Android path, which always starts with "/". */
-        const val DOCUMENTS: String = "kjb-docs:/"
+        private const val DOCUMENTS: String = "kjb-docs:/"
     }
 }
