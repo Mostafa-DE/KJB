@@ -86,6 +86,7 @@ data class ReplayGainTags(
         private const val Q78_ONE_DB: Float = 256f
         private const val R128_MAX_CHARS: Int = 6
         private val R128_RANGE: IntRange = -32_768..32_767
+        // Never \d, which on Android is any script's digit.
         private val R128 = Regex("""[+-]?[0-9]+""")
 
         private const val NUMBER: String = """([0-9]+(?:\.[0-9]*)?|\.[0-9]+)"""

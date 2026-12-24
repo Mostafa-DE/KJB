@@ -313,7 +313,7 @@ class PhoneFilesIosTest {
         assertTrue(phone().room(1))
         assertFalse(phone().room(Long.MAX_VALUE / 2))
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend").room(1), "not known is not none")
+        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", files).room(1), "not known is not none")
         assertTrue(phone().canSave())
     }
 
