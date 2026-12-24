@@ -163,6 +163,7 @@ class PhotosIosTest {
         PhotoPick(1024) { given += it }.picker(PHPickerViewController(PHPickerConfiguration()), emptyList<Any>())
         val swiped = PhotoPick(1024) { given += it }
         swiped.presentationControllerDidDismiss(UIPresentationController(UIViewController(), null))
+        assertFalse(swiped in pickers, "a swipe down lets it go at once")
         // A late answer to the picker swiped away changes nothing.
         swiped.picker(PHPickerViewController(PHPickerConfiguration()), emptyList<Any>())
         assertEquals(emptyList(), given)
