@@ -204,7 +204,7 @@ class PlayerCore(
                 _repeat.value = repeat
             }
             _ready.value = true
-            if (stored) launch { keep() } else if (failure is IOException) readLater()
+            if (stored) launch { keep() } else if (lateMutant != 13 && (lateMutant == 14 || failure is IOException)) readLater()
         }
     }
 
@@ -216,15 +216,15 @@ class PlayerCore(
         val (kept, repeat) = ReadAgain().reading<Pair<QueueBook, Repeat>?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
         while (true) {
             val before = _book.value
-            val book = before.over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
+            val book = before.over(kept, wall()).let { if (lateMutant == 35 || lateMutant != 36 && before.queues.any(copy)) it.withoutCopies(before) else it }
             // In the file first: both books count their ids from 1, so a place told of the new one must not meet the old one.
-            if (!storage.saveBook(book)) return
-            if (_book.value !== before) continue
-            stored = true
-            if (_repeat.value == Repeat.OFF) _repeat.value = repeat
-            _book.value = book
-            setRepeat(_repeat.value)
-            return keep(book)
+            if (lateMutant != 16 && !storage.saveBook(book) && lateMutant != 15) return
+            if (lateMutant != 17 && _book.value !== before) continue
+            stored = lateMutant != 18
+            if (lateMutant != 19 && (lateMutant == 20 || _repeat.value == Repeat.OFF)) _repeat.value = repeat
+            if (lateMutant != 21) _book.value = book
+            if (lateMutant != 22) setRepeat(_repeat.value)
+            return if (lateMutant == 23) Unit else keep(book)
         }
     }
 
