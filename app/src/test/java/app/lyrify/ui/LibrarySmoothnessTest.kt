@@ -323,13 +323,22 @@ class LibrarySmoothnessTest {
     fun namesThatMayBeTheSameAreAskedAboutOnlyWhereKjbEditsTags() {
         val app = uiGraph
         var edits by mutableStateOf(true)
-        val alike = listOf(made("Kit made-up song 1").copy(artist = "Made-up Lamps"), made("Kit made-up song 2").copy(artist = "The Made-up Lamps"))
-        tabShown({ app.features.copy(tagEditing = edits) }, Library.of(alike, Settings())) { ui, library, head -> ArtistsTab(ui, library, head, PaddingValues(0.dp), reselect = 0) }
+        var artists by mutableStateOf(false)
+        val alike = listOf(
+            made("Kit made-up song 1").copy(artist = "Made-up Lamps", album = "Paper Lamp", albumArtist = "Kit"),
+            made("Kit made-up song 2").copy(artist = "The Made-up Lamps", album = "Paper Lamps", albumArtist = "Kit"),
+        )
+        tabShown({ app.features.copy(tagEditing = edits) }, Library.of(alike, Settings())) { ui, library, head ->
+            if (artists) ArtistsTab(ui, library, head, PaddingValues(0.dp), reselect = 0) else AlbumsTab(ui, library, head, PaddingValues(0.dp), reselect = 0)
+        }
         fun asked() = compose.onAllNodesWithText("2 may be the same").fetchSemanticsNodes().size
-        compose.waitUntil(5_000) { asked() == 1 }
-        compose.runOnIdle { edits = false }
-        compose.waitForIdle()
-        assertEquals(0, asked())
+        listOf(false, true).forEach { tab ->
+            compose.runOnIdle { edits = true; artists = tab }
+            compose.waitUntil(5_000) { asked() == 1 }
+            compose.runOnIdle { edits = false }
+            compose.waitForIdle()
+            assertEquals(if (tab) "Artists" else "Albums", 0, asked())
+        }
     }
 
     @Test
