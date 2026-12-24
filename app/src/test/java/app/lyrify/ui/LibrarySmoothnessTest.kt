@@ -21,6 +21,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.referentialEqualityPolicy
@@ -1281,7 +1282,7 @@ class LibrarySmoothnessTest {
         val settings = MutableStateFlow(Settings())
         fun counted(playCounts: Boolean) = phoneOf(Library.of(songs, Settings()), settings, settings, playCounts, counted = plays)
         var graph by mutableStateOf(counted(playCounts = false))
-        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { PlaylistsPage() } } }
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(graph) { PlaylistsPage() } } } }
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Recently added, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, asked.get())
         // Most played, Recently played, and Not played, which asks once more over all time.
