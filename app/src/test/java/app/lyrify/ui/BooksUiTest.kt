@@ -22,10 +22,11 @@ class BooksUiTest {
     fun `the Books tab shows only while the library holds a book, the other tabs always`() {
         val music = Library.of(listOf(song("Music/Harbour Glass/01 Paper Lantern.mp3")), Settings())
         val withBook = Library.of(listOf(song("Audiobooks/Lantern Keeper.m4b")), Settings())
-        assertFalse(libraryTabShows(LibraryTab.BOOKS, music))
-        assertFalse(libraryTabShows(LibraryTab.BOOKS, null))
-        assertTrue(libraryTabShows(LibraryTab.BOOKS, withBook))
-        LibraryTab.entries.filter { it != LibraryTab.BOOKS }.forEach { assertTrue(libraryTabShows(it, music)) }
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, music, books = true))
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, null, books = true))
+        assertTrue(libraryTabShows(LibraryTab.BOOKS, withBook, books = true))
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, withBook, books = false))
+        LibraryTab.entries.filter { it != LibraryTab.BOOKS }.forEach { assertTrue(libraryTabShows(it, music, books = false)) }
         assertTrue(LibraryTab.BOOKS in shownLibraryTabs(Settings().library, withBook, books = true))
         assertFalse("a phone without books", LibraryTab.BOOKS in shownLibraryTabs(Settings().library, withBook, books = false))
     }

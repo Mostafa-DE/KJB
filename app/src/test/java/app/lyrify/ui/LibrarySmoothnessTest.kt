@@ -21,6 +21,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.referentialEqualityPolicy
@@ -1236,31 +1237,57 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    @Config(qualifiers = "w412dp-h1600dp-xxhdpi") // Every row on the screen at once.
     fun playlistsListsOnlyWhatThePhoneKeeps() {
         val app = uiGraph
         var features by mutableStateOf(app.features)
         useLibrary(songs)
         compose.setContent { Phone(features, remember { mutableStateOf(LedgerState()) }) { PlaylistsPage() } }
-        val all = listOf("Favourites", "Weekly mix", "On Repeat", "Most played", "Recently played", "Recently added", "Not played", "Your playlists", "New playlist")
+        val all = listOf("Queues", "Favourites", "Weekly mix", "On Repeat", "Most played", "Recently played", "Recently added", "Not played", "Your playlists", "New playlist")
         fun listed() = all.filter { row ->
             // A list row's words are one description, its count after the name.
             compose.onAllNodes(hasText(row) or hasContentDescription(row, substring = true)).fetchSemanticsNodes().isNotEmpty()
         }
-        fun without(row: String, now: UiFeatures) {
+        // Those rows go, and every other one stays or is back.
+        fun without(rows: String, now: UiFeatures) {
+            val kept = all - rows.split(", ").toSet()
             compose.runOnIdle { features = now }
-            compose.waitForIdle()
-            assertEquals(row, emptyList<String>(), listed().filter { it in row.split(", ") })
+            compose.waitUntil("$kept show", 10_000) { listed().containsAll(kept) }
+            assertEquals(kept, listed())
         }
-        compose.waitUntil(10_000) { "Favourites" in listed() && "Recently added" in listed() }
+        compose.waitUntil("$all show", 10_000) { listed() == all }
+        without("Queues", app.features.copy(player = false))
         without("Most played, Recently played, Not played", app.features.copy(playCounts = false))
         without("Weekly mix, On Repeat", app.features.copy(suggestions = false))
         without("Your playlists, New playlist", app.features.copy(newPlaylists = false))
         val more = compose.activity.getString(R.string.menu_more)
         assertEquals("the files' rows keep the menu", 1, compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().size)
-        without("New playlist", app.features.copy(playCounts = false, suggestions = false, newPlaylists = false, backupFiles = false))
-        assertEquals(listOf("Favourites", "Recently added"), listed())
+        without(
+            "Queues, Weekly mix, On Repeat, Most played, Recently played, Not played, Your playlists, New playlist",
+            app.features.copy(player = false, playCounts = false, suggestions = false, newPlaylists = false, backupFiles = false),
+        )
         assertEquals("no menu with nothing in it", 0, compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().size)
         assertTrue("the header counts the lists shown", compose.onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun playlistsAskForNoPlaysWhereNoneAreKept() {
+        val app = uiGraph
+        val asked = AtomicInteger()
+        val plays = object : PlaysQuery by app.plays {
+            override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> = emptyList<SongPlays>().also { asked.incrementAndGet() }
+
+            override suspend fun recentlyPlayed(limit: Int, since: Long?): List<SongPlays> = emptyList<SongPlays>().also { asked.incrementAndGet() }
+        }
+        val settings = MutableStateFlow(Settings())
+        fun counted(playCounts: Boolean) = phoneOf(Library.of(songs, Settings()), settings, settings, playCounts, counted = plays)
+        var graph by mutableStateOf(counted(playCounts = false))
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(graph) { PlaylistsPage() } } } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Recently added, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, asked.get())
+        // Most played, Recently played, and Not played, which asks once more over all time.
+        compose.runOnIdle { graph = counted(playCounts = true) }
+        compose.waitUntil(10_000) { asked.get() >= 3 }
     }
 
     @Test
@@ -1322,31 +1349,6 @@ class LibrarySmoothnessTest {
         } finally {
             compose.mainClock.autoAdvance = true
         }
-    }
-
-    /**
-     * How many times each composable named in [names] (its full name) ran its body while [block] ran, from the trace
-     * markers Compose's compiler puts in each one.
-     */
-    @OptIn(InternalComposeTracingApi::class)
-    private fun composed(vararg names: String, block: () -> Unit): Map<String, Int> {
-        val counts = names.associateWith { AtomicInteger() }
-        var on = true
-        Composer.setTracer(object : CompositionTracer {
-            override fun isTraceInProgress(): Boolean = on
-
-            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
-                names.firstOrNull { info.startsWith("$it ") }?.let { counts.getValue(it).incrementAndGet() }
-            }
-
-            override fun traceEventEnd() = Unit
-        })
-        try {
-            block()
-        } finally {
-            on = false
-        }
-        return counts.mapValues { it.value.get() }
     }
 
     /** A ledger's entries that tell [compared] each time they are compared with another map, or read for the sort sheet's counts. */
@@ -1458,4 +1460,29 @@ class LibrarySmoothnessTest {
         sizeBytes = 4_000_000,
         mimeType = "audio/mpeg",
     )
+}
+
+/**
+ * How many times each composable named in [names] (its full name) ran its body while [block] ran, from the trace
+ * markers Compose's compiler puts in each one.
+ */
+@OptIn(InternalComposeTracingApi::class)
+internal fun composed(vararg names: String, block: () -> Unit): Map<String, Int> {
+    val counts = names.associateWith { AtomicInteger() }
+    var on = true
+    Composer.setTracer(object : CompositionTracer {
+        override fun isTraceInProgress(): Boolean = on
+
+        override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+            names.firstOrNull { info.startsWith("$it ") }?.let { counts.getValue(it).incrementAndGet() }
+        }
+
+        override fun traceEventEnd() = Unit
+    })
+    try {
+        block()
+    } finally {
+        on = false
+    }
+    return counts.mapValues { it.value.get() }
 }

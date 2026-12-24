@@ -191,12 +191,12 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     }.value
 }
 
-/** Whether Library shows [tab] now: the Books tab only while the library holds a book. */
-fun libraryTabShows(tab: LibraryTab, library: Library?): Boolean = tab != LibraryTab.BOOKS || library?.books?.isNotEmpty() == true
+/** Whether Library shows [tab] now: the Books tab only on a phone with [books], while the library holds one. */
+fun libraryTabShows(tab: LibraryTab, library: Library?, books: Boolean): Boolean = tab != LibraryTab.BOOKS || books && library?.books?.isNotEmpty() == true
 
 /** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books only with a book, on a phone with [books]); Songs at least. */
 fun shownLibraryTabs(settings: LibrarySettings, library: Library?, books: Boolean): List<LibraryTab> =
-    settings.tabs.filter { it.shown && (books || it.tab != LibraryTab.BOOKS) && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
+    settings.tabs.filter { it.shown && libraryTabShows(it.tab, library, books) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
 
 /**
  * Playlists, the second tab, at its root: the same list as Library's Playlists tab ([PlaylistsTab]) and the same "⋯",
@@ -435,21 +435,21 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     // Counted again on each play logged and as the day turns, each over the period its list was left on.
     val written by remember(graph) { graph.playsWritten }.collectAsState()
     val today = rememberToday()
+    val features = graph.features
     // Null until read, so no row reads 0 first.
     val most by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = mostPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+        if (features.playCounts) value = mostPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
     }
     val played by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = recentlyPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+        if (features.playCounts) value = recentlyPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
     }
     // Off the main thread: over all time each may be the whole library.
     val added by produceState<Int?>(null, library, ui.settings.library, today) {
         value = withContext(Dispatchers.Default) { recentlyAdded(library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_ADDED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size }
     }
     val unplayed by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = withContext(Dispatchers.Default) { notPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size }
+        if (features.playCounts) value = withContext(Dispatchers.Default) { notPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size }
     }
-    val features = graph.features
     val weekly = if (features.suggestions && ui.settings.suggestions.weeklyMix) graph.rememberWeeklyLine(library, ui.settings.suggestions) else null
     val repeat = if (features.suggestions) graph.rememberOnRepeatLine(library) else null
     val queues by remember(playback) { playback.queues }.collectAsStateWithLifecycle()
@@ -462,7 +462,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
     // New playlist comes after the playlists the strip goes by.
-    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.first.name) }, state, padding, after = 1) {
+    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.first.name) }, state, padding, after = if (features.newPlaylists) 1 else 0) {
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
             val (favourites, songs) = listed ?: return@LazyColumn
             if (inLibrary) {
@@ -477,7 +477,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                     ListHeader(count, pluralStringResource(Res.plurals.lib_noun_playlists, count), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size)
                 }
             }
-            item(key = "queues", contentType = "row") {
+            if (features.player) item(key = "queues", contentType = "row") {
                 NavRow(stringResource(Res.string.lib_queues), queuesCount(queues)?.let { pluralStringResource(Res.plurals.lib_queues_count, it, plainNumber(it.toLong())) }, rowMotion(reduced), lead = { Tile(glyph(Glyph.QUEUES), brand.highlightContainer, brand.onHighlightContainer) }) {
                     nav.open(Page.Queues)
                 }

@@ -106,6 +106,7 @@
         <item quantity="other">songs</item>
     </plurals>
     <string name="lib_queues">Queues</string>
+    <!-- The Queues row's line: every queue, the one playing too. Never shown for none. -->
     <plurals name="lib_queues_count">
         <item quantity="one">%1$s queue</item>
         <item quantity="other">%1$s queues</item>

@@ -678,11 +678,13 @@ fun rememberHeart(song: SongRef): Pair<Boolean, () -> Unit> {
     val favourite = favouriteSongs.any { it.path == song.path }
     return favourite to {
         scope.launch {
+            // After a failed read the heart shows off on a favourite too: Undo must not take that one off. No read, no Undo.
+            val was = graph.playlists.stored()?.favouriteSongs?.any { it.path == song.path }
             if (!favourites.setSongs(listOf(song), !favourite)) {
                 toasts.show(Toast(getString(Res.string.player_favourite_failed), glyph(Glyph.SYNC_PROBLEM), Tone.ERROR))
                 return@launch
             }
-            val undo = toasts.show(Toast(getString(if (favourite) Res.string.player_unfavourited else Res.string.player_favourited), glyph(Glyph.FAVORITE), action = getString(Res.string.player_undo)))
+            val undo = toasts.show(Toast(getString(if (favourite) Res.string.player_unfavourited else Res.string.player_favourited), glyph(Glyph.FAVORITE), action = getString(Res.string.player_undo).takeIf { was == favourite }))
             if (undo) favourites.setSongs(listOf(song), favourite)
         }
     }
