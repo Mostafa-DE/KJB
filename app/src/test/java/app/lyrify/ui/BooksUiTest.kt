@@ -26,6 +26,8 @@ class BooksUiTest {
         assertFalse(libraryTabShows(LibraryTab.BOOKS, null))
         assertTrue(libraryTabShows(LibraryTab.BOOKS, withBook))
         LibraryTab.entries.filter { it != LibraryTab.BOOKS }.forEach { assertTrue(libraryTabShows(it, music)) }
+        assertTrue(LibraryTab.BOOKS in shownLibraryTabs(Settings().library, withBook, books = true))
+        assertFalse("a phone without books", LibraryTab.BOOKS in shownLibraryTabs(Settings().library, withBook, books = false))
     }
 
     @Test

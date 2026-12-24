@@ -95,7 +95,7 @@ fun LibraryPage() {
     val nav = LocalNavigator.current
     val ui = rememberLibraryUi() ?: return
     val dock = LocalDockBar.current
-    val tabs = shownLibraryTabs(ui.settings.library, ui.library)
+    val tabs = shownLibraryTabs(ui.settings.library, ui.library, LocalUiGraph.current.features.books)
     val opensOn = libraryOpensOn(tabs, ui.settings.library.opensOn)
     val tab = nav.state.libraryTab?.takeIf { it in tabs } ?: opensOn
     val head = rememberLibraryHead(ui.settings, opensOn)
@@ -191,7 +191,7 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
 }
 
 /** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books only with a book); Songs at least. */
-fun shownLibraryTabs(settings: LibrarySettings, library: Library?): List<LibraryTab> =
+fun shownLibraryTabs(settings: LibrarySettings, library: Library?, books: Boolean): List<LibraryTab> =
     settings.tabs.filter { it.shown && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
 
 /**

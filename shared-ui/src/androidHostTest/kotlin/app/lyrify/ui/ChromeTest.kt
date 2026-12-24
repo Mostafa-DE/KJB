@@ -630,6 +630,7 @@ class ChromeTest {
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, otherPlayers = false, songSheets = false, suggestions = false,
+            books = false, newPlaylists = false, backupFiles = false,
         )
 
         override suspend fun addFavourite(target: FavouriteTarget) = Unit

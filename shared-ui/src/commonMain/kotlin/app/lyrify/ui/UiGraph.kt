@@ -224,6 +224,12 @@ data class UiFeatures(
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
+    /** The Books tab: off on the iPhone till U3d. */
+    val books: Boolean,
+    /** New playlist: off on the iPhone until it stores playlists (I4i). */
+    val newPlaylists: Boolean,
+    /** Playlists written to files and read from them: off on the iPhone till U4k. */
+    val backupFiles: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

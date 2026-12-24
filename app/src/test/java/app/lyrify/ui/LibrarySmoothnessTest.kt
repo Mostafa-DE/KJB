@@ -32,8 +32,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -96,6 +98,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -963,6 +966,48 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun playlistsListsOnlyWhatThePhoneKeeps() {
+        val app = uiGraph
+        var features by mutableStateOf(app.features)
+        useLibrary(songs)
+        compose.setContent { Phone(features, remember { mutableStateOf(LedgerState()) }) { PlaylistsPage() } }
+        val all = listOf("Favourites", "Weekly mix", "On Repeat", "Most played", "Recently played", "Recently added", "Not played", "Your playlists", "New playlist")
+        fun listed() = all.filter { row ->
+            // A list row's words are one description, its count after the name.
+            compose.onAllNodes(hasText(row) or hasContentDescription(row, substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun without(row: String, now: UiFeatures) {
+            compose.runOnIdle { features = now }
+            compose.waitForIdle()
+            assertEquals(row, emptyList<String>(), listed().filter { it in row.split(", ") })
+        }
+        compose.waitUntil(10_000) { "Favourites" in listed() && "Recently added" in listed() }
+        without("Most played, Recently played, Not played", app.features.copy(playCounts = false))
+        without("Weekly mix, On Repeat", app.features.copy(suggestions = false))
+        without("Your playlists, New playlist", app.features.copy(newPlaylists = false))
+        val more = compose.activity.getString(R.string.menu_more)
+        assertEquals("the files' rows keep the menu", 1, compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().size)
+        without("New playlist", app.features.copy(playCounts = false, suggestions = false, newPlaylists = false, backupFiles = false))
+        assertEquals(listOf("Favourites", "Recently added"), listed())
+        assertEquals("no menu with nothing in it", 0, compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().size)
+        assertTrue("the header counts the lists shown", compose.onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun libraryLeadsWithBuiltForYouOnlyWithSuggestions() {
+        val app = uiGraph
+        var features by mutableStateOf(app.features)
+        useLibrary(songs)
+        compose.setContent { Phone(features, remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
+        fun led() = compose.onAllNodesWithText("Built for you").fetchSemanticsNodes().isNotEmpty()
+        compose.waitUntil(10_000) { rows().size == 5 && led() }
+        compose.runOnIdle { features = app.features.copy(suggestions = false) }
+        compose.waitForIdle()
+        assertFalse(led())
+        assertEquals(5, rows().size)
+    }
+
+    @Test
     fun anAlbumCardsCoverFillsItsWidthWithoutASubcompositionPerCard() {
         // Council round 2 (Grok P3): each card measured its width in a subcomposition of its own (BoxWithConstraints),
         // once per cell on an Albums fling.
@@ -1093,25 +1138,28 @@ class LibrarySmoothnessTest {
         CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides ledger, LocalToasts provides toasts, content = content)
     }
 
+    /** The [Shell] on a phone that [has] these features. */
+    @Composable
+    private fun Phone(has: UiFeatures, ledger: State<LedgerState>, content: @Composable () -> Unit) {
+        val app = uiGraph
+        val graph = remember(has) {
+            object : UiGraph by app {
+                override val features = has
+            }
+        }
+        Shell(ledger) { CompositionLocalProvider(LocalUiGraph provides graph, content = content) }
+    }
+
     /** One of Library's tabs over [library], with nothing leading it, on a phone with [features]. */
     private fun tabShown(features: () -> UiFeatures, library: Library, tab: @Composable (LibraryUi, Library, LibraryHead) -> Unit) {
-        val app = uiGraph
         compose.setContent {
             val ledger = remember { mutableStateOf(LedgerState()) }
-            Shell(ledger) {
-                val now = features()
-                val graph = remember(now) {
-                    object : UiGraph by app {
-                        override val features = now
-                    }
-                }
-                CompositionLocalProvider(LocalUiGraph provides graph) {
-                    tab(
-                        remember { LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(), ledgerState = ledger) },
-                        library,
-                        remember { LibraryHead(LibraryTab.SONGS, recap = null, friends = false, huddle = mutableStateOf(null), inbox = mutableStateOf(null)) },
-                    )
-                }
+            Phone(features(), ledger) {
+                tab(
+                    remember { LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(), ledgerState = ledger) },
+                    library,
+                    remember { LibraryHead(LibraryTab.SONGS, recap = null, friends = false, huddle = mutableStateOf(null), inbox = mutableStateOf(null)) },
+                )
             }
         }
     }
