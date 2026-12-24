@@ -33,6 +33,7 @@ import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.cancelLoading
 import platform.AVFoundation.commonKey
 import platform.AVFoundation.dataValue
+import platform.AVFoundation.key
 import platform.AVFoundation.metadata
 import platform.AVFoundation.stringValue
 import platform.CoreMedia.CMTimeGetSeconds
@@ -111,7 +112,7 @@ internal class AvTagReader(
         // Of a name given twice Android takes a Vorbis comment's last, and the first of the others.
         val items = asset.metadata.filterIsInstance<AVMetadataItem>().let { if (song.mimeType == "audio/flac") it.asReversed() else it }
         fun text(found: (AVMetadataItem) -> Boolean): String? = items.firstNotNullOfOrNull { item -> item.takeIf(found)?.stringValue()?.trim()?.takeIf(String::isNotEmpty) }
-        fun text(identifiers: Set<String>): String? = text { it.identifier?.uppercase() in identifiers }
+        fun text(identifiers: Set<String>): String? = text { (it.identifier ?: "ID3/${oldFrame(it)}").uppercase() in identifiers }
         /** The 16-bit number at [at] in an M4A's own bytes. */
         fun number(m4a: String, at: Int): Int? =
             items.firstOrNull { it.identifier?.uppercase() == m4a }?.dataValue()?.takeIf { it.length.toInt() >= at + 2 }?.bytes?.readBytes(at + 2)?.let { (it[at].toUByte().toInt() shl 8) + it[at + 1].toUByte().toInt() }
@@ -150,6 +151,13 @@ internal class AvTagReader(
             inTime -> TagsRead.Unreadable
             else -> TagsRead.Hung.also { asset.cancelLoading() }
         }
+    }
+
+    /** The three letters of an ID3v2.2 frame, which AVFoundation gives no identifier: its key, as text or as a number of their bytes. */
+    private fun oldFrame(item: AVMetadataItem): String {
+        val key = item.key().toString()
+        val number = key.toIntOrNull() ?: return key
+        return listOf(24, 16, 8, 0).map { (number shr it and 0xFF).toChar() }.filter { it.isLetterOrDigit() }.joinToString("")
     }
 
     private companion object {
