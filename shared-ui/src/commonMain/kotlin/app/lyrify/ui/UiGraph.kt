@@ -154,7 +154,7 @@ interface TrashSheets {
     fun show(songs: List<SongRef>)
 }
 
-/** The sheet [UiGraph.rememberWhyThis] placed: [open] shows it once the song is known; [lost], "Not feeling it?" after early skips. */
+/** The sheet [UiGraph.rememberWhyThis] placed: [open] opens it, only while the song is known; [lost]: "Not feeling it?", after early skips. */
 @HiddenFromObjC
 interface WhyThis {
     val lost: Boolean
