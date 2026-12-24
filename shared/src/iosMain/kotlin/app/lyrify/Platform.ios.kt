@@ -146,8 +146,11 @@ actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MA
         !NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt())
 }
 
-actual fun isLetterOrDigitCodePoint(codePoint: Int): Boolean =
+actual fun isLetterOrDigitCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
+    codePoint.toChar().isLetterOrDigit()
+} else {
     isLetterCodePoint(codePoint) || NSCharacterSet.decimalDigitCharacterSet.longCharacterIsMember(codePoint.toUInt())
+}
 
 // Foundation's non-base characters are M, its control characters Cc and Cf; no Cc is above the BMP.
 actual fun isMarkOrFormatCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {

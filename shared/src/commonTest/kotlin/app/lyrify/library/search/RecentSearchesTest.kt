@@ -31,7 +31,7 @@ class RecentSearchesTest {
     @AfterTest
     fun clear() = files.deleteRecursively(folder)
 
-    private fun stored(at: Path = file, fileSystem: FileSystem = files) = OkioRecentSearches(fileSystem, at) { logs += it }
+    private fun stored(at: Path = file, fileSystem: FileSystem = files) = OkioRecentSearches(fileSystem, { at }) { logs += it }
 
     private fun names(): List<String> = files.list(folder).map { it.name }
 
@@ -125,6 +125,19 @@ class RecentSearchesTest {
         }
         assertFalse(stored(fileSystem = full).save(listOf("bell")))
         assertEquals(listOf("ferry"), stored().load())
+        assertEquals(listOf("search-history.json"), names())
+    }
+
+    @Test
+    fun `where the file is gets asked as the searches are read and once`() = runTest {
+        var asked = 0
+        val recent = RecentSearches(OkioRecentSearches(files, { file.also { asked++ } }) { logs += it }, backgroundScope, StandardTestDispatcher(testScheduler))
+        assertFalse(recent.readable)
+        assertEquals(0, asked)
+        recent.add("ferry")
+        runCurrent()
+        assertEquals(listOf("ferry"), recent.state.value)
+        assertEquals(1, asked)
     }
 
     @Test
