@@ -61,7 +61,7 @@ interface CampHold {
 
     /**
      * A call outlives the background task: a host's Camp ends or goes to a member before KJB is suspended. Asked with no Camp
-     * too. Cancelled by the call's end, a Play or headphones out: what must still be sent then needs a scope and a task of its own.
+     * too. Cancelled by the call's end, the front, a Play or a Pause: what must be sent all the same needs its own scope and task.
      */
     suspend fun callOutlived()
 }
