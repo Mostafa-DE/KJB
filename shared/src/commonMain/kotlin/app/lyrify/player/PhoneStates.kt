@@ -303,8 +303,8 @@ class PhoneStates(
                 else -> Unit
             }
         }
-        camp?.front(true)
         camp?.stop()
+        camp?.front(true)
         untilPerson = false
         // iOS promises no end to an app it suspended; one told later still plays on.
         if (held && !phone.othersSound) {

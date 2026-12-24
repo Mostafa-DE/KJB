@@ -96,9 +96,6 @@ class SlotCamp(
 
     private var front = true
 
-    /** In the background with no hold's silence on: iOS may have suspended KJB. */
-    private var asleep = false
-
     private val side = object : CampSide {
         override suspend fun played() = camp.played()
 
@@ -170,22 +167,18 @@ class SlotCamp(
     override fun front(on: Boolean) {
         front = on
         driver?.front(on)
-        if (!on) {
-            asleep = true
-            return
-        }
+        if (!on) return
         engine.stayAwake(false)
-        if (!asleep) engine.rest() else if (!engine.sounds) scope.launch { camp.resumed() }
-        asleep = false
+        // With nothing running in the background iOS may have suspended KJB.
+        if (engine.running) engine.rest() else if (!engine.sounds) scope.launch { camp.resumed() }
     }
 
     override fun rerouted() = follower.rerouted()
 
-    override fun start(): Boolean = engine.stayAwake(true).also { if (it) asleep = false }
+    override fun start(): Boolean = engine.stayAwake(true)
 
     override fun stop() {
         engine.stayAwake(false)
-        if (!front) asleep = true
     }
 
     override val spareMs: Long get() = PhoneStates.TASK_SPARE_MS

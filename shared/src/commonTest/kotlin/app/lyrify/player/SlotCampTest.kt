@@ -349,6 +349,9 @@ class SlotCampTest {
         assertEquals(0, kit.given)
         assertFalse(kit.tasked)
         assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+        kit.states.inFront(true)
+        wait(1_000)
+        assertFalse("drop" in kit.link.thawCalls)
     }
 
     @Test
