@@ -5,7 +5,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -317,6 +321,22 @@ class PlaylistsTest {
         assertEquals(listOf(water, lantern, bell), stored.playlist("p1")?.songs)
         assertEquals(listOf(bell, water), stored.favouriteSongs)
         assertEquals(listOf(bell, water), store.songs.first())
+    }
+
+    @Test
+    fun `lists open while the file cannot be read show what it holds once it can`() = runBlocking {
+        val kept = PlaylistsState(listOf(roadTrip), favouriteSongs = listOf(bell))
+        // A folder in the file's place cannot be read as one.
+        val file = File(folder.root, "playlists.json").apply { mkdir() }
+        val shown = withTimeoutOrNull(10_000) {
+            repository(file).state.onEach {
+                if (file.isDirectory) {
+                    file.delete()
+                    file.writeText(PlaylistsJson.encode(kept))
+                }
+            }.take(2).toList()
+        }
+        assertEquals(listOf(PlaylistsState(), kept), shown)
     }
 
     @Test

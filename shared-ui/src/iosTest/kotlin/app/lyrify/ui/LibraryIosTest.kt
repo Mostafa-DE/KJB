@@ -2,7 +2,9 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,8 +18,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,9 +38,10 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.CollectionKind
+import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
-import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -116,14 +124,58 @@ class LibraryIosTest {
             scope = rememberCoroutineScope()
             CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) { LyrifyTheme { ToastSlot() } }
         }
-        // No playlist is kept here yet, and an add says so.
-        runOnIdle { scope.launch { toasts.say(actions.addToPlaylist(Playlist("p1", "Kit's list", emptyList(), createdAt = 1), songs)) } }
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Couldn't save. Try again.").fetchSemanticsNodes().size == 1 }
+        runOnIdle { scope.launch { toasts.say(actions.newPlaylist("Kit's list", songs)) } }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Added 3 songs to Kit's list").fetchSemanticsNodes().size == 1 }
+        assertEquals(songs, runBlocking { IosUiGraph.playlists.state.first() }.playlists.single().songs)
         runOnIdle { scope.launch { toasts.say(actions.hide(songs, IosUiGraph.settings)) } }
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("3 songs hidden").fetchSemanticsNodes().size == 1 }
         assertEquals(songs, stored().hiddenSongs)
         onNodeWithText("Undo").performClick()
         waitUntil(timeoutMillis = 10_000) { stored().hiddenSongs.isEmpty() }
+    }
+
+    @Test
+    fun aDoubleTapOnAnAlbumKeepsItAsAFavouriteUntilItsUndo() = runComposeUiTest {
+        val album = FavouriteCollection(CollectionKind.ALBUM, "low-harbour")
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme {
+                    Column(Modifier.doubleTapHost(rememberDoubleTaps())) {
+                        NavRow("Low Harbour", "Wren", favourite = FavouriteTarget.album(album.key), lead = {}) {}
+                        Spacer(Modifier.height(200.dp))
+                        ToastSlot()
+                    }
+                }
+            }
+        }
+        fun kept() = runBlocking { IosUiGraph.playlists.state.first().favouriteCollections }
+        onNodeWithContentDescription("Low Harbour, Wren").performTouchInput { doubleClick() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Added to Favourites").fetchSemanticsNodes().size == 1 }
+        assertEquals(listOf(album), kept())
+        onNodeWithText("Undo").performClick()
+        waitUntil(timeoutMillis = 10_000) { kept().isEmpty() }
+    }
+
+    @Test
+    fun aSongsHeartIsStillOnWhenKjbStartsAgainAndTurnsOff() {
+        val tide = SongRef("kjb-docs:/Low Harbour/tide.mp3")
+        fun tapHeart(on: Boolean) = runComposeUiTest {
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                    val (favourite, tap) = rememberHeart(tide)
+                    LyrifyTheme { Text(if (favourite) "On" else "Off", Modifier.clickable(onClick = tap)) }
+                }
+            }
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(if (on) "Off" else "On").fetchSemanticsNodes().size == 1 }
+            onNodeWithText(if (on) "Off" else "On").performClick()
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(if (on) "On" else "Off").fetchSemanticsNodes().size == 1 }
+        }
+        tapHeart(on = true)
+        own.start()
+        assertEquals(listOf(tide), runBlocking { IosUiGraph.favourites.songs.first() })
+        tapHeart(on = false)
+        own.start()
+        assertEquals(emptyList(), runBlocking { IosUiGraph.favourites.songs.first() })
     }
 
     @Test
@@ -274,6 +326,7 @@ class LibraryIosTest {
         onNodeWithText("Songs").assertExists()
         onNodeWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").assertExists()
         assertEquals(0, onAllNodesWithContentDescription("More for Made-up Tide").fetchSemanticsNodes().size)
+        assertEquals(0, onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -296,7 +349,8 @@ class LibraryIosTest {
             }
         }
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0, onAllNodesWithText("Built for you").fetchSemanticsNodes().size)
+        // Library's pager also places Playlists beside Songs, off the screen, with a heading of the same words.
+        assertEquals(0, onAllNodes(hasText("Built for you") and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).fetchSemanticsNodes().size)
         assertEquals(0, onAllNodesWithText("Books").fetchSemanticsNodes().size)
         playlists = true
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
@@ -333,7 +387,8 @@ class LibraryIosTest {
             artists = tab
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
             onNodeWithContentDescription(row).assertExists()
-            onNodeWithContentDescription(chip).performClick()
+            // The placed one: the header measures its chip with its word and without.
+            onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Date added").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(0, onAllNodesWithText("Play count").fetchSemanticsNodes().size)
             assertEquals(0, onAllNodesWithText("Last played").fetchSemanticsNodes().size)

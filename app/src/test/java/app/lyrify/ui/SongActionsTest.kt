@@ -37,7 +37,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** The one door: the song sheet's rows, Add to, selection, and every change's toast with its Undo. Made-up names only. */
+/** The one door (SongActions.kt): the song sheet's rows, Add to's targets, and every change's toast with its Undo; the sheets are SongMenuSheetTest's. Made-up names only. */
 class SongActionsTest {
     private val lantern = song("Music/Harbour Glass/01 Paper Lantern.mp3", id = 11)
     private val bell = song("Music/Harbour Glass/02 Tide Bell.mp3", id = 12)
