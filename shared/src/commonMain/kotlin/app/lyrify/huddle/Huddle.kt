@@ -1237,7 +1237,13 @@ class Huddle(
                     // Their newest profile not seen before, with its seq.
                     var profile: Pair<Long, Message.Profile>? = null
                     for (one in box) {
-                        val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(decode)
+                        val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let { plain ->
+                            try {
+                                decode(plain)
+                            } catch (_: IllegalArgumentException) {
+                                null
+                            }
+                        }
                         // A now as of when the server got it: as old as the server says, whatever either phone's clock says. A play
                         // no later than that, so one read again (the live link hands it until it is kept) is dated the same.
                         if (message == null) {
