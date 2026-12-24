@@ -16,7 +16,8 @@ import java.io.File
  * nothing on Kotlin/Native (atomicfu's `synchronized` and `kotlin.concurrent.Volatile` instead). Read as text, comments
  * left out, as ProfileKeysTest reads the profile journeys. And no public name in their main sets that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
- * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
+ * header, ios/spike CI cb3a1095). A test class of Apple's sets ends in IosTest: these run by themselves, their clocks
+ * being real (shared/build.gradle.kts). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
  * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite), Lifecycle and
  * repeatOnLifecycle (the player's clock) and navigationevent (the iPhone's back swipe), multiplatform too. The sets are
  * listed from the folders on disk, so a new one is read too.
@@ -152,6 +153,13 @@ class SharedSourceRulesTest {
     }
 
     @Test
+    fun `a test class only the iPhone runs is named IosTest, so it runs alone before the others`() {
+        val found = iosSources(File("src"), "Test").filterNot { "/commonTest/" in it.path }.flatMap { misnamed(it.readText()) }
+        assertEquals("rename each to end in IosTest: shared/build.gradle.kts runs only those by themselves, away from the load of the others", emptyList<String>(), found)
+        assertEquals(listOf("KiteTest"), misnamed("class AukIosTest {\n    @Test\n    fun a() = Unit\n}\n\nprivate class Fake\n\nclass KiteTest {\n    @Test\n    fun b() = Unit\n}\n"))
+    }
+
+    @Test
     fun `every source set the iPhone compiles is read, Android's are not`() {
         listOf("commonMain", "commonTest", "appleMain", "iosArm64Main", "iosTest", "androidMain", "androidHostTest").forEach { folder.newFolder(it).resolve("$it.kt").createNewFile() }
         assertEquals(listOf("appleMain.kt", "commonMain.kt", "commonTest.kt", "iosArm64Main.kt", "iosTest.kt"), iosSources(folder.root).map { it.name })
@@ -165,6 +173,10 @@ class SharedSourceRulesTest {
         assertTrue("run from the shared module: no source set in ${src.absolutePath}", sets.isNotEmpty())
         return sets.flatMap { set -> set.walkTopDown().filter { it.isFile && it.extension == "kt" } }
     }
+
+    /** The top-level classes of [text] with a test in them that shared/build.gradle.kts's run of `*IosTest` would miss. */
+    private fun misnamed(text: String): List<String> = codeOf(text).split(Regex("""(?m)^(?=(?:[\w@()]+ )*class )""")).filter { "@Test" in it }
+        .map { Regex("""class (\w+)""").find(it)!!.groupValues[1] }.filterNot { it.endsWith("IosTest") }
 
     /** The patterns [text] breaks; a bare `@Volatile` is the JVM's unless the file imports Kotlin's common one. */
     private fun broken(text: String, imports: Regex = IMPORTS): List<String> {

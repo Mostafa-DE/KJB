@@ -3,6 +3,7 @@
 // or Android imports in commonMain (SharedSourceRulesTest). AGP 9 lets no module apply both KMP and
 // com.android.application, hence the Android-KMP library plugin.
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
 
 plugins {
@@ -24,7 +25,31 @@ kotlin {
     }
     // Phones, and the simulator for CI's tests only. The iPhone's framework is :shared-ui's.
     iosArm64()
-    iosSimulatorArm64()
+    iosSimulatorArm64 {
+        // One command still runs every test: the task itself Apple's network and player with their real clocks, alone and
+        // first (SharedSourceRulesTest keeps the name), then the rest side by side, a failure in one part or not, in
+        // processes of their own on the same binary: in one process the long CPU-bound tests were most of 15 minutes.
+        val real = "*IosTest.*"
+        val timeline = "app.lyrify.huddle.TimelineCheckTest.*"
+        val ruleD = "app.lyrify.huddle.CampRuleDTest.*"
+        val ruleDCases = "app.lyrify.huddle.CampRuleDTest.T-A11-17 case*"
+        val main = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64Test") { filter.includeTestsMatching(real) }
+        // Each part: its name, what it runs (null: everything), what it leaves to the others.
+        listOf<Triple<String, String?, List<String>>>(
+            Triple("ruleDCases", ruleDCases, emptyList()),
+            Triple("ruleD", ruleD, listOf(ruleDCases)),
+            Triple("timelineCheck", timeline, emptyList()),
+            Triple("rest", null, listOf(real, timeline, ruleD)),
+        ).forEach { (name, include, exclude) ->
+            testRuns.create(name)
+            val part = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64${name.replaceFirstChar { it.uppercase() }}Test") {
+                device.set(main.flatMap { it.device })
+                include?.let { filter.includeTestsMatching(it) }
+                exclude.forEach { filter.excludeTestsMatching(it) }
+            }
+            main.configure { finalizedBy(part) }
+        }
+    }
 
     // From the first expect class (SecureRandom): quiets the Beta warning (KT-61573).
     compilerOptions {
