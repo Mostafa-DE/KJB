@@ -142,6 +142,16 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `a converted song's time counts its own frames`() {
+        load("first-48-mono.wav", "second-44-stereo.wav")
+        engine.setPlayWhenReady(true)
+        output.render(40)
+        val past = assertNotNull(graph.lastRender(0), "nothing rendered").frame - 14_400
+        assertTrue(past > 4_000, "the second song is not on yet: $past")
+        assertEquals(past * 44_100 / 48_000, graph.lastRender(1)?.frame)
+    }
+
+    @Test
     fun `rate 1_04 renders 1_04 times as fast with the pitch kept`() {
         engine.setSpeed(1.04f, 1f, keepPitch = true)
         load("first-48-mono.wav")
@@ -223,6 +233,11 @@ class AvNodeGraphIosTest {
         graph.stop(0)
         start("the engine stopped", 10)
         output.engine.stop()
+        // Running again before the main queue hears of the stop.
+        graph.schedule(1, path("first-48-mono.wav"), 0) {}
+        graph.play(1, null)
+        output.render(2)
+        assertNotNull(graph.lastRender(0), "the engine does not run again")
         mainUntil(within = 500.milliseconds) { done.size > 1 }
         assertEquals(listOf("played"), done)
     }
@@ -302,6 +317,9 @@ class AvNodeGraphIosTest {
         engine.seek(0, 150)
         playToEnd()
         assertEquals(7_200, output.span.count(), 60)
+        // 7,200 samples in, the tone is 66 waves and 16 samples along.
+        val along = (output.tone(output.span.first + 200).second + output.span.first).mod(OfflineOutput.RATE / OfflineOutput.TONE)
+        assertEquals(16.3, along, 2.0)
     }
 
     @Test
