@@ -93,7 +93,7 @@ class FolderSource(
     private val reads: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(TAGS_AT_ONCE),
     /**
      * Moves an import's copy to its name in one step, false when something has that name. This one looks first and moves then,
-     * so it's for a folder no one else writes to: the iPhone has its own ([moveNew]).
+     * so it's for a folder no one else writes to: the iPhone has its own (moveWithoutReplacing).
      */
     private val move: (part: Path, to: Path) -> Boolean = { part, to -> !files.exists(to) && files.atomicMove(part, to).let { true } },
 ) : LibrarySource {

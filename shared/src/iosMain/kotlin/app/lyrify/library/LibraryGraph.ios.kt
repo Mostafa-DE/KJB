@@ -4,6 +4,7 @@ package app.lyrify.library
 
 import app.lyrify.downloads.safeStem
 import app.lyrify.lyrics.EmbeddedLyrics
+import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -12,7 +13,6 @@ import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.autoreleasepool
-import kotlinx.cinterop.convert
 import kotlinx.cinterop.readBytes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okio.FileSystem
-import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.AVFoundation.AVKeyValueStatusLoaded
@@ -57,10 +56,6 @@ import platform.darwin.dispatch_semaphore_create
 import platform.darwin.dispatch_semaphore_signal
 import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_time
-import platform.posix.EEXIST
-import platform.posix.RENAME_EXCL
-import platform.posix.errno
-import platform.posix.renamex_np
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import kotlin.time.Duration.Companion.seconds
@@ -82,7 +77,7 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
             val observer = NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationWillEnterForegroundNotification, null, null) { _ -> trySend(Unit) }
             awaitClose { NSNotificationCenter.defaultCenter.removeObserver(observer) }
         },
-        move = ::moveNew,
+        move = ::moveWithoutReplacing,
     )
 
     val repository = LibraryRepository(
@@ -171,13 +166,6 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
         /** KJB's Documents folder, which the Files app and Finder show: songs, their .lrc files and [putHint]'s only (design 6.4). */
         fun documents(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, null, true, null)?.path).toPath()
     }
-}
-
-/** Moves the file [from] to [to] in one step, so it's never seen there in part; false when something has that name. */
-internal fun moveNew(from: Path, to: Path): Boolean {
-    if (renamex_np(from.toString(), to.toString(), RENAME_EXCL.convert()) == 0) return true
-    val error = errno
-    return if (error == EEXIST) false else throw IOException("not moved: $error")
 }
 
 /**

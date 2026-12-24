@@ -146,16 +146,6 @@ class MusicImportIosTest {
         }
     }
 
-    @Test
-    fun `a file moved to a name another has stays where it is`() {
-        val songs = listOf("Tide Bell.mp3", "Paper Lantern.mp3").onEach { write(it) }.map { temporary / it }
-
-        assertFalse(moveNew(songs[0], songs[1]))
-        assertEquals(listOf("Tide Bell.mp3", "Paper Lantern.mp3"), songs.map { path -> FileSystem.SYSTEM.read(path) { readUtf8() } })
-        assertTrue(moveNew(songs[0], temporary / "library/Tide Bell.mp3"))
-        assertFalse(FileSystem.SYSTEM.exists(songs[0]))
-    }
-
     /** The tags and length of what [MusicImport.export] makes of [name], and the file. */
     private suspend fun exported(name: String): Pair<Song, Path> {
         val to = temporary / "library/$name.m4a"
