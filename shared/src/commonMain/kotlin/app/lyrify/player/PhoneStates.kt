@@ -42,9 +42,13 @@ interface Phone {
  */
 @HiddenFromObjC
 interface CampHold {
-    /** The Camp is live here and the player silent: true as soon as a pause is made, in the wait at a song's end too, false once a hold reached its cap. */
+    /**
+     * The Camp is live here and the player not asked to play, held for a start, or waiting at a song's end: true as soon as a
+     * pause is made, false once a hold reached its cap. A start the engine did not make is no hold: KJB tries it again.
+     */
     val holds: Boolean
 
+    /** KJB came to the front or left it: the cap counts the time in the background alone. */
     fun front(on: Boolean)
 
     /** The silent sound plays, begun now or already on, the session KJB's by then; false when it did not start. */
@@ -92,7 +96,7 @@ class PhoneStates(
 
     /**
      * After a media services reset, or a call's end with no leave to resume, nothing sounds by itself, the Camp's silence
-     * included, till a Play or the front.
+     * included, till a Play, a Camp the person asks for, or the front.
      */
     private var untilPerson = false
 
@@ -231,7 +235,7 @@ class PhoneStates(
     /** The output changed: the device before went away ([lost]), or another one came or was chosen. */
     fun outputChanged(lost: Boolean) {
         output = phone.output
-        if (!lost || !held && !engine.playWhenReady && (front || !holds)) return
+        if (!lost || !held && !resumes && !engine.playWhenReady && (front || !holds)) return
         held = false
         resumes = false
         pause(PausedBy.USER)
@@ -240,6 +244,8 @@ class PhoneStates(
     /** The engine's configuration changed: the phone stopped it. */
     fun configurationChanged() {
         if (held || engine.running || settling?.isActive == true || !holds && !engine.playWhenReady) return
+        // The Camp's silence stopped with the engine.
+        camp?.stop()
         stops = if (nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
         settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
@@ -362,11 +368,13 @@ class PhoneStates(
 
     /** Paused in the background: the session goes back once the last sound is out. A call has it already. */
     private fun leave() {
+        camp?.stop()
         beginTask()
-        if (held) return endTask()
         // Only the Camp's silence may still begin at the wait's end.
         if (!holds) settling?.cancel()
+        // Also the Camp's last jobs in a call, which may end the hold.
         if (leaving?.isActive == true) return
+        if (held) return endTask()
         leaving = scope.launch {
             if (engine.running) delay(engine.restInMs)
             giveBack()
