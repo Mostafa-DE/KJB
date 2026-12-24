@@ -178,13 +178,9 @@ actual fun isLetterOrDigitCodePoint(codePoint: Int): Boolean = if (codePoint <= 
     isLetterCodePoint(codePoint) || NSCharacterSet.decimalDigitCharacterSet.longCharacterIsMember(codePoint.toUInt())
 }
 
-// Foundation's non-base characters are M, its control characters Cc and Cf; no Cc is above the BMP.
-actual fun isMarkOrFormatCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
-    codePoint.toChar().category in MARKS_AND_FORMAT
-} else {
-    NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt()) ||
-        NSCharacterSet.controlCharacterSet.longCharacterIsMember(codePoint.toUInt())
-}
+// [regexText] has a mark or a format character stand for each one above the BMP.
+actual fun isMarkOrFormatCodePoint(codePoint: Int): Boolean =
+    regexText(buildString { Utf16.append(this, codePoint) })[0].category in MARKS_AND_FORMAT
 
 private val MARKS_AND_FORMAT = setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK, CharCategory.FORMAT)
 
