@@ -89,8 +89,8 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
 
     /**
      * Gives the folders, songs and .lrc files Finder put into the folder at [path] with a backslash in their name one both
-     * phones can have, as Okio can't name such a file, so the scan would leave it out. Nothing is ever replaced. The .lrc goes
-     * first and its song only after it, so no song is listed before its lyrics: the next scan does what this one couldn't.
+     * phones can have, as Okio can't name such a file, so the scan would leave it out. Nothing is ever replaced. The .lrc beside
+     * a song goes first, and when it can't be moved the song waits with it for the next scan.
      */
     private fun renameBackslashes(path: String, top: Boolean) {
         val manager = NSFileManager.defaultManager
