@@ -69,4 +69,8 @@
     <string name="menu_more">More options</string>
     <string name="header_today">Today</string>
     <string name="header_yesterday">Yesterday</string>
+    <!-- The lyrics list's order -->
+    <string name="sort_recent">Recent first</string>
+    <string name="sort_title">Title A to Z</string>
+    <string name="sort_artist">Artist A to Z</string>
 </resources>

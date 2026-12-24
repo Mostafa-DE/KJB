@@ -8,6 +8,7 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.Metadata
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
+import androidx.media3.common.util.Log
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.DefaultExtractorInput
@@ -128,8 +129,14 @@ class LevellingTagsTest {
             return ReplayGainTags.from(checkNotNull(Id3Decoder().decode(tag, tag.size))).trackGainDb
         }
         assertEquals(-9f, gain(3, 0, body))
-        assertNull(gain(3, 0x80, packed))
-        assertNull(gain(4, 0x09, packed))
+        // Media3 logs that it skips the frame, by android.util.Log, which the JVM doesn't have.
+        Log.setLogLevel(Log.LOG_LEVEL_OFF)
+        try {
+            assertNull(gain(3, 0x80, packed))
+            assertNull(gain(4, 0x09, packed))
+        } finally {
+            Log.setLogLevel(Log.LOG_LEVEL_ALL)
+        }
     }
 
     @Test

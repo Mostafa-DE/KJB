@@ -66,29 +66,23 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.books.Book
 import app.lyrify.books.BookNow
-import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStatus
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.Chapter
 import app.lyrify.books.bookNow
-import app.lyrify.books.bookNowAt
 import app.lyrify.books.bookSource
 import app.lyrify.books.bookStatus
 import app.lyrify.books.booksInOrder
-import app.lyrify.books.chapterPlace
 import app.lyrify.books.chapterTicks
 import app.lyrify.books.continueBook
 import app.lyrify.books.hoursAndMinutes
-import app.lyrify.books.nextChapter
 import app.lyrify.books.playingBook
-import app.lyrify.books.previousChapter
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
-import app.lyrify.player.Speed
 import app.lyrify.player.marksOf
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
@@ -396,22 +390,6 @@ internal fun rememberBookNow(ui: PlayerUi): BookNow? {
     return remember(playing, state, chapter) { look() }
 }
 
-/**
- * Chapter [index] of the book playing ([now]) plays: a seek in the part playing (a single file's chapters), or its part
- * from the start, put back first when it was taken out of the queue ([PlayerConnection.toChapter]).
- */
-internal fun goToChapter(connection: PlayerConnection, now: BookNow, index: Int) {
-    val place: BookPlace = chapterPlace(now, index)
-    if (place.partIndex == now.partIndex) connection.seekTo(place.positionMs) else connection.toChapter(now, index)
-}
-
-/** The player's Previous and Next in a book: the chapter before (or this one's start) and the one after. */
-internal fun chapterStep(connection: PlayerConnection, ui: PlayerUi, now: BookNow, forward: Boolean) {
-    val fresh = bookNowAt(now, ui.positionAt(SystemClock.elapsedRealtime()))
-    val target = if (forward) nextChapter(fresh) else previousChapter(fresh)
-    if (target != null) goToChapter(connection, fresh, target) else if (!forward) connection.seekTo(0)
-}
-
 /** A chapter's title, or "Chapter 7" when the file names none. */
 @Composable
 internal fun chapterTitle(chapters: List<Chapter>, index: Int): String =
@@ -480,19 +458,6 @@ internal fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
             }
         }
     }
-}
-
-/** The speed of the book playing, for the speed sheet and its chip, and the change of it, kept as the book's own. */
-internal class BookSpeedUi(val speed: Speed, val set: ((Speed) -> Speed) -> Unit)
-
-/** The book playing's speed ([BookSpeedUi]); null while music plays. */
-@Composable
-internal fun rememberBookSpeed(ui: PlayerUi): BookSpeedUi? {
-    val context = LocalContext.current
-    val state = rememberBooks()
-    val book = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid)?.book } ?: return null
-    val store = remember(context) { BooksGraph.store(context) }
-    return BookSpeedUi(state.speedOf(book)) { change -> store.change { it.withSpeed(book, change(it.speedOf(book))) } }
 }
 
 /** A book card's least width: two columns on a phone held upright, more on a wide screen. */

@@ -1,5 +1,7 @@
 package app.lyrify.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -8,13 +10,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -24,6 +29,9 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.NoPlaylists
+import app.lyrify.library.Playlist
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -36,6 +44,11 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -43,6 +56,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.createTempDirectory
 
 /**
  * Every list's "⋯" opens the player's song sheet (ux1, the owner's 4.2 notes item 6): the song at its head, Add to, Share
@@ -142,17 +159,76 @@ class SongMenuSheetTest {
         compose.setContent { Shell { Box { ToastSlot(); SongSheetsHost(gone, ui) } } }
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
-        settle()
-        compose.onAllNodesWithText(text(R.string.lib_removed_from_queue)).assertCountEquals(0)
+        // Bounded: its words are read off the main thread, and a toast, if one comes, comes well within this.
+        runCatching { compose.waitUntil(2_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).assertCountEquals(0)
         compose.runOnIdle { gone.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2))) }
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.lib_remove_from_queue)).performScrollTo().performClick()
         settle()
         assertEquals(listOf(1L), book().items.map { it.uid })
-        compose.onNodeWithText(text(R.string.lib_removed_from_queue)).assertExists()
+        // Its words are read off the main thread.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(sharedWords("lib_removed_from_queue")).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithText(text(R.string.lib_undo)).performClick()
         settle()
         assertEquals(listOf(1L, 2L), book().items.map { it.uid })
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun hideAndRemoveFromPlaylistChangeTheGraphsOwnSettingsAndPlaylists() {
+        val stored = MutableStateFlow(Settings())
+        val removed = mutableListOf<Pair<String, Set<Int>>>()
+        val ferry = LibraryUi(ui.state, ui.settings, PlaylistsState(playlists = listOf(Playlist("p1", "Night Ferry", listOf(lantern.ref, bell.ref), createdAt = 1))), ledgerState = mutableStateOf(LedgerState()))
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Playlist("p1", 1)))
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val settings = object : SettingsStore {
+                        override val settings = stored
+                        override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value) }
+                    }
+                    override val playlists = object : PlaylistStore by NoPlaylists {
+                        override suspend fun removeAt(id: String, positions: Set<Int>) = removed.add(id to positions)
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { Box { ToastSlot(); SongSheetsHost(sheets, ferry) } } }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_remove_from_playlist)).performScrollTo().performClick()
+        settle()
+        assertEquals(listOf("p1" to setOf(1)), removed)
+        assertEquals(emptyList<SongRef>(), stored.value.library.hiddenSongs)
+        // Its message floats over the next sheet's last rows, whenever its words are read: it goes before a row is tapped.
+        val said = sharedWords("lib_removed_from", "Night Ferry")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(said).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(said).performSemanticsAction(SemanticsActions.Dismiss)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(said).assertCountEquals(0)
+        compose.runOnIdle { sheets.show(OpenSheet.Menu(bell.ref, SheetPlace.Playlist("p1", 1))) }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_hide)).performScrollTo().performClick()
+        settle()
+        assertEquals(listOf(bell.ref), stored.value.library.hiddenSongs)
+        assertEquals(1, removed.size)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theSelectionsBarAddsItsSongsAsPickedWithHowMany() {
+        val sheets = SongSheets()
+        lateinit var nav: Navigator
+        compose.setContent {
+            Shell {
+                nav = LocalNavigator.current
+                SelectionHost(SongSelection(setOf(lantern.path, bell.path)), listOf(lantern, bell), loaded = true, ui, sheets) {}
+                nav.selectionBar?.invoke()
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_add)).performClick()
+        compose.waitForIdle()
+        assertEquals(OpenSheet.AddTo(listOf(lantern.ref, bell.ref), QueueSource(SourceKind.PICKED, "picked", "2 songs"), "Picked · 2 songs"), sheets.open)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -227,6 +303,62 @@ class SongMenuSheetTest {
         compose.onNodeWithText(text(R.string.share)).performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText(text(R.string.player_menu_go_to)).assertCountEquals(0)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun shareOnASongWithLyricsAsksSongOrLyricsThenSharesTheWordsOrTheFile() {
+        val folder = createTempDirectory("kjb-lyrics").toFile()
+        try {
+            File(folder, "01 Paper Lantern.lrc").writeText("[00:01.00]First made-up line\n[00:04.00]Second made-up line\n")
+            File(folder, "02 Tide Bell.lrc").writeText("Only made-up line\n")
+            val synced = lantern.copy(ref = SongRef("$folder/01 Paper Lantern.mp3"))
+            val plain = bell.copy(ref = SongRef("$folder/02 Tide Bell.mp3"))
+            val both = LibraryUi(LibraryState.Ready(Library.of(listOf(synced, plain), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+            val sheets = SongSheets(null)
+            compose.setContent { Shell { SongSheetsHost(sheets, both) } }
+
+            fun shareLyrics(song: Song) {
+                compose.runOnIdle { sheets.show(OpenSheet.Menu(song.ref, SheetPlace.List)) }
+                filesRead()
+                compose.onNodeWithText(text(R.string.share)).performClick()
+                compose.waitForIdle()
+                compose.onNodeWithText("Song").assertExists()
+                compose.onNodeWithContentDescription("Share lyrics").performClick()
+                compose.waitForIdle()
+            }
+
+            fun sent(): Intent {
+                compose.waitUntil(TIMEOUT_MS / 4) { shadowOf(compose.activity).peekNextStartedActivity() != null }
+                return checkNotNull(shadowOf(compose.activity).nextStartedActivity.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+            }
+
+            shareLyrics(synced)
+            compose.onNodeWithContentDescription("Lyrics file, The synced .lrc, as it is").assertExists()
+            compose.onNodeWithContentDescription("As text, The words, without times").performClick()
+            assertEquals("Paper Lantern · Kit Calloway\n\nFirst made-up line\nSecond made-up line", sent().getStringExtra(Intent.EXTRA_TEXT))
+            shareLyrics(synced)
+            compose.onNodeWithContentDescription("Lyrics file, The synced .lrc, as it is").performClick()
+            assertEquals("01 Paper Lantern.lrc", sent().getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)?.lastPathSegment)
+            // Plain lyrics have no times to keep, so no file.
+            shareLyrics(plain)
+            compose.onNodeWithContentDescription("As text, The words, without times").assertExists()
+            compose.onAllNodesWithContentDescription("Lyrics file, The synced .lrc, as it is").assertCountEquals(0)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    /**
+     * Returns once every file read begun on [Dispatchers.IO] is over, and what it read is drawn: the song sheet shows
+     * nothing when it knows the song's `.lrc`. IO runs this many at once, so with all of them here no other is running.
+     */
+    private fun filesRead() {
+        compose.waitForIdle()
+        val slots = maxOf(64, Runtime.getRuntime().availableProcessors())
+        val here = CountDownLatch(slots)
+        repeat(slots) { CoroutineScope(Dispatchers.IO).launch { here.countDown(); here.await(TIMEOUT_MS / 4, TimeUnit.MILLISECONDS) } }
+        compose.waitUntil(TIMEOUT_MS / 4) { shadowOf(Looper.getMainLooper()).idle(); here.count == 0L }
+        settle()
     }
 
     /** The songs as a list page shows them, with its song sheets. */
