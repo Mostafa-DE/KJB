@@ -4,6 +4,7 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
+import app.lyrify.phoneLog
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
 import app.lyrify.stats.PlaysSchema
@@ -36,7 +37,6 @@ import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSLog
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
@@ -86,8 +86,7 @@ internal class IosHuddleGraph(
     /** Android's HuddlePush.RETRY_MS: the first wait before a push token huddle.json could not keep is tried again. */
     retryMs: Long = RETRY_MS,
 ) {
-    // The line as the format, no varargs: a Kotlin String through NSLog's "%@" crashed the simulator (signal 11).
-    private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
+    private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
     private val keys = (folder / "huddle").also { dir ->
         FileSystem.SYSTEM.createDirectories(dir)

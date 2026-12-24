@@ -18,8 +18,14 @@ import app.lyrify.huddle.Friend
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
-import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.SettingsJson
+import kotlinx.coroutines.runBlocking
+import okio.FileSystem
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -29,6 +35,22 @@ import kotlin.test.assertTrue
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b). */
 @OptIn(ExperimentalTestApi::class)
 class IosShellTest {
+    private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-shell-${Random.nextLong().toULong()}"
+
+    /** Each test's settings in a folder of its own, not the simulator's KJB folder. */
+    @BeforeTest
+    fun settingsOfItsOwn() = runBlocking {
+        IosSettings.close()
+        IosSettings.store { folder }
+        Unit
+    }
+
+    @AfterTest
+    fun close() = runBlocking {
+        IosSettings.close()
+        FileSystem.SYSTEM.deleteRecursively(folder)
+    }
+
     @Test
     fun theIPhonesGraphLeavesTheWordOfACopyToTheScreenAndHasNoShareSheetUntilU2h() {
         // The simulator's test binary has no pasteboard server (PBErrorDomain 7), so what was copied is not read back here.
@@ -93,24 +115,22 @@ class IosShellTest {
     }
 
     @Test
-    fun aSettingsChangeIsTakenQuietlyWhileTheIphoneStoresNothing() = runComposeUiTest {
-        // u-plan.md D4: the iPhone's settings store is idle until U2h, so the shared helper's change says no "Couldn't save".
-        // Its answer is read as it comes: taken, the test ends at once; refused, it ends when the message shows.
+    fun aSettingsChangeFromAScreenIsStoredAndTheScreenShowsItWithoutAWord() = runComposeUiTest {
         val toasts = ToastState()
-        var taken: Boolean? = null
-        val graph = object : UiGraph by IosUiGraph {
-            override val settings = object : SettingsStore by IosUiGraph.settings {
-                override suspend fun update(change: (Settings) -> Settings) = IosUiGraph.settings.update(change).also { taken = it }
-            }
-        }
         var change: (((Settings) -> Settings) -> Unit)? = null
+        var shown: Settings? = null
         setContent {
-            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) { change = rememberSettingsChange() }
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) {
+                change = rememberSettingsChange()
+                shown = rememberSettings()
+            }
         }
         waitForIdle()
         runOnUiThread { checkNotNull(change).invoke { it.copy(nav = it.nav.copy(setupDone = true)) } }
-        waitUntil(timeoutMillis = 5_000) { taken == true || toasts.current != null }
+        runCatching { waitUntil(timeoutMillis = 5_000) { shown?.nav?.setupDone == true || toasts.current != null } }
         assertNull(toasts.current?.toast)
+        assertEquals(true, shown?.nav?.setupDone)
+        assertEquals(shown, SettingsJson.decode(FileSystem.SYSTEM.read(folder / "datastore" / "settings.json") { readUtf8() }))
     }
 
     @Test

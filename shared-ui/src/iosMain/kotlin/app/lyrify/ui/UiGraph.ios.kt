@@ -17,7 +17,7 @@ import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
-import app.lyrify.settings.Settings
+import app.lyrify.settings.IosSettings
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import platform.UIKit.UIPasteboard
 
-/** Idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
+/** Its settings are kept ([IosSettings]); the rest is idle until the screens that ask the graph arrive (U2h, U3h, U4m). */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
@@ -37,12 +37,8 @@ internal object IosUiGraph : UiGraph {
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
 
-    /** The defaults, and nothing stored until U2h: a change is taken quietly, so no "Couldn't save" is said for it. */
-    override val settings: SettingsStore = object : SettingsStore {
-        override val settings: Flow<Settings> = flowOf(Settings())
-
-        override suspend fun update(change: (Settings) -> Settings): Boolean = true
-    }
+    override val settings: SettingsStore
+        get() = IosSettings.store()
 
     override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
 
