@@ -61,6 +61,43 @@ data class PlayerUi(
 }
 
 /**
+ * What the screens show for KJB's own player: the queue playing from the model, the song from the library (else the tags
+ * of the [opened] copy it is, by path), and the transport from the session's player while the screens are connected to it
+ * ([transport] for that song), else the place saved ([place], or the queue's own). Null when nothing is loaded. While
+ * the transport is live the place saved every [PLACE_EVERY_MS] picks the song only: its position moves no field the
+ * screens show, so the player is not recomposed for it (u2fix).
+ */
+fun playerUi(book: QueueBook, repeat: Repeat, place: PlaybackPlace?, transport: Transport, library: Library?, now: Long, opened: Map<String, Song> = emptyMap()): PlayerUi? {
+    val queue = book.current ?: return null
+    val placed = if (place != null && place.queueId == queue.id) withPlace(book, place).current ?: queue else queue
+    val item = placed.current ?: return null
+    val song = library?.resolver?.find(item.song)
+    val copy = if (song == null) opened[item.song.path] else null
+    val live = transport.connected && transport.uid == item.uid
+    val length = if (live && transport.durationMs > 0) transport.durationMs else (song ?: copy)?.durationMs ?: 0
+    return PlayerUi(
+        book = book,
+        queue = if (live) placed.copy(positionMs = queue.positionMs, updatedAt = queue.updatedAt) else placed,
+        item = item,
+        song = song,
+        playing = live && transport.playing,
+        positionMs = if (live) transport.positionMs else placed.positionMs,
+        at = if (live) transport.at else now,
+        speed = if (live) transport.speed else 1f,
+        durationMs = length,
+        repeat = repeat,
+        library = library,
+        opened = copy,
+    )
+}
+
+/** Where a seek button's jump of [deltaMs] lands from [positionMs]: never before the start, nor past the end of a known length. */
+fun seekTarget(positionMs: Long, durationMs: Long, deltaMs: Long): Long {
+    val target = (positionMs + deltaMs).coerceAtLeast(0)
+    return if (durationMs > 0) target.coerceAtMost(durationMs) else target
+}
+
+/**
  * A list's tap made while this phone's Camp plays ([PlayerUiPort.campPick]): [songs] from [start], made from [source].
  * [own] plays it just here when it is not a play of [songs] (a Shuffle, another queue, a mood, a friend's song); the Camp
  * then takes all [songs], in their order. [note] is said and [ahead] runs with the songs that went only once the sheet lets

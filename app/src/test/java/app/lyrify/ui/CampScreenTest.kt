@@ -427,8 +427,8 @@ class CampScreenTest {
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))
         assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("CampBars("))
         // Every list's tap goes through PlaybackCommands.play: in a Camp it waits there for the Camp's sheet.
-        val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
-        assertTrue(connection.contains("if (campAsks(HuddleGraph.camp(context).view.value, source)) {"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText().contains("if (campAsks(camp(), source)) {"))
+        assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("camp = { HuddleGraph.camp(context).view.value },"))
         assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("        CampHost()\n"))
     }
 
