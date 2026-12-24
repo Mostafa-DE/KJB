@@ -11,6 +11,7 @@ import app.lyrify.library.TagsRead
 import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.Settings
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okio.ByteString.Companion.toByteString
+import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -137,6 +139,13 @@ class PhoneFilesIosTest {
     }
 
     @Test
+    fun `a title with its accents put together and one with them apart are one name to the disk`() = runBlocking {
+        assertEquals("kjb-docs:/Wren - Caf\u00E9 Lantern.mp3", phone().save(part, lantern.copy(title = "Caf\u00E9 Lantern"), "mp3"))
+        assertEquals("kjb-docs:/Wren - Cafe\u0301 Lantern (2).mp3", phone().save(part, lantern.copy(title = "Cafe\u0301 Lantern"), "mp3"))
+        assertEquals(2, names().size)
+    }
+
+    @Test
     fun `a save cut short takes the name it wrote down again while that is empty or not there`() = runBlocking {
         val at = "kjb-docs:/Wren - Paper Lantern.mp3"
         assertEquals(at, phone().save(part, lantern, "mp3", at = at), "never made")
@@ -165,7 +174,8 @@ class PhoneFilesIosTest {
     fun `a save that fails leaves nothing behind`() = runBlocking {
         assertNull(phone().save(container / "gone.mp3", lantern, "mp3"))
         assertEquals(emptyList(), names())
-        chmod(documents.toString(), 0x140u) // 0500
+        // 0500: no name can be taken in it. The simulator is no root, which would save all the same and fail this.
+        chmod(documents.toString(), 0x140u)
         try {
             assertNull(phone().save(part, lantern, "mp3"))
         } finally {
@@ -290,6 +300,8 @@ class PhoneFilesIosTest {
     fun `the disk has room for a small song and none for one larger than it`() {
         assertTrue(phone().room(1))
         assertFalse(phone().room(Long.MAX_VALUE / 2))
+        val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
+        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend").room(1), "not known is not none")
         assertTrue(phone().canSave())
     }
 
@@ -330,7 +342,9 @@ class PhoneFilesIosTest {
 
     @Test
     fun `a record that does not come is an error and so is one of a song that will not come`() = runBlocking {
-        assertFailsWith<IOException> { phone().arriving(waitMs = 50).bytes(0, 10) }
+        // Not in this test's own scope, which would wait for a read that never ends.
+        val late = scope.async(Dispatchers.IO) { runCatching { phone().arriving(waitMs = 50).bytes(0, 10) } }
+        assertTrue(withTimeout(10.seconds) { late.await() }.exceptionOrNull() is IOException)
         val arrival = phone().arriving(waitMs = 60_000)
         val seen = arrival.moved.value
         val read = async(Dispatchers.IO) { runCatching { arrival.bytes(0, 10) } }
@@ -339,6 +353,29 @@ class PhoneFilesIosTest {
         assertTrue(withTimeout(10.seconds) { read.await() }.exceptionOrNull() is IOException)
         arrival.put(0)
         assertFalse(arrival.has(0))
+    }
+
+    @Test
+    fun `a run a full disk stopped is tried again and its song arrives whole`() = runBlocking {
+        val full = MutableStateFlow(true)
+        val arrival = phone(disk = object : ForwardingFileSystem(files) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
+                if (full.value) throw IOException("no space left") else super.openReadWrite(file, mustCreate, mustExist)
+        }).arriving()
+        val begun = Channel<Unit>(Channel.UNLIMITED)
+        val here = CompletableDeferred<Unit>()
+        val jobs = SongFileJobs(scope, MutableStateFlow(FileNetwork.WIFI), MutableStateFlow(true), log = {}, retryMs = 50) { _, _, _, _ ->
+            begun.send(Unit)
+            (0 until arrival.records).forEach { arrival.put(it) }
+            here.complete(Unit)
+            FileStep.DONE
+        }
+        jobs.receive("F1", wifiOnly = false, follow = false)
+        withTimeout(10.seconds) { repeat(2) { begun.receive() } }
+        assertFalse(here.isCompleted)
+        full.value = false
+        withTimeout(10.seconds) { here.await() }
+        assertContentEquals(song, read(arrived))
     }
 
     @Test

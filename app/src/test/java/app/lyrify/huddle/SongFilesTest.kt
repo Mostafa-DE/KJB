@@ -270,6 +270,32 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a download the disk stops stays under way, and by the next run goes on or finds no room`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        val songs = listOf(118, 119).map { seed ->
+            val (fileId, card) = sent(server, Random(seed).nextBytes(200_000), backgroundScope)
+            files.received(juniper, Message.Share("m$seed", 2_000, card))
+            // A folder where its part goes: writing it throws, as on a full disk.
+            File(receiver.dir, "$fileId.${card.file!!.ext}").mkdirs()
+            fileId
+        }
+        for (fileId in songs) {
+            assertTrue(runCatching { files.receive(fileId) }.exceptionOrNull() is IOException)
+            assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+        }
+
+        receiver.dir.listFiles()!!.single { it.name.startsWith(songs[0]) }.delete()
+        assertEquals(FileStep.DONE, files.receive(songs[0]))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(songs[0]).stage)
+
+        receiver.phone.room = false
+        assertEquals(FileStep.FAILED, files.receive(songs[1]))
+        assertEquals(FileStage.NO_ROOM, files.incoming.value.getValue(songs[1]).stage)
+    }
+
+    @Test
     fun `a whole song whose library cannot be read is tried again before its part is read for the hash (c5 r2 P3-7)`() = runTest {
         val bytes = Random(37).nextBytes(200_000)
         val server = FakeFiles { 1_000L }
