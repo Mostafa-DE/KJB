@@ -109,6 +109,7 @@ object NothingLoaded : OwnNowSource {
  * [paths] of its copies on the phone, and the [app] that plays it, null when it is not known.
  */
 @HiddenFromObjC
+@Immutable
 data class OtherNow(val title: String, val cover: Any?, val paths: List<String>, val app: String?, val packageName: String?)
 
 /** What the Now bar shows: KJB's own song, another app's song (companion mode), or nothing. */
@@ -193,7 +194,7 @@ fun barPlayPause(bar: NowBarShows, ownPlayPause: () -> Unit, otherPlayback: Othe
  * Without the other app's session, its Play/Pause is left out. It rises in when a song loads and fades away when
  * nothing is left, keeping its last song while it leaves. [progress]: how far KJB's own song is ([OwnNowSource.progress]),
  * read only where its ring is drawn. [friend]: before Play/Pause on KJB's own song, a friend playing it or its artist now
- * (Huddle's face, [NowBarFriend]). [tour]: the first-run tour's mark on the bar.
+ * (Huddle's face, [NowBarFriend]). [tour]: the first-run tour's mark on the bar, asked of every caller so none forgets it.
  */
 @Composable
 fun NowBar(
@@ -202,10 +203,10 @@ fun NowBar(
     other: OtherPlayback?,
     onOpen: () -> Unit,
     onPlayPause: (() -> Unit)?,
+    tour: Modifier,
     modifier: Modifier = Modifier,
     progress: () -> Float = { 0f },
     friend: (@Composable (OwnNow) -> Unit)? = null,
-    tour: Modifier = Modifier,
 ) {
     val reduced = LocalReducedMotion.current
     val kept = remember { Kept(shows) }

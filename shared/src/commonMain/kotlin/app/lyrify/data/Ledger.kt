@@ -347,20 +347,39 @@ internal const val STARTED_OVER_SUFFIX: String = "-started-over"
 
 /**
  * The unreadable [bytes] of [store] (`huddle`, `queues`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
- * the newest copy only, and first the note Android's StartedOver reads (`<store>-started-over`), as its serializers do; the
- * copy's name. [backupDir] is made when missing. Throws an IOException when the note or the copy cannot be made: the store
- * then stays as it is.
+ * the [kept] newest copies only, and first the note Android's StartedOver reads (`<store>-started-over`), as its
+ * serializers do; the copy's name. [backupDir] is made when missing. Throws an IOException when the note or the copy
+ * cannot be made: the store then stays as it is.
  */
-internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit): String {
+internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit, kept: Int = 1): String {
     fileSystem.createDirectories(backupDir)
     writeSynced(fileSystem, backupDir / "$store$STARTED_OVER_SUFFIX", ByteArray(0))
     val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }
     copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
     val copy = backupDir / "$store-corrupt-${clock()}.json"
+    // Asked just before the write: a folder that cannot be listed may hold one of this name. No answer: as if it does.
+    val before = try {
+        fileSystem.exists(copy)
+    } catch (_: IOException) {
+        true
+    }
     // On storage before the store starts over.
-    writeSynced(fileSystem, copy, bytes, mustCreate = true)
+    try {
+        writeSynced(fileSystem, copy, bytes, mustCreate = true)
+    } catch (e: IOException) {
+        // The part a full disk took would stay, and another with each try. Never one that was there before.
+        if (!before) {
+            try {
+                fileSystem.delete(copy, mustExist = false)
+            } catch (left: IOException) {
+                e.addSuppressed(left)
+            }
+        }
+        throw e
+    }
     log("$store unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
-    copies.forEach { old ->
+    // The new copy always stays, even when the clock stepped back and it is not the newest by its name.
+    copies.sortedByDescending { it.name.removePrefix("$store-corrupt-").removeSuffix(".json").toLongOrNull() ?: 0 }.drop(kept - 1).forEach { old ->
         try {
             fileSystem.delete(old, mustExist = false)
         } catch (e: IOException) {

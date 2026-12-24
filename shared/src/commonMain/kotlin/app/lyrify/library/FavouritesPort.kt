@@ -13,7 +13,7 @@ data class FavouriteCollection(val kind: CollectionKind, val key: String)
 
 /**
  * Favourites, for everything with a heart: the player, the song sheet, Add to, collection pages and the widget.
- * library/Playlists.kt in :app keeps them in `playlists.json` (`LibraryGraph.favourites`); [NoFavourites] stores nothing.
+ * [PlaylistsRepository] keeps them in `playlists.json` (`LibraryGraph.favourites`); [NoFavourites] stores nothing.
  */
 interface FavouritesPort {
     /** The favourite songs, the latest added first. */

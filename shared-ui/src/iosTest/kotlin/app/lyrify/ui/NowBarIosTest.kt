@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -31,7 +32,7 @@ class NowBarIosTest {
     private fun ComposeUiTest.showBar() = setContent {
         LyrifyTheme {
             val shows = nowBarShows(own, other = null, otherPlaying = false)
-            NowBar(shows, remember { LedgerState() }, other = null, onOpen = { opened++ }, onPlayPause = barPlayPause(shows, player::playPause, otherPlayback = null, otherToggle = null))
+            NowBar(shows, remember { LedgerState() }, other = null, onOpen = { opened++ }, onPlayPause = barPlayPause(shows, player::playPause, otherPlayback = null, otherToggle = null), tour = Modifier)
         }
     }
 

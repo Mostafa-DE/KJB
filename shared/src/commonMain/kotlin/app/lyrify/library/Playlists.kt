@@ -14,7 +14,7 @@ data class Playlist(val id: String, val name: String, val songs: List<SongRef>, 
 /**
  * The user's playlists, in the order they were made, and Favourites: songs, and albums, artists, folders and playlists,
  * the latest added first. Songs are known by their path ([SongRef]); [Library.listed] finds them again. Stored by
- * `PlaylistsJson` (in :app) in `playlists.json`; every change gives a new state.
+ * [PlaylistsJson] in `playlists.json`; every change gives a new state.
  */
 data class PlaylistsState(
     val playlists: List<Playlist> = emptyList(),
@@ -111,7 +111,7 @@ private fun takeOne(copies: MutableMap<String, Int>, song: String): Boolean {
     return true
 }
 
-/** Playlists and Favourites: `playlists.json` in the app (PlaylistsRepository, in :app), a fake in other features' tests. */
+/** Playlists and Favourites: `playlists.json` in the app ([PlaylistsRepository]), a fake in other features' tests. */
 interface PlaylistStore : FavouritesPort {
     /** The playlists and Favourites now and after every change; empty while the file cannot be read. */
     val state: Flow<PlaylistsState>

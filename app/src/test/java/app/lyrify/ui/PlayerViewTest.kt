@@ -222,7 +222,7 @@ class PlayerViewTest {
         compose.setContent {
             Shell {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null)
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null, tour = Modifier)
                 }
             }
         }
@@ -461,7 +461,7 @@ class PlayerViewTest {
             Shell {
                 val generation = shell
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null)
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null, tour = Modifier)
                 }
             }
         }

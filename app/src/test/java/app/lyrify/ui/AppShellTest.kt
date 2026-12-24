@@ -30,10 +30,12 @@ import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -695,6 +697,8 @@ class AppShellTest {
         // Library's Songs marks its rows, for the tour's Play a song.
         runCatching { compose.waitUntil(5_000) { tour.targets.of(TourStop.SONG).isNotEmpty() } }
         assertEquals(1, tour.targets.of(TourStop.SONG).size)
+        // Nothing is loaded, so there is no bar to point at.
+        assertEquals(0, tour.targets.of(TourStop.NOW_BAR).size)
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
@@ -757,34 +761,64 @@ class AppShellTest {
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.companion_close)).assertExists()
     }
 
+    /** An icon is drawn on another thread: the main looper runs until it is back. */
+    private fun until(done: () -> Boolean) {
+        repeat(500) {
+            if (done()) return
+            Thread.sleep(10)
+            compose.waitForIdle()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theRealBarDrawsTheOtherAppsIconBesideItsName() {
+        val own = compose.activity.packageName
+        Shadows.shadowOf(compose.activity.packageManager).setApplicationIcon(own, ColorDrawable(android.graphics.Color.RED))
+        // The bar alone: with the whole shell here, PlayerViewTest after it waited for the settings store and failed.
+        val track = CurrentTrack("Harbour Glass", "Rook", player = Player(own, "Example Player"))
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts)) {
+                LyrifyTheme { NowBar(NowBarShows.Companion(track.forBar(), playing = false), LedgerState(), other = null, onOpen = {}, onPlayPause = null, tour = Modifier) }
+            }
+        }
+        val bar = compose.onNodeWithContentDescription("Open what plays in Example Player, Harbour Glass")
+        fun redColumns(): Int {
+            val shot = bar.captureToImage().asAndroidBitmap()
+            return (0 until shot.width).count { x -> (0 until shot.height).any { y -> shot.getPixel(x, y) == android.graphics.Color.RED } }
+        }
+        until { redColumns() > 0 }
+        assertEquals(with(compose.density) { 14.dp.roundToPx() }, redColumns())
+    }
+
     @Test
     fun anotherAppsNameNeverShowsTheLastAppsIcon() {
-        // Companion Now's "in <app>" line (area council u1): the icon drawn is always the app named beside it.
+        // The Now bar's "in <app>" line (14 dp, through the graph) and Companion Now's chip (its own size): the icon drawn is
+        // always the app named beside it (area council u1).
         val own = compose.activity.packageName
         val other = "app.example.notinstalled"
         Shadows.shadowOf(compose.activity.packageManager).setApplicationIcon(own, ColorDrawable(android.graphics.Color.RED))
         var player by mutableStateOf(own)
-        val drawn = mutableListOf<Pair<String, Boolean>>()
+        val inBar = mutableListOf<Pair<String, Boolean>>()
+        val inChip = mutableListOf<Pair<String, Boolean>>()
         compose.setContent {
             val name = player
-            // Through the graph, as the Now bar asks for it.
-            val icon = rememberAndroidUiGraph(remember { ToastState() }).rememberOtherAppIcon(name, 14.dp)
-            SideEffect { drawn += name to (icon != null) }
-        }
-        // The icon is drawn on another thread: the main looper runs until it is back.
-        fun until(done: () -> Boolean) {
-            repeat(500) {
-                if (done()) return
-                Thread.sleep(10)
-                compose.waitForIdle()
+            val bar = rememberAndroidUiGraph(remember { ToastState() }).rememberOtherAppIcon(name, 14.dp)
+            val chip = rememberAppIcon(name)
+            SideEffect {
+                inBar += name to (bar != null)
+                inChip += name to (chip != null)
             }
         }
-        until { (own to true) in drawn }
-        assertTrue("$drawn", (own to true) in drawn)
+        until { (own to true) in inBar && (own to true) in inChip }
+        for (drawn in listOf(inBar, inChip)) assertTrue("$drawn", (own to true) in drawn)
         compose.runOnUiThread { player = other }
-        until { drawn.last() == other to false }
-        assertEquals("$drawn", other to false, drawn.last())
-        assertEquals(emptyList<Pair<String, Boolean>>(), drawn.filter { (name, shown) -> name == other && shown })
+        until { inBar.last() == other to false && inChip.last() == other to false }
+        for (drawn in listOf(inBar, inChip)) {
+            assertEquals("$drawn", other to false, drawn.last())
+            assertEquals(emptyList<Pair<String, Boolean>>(), drawn.filter { (name, shown) -> name == other && shown })
+        }
     }
 
     /** The shell's page layer and its Back, each root counting each time it is built and let go of. */
