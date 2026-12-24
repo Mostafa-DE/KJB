@@ -13,11 +13,6 @@ struct KJBApp: App {
     var body: some Scene {
         WindowGroup {
             ComposeView().ignoresSafeArea()
-                // A Huddle invite link, KJB open or not: a URL from another app, a browsing activity from the camera's QR code.
-                .onOpenURL { MainViewControllerKt.openLink(link: $0.absoluteString) }
-                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-                    if let link = activity.webpageURL { MainViewControllerKt.openLink(link: link.absoluteString) }
-                }
         }
     }
 }

@@ -107,6 +107,7 @@ class IosShellTest {
     fun open() {
         // As MainViewController sets it at KJB's launch.
         coverPort = IosCovers
+        linksOff = true
         own.start()
     }
 

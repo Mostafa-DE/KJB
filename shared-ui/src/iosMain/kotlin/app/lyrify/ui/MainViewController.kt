@@ -56,9 +56,12 @@ internal fun KjbRoot(content: @Composable () -> Unit) {
 /** A Huddle invite link that opened KJB, until the shell has shown it, as Android's MainActivity keeps it. */
 internal val openedInvite = MutableStateFlow<String?>(null)
 
+/** PROBE: IosShellTest runs with the links unwired in Kotlin, as in 568a40327. */
+internal var linksOff: Boolean = false
+
 /** A [link] iOS opened KJB with (KJBApp.swift): an invite is kept until the shell shows it, anything else opens nothing. */
 fun openLink(link: String) {
-    if (Invites.opens(link, IosHuddleGraph.graph().hosts)) openedInvite.value = link
+    if (!linksOff && Invites.opens(link, IosHuddleGraph.graph().hosts)) openedInvite.value = link
 }
 
 /** The iPhone app (iosApp/Sources/KJBApp.swift): onboarding's Welcome, then You're ready, then the shell ([IosApp]). */
@@ -158,7 +161,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                     }
                 }
                 // No player on the iPhone until U3h, and no card it could play: nothing here shows one.
-                HuddleHost(openedInvite.collectAsState().value, onInviteTaken = { openedInvite.value = null }, onPlayer = {}, ledger = ledger.value)
+                HuddleHost(openedInvite.collectAsState().value.takeUnless { linksOff }, onInviteTaken = { openedInvite.value = null }, onPlayer = {}, ledger = ledger.value)
                 CampHost()
             }
             // A page that left its stack forgets its saved state.
