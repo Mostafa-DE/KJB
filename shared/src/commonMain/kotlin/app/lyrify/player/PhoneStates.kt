@@ -150,6 +150,9 @@ class PhoneStates(
         return if (start(release)) CampStart.STARTED else CampStart.FAILED
     }
 
+    /** The person joined, started or came back into a Camp: they ask for its sound, also over another app's. */
+    fun askedForCamp() = Unit
+
     /** The Camp's own Pause (paused for everyone): in a call its end plays nothing then, but the Camp may. */
     fun campPause() {
         resumes = false

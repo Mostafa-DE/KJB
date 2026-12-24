@@ -895,6 +895,85 @@ class PhoneStatesTest {
         assertEquals(CampStart.STARTED, states.campPlay())
     }
 
+    /** The Camp paused, KJB in front again beside another app's sound, which the Camp's next turns leave alone. */
+    private fun backBesideAnotherApp() {
+        states.inFront(true)
+        playing()
+        states.campPause()
+        states.inFront(false)
+        after(1_000)
+        phone.othersSound = true
+        states.inFront(true)
+        forget()
+        repeat(3) {
+            assertEquals(CampStart.HELD, states.campPlay { fail("let go") })
+            after(500)
+        }
+        assertEquals(emptyList(), activations)
+        assertTrue(phone.othersSound)
+        // The button offers Play.
+        assertPaused(PausedBy.CAMP)
+        assertFalse(engine.isPlaying)
+    }
+
+    @Test
+    fun `back in front beside another app's sound the Camp waits for a Play or a join or that app's silence`() {
+        backBesideAnotherApp()
+        states.play()
+        assertEquals(listOf(startAt(100_000)), starts)
+
+        backBesideAnotherApp()
+        states.askedForCamp()
+        assertEquals(CampStart.STARTED, states.campPlay())
+        assertEquals(listOf(startAt(100_000)), starts)
+
+        backBesideAnotherApp()
+        phone.othersSound = false
+        assertEquals(CampStart.STARTED, states.campPlay())
+        assertEquals(listOf(startAt(100_000)), starts)
+    }
+
+    @Test
+    fun `a Camp joined sounds over another app also after a call without leave to resume or one that iOS lets KJB end`() {
+        // KJB opened beside the other app's sound, nothing played yet.
+        phone.othersSound = true
+        states.inFront(true)
+        engine.load(items, 0, 0)
+        states.askedForCamp()
+        assertEquals(CampStart.STARTED, states.campPlay())
+
+        playing()
+        call()
+        callEnds(mayResume = false)
+        states.askedForCamp()
+        assertEquals(CampStart.STARTED, states.campPlay())
+
+        playing()
+        call()
+        states.askedForCamp()
+        assertEquals(CampStart.HELD, states.campPlay())
+        phone.free = true
+        assertEquals(CampStart.STARTED, states.campPlay())
+
+        // Asked once: played in the background and paused, it leaves the next app its sound.
+        states.inFront(false)
+        states.campPause()
+        phone.othersSound = true
+        assertEquals(CampStart.HELD, states.campPlay())
+    }
+
+    @Test
+    fun `a media services reset in the wait at a song's end waits for the person too`() {
+        playing()
+        // The player pauses itself there, which PhoneStates is not told.
+        engine.setPlayWhenReady(false)
+        camp.holds = true
+        states.servicesReset()
+        assertEquals(CampStart.HELD, states.campPlay())
+        states.play()
+        assertTrue(engine.playWhenReady)
+    }
+
     @Test
     fun `the Camp's Play leaves the starts after configuration changes counted`() {
         playing()
