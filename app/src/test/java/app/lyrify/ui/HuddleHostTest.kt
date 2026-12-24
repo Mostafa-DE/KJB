@@ -145,13 +145,16 @@ class HuddleHostTest {
         }
     }
 
+    /** Waits for [done] with the main thread pumped: Compose's own wait doesn't run what is posted there. */
+    private fun pumped(ms: Long, done: () -> Boolean) = compose.waitUntil(ms) {
+        shadowOf(Looper.getMainLooper()).idle()
+        done()
+    }
+
     /** [block] off the main thread for at most 10 s, the main thread pumped meanwhile: a screen's save runs its change there. */
     private fun <T> inTime(what: String, block: suspend () -> T): T {
         val done = CoroutineScope(Dispatchers.Default).async { block() }
-        fun ended(ms: Long) = compose.waitUntil(ms) {
-            shadowOf(Looper.getMainLooper()).idle()
-            done.isCompleted
-        }
+        fun ended(ms: Long) = pumped(ms) { done.isCompleted }
         try {
             ended(10_000)
         } catch (_: ComposeTimeoutException) {
@@ -207,7 +210,7 @@ class HuddleHostTest {
         val play = sharedWords("huddle_play")
         waitFor(play)
         compose.onAllNodes(says(play) and hasClickAction()).onFirst().performClick()
-        runCatching { compose.waitUntil(5_000) { along.isNotEmpty() } }
+        runCatching { pumped(5_000) { along.isNotEmpty() } }
         assertEquals(listOf(tide.ref to QueueSource(SourceKind.HUDDLE, "friend:${wren.id}", "Wren")), along)
     }
 
@@ -223,7 +226,7 @@ class HuddleHostTest {
             }
         }
         compose.onAllNodes(says(tideCard.title) and hasClickAction()).onFirst().performClick()
-        runCatching { compose.waitUntil(5_000) { along.isNotEmpty() } }
+        runCatching { pumped(5_000) { along.isNotEmpty() } }
         assertEquals(listOf(tide.ref), along)
     }
 
@@ -245,12 +248,12 @@ class HuddleHostTest {
         compose.onAllNodes(says(other.title) and hasClickAction()).onFirst().performClick()
         waitFor(title)
         compose.onNodeWithText(sharedWords("huddle_maybe_no")).performClick()
-        runCatching { compose.waitUntil(5_000) { answers.isNotEmpty() } }
+        runCatching { pumped(5_000) { answers.isNotEmpty() } }
         assertEquals(listOf(Triple(other, tide.path, false)), answers)
         compose.onAllNodes(says(other.title) and hasClickAction()).onFirst().performClick()
         waitFor(title)
         compose.onNodeWithText(sharedWords("huddle_yes")).performClick()
-        runCatching { compose.waitUntil(5_000) { along.isNotEmpty() } }
+        runCatching { pumped(5_000) { along.isNotEmpty() } }
         assertEquals(listOf(Triple(other, tide.path, false), Triple(other, tide.path, true)), answers)
         assertEquals(listOf(tide.ref), along)
     }
@@ -269,7 +272,7 @@ class HuddleHostTest {
             }
         }
         compose.onAllNodes(says(tideCard.title) and hasClickAction()).onFirst().performClick()
-        runCatching { compose.waitUntil(5_000) { asked.isNotEmpty() } }
+        runCatching { pumped(5_000) { asked.isNotEmpty() } }
         assertEquals(listOf(wren.id to tideCard), asked)
         wants.value = listOf(Want(wren.id, tideCard, System.currentTimeMillis(), notHere = true))
         val notHere = sharedWords("huddle_copy_not_here", "Wren")
@@ -317,7 +320,7 @@ class HuddleHostTest {
                 }
             }) { HuddlePage(onBack = {}) }
         }
-        runCatching { compose.waitUntil(5_000) { asked.get() == 1 } }
+        runCatching { pumped(5_000) { asked.get() == 1 } }
         library.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
         val send = compose.activity.getString(R.string.huddle_file_send_again)
         waitFor(send)
@@ -395,7 +398,7 @@ class HuddleHostTest {
         compose.waitForIdle()
         assertNull(shadowOf(activity).lastRequestedPermission)
         inTime("adding Wren") { HuddleFiles.of(activity).change { it.copy(friends = listOf(wren)) } }
-        runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
+        runCatching { pumped(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
         inTime("the stored asked mark") { Lyrify.settings(activity).settings.first { it.nav.huddleNotificationsAsked } }
     }
@@ -426,10 +429,10 @@ class HuddleHostTest {
                 }
             }) { HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState()) }
         }
-        runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
+        runCatching { pumped(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
         inTime("the stored asked mark") { Lyrify.settings(activity).settings.first { it.nav.huddleNotificationsAsked } }
-        runCatching { compose.waitUntil(5_000) { holdCancelled } }
+        runCatching { pumped(5_000) { holdCancelled } }
         assertTrue("the hold ends as the stored mark restarts the ask's effect, not by its 10 s", holdCancelled)
     }
 
@@ -441,7 +444,7 @@ class HuddleHostTest {
             Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
         }
         compose.setContent { Shell { HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState()) } }
-        runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
+        runCatching { pumped(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertNull(shadowOf(activity).lastRequestedPermission)
     }
 
@@ -458,7 +461,7 @@ class HuddleHostTest {
                 HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState())
             }
         }
-        runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
+        runCatching { pumped(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
     }
 
@@ -487,10 +490,10 @@ class HuddleHostTest {
                 }
             }
         }
-        runCatching { compose.waitUntil(5_000) { answers.size == 1 } }
+        runCatching { pumped(5_000) { answers.size == 1 } }
         // Not asked yet after all, read while the first answer is on its way: KJB asks, and the mark it then stores looks again.
         inTime("the asked mark") { Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false)) } }
-        runCatching { compose.waitUntil(5_000) { answers.size == 2 } }
+        runCatching { pumped(5_000) { answers.size == 2 } }
         // The first too: iOS's answer (UiGraph.ios.kt) comes back to a wait already cancelled, which must not ask again.
         answers.toList().forEach { it.resume(true) }
         compose.waitForIdle()
@@ -965,13 +968,13 @@ class HuddleHostTest {
         compose.onNodeWithText(asking).assertExists()
         runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(activity.getString(R.string.huddle_file_send_again))).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText(activity.getString(R.string.huddle_file_send_again)).performClick()
-        runCatching { compose.waitUntil(5_000) { sent.isNotEmpty() } }
+        runCatching { pumped(5_000) { sent.isNotEmpty() } }
         assertEquals(listOf(again), sent)
         asks.value = listOf(wants)
         val wanting = activity.getString(R.string.huddle_file_wants, "Wren", "Brass Bell")
         runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(wanting)).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText(activity.getString(R.string.huddle_file_not_now)).performClick()
-        runCatching { compose.waitUntil(5_000) { dismissed.isNotEmpty() } }
+        runCatching { pumped(5_000) { dismissed.isNotEmpty() } }
         assertEquals(listOf(wants), dismissed)
     }
 
