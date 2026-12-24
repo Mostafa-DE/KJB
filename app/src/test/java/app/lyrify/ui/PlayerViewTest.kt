@@ -203,6 +203,13 @@ class PlayerViewTest {
     }
 
     @Test
+    fun forTalkBackThePlayerIsAPaneNamedPlayer() {
+        load()
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Player")).assertExists()
+    }
+
+    @Test
     fun theQueuesFirstFrameMovesItsPanelAloneAndItsSongsComeInTheFrameAfter() {
         // The council (u2, P3-5): the frame the queue started to rise in also built its whole sheet (its list, its rows),
         // so the panel's first move came late.
