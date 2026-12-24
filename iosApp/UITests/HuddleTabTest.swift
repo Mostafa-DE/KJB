@@ -13,8 +13,10 @@ final class HuddleTabTest: XCTestCase {
         let skip = app.buttons["Skip tour"]
         XCTAssertTrue(skip.waitForExistence(timeout: 60))
         skip.tap()
-        let unnamed = app.descendants(matching: .any)["Huddle, not joined yet"]
-        XCTAssertTrue(unnamed.waitForExistence(timeout: 60), "a fresh install's Huddle has no name")
+        XCTAssertTrue(app.descendants(matching: .any)["Huddle, not joined yet"].waitForExistence(timeout: 60), "a fresh install's Huddle has no name")
+        // The header measures a second copy for its width, never placed: the one shown is at the line's end.
+        let pills = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Huddle, not joined yet")).allElementsBoundByIndex
+        guard let unnamed = pills.max(by: { $0.frame.minX < $1.frame.minX }) else { return XCTFail("no Huddle in the header") }
         unnamed.tap()
         XCTAssertTrue(app.descendants(matching: .any)["Pick your name"].waitForExistence(timeout: 30))
         let field = app.textFields.firstMatch

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isSelectable
@@ -183,9 +184,11 @@ class IosShellTest {
         waitForIdle()
         // Not on the default bar: Library's header has it at its end.
         onNode(hasContentDescription("Huddle") and isSelectable()).assertDoesNotExist()
-        // Read off the main thread: until it is, the header says nothing of a name.
-        runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodes(hasContentDescription("Huddle, not joined yet")).fetchSemanticsNodes().isNotEmpty() } }
-        onNodeWithContentDescription("Huddle, not joined yet").performClick()
+        // Read off the main thread: until it is, the header says nothing of a name. The copy measured only for its width
+        // is in the tree too, never placed (ChromeTest).
+        val unnamed = hasContentDescription("Huddle, not joined yet") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }
+        runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodes(unnamed).fetchSemanticsNodes().isNotEmpty() } }
+        onNode(unnamed).performClick()
         waitForIdle()
         onNodeWithText("Pick your name").assertExists()
         onNode(hasSetTextAction()).performTextInput("Auk")
@@ -213,7 +216,7 @@ class IosShellTest {
         waitForIdle()
         onNodeWithText("Skip tour").performClick()
         waitForIdle()
-        onNodeWithContentDescription("Huddle").performClick()
+        onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
         runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Your Huddle has room for friends").fetchSemanticsNodes().isNotEmpty() } }
         onNodeWithContentDescription("More options").performClick()
         waitForIdle()

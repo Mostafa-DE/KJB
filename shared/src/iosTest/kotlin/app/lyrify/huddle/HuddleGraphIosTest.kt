@@ -315,9 +315,9 @@ class HuddleGraphIosTest {
         auk.huddle.plug { from, message -> if (from.id == friend.id) heard += message }
         val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
 
-        assertEquals(PostAnswer.POSTED, wren.huddle.post(joined.friend.id) { id, at -> Message.CampSignal(id, at, "camp-1", CampSignalType.INVITE, song = tide, startedAt = at) })
+        assertEquals(PostAnswer.POSTED, wren.huddle.post(joined.friend.id) { id, at -> Message.CampSignal(id, at, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = tide, startedAt = at) })
         assertTrue(auk.huddle.sync())
-        assertEquals(listOf(CampSignalType.INVITE to "camp-1"), heard.map { (it as Message.CampSignal).type to it.campId }, "the stand-in's invite reached Auk's Huddle")
+        assertEquals(listOf(CampSignalType.INVITE to "Y2FtcC1vbmUtMTIzNDU2Nw"), heard.map { (it as Message.CampSignal).type to it.campId }, "the stand-in's invite reached Auk's Huddle")
         assertEquals(CampView(), auk.camp.view.value)
     }
 
