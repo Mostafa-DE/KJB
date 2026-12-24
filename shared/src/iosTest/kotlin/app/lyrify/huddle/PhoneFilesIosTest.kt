@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
+import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
 import platform.posix.chmod
@@ -73,14 +74,14 @@ class PhoneFilesIosTest {
 
     /** The runs of [phone]'s uploads and downloads, as they are asked for. */
     private val runs = Channel<Pair<String, Boolean>>(Channel.UNLIMITED)
-    private val jobs = SongFileJobs(scope, MutableStateFlow(FileNetwork.WIFI), MutableStateFlow(true), log = {}) { fileId, sending, _ ->
+    private val jobs = SongFileJobs(scope, MutableStateFlow(FileNetwork.WIFI), MutableStateFlow(true), log = {}) { fileId, sending, _, _ ->
         runs.send(fileId to sending)
         FileStep.DONE
     }
 
-    private fun phone(folder: Path = documents, settings: Settings = Settings()): IosPhoneFiles {
+    private fun phone(folder: Path = documents, settings: Settings = Settings(), disk: FileSystem = files): IosPhoneFiles {
         val source = FolderSource(files, folder, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend")
+        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend", disk)
     }
 
     private fun IosPhoneFiles.arriving(keep: Boolean = true, waitMs: Long = 5_000) = arrival(arrived.toString(), song.size.toLong(), keep, waitMs, window = 2)
@@ -171,6 +172,39 @@ class PhoneFilesIosTest {
             chmod(documents.toString(), 0x1C0u) // 0700
         }
         assertEquals(emptyList(), names())
+    }
+
+    @Test
+    fun `a save whose last step fails gives the name back`() = runBlocking {
+        var taken = false
+        val disk = object : ForwardingFileSystem(files) {
+            override fun atomicMove(source: Path, target: Path) {
+                taken = files.exists(target)
+                throw IOException("no move")
+            }
+        }
+        assertNull(phone(disk = disk).save(part, lantern, "mp3"))
+        assertTrue(taken, "the name was taken by then")
+        assertEquals(emptyList(), names())
+    }
+
+    @Test
+    fun `a file put under the empty name of a save cut short is never replaced`() = runBlocking {
+        val at = "kjb-docs:/Wren - Paper Lantern.mp3"
+        write("Wren - Paper Lantern.mp3", ByteArray(0))
+        assertNull(phone().save(part, lantern, "mp3", at = at, chosen = { write("Wren - Paper Lantern.mp3", byteArrayOf(1)); true }))
+        assertContentEquals(byteArrayOf(1), read(documents / "Wren - Paper Lantern.mp3"))
+        assertEquals(listOf("Wren - Paper Lantern.mp3"), names())
+    }
+
+    @Test
+    fun `what a save cut short left goes as KJB starts and nothing else does`() = runBlocking {
+        for (left in listOf(".Wren - Paper Lantern.mp3.part", ".Tide Bell.mp3.part", ".Auk - Ember Gate.lrc.part")) write(left, bytes)
+        write("Wren - Paper Lantern.mp3", ByteArray(0))
+        write("Tide Bell.mp3", byteArrayOf(1))
+        val kept = listOf(".hidden", "Harbour.part", "Quiet Pier.mp3").onEach { write(it, ByteArray(0)) }
+        phone().clearCutShort()
+        assertEquals((kept + "Tide Bell.mp3").sorted(), names())
     }
 
     @Test
@@ -395,6 +429,14 @@ class PhoneFilesIosTest {
         phone.lyrics(path, lantern, sent)
         assertEquals(listOf("Wren - Paper Lantern.lrc", "Wren - Paper Lantern.mp3"), names())
         assertEquals(sent, phone.lyricsOf(path, lantern.durationMs))
+    }
+
+    @Test
+    fun `an empty lyrics file a write cut short left is written now`() = runBlocking {
+        write("Tide Bell.mp3", bytes)
+        val left = write("Tide Bell.lrc", ByteArray(0))
+        phone().lyrics("kjb-docs:/Tide Bell.mp3", lantern, CardLyrics("[00:10.00]Tide bell", LyricsStatus.SYNCED))
+        assertTrue(read(left).decodeToString().contains("Tide bell"))
     }
 
     @Test
