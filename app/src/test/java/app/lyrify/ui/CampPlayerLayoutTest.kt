@@ -3484,6 +3484,7 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         val store = Lyrify.settings(activity)
         var open by mutableStateOf(true)
+        fun heartsSent() = runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] ?: 0
         inTheAppsCamp { moments ->
             var passed = false
             try {
@@ -3501,6 +3502,7 @@ class CampPlayerLayoutTest {
                 }
                 compose.onNodeWithContentDescription(sharedWords("camp_react_more")).performClick()
                 compose.waitForIdle()
+                assertEquals("no heart counted before the tap", 0, heartsSent())
                 // Frame by frame, so the float and the bubble are seen before they fade.
                 compose.mainClock.autoAdvance = false
                 compose.onNodeWithContentDescription(sharedWords(HEART_WORDS[0])).performClick()
@@ -3508,10 +3510,11 @@ class CampPlayerLayoutTest {
                     compose.mainClock.advanceTimeByFrame()
                     compose.onAllNodesWithTag(CAMP_REACTION_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
-                // The write takes its change back on the test's clock: with no frame it never ends, and holds every later one.
+                // DataStore runs the change in its caller's context, here the picker's scope on the test's clock: with no frame
+                // the write never ends, and holds every later one.
                 compose.waitUntil(5_000) {
                     compose.mainClock.advanceTimeByFrame()
-                    runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] == 1
+                    heartsSent() == 1
                 }
                 compose.onNodeWithText(sharedWords("camp_cue_riff")).performScrollTo().performClick()
                 compose.waitUntil(5_000) {
@@ -3519,6 +3522,14 @@ class CampPlayerLayoutTest {
                     compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(listOf(CampMoment.Said("camp-1", "s-wren", "riff")), moments)
+                // Half a second more, for a second write that comes late.
+                runCatching {
+                    compose.waitUntil(500) {
+                        compose.mainClock.advanceTimeByFrame()
+                        heartsSent() > 1
+                    }
+                }
+                assertEquals("the heart counted once", 1, heartsSent())
                 passed = true
             } finally {
                 // Bounded: a write stuck on the main looper fails the test instead of holding the shared Gradle lock, and a
