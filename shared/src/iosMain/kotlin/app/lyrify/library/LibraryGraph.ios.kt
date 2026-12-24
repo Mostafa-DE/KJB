@@ -53,7 +53,7 @@ import platform.darwin.dispatch_time
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
  * comes to the front, as the Files app and Finder change them behind it.
  */
-internal class IosLibraryGraph(folder: Path, tags: TagReader, settings: Flow<Settings>) {
+internal class IosLibraryGraph(val folder: Path, tags: TagReader, settings: Flow<Settings>) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(

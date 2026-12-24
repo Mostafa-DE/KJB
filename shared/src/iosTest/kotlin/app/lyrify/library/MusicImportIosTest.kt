@@ -1,0 +1,118 @@
+@file:OptIn(BetaInteropApi::class, ExperimentalForeignApi::class)
+
+package app.lyrify.library
+
+import app.lyrify.player.fixture
+import app.lyrify.settings.Settings
+import app.lyrify.tags.PayloadHash
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okio.FileSystem
+import okio.Path
+import platform.AVFoundation.AVURLAsset
+import platform.Foundation.NSDate
+import platform.Foundation.NSFileCreationDate
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSString
+import platform.Foundation.NSURL
+import platform.Foundation.NSUTF8StringEncoding
+import platform.Foundation.create
+import platform.Foundation.dataUsingEncoding
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** Imports into a library folder of its own. On CI only, on the simulator, which has no Music library: its list is for a real iPhone (I6). */
+class MusicImportIosTest {
+    private val temporary = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-import-${Random.nextLong().toULong()}").also { FileSystem.SYSTEM.createDirectories(it / "library") }
+    private val graph = IosLibraryGraph(temporary / "library", { _, song, _ -> TagsRead.Read(song) }, flowOf(Settings()))
+    private val import = MusicImport(graph)
+    private val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags"
+
+    @AfterTest
+    fun close() = runBlocking {
+        graph.close()
+        FileSystem.SYSTEM.deleteRecursively(temporary)
+    }
+
+    /** By NSFileManager, as Okio can't name a file with a backslash. */
+    private fun write(relative: String): NSURL {
+        val path = "$temporary/$relative"
+        NSFileManager.defaultManager.createDirectoryAtPath(path.substringBeforeLast('/'), true, null, null)
+        assertTrue(NSFileManager.defaultManager.createFileAtPath(path, NSString.create(string = relative).dataUsingEncoding(NSUTF8StringEncoding), null), relative)
+        return NSURL.fileURLWithPath(path)
+    }
+
+    private suspend fun listed(count: Int): List<Song> = withTimeout(10.seconds) {
+        (graph.repository.state.first { it is LibraryState.Ready && it.library.all.size == count } as LibraryState.Ready).library.all.sortedBy { it.path }
+    }
+
+    @Test
+    fun `a Files import copies into Documents and the next scan lists it`() = runBlocking {
+        val own = write("library/Tide Bell.mp3")
+        val before = Clock.System.now().toEpochMilliseconds() - 2_000
+        val song = write("files/AC\\DC.mp3")
+        val words = write("files/AC\\DC.lrc")
+        write("files/Wren/Glass Harbour/01.flac")
+        write("files/Wren/.hidden.mp3")
+        FileSystem.SYSTEM.createSymlink(temporary / "files/Wren/Linked.mp3", temporary / "library/Tide Bell.mp3")
+        assertTrue(NSFileManager.defaultManager.setAttributes(mapOf<Any?, Any?>(NSFileCreationDate to NSDate(0.0)), checkNotNull(song.path), null))
+
+        val imported = import.files(listOf(song, words, NSURL.fileURLWithPath("$temporary/files/Wren"), own, NSURL.fileURLWithPath("$temporary/files/gone.mp3")))
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/AC_DC.mp3"), SongRef("kjb-docs:/Wren/Glass Harbour/01.flac")), emptyList(), emptyList(), listOf("gone.mp3")), imported)
+        val songs = listed(3)
+        assertEquals(listOf("kjb-docs:/AC_DC.mp3", "kjb-docs:/Tide Bell.mp3", "kjb-docs:/Wren/Glass Harbour/01.flac"), songs.map { it.path })
+        assertTrue(songs.first().addedAt!! >= before, "${songs.first().addedAt} before $before")
+        assertEquals("files/AC\\DC.lrc", FileSystem.SYSTEM.read(temporary / "library/AC_DC.lrc") { readUtf8() })
+        assertTrue(NSFileManager.defaultManager.fileExistsAtPath(checkNotNull(song.path)))
+    }
+
+    /** The tags and length of what [MusicImport.export] makes of [name], and the file. */
+    private suspend fun exported(name: String): Pair<Song, Path> {
+        val to = temporary / "library/$name.m4a"
+        MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null), to)
+        graph.repository.refresh()
+        val song = listed(1).single()
+        return (AvTagReader().read(to, song, 10_000) as TagsRead.Read).song to to
+    }
+
+    @Test
+    fun `an M4A song is exported with its own audio and tags`() = runBlocking {
+        val (song, file) = exported("northbound-tide.m4a")
+
+        assertEquals("Northbound Tide, Mira Solen, Glass Harbour Sessions", song.run { "$title, $artist, $album" })
+        assertEquals(assertNotNull(PayloadHash.of(tagged / "northbound-tide.m4a")).sha256, PayloadHash.of(file)?.sha256)
+    }
+
+    @Test
+    fun `an MP3 song is exported as an M4A with its tags`() = runBlocking {
+        val (song, file) = exported("paper-comet-v23.mp3")
+
+        assertEquals("Paper Comet, Mira Solen, Glass Harbour Sessions", song.run { "$title, $artist, $album" })
+        assertTrue(song.durationMs in 1_900..2_200, "${song.durationMs}")
+        assertNotNull(PayloadHash.of(file))
+    }
+
+    @Test
+    fun `a song exported again is already there`() = runBlocking {
+        for (name in listOf("northbound-tide.m4a", "paper-comet-v23.mp3")) {
+            val picked = listOf(Picked("1", "$name.m4a") { path -> MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null), path) })
+            assertEquals(1, graph.source.importFiles(picked).songs.size, name)
+            // The second an M4A's dates are written in passes.
+            delay(1_100.milliseconds)
+            assertEquals(listOf(SongRef("kjb-docs:/$name.m4a")), graph.source.importFiles(picked).alreadyThere, name)
+        }
+    }
+}
