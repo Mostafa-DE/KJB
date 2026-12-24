@@ -3,7 +3,6 @@
 package app.lyrify.player
 
 import app.lyrify.books.Book
-import app.lyrify.data.ReadAgain
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.settings.PlaybackSettings
@@ -21,14 +20,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okio.IOException
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -133,23 +129,6 @@ data class SongState(
         val list = bookmarksOf(path)
         if (list.none { it.id == id }) return this
         return copy(bookmarks = bookmarks + (path to list.map { if (it.id == id) it.copy(note = note.trim().take(MAX_NOTE)) else it }))
-    }
-
-    /**
-     * This state, set while the [kept] one could not be read, over that: what was set for a song wins over what was kept for
-     * it, and its bookmarks join the kept ones under new ids.
-     */
-    fun over(kept: SongState): SongState {
-        val set = kept.copy(
-            usual = if (usual == Speed()) kept.usual else usual,
-            speeds = (kept.speeds - speeds.keys + speeds).entries.toList().takeLast(MAX_SPEEDS).associate { it.key to it.value },
-            part = part ?: kept.part,
-            ids = kept.ids + ids,
-        )
-        val marked = bookmarks.entries.fold(set) { state, (path, marks) ->
-            marks.fold(state) { all, mark -> all.withBookmark(SongRef(path, ids[path]), mark.positionMs, mark.note, mark.addedAt)?.first ?: all }
-        }
-        return places.entries.fold(marked) { state, (path, positionMs) -> state.withPlace(SongRef(path, ids[path]), positionMs) }
     }
 
     /** The place kept for [song]: [positionMs], or none when null; at most [MAX_PLACES], the oldest go first. */
@@ -337,8 +316,8 @@ interface SongStateStorage {
 /**
  * The extras of the whole app, one per process (`PlayerGraph.extras`): the [state] kept in `song-state.json` (speeds, places,
  * bookmarks, the part repeating), the [sleep] timer, and what the service [said]. The player's sheets change them; the
- * service's drivers apply them to the player. Read from storage once ([ready]); every change is stored, none while the
- * file cannot be read: it is read again then, as the queues are. Main thread.
+ * service's drivers apply them to the player. Read from storage once ([ready]); every change is stored, none after a
+ * read that failed. Main thread.
  */
 class PlayerExtras(private val storage: SongStateStorage, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val _state = MutableStateFlow(SongState())
@@ -374,7 +353,6 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
 
     init {
         scope.launch {
-            var refused = false
             val read = try {
                 storage.load()
             } catch (e: CancellationException) {
@@ -382,23 +360,15 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             } catch (e: Exception) {
                 // Read as nothing kept, so the player still plays; the file is left as it is, nothing written over it.
                 log("song state not read: ${e::class.simpleName}")
-                refused = e is IOException
                 null
             }
             read?.let { _state.value = it }
             readable = read != null
             // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
+            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { writing.withLock { storage.save(_state.value) } } }
             _ready.value = true
-            if (!refused) return@launch
-            val kept = ReadAgain().reading<SongState?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
-            launch(start = CoroutineStart.UNDISPATCHED) { keep() }
-            readable = true
-            _state.value = _state.value.over(kept)
         }
     }
-
-    private suspend fun keep() = _state.drop(1).collect { writing.withLock { storage.save(_state.value) } }
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (SongState) -> SongState) {
