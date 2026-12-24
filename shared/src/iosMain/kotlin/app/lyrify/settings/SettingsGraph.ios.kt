@@ -20,8 +20,7 @@ import kotlin.time.Clock
 
 /**
  * The iPhone's settings, one store per process ([store]), as Android's SettingsFile: `datastore/settings.json` in
- * Application Support's KJB folder, copies of an unreadable one in that folder. iCloud backups hold them, as they hold
- * plays.db: no key is among them.
+ * Application Support's KJB folder, copies of an unreadable one in that folder.
  */
 @HiddenFromObjC
 object IosSettings {
@@ -32,6 +31,7 @@ object IosSettings {
     fun store(folder: () -> Path = { IosHuddleGraph.kjbFolder() }): SettingsStore = synchronized(lock) {
         val (store, _) = made ?: folder().let { kjb ->
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+            // Left in iCloud backups on purpose: the settings hold no key, and people expect them back on a new iPhone.
             OkioSettingsFiles(FileSystem.SYSTEM, kjb / "datastore" / "settings.json", kjb, scope, { Clock.System.now().toEpochMilliseconds() }, phoneLog) to scope
         }.also { made = it }
         store

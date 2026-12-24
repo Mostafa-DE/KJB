@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
@@ -18,12 +19,9 @@ import app.lyrify.huddle.Friend
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
-import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
-import kotlinx.coroutines.runBlocking
 import okio.FileSystem
-import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -35,21 +33,13 @@ import kotlin.test.assertTrue
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b). */
 @OptIn(ExperimentalTestApi::class)
 class IosShellTest {
-    private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-shell-${Random.nextLong().toULong()}"
+    private val own = OwnSettings()
 
-    /** Each test's settings in a folder of its own, not the simulator's KJB folder. */
     @BeforeTest
-    fun settingsOfItsOwn() = runBlocking {
-        IosSettings.close()
-        IosSettings.store { folder }
-        Unit
-    }
+    fun open() = own.start()
 
     @AfterTest
-    fun close() = runBlocking {
-        IosSettings.close()
-        FileSystem.SYSTEM.deleteRecursively(folder)
-    }
+    fun close() = own.close()
 
     @Test
     fun theIPhonesGraphLeavesTheWordOfACopyToTheScreenAndHasNoShareSheetUntilU2h() {
@@ -127,10 +117,12 @@ class IosShellTest {
         }
         waitForIdle()
         runOnUiThread { checkNotNull(change).invoke { it.copy(nav = it.nav.copy(setupDone = true)) } }
-        runCatching { waitUntil(timeoutMillis = 5_000) { shown?.nav?.setupDone == true || toasts.current != null } }
+        fun kept() = if (FileSystem.SYSTEM.exists(own.file)) SettingsJson.decode(FileSystem.SYSTEM.read(own.file) { readUtf8() }) else null
+        runCatching { waitUntil(timeoutMillis = 5_000) { shown?.nav?.setupDone == true && kept() == shown || toasts.current != null } }
+            .onFailure { if (it !is ComposeTimeoutException) throw it }
         assertNull(toasts.current?.toast)
         assertEquals(true, shown?.nav?.setupDone)
-        assertEquals(shown, SettingsJson.decode(FileSystem.SYSTEM.read(folder / "datastore" / "settings.json") { readUtf8() }))
+        assertEquals(shown, kept())
     }
 
     @Test

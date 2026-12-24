@@ -1,28 +1,41 @@
 package app.lyrify.settings
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.job
-import kotlinx.coroutines.runBlocking
-import okio.FileSystem
-import okio.Path
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
+import okio.Path
+import okio.Source
 
 /**
  * The iPhone's settings.json ([OkioSettingsFiles]), held to what SettingsRepository and SettingsSerializer do on Android
  * (:app's SettingsStoreTest, which holds SettingsJson too). Made-up names only.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class OkioSettingsFilesTest {
     private val files = FileSystem.SYSTEM
     private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-settings-${Random.nextLong().toULong()}").also { files.createDirectories(it) }
@@ -32,12 +45,22 @@ class OkioSettingsFilesTest {
     private val logged: List<String> get() = log.value
 
     @AfterTest
-    fun close() {
-        scope.cancel()
+    fun close() = runBlocking {
+        scope.coroutineContext.job.cancelAndJoin()
         files.deleteRecursively(folder)
     }
 
-    private fun store(at: Path = file, scope: CoroutineScope = this.scope) = OkioSettingsFiles(files, at, folder, scope, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+    private fun store(at: Path = file, scope: CoroutineScope = this.scope, fileSystem: FileSystem = files) =
+        OkioSettingsFiles(fileSystem, at, folder, scope, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+
+    /** The file as a phone locked since its restart has it: no read of it works while [refuses] throws; each is told to [asked]. */
+    private inner class Locked(private val asked: () -> Unit = {}, var refuses: (() -> Throwable)?) : ForwardingFileSystem(files) {
+        override fun source(file: Path): Source {
+            asked()
+            refuses?.let { throw it() }
+            return super.source(file)
+        }
+    }
 
     private fun write(path: Path, text: String) {
         files.createDirectories(checkNotNull(path.parent))
@@ -102,8 +125,73 @@ class OkioSettingsFilesTest {
         assertEquals(setOf("datastore", "settings-started-over", "settings-corrupt-1800000000000.json"), names())
         assertEquals("not settings", read(folder / "settings-corrupt-1800000000000.json"))
         assertEquals(listOf("settings unreadable: kept as settings-corrupt-1800000000000.json (12 bytes), starting over"), logged)
+        assertEquals(SettingsJson.encode(Settings()), read(file))
         assertTrue(store.update(::asked))
         assertEquals(SettingsJson.encode(asked(Settings())), read(file))
+    }
+
+    @Test
+    fun `an empty settings_json is copied aside with its note and the defaults start over`() = runBlocking {
+        write(file, "")
+        assertEquals(Settings(), store().settings.first())
+        assertEquals(setOf("datastore", "settings-started-over", "settings-corrupt-1800000000000.json"), names())
+        assertEquals("", read(folder / "settings-corrupt-1800000000000.json"))
+        assertEquals(SettingsJson.encode(Settings()), read(file))
+    }
+
+    @Test
+    fun `a screen open while settings_json cannot be read shows the defaults and then the kept settings once it can`() = runTest {
+        write(file, ANDROID_SETTINGS)
+        val reads = mutableListOf<Long>()
+        val locked = Locked({ reads += currentTime }) { IOException("not permitted") }
+        val shown = mutableListOf<Settings>()
+        val store = store(scope = backgroundScope, fileSystem = locked)
+        backgroundScope.launch { store.settings.toList(shown) }
+        runCurrent()
+        assertEquals(listOf(Settings()), shown)
+
+        advanceTimeBy(100_000)
+        assertEquals(listOf<Long>(0, 1_000, 3_000, 7_000, 15_000, 31_000, 61_000, 91_000), reads)
+        assertEquals(listOf(Settings()), shown)
+        assertEquals(listOf("settings unreadable: IOException, using the defaults"), logged)
+
+        locked.refuses = null
+        advanceTimeBy(30_000)
+        assertEquals(listOf(Settings(), SettingsJson.decode(ANDROID_SETTINGS)), shown)
+        assertEquals(ANDROID_SETTINGS, read(file))
+    }
+
+    @Test
+    fun `a change made as soon as settings_json can be read shows at once on a screen still waiting to read it`() = runTest {
+        write(file, ANDROID_SETTINGS)
+        val locked = Locked { IOException("not permitted") }
+        val shown = mutableListOf<Settings>()
+        val store = store(scope = backgroundScope, fileSystem = locked)
+        backgroundScope.launch { store.settings.toList(shown) }
+        advanceTimeBy(8_000)
+        locked.refuses = null
+        assertTrue(store.update { it.copy(huddle = it.huddle.copy(wifiOnly = false)) })
+        runCurrent()
+        assertEquals(8_000, currentTime)
+        assertEquals(SettingsJson.decode(ANDROID_SETTINGS)?.let { it.copy(huddle = it.huddle.copy(wifiOnly = false)) }, shown.last())
+    }
+
+    @Test
+    fun `a failure that is no failed read is thrown`() = runTest {
+        write(file, ANDROID_SETTINGS)
+        val store = store(scope = backgroundScope, fileSystem = Locked { IllegalStateException("a bug") })
+        assertIs<IllegalStateException>(runCatching { store.settings.first() }.exceptionOrNull())
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `changes made at the same time all stay`() = runBlocking {
+        val store = store()
+        listOf("Rips", "Calls").map { name ->
+            scope.async { repeat(25) { n -> assertTrue(store.update { it.copy(library = it.library.copy(foldersToSkip = it.library.foldersToSkip + "$name $n")) }) } }
+        }.awaitAll()
+        val expected = listOf("Rips", "Calls").flatMap { name -> (0..<25).map { "$name $it" } }.toSet()
+        assertEquals(expected, SettingsJson.decode(checkNotNull(read(file)))?.library?.foldersToSkip?.toSet())
     }
 
     @Test

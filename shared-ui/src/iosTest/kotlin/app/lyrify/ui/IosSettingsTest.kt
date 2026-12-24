@@ -4,13 +4,20 @@ import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.Foundation.NSHomeDirectory
-import kotlin.random.Random
+import platform.posix.chmod
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -24,37 +31,51 @@ import kotlin.test.assertTrue
  */
 class IosSettingsTest {
     private val files = FileSystem.SYSTEM
-    private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-settings-${Random.nextLong().toULong()}"
-    private val file = folder / "datastore" / "settings.json"
-
-    /** KJB started (again): the store before let go, and the next one over [folder]. */
-    private suspend fun start() {
-        IosSettings.close()
-        IosSettings.store { folder }
-    }
-
-    private fun write(text: String) {
-        files.createDirectories(checkNotNull(file.parent))
-        files.write(file) { writeUtf8(text) }
-    }
+    private val own = OwnSettings()
 
     private fun read(path: Path): String = files.read(path) { readUtf8() }
 
     @BeforeTest
-    fun open() = runBlocking { start() }
+    fun open() = own.start()
 
     @AfterTest
-    fun close() = runBlocking {
-        IosSettings.close()
-        files.deleteRecursively(folder)
-    }
+    fun close() = own.close()
 
     @Test
     fun askedToNotifyAndWifiOnlyAreStillSetWhenKjbStartsAgain() = runBlocking {
         val asked = Settings().let { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true), huddle = it.huddle.copy(wifiOnly = true)) }
         assertTrue(IosUiGraph.settings.update { asked })
-        start()
+        own.start()
         assertEquals(asked, IosUiGraph.settings.settings.first())
+    }
+
+    @Test
+    fun twoChangesMadeAtTheSameTimeAreBothKept() = runBlocking {
+        repeat(20) {
+            own.start(SettingsJson.encode(Settings()))
+            listOf<(Settings) -> Settings>(
+                { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) },
+                { it.copy(huddle = it.huddle.copy(wifiOnly = true)) },
+            ).map { change -> async(Dispatchers.Default) { IosUiGraph.settings.update(change) } }.awaitAll()
+            own.start()
+            val kept = IosUiGraph.settings.settings.first()
+            assertEquals(true to true, kept.nav.huddleNotificationsAsked to kept.huddle.wifiOnly)
+        }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun aScreenOpenBeforeTheFileCanBeReadShowsTheKeptSettingsOnceItCan() = runBlocking {
+        val kept = Settings(huddle = HuddleSettings(wifiOnly = true))
+        own.start(SettingsJson.encode(kept))
+        // As the phone has it before its first unlock after a restart: there, but not to be read.
+        chmod(own.file.toString(), 0u)
+        val shown = MutableStateFlow<Settings?>(null)
+        val screen = launch(Dispatchers.Default) { IosUiGraph.settings.settings.collect { shown.value = it } }
+        assertEquals(Settings(), withTimeoutOrNull(5_000) { shown.first { it != null } })
+        chmod(own.file.toString(), 0x180u) // 0600
+        assertEquals(kept, withTimeoutOrNull(10_000) { shown.first { it == kept } })
+        screen.cancel()
     }
 
     @Test
@@ -62,18 +83,18 @@ class IosSettingsTest {
 
     @Test
     fun anUnreadableFileGivesTheDefaultsAndIsKeptAside() = runBlocking {
-        write("not settings")
+        own.start("not settings")
         assertEquals(Settings(), IosUiGraph.settings.settings.first())
-        val copy = files.listOrNull(folder).orEmpty().filter { it.name.startsWith("settings-corrupt-") }
+        val copy = files.listOrNull(own.folder).orEmpty().filter { it.name.startsWith("settings-corrupt-") }
         assertEquals(listOf("not settings"), copy.map(::read))
-        assertTrue(files.exists(folder / "settings-started-over"))
+        assertTrue(files.exists(own.folder / "settings-started-over"))
     }
 
     @Test
     fun aFileAndroidWroteReadsTheSame() = runBlocking {
         val android = Settings(huddle = HuddleSettings(wifiOnly = true, sendFile = false)).let { it.copy(display = it.display.copy(pureBlack = true)) }
         // What Android's SettingsSerializer writes.
-        write(SettingsJson.encode(android))
+        own.start(SettingsJson.encode(android))
         assertEquals(android, IosUiGraph.settings.settings.first())
     }
 
