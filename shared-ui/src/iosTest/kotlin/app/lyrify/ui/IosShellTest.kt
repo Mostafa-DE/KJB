@@ -88,8 +88,25 @@ class IosShellTest {
     fun theIphoneHasHuddleAndNoneOfTheDroppedOrLaterFeatures() {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
-        // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b), song picker (U4b) and photos (U2h-c) are not yet.
-        assertEquals(listOf("huddle"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
+        // (U2h-c): its photos are on.
+        assertEquals(listOf("huddle", "photos"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+    }
+
+    @Test
+    fun yourHuddleProfileOffersAPhotoAndATapWithNoWindowToShowThePickerInHoldsNothing() = runComposeUiTest {
+        // U2h-c: the profile sheet's photo row, there through the iPhone's graph; the test binary has no window, so the
+        // picker is not shown and no delegate is kept.
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                LyrifyTheme { ProfileSheet("Auk", null, onDismiss = {}, onSave = { _, _ -> }) }
+            }
+        }
+        waitFor(hasText("Add a photo"))
+        onNodeWithText("Add a photo").performClick()
+        waitForIdle()
+        assertTrue(pickers.isEmpty(), "no picker held")
+        onNodeWithText("Add a photo").assertExists()
     }
 
     @Test
