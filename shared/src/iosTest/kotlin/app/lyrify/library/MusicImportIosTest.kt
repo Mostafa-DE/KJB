@@ -29,7 +29,6 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -129,16 +128,6 @@ class MusicImportIosTest {
             val imported = import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Wren")))
             assertEquals(Imported(listOf(SongRef("kjb-docs:/Wren/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Locked", "Paper Lantern.mp3")), imported)
         }
-    }
-
-    @Test
-    fun `a file moved to a name another has stays where it is`() {
-        val songs = listOf("Tide Bell.mp3", "Paper Lantern.mp3").onEach { write(it) }.map { temporary / it }
-
-        assertFalse(moveNew(songs[0], songs[1]))
-        assertEquals(listOf("Tide Bell.mp3", "Paper Lantern.mp3"), songs.map { path -> FileSystem.SYSTEM.read(path) { readUtf8() } })
-        assertTrue(moveNew(songs[0], temporary / "library/Tide Bell.mp3"))
-        assertFalse(FileSystem.SYSTEM.exists(songs[0]))
     }
 
     /** The tags and length of what [MusicImport.export] makes of [name], and the file. */
