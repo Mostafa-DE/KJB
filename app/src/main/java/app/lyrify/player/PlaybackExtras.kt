@@ -1,44 +1,28 @@
 package app.lyrify.player
 
-import android.content.Context
-import android.util.Log
-import androidx.datastore.dataStoreFile
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.session.MediaLibraryService
-import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
-import app.lyrify.books.Book
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.bookSpeeds
 import app.lyrify.books.playsAsBook
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
-import app.lyrify.library.SongRef
 import app.lyrify.logFailures
-import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -46,117 +30,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 // Speed and pitch with a speed of a song's own, Repeat a part (A-B), bookmarks and Remember my place (milestone P2): the
 // rules as pure functions over [SongState] (:shared's player/PlaybackExtras.kt; kept in `song-state.json`,
 // SongStateStore.kt), [PlayerExtras] (what the screens and the service share), and [ExtrasDriver], which applies them to
 // the player in the service.
-
-/** The bookmarks of the song at [path], or of every part of [book] (the book it is a part of), in the book's order. */
-fun SongState.marksOf(path: String, book: Book?): List<SongMark> =
-    (book?.parts?.map { it.ref } ?: listOf(SongRef(path, ids[path]))).flatMap { song -> bookmarksOf(song.path).map { SongMark(song, it) } }
-
-/**
- * The state after a library read ([LibraryState]): songs found again ([SongState.refresh]). Not before the library is
- * read, and never on an empty or unreadable library, which would drop every song's state.
- */
-fun SongState.followLibrary(library: LibraryState): SongState {
-    val read = (library as? LibraryState.Ready)?.library?.takeIf { it.all.isNotEmpty() } ?: return this
-    return refresh { read.resolver.find(it)?.ref }
-}
-
-/** Where the progress bar shows the bookmarks of a song [durationMs] long: shares of its length, once each. */
-fun bookmarkTicks(bookmarks: List<Bookmark>, durationMs: Long): List<Float> =
-    if (durationMs <= 0) emptyList() else bookmarks.map { (it.positionMs.toFloat() / durationMs).coerceIn(0f, 1f) }.distinct()
-
-// Repeat a part (A-B)
-
-/** The shortest part, and how close B may come to the end. */
-const val PART_MIN_MS: Long = 2_000
-const val PART_END_GAP_MS: Long = 1_000
-const val PART_FIRST_MS: Long = 10_000
-
-/**
- * "Repeat a part" at [positionMs] in a song [durationMs] long: A at the second playing, B 10 s later; near the end, the
- * last 10 s before the final second. Null when the song is too short or its length unknown.
- */
-fun abPart(path: String, positionMs: Long, durationMs: Long): AbPart? {
-    val last = wholeSeconds(durationMs - PART_END_GAP_MS)
-    if (last < PART_MIN_MS) return null
-    val start = wholeSeconds(positionMs.coerceAtLeast(0))
-    if (start + PART_FIRST_MS <= last) return AbPart(path, start, start + PART_FIRST_MS)
-    return AbPart(path, (last - PART_FIRST_MS).coerceAtLeast(0), last)
-}
-
-/** A dragged to [ms]: within the start and 2 s before B, to the second. */
-fun AbPart.withStart(ms: Long): AbPart = copy(startMs = wholeSeconds(ms.coerceAtLeast(0)).coerceAtMost(endMs - PART_MIN_MS))
-
-/** B dragged to [ms]: within 2 s after A and the song's final second, to the second. */
-fun AbPart.withEnd(ms: Long, durationMs: Long): AbPart =
-    copy(endMs = wholeSeconds(ms).coerceAtMost(wholeSeconds(durationMs - PART_END_GAP_MS)).coerceAtLeast(startMs + PART_MIN_MS))
-
-/** Where the player goes from [positionMs] in [part]'s song: back to A once B is reached; null to play on. */
-fun loopTo(part: AbPart, positionMs: Long): Long? = part.startMs.takeIf { positionMs >= part.endMs }
-
-/** Where the player goes when [part] changed: to A when it plays outside the part; null when it is inside. */
-fun intoPart(part: AbPart, positionMs: Long): Long? = part.startMs.takeIf { positionMs < part.startMs || positionMs > part.endMs }
-
-// Remember my place
-
-/** Long songs, for "Remember my place": 10 minutes or longer. */
-const val LONG_SONG_MS: Long = 600_000
-const val PLACE_FROM_MS: Long = 5_000
-const val PLACE_BEFORE_END_MS: Long = 10_000
-
-/** Whether a song [durationMs] long resumes where it was left, in [mode]. */
-fun remembers(mode: RememberPlace, durationMs: Long): Boolean = when (mode) {
-    RememberPlace.LONG_SONGS -> durationMs >= LONG_SONG_MS
-    RememberPlace.ALL_SONGS -> durationMs > 0
-    RememberPlace.OFF -> false
-}
-
-/** The place to keep for a song left at [positionMs]: null (forget it) unless it remembers, past 5 s and over 10 s from the end. */
-fun placeToKeep(mode: RememberPlace, durationMs: Long, positionMs: Long): Long? =
-    positionMs.takeIf { remembers(mode, durationMs) && it > PLACE_FROM_MS && it < durationMs - PLACE_BEFORE_END_MS }
-
-/** Where a song starting at [startMs] resumes: its [kept] place, when it starts from the beginning and remembers places. */
-fun resumeAt(mode: RememberPlace, durationMs: Long, kept: Long?, startMs: Long): Long? {
-    if (kept == null || startMs >= FROM_THE_START_MS) return null
-    return placeToKeep(mode, durationMs, kept)
-}
-
-/** Whether a song that started at [startMs] stands at its [kept] place already (crossfade loads the next song there). */
-fun startedAtPlace(mode: RememberPlace, durationMs: Long, kept: Long, startMs: Long): Boolean =
-    placeToKeep(mode, durationMs, kept) != null && abs(startMs - kept) < FROM_THE_START_MS
-
-/** A song that starts this close to its beginning starts from it. */
-private const val FROM_THE_START_MS: Long = 1_000
-
-// Jumps and the seek buttons
-
-/**
- * A bookmark's jump: [song] plays at [positionMs] inside the queue playing; a song not in it goes there with Play next
- * first ([picked]); without a queue, a new one holds it.
- */
-fun QueueBook.toSpot(song: SongRef, positionMs: Long, picked: QueueSource, now: Long): Switched {
-    val holds = current?.items?.any { it.song.path == song.path } == true
-    val book = if (holds) this else playNext(listOf(song), picked, now)?.book ?: this
-    val queue = book.current ?: return Switched(this, toRecent = false)
-    val index = queue.items.indexOfFirst { it.song.path == song.path }
-    if (index < 0) return Switched(this, toRecent = false)
-    val jumped = book.jump(queue.id, index, now)
-    return jumped.copy(book = jumped.book.place(index, positionMs))
-}
-
-/** The uid of the song at [position] in queue [queueId]: the song sheet's "Remove from queue". */
-fun QueueBook.uidAt(queueId: String, position: Int): Long? = queue(queueId)?.items?.getOrNull(position)?.uid
-
-/** The session's seek back and forward (Bluetooth, the lock screen): the player's own buttons ("Skip amounts"). */
-fun skipAmounts(playback: PlaybackSettings): SkipAmounts = SkipAmounts(playback.skipBackSeconds * 1_000L, playback.skipForwardSeconds * 1_000L)
 
 // The player, for the service's drivers
 
@@ -178,155 +56,6 @@ interface ExtrasPort : PlayerPort {
 
     /** 0 to 1: the sleep timer's fade. */
     var volume: Float
-}
-
-// What the screens and the service share
-
-/** What the service tells the screens, as toasts while they show. */
-sealed interface ExtrasSaid {
-    /** Remember my place: the song at [path] picked up at [positionMs] ("Resumed at 23:10", with Start over). */
-    data class Resumed(val path: String, val positionMs: Long) : ExtrasSaid
-
-    /** The sleep timer paused the music. */
-    data object SleepEnded : ExtrasSaid
-}
-
-/**
- * The extras of the whole app, one per process ([of]): the [state] kept in `song-state.json` (speeds, places,
- * bookmarks, the part repeating), the [sleep] timer, and what the service [said]. The player's sheets change them; the
- * service's drivers apply them to the player. Read from storage once ([ready]); every change is stored, none after a
- * read that failed. Main thread.
- */
-class PlayerExtras(private val storage: SongStateStorage, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
-    private val _state = MutableStateFlow(SongState())
-    val state: StateFlow<SongState> = _state.asStateFlow()
-
-    private val _ready = MutableStateFlow(false)
-    val ready: StateFlow<Boolean> = _ready.asStateFlow()
-
-    /**
-     * Whether `song-state.json` was read: false when it could not be, and then nothing is written over it, so a backup
-     * leaves the song state out and a restore of it fails.
-     */
-    var readable: Boolean = false
-        private set
-
-    /** The sleep timer: set from the player, run and ended by the service ([SleepDriver]). */
-    val sleep: MutableStateFlow<SleepTimer?> = MutableStateFlow(null)
-
-    private val _said = MutableSharedFlow<ExtrasSaid>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val said: SharedFlow<ExtrasSaid> = _said.asSharedFlow()
-
-    /** A song about to start at a bookmark: it does not also resume at its kept place. */
-    var jumpingTo: String? = null
-
-    /**
-     * The song the player was just parked at, paused at its start (the queue played to its end, the sleep timer after
-     * its last song), by uid: it does not resume at a kept place either.
-     */
-    var parked: Long? = null
-
-    /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
-    private val writing = Mutex()
-
-    init {
-        scope.launch {
-            val read = try {
-                storage.load()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Read as nothing kept, so the player still plays; the file is left as it is, nothing written over it.
-                log("song state not read: ${e.javaClass.simpleName}")
-                null
-            }
-            read?.let { _state.value = it }
-            readable = read != null
-            // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { writing.withLock { storage.save(_state.value) } } }
-            _ready.value = true
-        }
-    }
-
-    /** [change] applied to the state; before it is read, once it is. */
-    fun change(change: (SongState) -> SongState) {
-        if (_ready.value) {
-            _state.value = change(_state.value)
-        } else {
-            scope.launch {
-                _ready.first { it }
-                _state.value = change(_state.value)
-            }
-        }
-    }
-
-    /**
-     * The state written now, not after the change as usual: a restore waits for it, and only once it is in the file does
-     * the store's started-over note go (backup/). False when it was not written.
-     */
-    suspend fun writeNow(): Boolean = writing.withLock { storage.save(_state.value) }
-
-    /**
-     * [change] for a restore, worked out on [work] (off the main thread: a merge of up to a thousand bookmarks copies the
-     * maps over and over) from the state as it is, and put in unless the state changed meanwhile, when it is worked out
-     * again; after [tries] such changes, here. Written at once ([writeNow]). False when `song-state.json` could not be read
-     * (nothing is written over it), or when it was not written: then it is taken back, so a later write never stores what
-     * the restore reported not restored.
-     */
-    suspend fun changeNow(tries: Int, work: CoroutineDispatcher = Dispatchers.Default, change: (SongState) -> SongState): Boolean {
-        _ready.first { it }
-        if (!readable) return false
-        var attempt = 0
-        while (true) {
-            val before = _state.value
-            val after = if (++attempt > tries) change(before) else withContext(work) { change(before) }
-            if (_state.value !== before) continue
-            _state.value = after
-            if (writeNow()) return true
-            if (_state.value === after) _state.value = before
-            return false
-        }
-    }
-
-    /** [change] applied now, for a result the caller shows; null and nothing changed before the state is read, or when [change] says null. */
-    fun <T> edit(change: (SongState) -> Pair<SongState, T>?): T? {
-        if (!_ready.value) return null
-        val (state, result) = change(_state.value) ?: return null
-        _state.value = state
-        return result
-    }
-
-    fun say(said: ExtrasSaid) {
-        _said.tryEmit(said)
-    }
-
-    companion object {
-        private var made: PlayerExtras? = null
-
-        /** The app's extras: app-private `files/datastore/song-state.json`, a copy of an unreadable file in `files`. */
-        @Synchronized
-        fun of(context: Context): PlayerExtras = made ?: run {
-            val app = context.applicationContext
-            val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
-            val store = songStateStore(app.dataStoreFile("song-state.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
-            PlayerExtras(SongStateFiles(store, Dispatchers.IO, log), scope, log).also { created ->
-                // Each library read: a moved song's state follows it, and songs gone leave (never on an empty read).
-                scope.launch {
-                    created.ready.first { it }
-                    LibraryGraph.repository(app).state.collect { library -> created.change { it.followLibrary(library) } }
-                }
-            }
-        }.also { made = it }
-    }
-}
-
-/**
- * A song the player holds: its queue item's [uid], the song as the library has it now, and its length (0 when unknown).
- * [inBook] while it plays in a book's queue: `books.json` keeps its place and speed (books/BookPlayback.kt).
- */
-data class Playing(val uid: Long, val song: SongRef, val durationMs: Long, val inBook: Boolean = false) {
-    val path: String get() = song.path
 }
 
 /**
@@ -521,7 +250,7 @@ class ExtrasPart : ServicePart {
         val library = LibraryGraph.repository(service).state
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val books = bookSpeeds(core, library, BooksGraph.store(service))
-        val made = ExtrasDriver(EngineExtras(engine), PlayerExtras.of(service), { uid -> playingOf(uid, core, library, engine) }, books, CampPart.speed) { settings.value.playback.rememberPlace }
+        val made = ExtrasDriver(EngineExtras(engine), PlayerGraph.extras(service), { uid -> playingOf(uid, core, library, engine) }, books, CampPart.speed) { settings.value.playback.rememberPlace }
         driver = made
         engine.addListener(object : EngineListener {
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) = made.songStarted(uid, lap, natural)

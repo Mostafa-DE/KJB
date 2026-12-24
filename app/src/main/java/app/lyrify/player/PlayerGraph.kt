@@ -48,6 +48,7 @@ class QueueFiles internal constructor(
 object PlayerGraph {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
     private var core: PlayerCore? = null
+    private var extras: PlayerExtras? = null
 
     // Holds the application's context only, as every graph object does.
     @SuppressLint("StaticFieldLeak")
@@ -94,6 +95,22 @@ object PlayerGraph {
         val app = context.applicationContext
         PlayerConnection(app, core(app), LibraryGraph.repository(app), scope, BooksGraph.store(app))
     }.also { connection = it }
+
+    /** The app's extras: app-private `files/datastore/song-state.json`, a copy of an unreadable file in `files`. */
+    @Synchronized
+    fun extras(context: Context): PlayerExtras = extras ?: run {
+        val app = context.applicationContext
+        val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
+        val store = songStateStore(app.dataStoreFile("song-state.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
+        PlayerExtras(SongStateFiles(store, Dispatchers.IO, log), scope, log).also { created ->
+            // Each library read: a moved song's state follows it, and songs gone leave (never on an empty read).
+            scope.launch {
+                created.ready.first { it }
+                LibraryGraph.repository(app).state.collect { library -> created.change { it.followLibrary(library) } }
+            }
+        }
+    }.also { extras = it }
 
     /** Plays songs from any list. */
     fun commands(context: Context): PlaybackCommands = connection(context)
