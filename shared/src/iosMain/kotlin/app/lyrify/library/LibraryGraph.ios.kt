@@ -96,9 +96,9 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
 
 /**
  * Song tags as AVFoundation gives them (design 6.4 has what it gives for each format), by the names Android's own readers
- * take (its MetaDataUtils, MP3Extractor and MPEG4Extractor, and MediaProvider's scan). On purpose it reads two more: a year
- * from an ID3v2.4 TDRC or a FLAC's DATE, which Android lists without one, and the name of an M4A's genre number, which
- * Android lists as the number. [open] makes a file's asset.
+ * take (its MetaDataUtils, MP3Extractor and MPEG4Extractor, and MediaProvider's scan). On purpose it gives two things more: a year
+ * from an ID3v2.4 TDRC or a FLAC's DATE, which Android lists without one, and the name of a genre's number ("(17)", an M4A's
+ * gnre), which Android lists as it stands. [open] makes a file's asset.
  */
 internal class AvTagReader(
     /** Starts loading an asset's tags and length, and tells when that has ended. */
