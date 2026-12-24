@@ -74,6 +74,7 @@ class IosSettingsTest {
         val screen = launch(Dispatchers.Default) { IosUiGraph.settings.settings.collect { shown.value = it } }
         assertEquals(Settings(), withTimeoutOrNull(5_000) { shown.first { it != null } })
         chmod(own.file.toString(), 0x180u) // 0600
+        assertEquals(SettingsJson.encode(kept), read(own.file))
         assertEquals(kept, withTimeoutOrNull(10_000) { shown.first { it == kept } })
         screen.cancel()
     }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -230,6 +231,57 @@ class OkioSettingsFilesTest {
         assertEquals("not settings", read(file))
         assertEquals(setOf("datastore", "settings-started-over"), names())
         assertTrue(logged.first().startsWith("settings unreadable: ") && logged.first().endsWith(", using the defaults"), "$logged")
+    }
+
+    @Test
+    fun `a copy of an unreadable settings_json that the full disk cuts short is removed again`() = runBlocking {
+        write(file, "not settings")
+        val full = object : ForwardingFileSystem(files) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
+                super.openReadWrite(file, mustCreate, mustExist).let { if (file.name.startsWith("settings-corrupt-")) Full(it) else it }
+        }
+        assertEquals(Settings(), store(fileSystem = full).settings.first())
+        assertEquals("not settings", read(file))
+        assertEquals(setOf("datastore", "settings-started-over"), names())
+    }
+
+    @Test
+    fun `a copy made in the same millisecond before is never written over nor removed`() = runBlocking {
+        val before = folder / "settings-corrupt-1800000000000.json"
+        write(before, "from before")
+        write(file, "not settings")
+        assertEquals(Settings(), store().settings.first())
+        assertEquals("not settings" to "from before", read(file) to read(before))
+    }
+
+    /** [file] on a disk that takes its first 4 bytes. */
+    private class Full(private val file: FileHandle) : FileHandle(true) {
+        override fun protectedWrite(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) {
+            file.write(fileOffset, array, arrayOffset, 4)
+            throw IOException("no space left")
+        }
+        override fun protectedRead(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int): Int = file.read(fileOffset, array, arrayOffset, byteCount)
+        override fun protectedFlush() = file.flush()
+        override fun protectedResize(size: Long) = file.resize(size)
+        override fun protectedSize(): Long = file.size()
+        override fun protectedClose() = file.close()
+    }
+
+    @Test
+    fun `two screens open while settings_json cannot be read both get the kept settings by the first read that works`() = runTest {
+        write(file, ANDROID_SETTINGS)
+        val locked = Locked { IOException("not permitted") }
+        val store = store(scope = backgroundScope, fileSystem = locked)
+        val shown = List(2) { mutableListOf<Settings>() }
+        backgroundScope.launch { store.settings.toList(shown[0]) }
+        advanceTimeBy(500)
+        backgroundScope.launch { store.settings.toList(shown[1]) }
+        advanceTimeBy(7_500)
+        assertEquals(List(2) { listOf(Settings()) }, shown)
+        locked.refuses = null
+        // The first's next try is at 15 s, the second's at 15.5 s.
+        advanceTimeBy(7_001)
+        assertEquals(List(2) { listOf(Settings(), SettingsJson.decode(ANDROID_SETTINGS)) }, shown)
     }
 
     @Test

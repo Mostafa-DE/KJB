@@ -358,7 +358,19 @@ internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, b
     copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
     val copy = backupDir / "$store-corrupt-${clock()}.json"
     // On storage before the store starts over.
-    writeSynced(fileSystem, copy, bytes, mustCreate = true)
+    try {
+        writeSynced(fileSystem, copy, bytes, mustCreate = true)
+    } catch (e: IOException) {
+        // The part a full disk took would stay, and another with each try. Never one that was there before.
+        if (copy !in copies) {
+            try {
+                fileSystem.delete(copy, mustExist = false)
+            } catch (left: IOException) {
+                e.addSuppressed(left)
+            }
+        }
+        throw e
+    }
     log("$store unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
     copies.forEach { old ->
         try {
