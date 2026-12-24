@@ -21,6 +21,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -300,7 +301,8 @@ class LibraryIosTest {
             }
         }
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0, onAllNodesWithText("Built for you").fetchSemanticsNodes().size)
+        // Library's pager also places Playlists beside Songs, off the screen, with a heading of the same words.
+        assertEquals(0, onAllNodes(hasText("Built for you") and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).fetchSemanticsNodes().size)
         assertEquals(0, onAllNodesWithText("Books").fetchSemanticsNodes().size)
         playlists = true
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
