@@ -86,7 +86,6 @@ import app.lyrify.books.previousChapter
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.player.PlayerConnection
-import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Speed
@@ -323,7 +322,7 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val store = remember(context) { BooksGraph.store(context) }
-    val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
+    val marks = remember(context) { PlayerGraph.extras(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
         if (bookStatus(book, state) !is BookStatus.NotStarted) {

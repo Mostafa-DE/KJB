@@ -3,9 +3,11 @@
 
 package app.lyrify.player
 
+import app.lyrify.books.BookNow
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -101,4 +103,90 @@ interface PlayerUiPort : PlaybackCommands {
 
     /** "Save as playlist": a new playlist named [name] of [songs], in their order; [done] with its name, null when it could not be stored. */
     fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit)
+
+    /** The library, for the songs of queues that are not playing; null while it is read. */
+    val library: StateFlow<Library?>
+
+    /** A queue just moved to Recent. */
+    val toRecent: SharedFlow<Unit>
+
+    /** Returns once the queues are read and nothing is loaded ([PlayerCore.awaitNothingLoaded]). */
+    suspend fun awaitNothingLoaded()
+
+    /** A screen that shows the player is visible: the controller connects (the first one), so the service runs. */
+    fun attach()
+
+    /** That screen is gone: the last one lets the controller go; playback goes on in the service. */
+    fun detach()
+
+    fun playPause()
+
+    fun play()
+
+    fun previous()
+
+    fun seekTo(positionMs: Long)
+
+    /** A seek button's jump of [deltaMs] (back when negative), kept inside the song. */
+    fun seekBy(deltaMs: Long)
+
+    /** Repeat: off, all, one, and round again. The live Camp's queue plays as Repeat off, so a tap there keeps the mode. */
+    fun cycleRepeat(): Repeat
+
+    /** The Shuffle button on the queue playing: Off, Shuffle, Smart shuffle, and round again; the step it is on now. */
+    fun cycleShuffle(): ShuffleStep
+
+    /** Smart shuffle's Undo: plain Shuffle again. */
+    fun plainShuffle(): Boolean
+
+    /** Keep this mood on the song playing ([on]), or stop keeping it: its songs to come leave, the queue goes on with its own. */
+    fun keepMood(on: Boolean): Boolean
+
+    /**
+     * A book's queue ([source], books/BookPlayback.kt) from part [start] at [positionMs]: "Continue" and a tap on a book.
+     * The queue playing when it is that source's already plays on where it is.
+     */
+    fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource)
+
+    /**
+     * A bookmark's jump to [song] at [positionMs] while this phone's copy of its Camp queue plays: never inside the copy, it asks
+     * first as a Play (`orCamp`); just here, the song alone from the mark.
+     */
+    fun markAlone(song: SongRef, positionMs: Long)
+
+    fun rename(queueId: String, name: String): Boolean
+
+    /** "Delete": only the queue goes, never the one playing; Undo puts it back where it was. Null when nothing went. */
+    fun delete(queueId: String): Undo?
+
+    /** Clear all, Delete selected, Keep selected: [ids] go, never the queue playing; Undo puts each back where it was. Null when nothing went. */
+    fun deleteAll(ids: Collection<String>): Undo?
+
+    /** "Pin" a queue to the top of Queues, or "Unpin" it back to Recent. */
+    fun pin(queueId: String, on: Boolean): Boolean
+
+    /**
+     * "Resume": that queue plays at its place; an "Opened file" queue on a book's file as that book (`resumeIntoBook`), a
+     * cache copy looked up off the main thread. A later Resume, or another start meanwhile, wins.
+     */
+    fun resume(queueId: String)
+
+    fun playFromStart(queueId: String)
+
+    /**
+     * A tap on a song of a queue's list: that queue plays from it (a book's file in another queue: its book). The Camp takes
+     * only that song, as a Library tap.
+     */
+    fun jump(queueId: String, index: Int)
+
+    /**
+     * Chapter Next or Previous, a chapter's tap or the cover's swipe into another part of the book playing ([book]):
+     * chapter [index] plays from its start, its part put back first when it was taken out of the queue ([toChapter]).
+     */
+    fun toChapter(book: BookNow, index: Int)
+
+    fun move(queueId: String, from: Int, to: Int): Boolean
+
+    /** Swipe to remove, or "Remove from queue"; Undo puts the song back (not when the queue went with its last song). */
+    fun remove(queueId: String, uid: Long): Undo?
 }

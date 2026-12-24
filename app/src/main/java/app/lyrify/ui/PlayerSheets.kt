@@ -276,7 +276,7 @@ fun rememberPlayerExtras(): PlayerExtrasUi {
     val scope = rememberCoroutineScope()
     val songSheets = rememberSongSheets()
     return remember(context, toasts, resources, scope, songSheets) {
-        PlayerExtrasUi(PlayerExtras.of(context), songSheets, PlayerGraph.connection(context), context, toasts, resources, scope)
+        PlayerExtrasUi(PlayerGraph.extras(context), songSheets, PlayerGraph.connection(context), context, toasts, resources, scope)
     }
 }
 
@@ -592,7 +592,7 @@ private fun BookmarkNoteDialog(mark: Bookmark, onDismiss: () -> Unit, onSave: (S
 @Composable
 internal fun rememberPlayingMarks(ui: PlayerUi): List<SongMark> {
     val context = LocalContext.current
-    val state by remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle()
+    val state by remember(context) { PlayerGraph.extras(context) }.state.collectAsStateWithLifecycle()
     val path = ui.path()
     return remember(state, path, ui.library) { state.marksOf(path, ui.library?.bookOf(path)) }
 }
@@ -620,7 +620,7 @@ private fun BookmarksSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
 @Composable
 fun SongBookmarks(song: SongRef, close: () -> Unit) {
     val context = LocalContext.current
-    val extras = remember(context) { PlayerExtras.of(context) }
+    val extras = remember(context) { PlayerGraph.extras(context) }
     val marks = extras.state.collectAsStateWithLifecycle().value.marksOf(song.path, null)
     if (marks.isEmpty()) return
     Column {
@@ -653,10 +653,10 @@ internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark)
                 onPlay = { onPlay(at) },
                 onEdit = { editing = at.mark.id },
                 onRemove = {
-                    PlayerExtras.of(context).change { it.withoutBookmark(at.song.path, at.mark.id) }
+                    PlayerGraph.extras(context).change { it.withoutBookmark(at.song.path, at.mark.id) }
                     scope.launch {
                         val undo = toasts.show(Toast(resources.getString(R.string.bookmark_removed), R.drawable.ic_bookmark, action = resources.getString(R.string.player_undo)))
-                        if (undo) PlayerExtras.of(context).change { state -> state.withBookmark(at.song, at.mark.positionMs, at.mark.note, at.mark.addedAt)?.first ?: state }
+                        if (undo) PlayerGraph.extras(context).change { state -> state.withBookmark(at.song, at.mark.positionMs, at.mark.note, at.mark.addedAt)?.first ?: state }
                     }
                 },
             )
@@ -665,7 +665,7 @@ internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark)
     marks.firstOrNull { it.mark.id == editing }?.let { at ->
         BookmarkNoteDialog(at.mark, onDismiss = { editing = null }) { note ->
             editing = null
-            PlayerExtras.of(context).change { it.withNote(at.song.path, at.mark.id, note) }
+            PlayerGraph.extras(context).change { it.withNote(at.song.path, at.mark.id, note) }
         }
     }
 }
@@ -718,7 +718,7 @@ internal fun jumpTo(context: Context, song: SongRef, positionMs: Long) {
     }
     val core = PlayerGraph.core(context)
     if (library?.bookOf(song.path) == null && campCopy(HuddleGraph.camp(context).view.value, core.book.value.current, playing = true)) return connection.markAlone(song, positionMs)
-    PlayerExtras.of(context).jumpingTo = song.path
+    PlayerGraph.extras(context).jumpingTo = song.path
     if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, pickedSource(""), core.now()) }) connection.play()
 }
 
@@ -730,7 +730,7 @@ internal fun ExtrasToasts() {
     val context = LocalContext.current
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val extras = remember(context) { PlayerExtras.of(context) }
+    val extras = remember(context) { PlayerGraph.extras(context) }
     LaunchedEffect(extras, toasts) {
         extras.said.collect { said ->
             launch {
@@ -750,7 +750,7 @@ internal fun ExtrasToasts() {
 private fun startOver(context: Context, path: String) {
     val connection = PlayerGraph.connection(context)
     if (connection.ui.value?.path() == path) connection.seekTo(0)
-    PlayerExtras.of(context).change { it.withPlace(SongRef(path, it.ids[path]), null) }
+    PlayerGraph.extras(context).change { it.withPlace(SongRef(path, it.ids[path]), null) }
 }
 
 /**
