@@ -117,6 +117,9 @@ class PhoneStates(
 
     private val holds: Boolean get() = camp?.holds == true
 
+    /** With the engine stopped: it has a song or the Camp's hold to run for, not only a wait for the Camp's next song. */
+    private val wanted: Boolean get() = holds || engine.stalled || engine.campHolding
+
     /** In the background: a call's wait for its end, or the session's for the last sound. */
     private var leaving: Job? = null
 
@@ -239,7 +242,8 @@ class PhoneStates(
 
     /** The engine's configuration changed: the phone stopped it. */
     fun configurationChanged() {
-        if (held || engine.running || settling?.isActive == true || !holds && !engine.playWhenReady) return
+        if (held || engine.running || settling?.isActive == true) return
+        if (!wanted) return if (!front && engine.playWhenReady) leave() else Unit
         stops = if (nowMs() - startedMs < PLAYED_MS) stops + 1 else 1
         settle(if (stops > MAX_STARTS) 0 else MAX_STARTS)
     }
@@ -258,8 +262,8 @@ class PhoneStates(
     private fun settled(tries: Int) {
         // A seek or another song started it, or the Camp's hold in front will.
         if (engine.running || holds && front) return endTask()
-        // The player paused itself.
-        if (!holds && !engine.playWhenReady) return if (front) Unit else leave()
+        // The player paused itself, or waits for the Camp's next song.
+        if (!wanted) return if (front) Unit else leave()
         // Fallen back to the speaker, and no notice told why.
         if (output.kind != OutputKind.SPEAKER && phone.output.kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
         if (holds) return if (tries > 0) hold() else leave()
@@ -291,6 +295,7 @@ class PhoneStates(
                 holds || !engine.playWhenReady -> silent()
                 // Suspended in the wait, KJB would start by itself when next opened.
                 settling?.isActive == true -> beginTask()
+                !engine.running -> leave()
                 else -> Unit
             }
         }
@@ -322,6 +327,8 @@ class PhoneStates(
         player(true)
         // iOS may have stopped the engine for a new output just then: tried again.
         if (engine.stalled) return settle(tries)
+        // The Camp's next song is not here yet, or its held start waits for the let-go: iOS keeps no silent KJB going.
+        if (!front && engine.playWhenReady && !engine.running) return silent()
         startedMs = nowMs()
         // Paused again in there (the queue's end), the task lasts till the session is back.
         if (leaving?.isActive != true) endTask()
@@ -360,13 +367,24 @@ class PhoneStates(
         endTask()
     }
 
-    /** Paused in the background: the session goes back once the last sound is out. A call has it already. */
+    /**
+     * Silent in the background: the session goes back once the last sound is out, or, while the Camp's next song may still
+     * come, as the task runs out. A call has it already.
+     */
     private fun leave() {
         beginTask()
         if (held) return endTask()
         if (leaving?.isActive == true) return
         leaving = scope.launch {
             if (engine.running) delay(engine.restInMs)
+            while (!engine.rest() && phone.taskLeftMs > TASK_SPARE_MS) {
+                delay(TASK_LOOK_MS)
+                if (engine.playWhenReady && engine.running) return@launch endTask()
+            }
+            if (engine.playWhenReady) {
+                pausedFor = PausedBy.PHONE
+                player(false)
+            }
             giveBack()
             endTask()
         }
