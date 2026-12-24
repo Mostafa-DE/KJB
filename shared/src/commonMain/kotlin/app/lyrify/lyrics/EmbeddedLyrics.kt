@@ -312,9 +312,10 @@ object EmbeddedLyrics {
         var title: String? = null
         fun frame(kind: String, text: () -> ByteArray?): Nothing? {
             if (titled || kind != "TIT2") return null
-            val body = text() ?: return null
+            // Media3 passes over a title it can't read or that is empty.
+            val body = text()?.takeIf { it.isNotEmpty() } ?: return null
             titled = true
-            title = body.takeIf { it.isNotEmpty() }?.let { Strings(it[0].toInt(), it, bigEndianUnmarked = true).apply { at = 1 }.next() }
+            title = Strings(body[0].toInt(), body, bigEndianUnmarked = true).apply { at = 1 }.next()
             return null
         }
         frames(ArraySource(data), inside.toLong(), data.size.toLong(), major, flags = 0, ::frame, unpack = false, MAX_FRAME_BYTES)
