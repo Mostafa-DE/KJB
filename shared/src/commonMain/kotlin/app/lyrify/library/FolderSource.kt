@@ -282,7 +282,7 @@ class FolderSource(
      * What tells the file at [path] from others: a song's audio, so new tags or another export of it make no difference, else
      * every byte. An m4b is an m4a by another name.
      */
-    private fun content(path: Path): String = PayloadHash.of(if (path.type == "m4b") "m4a" else path.name, { PayloadHash.handle(path) })?.let { "${it.format} ${it.sha256}" }
+    private fun content(path: Path): String = PayloadHash.of(if (path.type == "m4b") "song.m4a" else path.name, { PayloadHash.handle(path) })?.let { "${it.format} ${it.sha256}" }
         ?: HashingSource.sha256(files.source(path)).use { source ->
             source.buffer().readAll(blackholeSink())
             source.hash.hex()
