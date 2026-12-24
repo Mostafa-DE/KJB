@@ -49,7 +49,9 @@ import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
@@ -700,7 +702,7 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState()) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -720,7 +722,7 @@ class AppShellTest {
                         AppShell(
                             settings = Settings(nav = NavSettings(setupDone = true)),
                             onSettings = {},
-                            ledger = LedgerState(),
+                            ledger = ledger,
                             counts = emptyMap(),
                             checks = 0,
                             ledgerRead = true,
@@ -785,6 +787,17 @@ class AppShellTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun toolsHasRetryOverItsRowsWhileLookupsFailed() {
+        val failed = LedgerState().put(LedgerEntry(path = "Music/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 200_000, status = LyricsStatus.ERROR, attempts = 1, updatedAt = 1_000))
+        showShell(Tour(), track = null, ledger = failed)
+        compose.onNodeWithContentDescription("Tools").performClick()
+        compose.waitForIdle()
+        val retry = compose.onNodeWithText(compose.activity.resources.getQuantityString(R.plurals.retry_title, 1, 1)).fetchSemanticsNode()
+        val rows = compose.onNodeWithText(sharedWords("check_title")).fetchSemanticsNode()
+        assertTrue(retry.boundsInRoot.bottom <= rows.boundsInRoot.top)
     }
 
     @Test
