@@ -240,14 +240,14 @@ class PhoneStates(
     /** The engine's configuration changed: the phone stopped it. */
     fun configurationChanged() {
         if (held || engine.running || settling?.isActive == true || !holds && !engine.playWhenReady) return
-        stops = if (nowMs() - startedMs < PLAYED_MS) stops + 1 else 1
+        stops = if (nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
         settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
 
     /** The wait, then a start with [tries] left. */
     private fun settle(tries: Int) {
         if (!front) beginTask()
-        // The notice of a new output may come while the start it stopped still runs.
+        // A guard for a notice told inside a start: the glue tells each in a turn of its own.
         settling?.cancel()
         settling = scope.launch {
             delay(SETTLE_MS)
@@ -256,15 +256,15 @@ class PhoneStates(
     }
 
     private fun settled(tries: Int) {
+        // The player paused itself, its last sound perhaps still going out.
+        if (!holds && !engine.playWhenReady) return if (front) Unit else leave()
         // A seek or another song started it, or the Camp's hold in front will.
         if (engine.running || holds && front) return endTask()
-        // The player paused itself.
-        if (!holds && !engine.playWhenReady) return if (front) Unit else leave()
         // Fallen back to the speaker, and no notice told why.
         if (output.kind != OutputKind.SPEAKER && phone.output.kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
         if (holds) return if (tries > 0) hold() else leave()
         if (tries > 0 && phone.activate()) return start(tries - 1)
-        log("the player did not start, paused at its place")
+        log(if (stops > MAX_RETRIES) "iOS stopped the player $stops times in a row, paused at its place" else "the player did not start, paused at its place")
         pause(PausedBy.PHONE)
     }
 
@@ -364,6 +364,8 @@ class PhoneStates(
     private fun leave() {
         beginTask()
         if (held) return endTask()
+        // Only the Camp's silence may still begin at the wait's end.
+        if (!holds) settling?.cancel()
         if (leaving?.isActive == true) return
         leaving = scope.launch {
             if (engine.running) delay(engine.restInMs)
