@@ -133,7 +133,7 @@ internal class AvTagReader(
         ))
     }
 
-    /** The first picture in the file at [path], of a FLAC's its front cover before the others; null for none, or a file that can't be read. Blocking. */
+    /** The first picture in the file at [path], a FLAC's front cover before its others; null for none, or a file that can't be read. Blocking. */
     fun artwork(path: Path): ByteArray? = autoreleasepool {
         open(path).takeIf { failure(it, FolderSource.SONG_MS) == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.let { it.bytes?.readBytes(it.length.toInt()) } }
             ?: EmbeddedLyrics.flacPicture(path)
