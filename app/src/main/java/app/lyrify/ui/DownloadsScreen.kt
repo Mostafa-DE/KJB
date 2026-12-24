@@ -688,14 +688,13 @@ private fun openSaved(context: Context, item: DownloadItem, path: String) {
  * add-on, it opens the Downloads page to get it, [onOpen]). Its rows, and their questions to the add-on, are there only
  * while the section is open.
  */
-internal fun LazyListScope.downloadsSettings(sections: SettingsSections, onOpen: (Page) -> Unit) {
-    item(key = SettingsSection.DOWNLOADS.name, contentType = "section") {
-        // yt-dlp's update beside the section, not in its rows: closing the section leaves it running, its message to come,
-        // and opening it again starts no second one meanwhile.
-        val scope = rememberCoroutineScope()
-        var updating by remember { mutableStateOf(false) }
-        SettingsSectionCard(SettingsSection.DOWNLOADS, sections) { DownloadsSettings(scope, updating, onOpen) { updating = it } }
-    }
+@Composable
+internal fun DownloadsSection(sections: SettingsSections, onOpen: (Page) -> Unit) {
+    // yt-dlp's update beside the section, not in its rows: closing the section leaves it running, its message to come,
+    // and opening it again starts no second one meanwhile.
+    val scope = rememberCoroutineScope()
+    var updating by remember { mutableStateOf(false) }
+    SettingsSectionCard(SettingsSection.DOWNLOADS, sections) { DownloadsSettings(scope, updating, onOpen) { updating = it } }
 }
 
 private enum class DownloadsSheet { QUALITY, AUDIO_FOLDER, VIDEO_FOLDER }

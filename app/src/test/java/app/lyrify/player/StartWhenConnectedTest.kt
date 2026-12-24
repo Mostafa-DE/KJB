@@ -7,6 +7,7 @@ import app.lyrify.settings.ConnectDevice
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import app.lyrify.uiSources
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -440,9 +441,10 @@ class StartWhenConnectedTest {
 
     @Test
     fun `Settings has the row under Playback and opens the sheet`() {
-        val screen = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
-        listOf("R.string.set_autostart", "StartWhenConnected.supported(", "StartWhenConnectedSheet(").forEach { assertTrue(it, screen.contains(it)) }
-        assertTrue(screen.indexOf("R.string.set_autostart") in screen.indexOf("section(SettingsSection.PLAYBACK")..screen.indexOf("section(SettingsSection.LIBRARY"))
+        val phone = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
+        val screen = uiSources().single { it.name == "SettingsScreen.kt" }.readText()
+        listOf("R.string.set_autostart", "StartWhenConnected.supported(", "StartWhenConnectedSheet(").forEach { assertTrue(it, phone.contains(it)) }
+        assertTrue(screen.indexOf("phoneRow(SettingItem.AUTOSTART") in screen.indexOf("section(SettingsSection.PLAYBACK")..screen.indexOf("section(SettingsSection.LIBRARY"))
     }
 
     // Where the row shows

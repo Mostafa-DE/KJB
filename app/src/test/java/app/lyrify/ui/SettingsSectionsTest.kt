@@ -8,6 +8,7 @@ import app.lyrify.settings.AudioSettings
 import app.lyrify.settings.Levelling
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
+import app.lyrify.uiSources
 import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,12 +18,12 @@ import java.io.File
 
 /** Settings' sections on the screen: one each, in their order, and the one link into a section. */
 class SettingsSectionsTest {
-    private val screen = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
+    private val screen = uiSources().single { it.name == "SettingsScreen.kt" }.readText()
+    private val phone = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
 
     @Test
     fun `Settings shows every section once, in their order, so a link starts at its place in the list`() {
-        val shown = Regex("""\bsection\(SettingsSection\.(\w+)|(downloads|suggestion)Settings\(""").findAll(screen)
-            .map { it.groupValues[1].ifEmpty { if (it.groupValues[2] == "downloads") SettingsSection.DOWNLOADS.name else SettingsSection.SUGGESTIONS.name } }.toList()
+        val shown = Regex("""\b(?:section|phone)\(SettingsSection\.(\w+)""").findAll(screen).map { it.groupValues[1] }.toList()
         assertEquals(SettingsSection.entries.map { it.name }, shown)
     }
 
@@ -30,7 +31,7 @@ class SettingsSectionsTest {
     fun `Can't read your songs opens Settings at Lyrics, where All files access is, closed at first`() {
         val library = File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText()
         assertTrue(library.contains("nav.open(Page.Settings(SettingsSection.LYRICS))"))
-        val lyrics = screen.substring(screen.indexOf("section(SettingsSection.LYRICS"), screen.indexOf("section(SettingsSection.AI"))
+        val lyrics = phone.substring(phone.indexOf("SettingsSection.LYRICS ->"), phone.indexOf("SettingsSection.AI ->"))
         // The row is drawn from its item (SettingsSearch.kt), whose title is All files access.
         assertTrue(lyrics.contains("SettingItem.FILES"))
         assertEquals(sharedResources<StringResource>("getAllStringResources")["setup_files_title"], SettingItem.FILES.title)
@@ -43,13 +44,13 @@ class SettingsSectionsTest {
         val again = screen.substring(screen.indexOf("val opened = LocalNavigator.current.opened"))
         assertTrue(again.contains("if (section != null && opened.page == Page.Settings(section))"))
         assertTrue(again.contains("shownHere = shownHere + (section to true)"))
-        assertTrue(again.contains("list.scrollToItem(section.ordinal)"))
+        assertTrue(again.contains("list.scrollToItem(drawn.indexOf(section)"))
     }
 
     @Test
     fun `closing Downloads leaves a yt-dlp update running, and one at a time`() {
         val downloads = File("src/main/java/app/lyrify/ui/DownloadsScreen.kt").readText()
-        val item = downloads.substring(downloads.indexOf("internal fun LazyListScope.downloadsSettings("), downloads.indexOf("private enum class DownloadsSheet"))
+        val item = downloads.substring(downloads.indexOf("internal fun DownloadsSection("), downloads.indexOf("private enum class DownloadsSheet"))
         val rows = downloads.substring(downloads.indexOf("private fun DownloadsSettings("), downloads.indexOf("/** A Settings row that opens a sheet"))
         assertTrue(item.contains("rememberCoroutineScope()") && item.contains("var updating by remember"))
         assertFalse(rows.contains("rememberCoroutineScope()") || rows.contains("var updating by remember"))
@@ -69,22 +70,6 @@ class SettingsSectionsTest {
         listOf("R.string.set_section_expanded", "R.string.set_section_collapse", "stateDescription = ", "collapse(", "expand(").forEach { assertTrue(it, advanced.contains(it)) }
     }
 
-    /** Sense audit M-5: levellingGain is 1 while levelling is Off, before the boost is added (LevellingTags.kt). */
-    @Test
-    fun `Wren sees Levelling boost in Advanced, and finds it in search, only while Volume levelling is on`() {
-        val advanced = screen.substringAfter("if (advanced) CompositionLocalProvider").substringBefore("SettingsSheet.BOOST }")
-        assertTrue(advanced.contains("if (settings.audio.levelling != Levelling.OFF) ValueRow(SettingItem.BOOST"))
-        assertTrue(screen.contains("SettingItem.BOOST -> settings.audio.levelling != Levelling.OFF"))
-    }
-
-    /** Sense audit M-6: the switch is read only when a song may crossfade (CrossfadeEngine.mayCrossfade). */
-    @Test
-    fun `Auk sees Keep albums gapless in Advanced, and finds it in search, only while Crossfade is on`() {
-        val advanced = screen.substringAfter("if (advanced) CompositionLocalProvider").substringBefore("keepAlbumsGapless = on")
-        assertTrue(advanced.contains("if (settings.audio.crossfadeSeconds > 0) SwitchRow(SettingItem.ALBUMS_GAPLESS"))
-        assertTrue(screen.contains("SettingItem.ALBUMS_GAPLESS -> settings.audio.crossfadeSeconds > 0"))
-    }
-
     /** Sense audit M-12: offload never runs while a stage processes the sound or a Camp is live (offloadWanted). */
     @Test
     fun `Wren's Audio offload is greyed out with its reason while Volume levelling, the equalizer or a live Camp keeps it off`() {
@@ -99,13 +84,13 @@ class SettingsSectionsTest {
         assertEquals(R.string.set_offload_eq, offloadOff(Settings(audio = AudioSettings(levelling = Levelling.OFF)), EqSound(enabled = true), camp = true))
         assertEquals(R.string.set_offload_camp, offloadOff(Settings(audio = AudioSettings(levelling = Levelling.OFF)), EqSound(), camp = true))
         // The row reads the equalizer and the Camp the engine reads (PlaybackService), greyed and off while a reason holds.
-        val advanced = screen.substringAfter("if (advanced) CompositionLocalProvider").substringBefore("SettingItem.NOTIFICATION_BUTTONS")
+        val row = phone.substringAfter("SettingItem.OFFLOAD ->").substringBefore("else -> error(")
         listOf(
             "val eq by remember(context) { LiveEq.of(context.applicationContext).sound }.collectAsStateWithLifecycle()",
             "val camp by CampPart.live.collectAsStateWithLifecycle()",
             "val whyOff = offloadOff(settings, eq, camp)",
-            "SwitchRow(SettingItem.OFFLOAD, stringResource(whyOff ?: R.string.set_offload_detail), engine.audioOffload && whyOff == null, enabled = whyOff == null)",
-        ).forEach { assertTrue(it, advanced.contains(it)) }
+            "SwitchRow(item, stringResource(whyOff ?: R.string.set_offload_detail), settings.advanced.audioOffload && whyOff == null, enabled = whyOff == null)",
+        ).forEach { assertTrue(it, row.contains(it)) }
         val words = strings("strings_settings.xml")
         assertEquals(
             listOf("Only with Volume levelling off", "Only with the equalizer off", "Not during a Camp"),

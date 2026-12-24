@@ -285,6 +285,12 @@ data class UiFeatures(
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,
+    /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
+    val mediaService: Boolean,
+    /** What Android asks the user to turn on in the phone's settings: notification access, All files access, no battery limits. */
+    val phoneAccess: Boolean,
+    /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
+    val crashReports: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

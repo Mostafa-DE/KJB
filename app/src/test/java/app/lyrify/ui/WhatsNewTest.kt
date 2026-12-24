@@ -22,6 +22,7 @@ import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsSection
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -403,10 +404,11 @@ class WhatsNewTest {
         val found = findSettings("new", listOf(SettingText(SettingItem.WHATS_NEW, sharedWords(SettingItem.WHATS_NEW.title), null, sharedWords(SettingsSection.ABOUT.title))))
         assertEquals(listOf(SettingItem.WHATS_NEW), found)
         assertEquals(SettingsSection.ABOUT, SettingItem.WHATS_NEW.section)
-        val screen = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
+        val screen = uiSources().single { it.name == "SettingsScreen.kt" }.readText()
         val about = screen.substring(screen.indexOf("section(SettingsSection.ABOUT"), screen.indexOf("item(key = \"advanced\""))
-        assertTrue(about.contains("ValueRow(SettingItem.WHATS_NEW, stringResource(R.string.whats_new_show_line, RELEASES.first().name)"))
-        assertTrue(about.contains("{ sheet = SettingsSheet.WHATS_NEW }"))
-        assertTrue(screen.contains("SettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)"))
+        assertTrue(about.contains("phoneRow(SettingItem.WHATS_NEW"))
+        val phone = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
+        assertTrue(phone.contains("SettingItem.WHATS_NEW -> ValueRow(item, stringResource(R.string.whats_new_show_line, RELEASES.first().name), first = first) { sheet = AndroidSettingsSheet.WHATS_NEW }"))
+        assertTrue(phone.contains("AndroidSettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)"))
     }
 }

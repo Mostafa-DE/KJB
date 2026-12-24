@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -805,10 +804,9 @@ internal fun MoreLikeButton(onClick: () -> Unit) {
  * mix (on or off, its day and its notification, KJB 4.2), the sound analysis's progress with its Pause switch (KJB
  * 4.2), the never list and Suggestions health.
  */
-internal fun LazyListScope.suggestionSettings(sections: SettingsSections, onOpen: (Page) -> Unit) {
-    item(key = SettingsSection.SUGGESTIONS.name, contentType = "section") {
-        SettingsSectionCard(SettingsSection.SUGGESTIONS, sections) { SuggestionSettingsRows(onOpen) }
-    }
+@Composable
+internal fun SuggestionsSection(sections: SettingsSections, onOpen: (Page) -> Unit) {
+    SettingsSectionCard(SettingsSection.SUGGESTIONS, sections) { SuggestionSettingsRows(onOpen) }
 }
 
 @Composable

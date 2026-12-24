@@ -1,8 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.compose.ui.text.font.FontWeight
-import android.os.Build
-import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -29,7 +28,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -52,17 +49,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
-import app.lyrify.audio.EqSound
-import app.lyrify.audio.LiveEq
-import app.lyrify.models.ModelState
-import app.lyrify.player.CampPart
-import app.lyrify.player.StartWhenConnected
-import app.lyrify.player.connectNames
 import app.lyrify.settings.AdvancedSettings
 import app.lyrify.settings.AudioSettings
-import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Levelling
 import app.lyrify.settings.NotificationButtons
 import app.lyrify.settings.PlaybackSettings
@@ -70,56 +59,31 @@ import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.ThemeChoice
-import app.lyrify.update.Updates
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.stringResource
 
-/**
- * Settings > Backup's actions; milestone B2 fills them ([rememberBackupActions] in BackupScreens.kt), lane IM1 Import from
- * app. [lost]: a store started over without the user's data (a started-over note), so Backup shows Restore and
- * [startFresh].
- */
-@Immutable
-data class BackupActions(
-    val backUpNow: () -> Unit,
-    val restore: () -> Unit,
-    val setAutomatic: (Boolean) -> Unit,
-    val importFromApp: () -> Unit,
-    val lost: Boolean,
-    val startFresh: () -> Unit,
-)
-
-/** The phone's grants Settings shows, and where each is switched on. */
-@Immutable
-data class Grants(
-    val access: Access,
-    val unrestricted: Boolean,
-    val onOpenNotificationAccess: () -> Unit,
-    val onOpenAllFilesAccess: () -> Unit,
-    val onOpenAppInfo: () -> Unit,
-)
-
 /** The sheet open over Settings. */
-private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, START_WHEN_CONNECTED, THEME, CRASHES, WHATS_NEW, SONG_REQUESTS, START_FRESH }
+private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, THEME, SONG_REQUESTS }
 
 /**
  * Tools > Settings: every option in its section (Playback, Library, Display, Lyrics, AI, Downloads, Backup, About), each
  * opened and closed by its title ([SettingsSection]), engine detail under a collapsed Advanced. Each row stores its value
- * in [settings] through [onChange], also for features still to come; the grants open the phone's own switches; AI lyrics
- * keeps its own switch ([ai], [aiActions]). A link into a [section] opens it and starts there. The search box under the
- * top bar (item 90) lists the rows its words find ([findSettings]); a tap goes to one, its section or Advanced opened,
- * and lights it up ([foundMark]), or opens the page of Settings it is on.
+ * in [settings] through [onChange]. A row this phone's KJB doesn't have ([settingShown]) or can't offer now ([missing]) is
+ * neither drawn nor found, and a section without rows isn't drawn. The phone draws the sections and rows only it has
+ * ([phoneSection], [phoneRow]). A link into a [section] opens it and starts there. The search box under the top bar
+ * (item 90) lists the rows its words find ([findSettings]); a tap goes to one, its section or Advanced opened, and lights it up ([foundMark]), or opens the page of Settings it is on.
  */
 @Composable
 fun SettingsScreen(
     settings: Settings,
     onChange: ((Settings) -> Settings) -> Unit,
-    grants: Grants,
-    ai: AiState,
-    aiActions: AiActions,
-    backup: BackupActions,
     versionName: String,
+    missing: Set<SettingItem>,
     onOpen: (Page) -> Unit,
     section: SettingsSection? = null,
+    phoneSection: @Composable (section: SettingsSection, sections: SettingsSections) -> Unit,
+    phoneRow: @Composable (item: SettingItem, first: Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -136,27 +100,26 @@ fun SettingsScreen(
         shownHere = shownHere + (tapped to open)
         onChange { it.copy(nav = it.nav.copy(settingsSections = it.nav.settingsSections + (tapped to open))) }
     }
+    val features = LocalUiGraph.current.features
+    // The rows this phone shows now, which are the ones search finds.
+    val shown = SettingItem.entries.filter { it !in missing && settingShown(it, features, settings) }
+    val drawn = SettingsSection.entries.filter { at -> shown.any { it.section == at && it.page == null } }
+    fun first(item: SettingItem) = item == shown.first { it.section == item.section }
     // Each section is one item, in SettingsSection's order: a link starts at its section.
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = section?.ordinal ?: 0)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = drawn.indexOf(section).coerceAtLeast(0))
     // The link again while this page is on top: its section opens again (the user may have closed it) and the list goes there.
     val opened = LocalNavigator.current.opened
     LaunchedEffect(opened) {
         if (section != null && opened.page == Page.Settings(section)) {
             shownHere = shownHere + (section to true)
-            list.scrollToItem(section.ordinal)
+            list.scrollToItem(drawn.indexOf(section).coerceAtLeast(0))
         }
     }
     val playback = settings.playback
     val library = settings.library
-    val context = LocalContext.current
-    val connect = remember(context) { StartWhenConnected.supported(context) }
     fun setPlayback(change: (PlaybackSettings) -> PlaybackSettings) = onChange { it.copy(playback = change(it.playback)) }
     fun setAudio(change: (AudioSettings) -> AudioSettings) = onChange { it.copy(audio = change(it.audio)) }
     fun setAdvanced(change: (AdvancedSettings) -> AdvancedSettings) = onChange { it.copy(advanced = change(it.advanced)) }
-    val showWhenLocked = rememberLockSwitch(settings.lyrics.showWhenLocked, onChange)
-    val updates by remember(context) { Updates.checker(context).state }.collectAsStateWithLifecycle()
-    val checkNow = rememberCheckNow()
-    val tour = LocalTour.current
     fun go(item: SettingItem) {
         words = ""
         keyboard?.hide()
@@ -189,43 +152,30 @@ fun SettingsScreen(
         bottomBar = { ToastSlot(Modifier.navigationBarsPadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp)) },
     ) { padding ->
         if (words.isNotBlank()) {
-            // The rows this phone shows, as they read.
-            val shown = SettingItem.entries.filter {
-                when (it) {
-                    SettingItem.AUTOSTART -> connect
-                    SettingItem.AI_DOWNLOAD -> ai.supported
-                    SettingItem.TOUR -> tour != null
-                    SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY -> settings.suggestions.weeklyMix
-                    SettingItem.BOOST -> settings.audio.levelling != Levelling.OFF
-                    SettingItem.ALBUMS_GAPLESS -> settings.audio.crossfadeSeconds > 0
-                    else -> true
-                }
-            }
             SettingsResults(words, shown, padding, ::go)
             return@Scaffold
         }
         // A row search went to: the list goes to its section (or Advanced, after the sections), and the row comes into
         // view and lights up once its section has opened round it.
-        LaunchedEffect(found) { found?.let { list.scrollToItem(it.item.section?.ordinal ?: SettingsSection.entries.size) } }
+        LaunchedEffect(found) { found?.let { list.scrollToItem(it.item.section?.let(drawn::indexOf) ?: drawn.size) } }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
-            section(SettingsSection.PLAYBACK, sections, first = true) {
-                ValueRow(SettingItem.REMEMBER, stringResource(playback.rememberPlace.label), first = true) { sheet = SettingsSheet.REMEMBER }
-                SwitchRow(SettingItem.HEADSET, stringResource(R.string.set_headset_detail), playback.headsetButtons) { on -> setPlayback { it.copy(headsetButtons = on) } }
-                if (connect) {
-                    ValueRow(SettingItem.AUTOSTART, connectNames(playback.connectDevices) ?: stringResource(R.string.set_autostart_off)) {
-                        sheet = SettingsSheet.START_WHEN_CONNECTED
-                    }
-                }
-                SwitchRow(SettingItem.CLIPS, stringResource(R.string.set_clips_detail), playback.skipShortClips) { on -> setPlayback { it.copy(skipShortClips = on) } }
-                ValueRow(SettingItem.PLAY_SHARE, stringResource(R.string.set_playpct_value, playback.countPlayAfterPercent)) { sheet = SettingsSheet.PLAY_SHARE }
-                ValueRow(SettingItem.SKIPS, stringResource(R.string.set_skips_value, playback.skipBackSeconds, playback.skipForwardSeconds)) { sheet = SettingsSheet.SKIPS }
-                ValueRow(SettingItem.LEVELLING, stringResource(settings.audio.levelling.label)) { sheet = SettingsSheet.LEVELLING }
-                ValueRow(SettingItem.CROSSFADE, crossfadeText(settings.audio.crossfadeSeconds)) { sheet = SettingsSheet.CROSSFADE }
+            fun phone(at: SettingsSection) {
+                if (at in drawn) item(key = at.name, contentType = "section") { phoneSection(at, sections) }
             }
-            suggestionSettings(sections, onOpen)
+            section(SettingsSection.PLAYBACK, sections, first = true) {
+                if (SettingItem.REMEMBER in shown) ValueRow(SettingItem.REMEMBER, stringResource(playback.rememberPlace.label), first = true) { sheet = SettingsSheet.REMEMBER }
+                if (SettingItem.HEADSET in shown) SwitchRow(SettingItem.HEADSET, stringResource(R.string.set_headset_detail), playback.headsetButtons) { on -> setPlayback { it.copy(headsetButtons = on) } }
+                if (SettingItem.AUTOSTART in shown) phoneRow(SettingItem.AUTOSTART, first(SettingItem.AUTOSTART))
+                SwitchRow(SettingItem.CLIPS, stringResource(R.string.set_clips_detail), playback.skipShortClips, first = first(SettingItem.CLIPS)) { on -> setPlayback { it.copy(skipShortClips = on) } }
+                if (SettingItem.PLAY_SHARE in shown) ValueRow(SettingItem.PLAY_SHARE, stringResource(R.string.set_playpct_value, playback.countPlayAfterPercent)) { sheet = SettingsSheet.PLAY_SHARE }
+                if (SettingItem.SKIPS in shown) ValueRow(SettingItem.SKIPS, stringResource(R.string.set_skips_value, playback.skipBackSeconds, playback.skipForwardSeconds)) { sheet = SettingsSheet.SKIPS }
+                if (SettingItem.LEVELLING in shown) ValueRow(SettingItem.LEVELLING, stringResource(settings.audio.levelling.label)) { sheet = SettingsSheet.LEVELLING }
+                if (SettingItem.CROSSFADE in shown) ValueRow(SettingItem.CROSSFADE, crossfadeText(settings.audio.crossfadeSeconds)) { sheet = SettingsSheet.CROSSFADE }
+            }
+            phone(SettingsSection.SUGGESTIONS)
             section(SettingsSection.LIBRARY, sections) {
-                val shown = library.tabs.count { it.shown }
-                ValueRow(SettingItem.TABS, pluralStringResource(R.plurals.set_tabs_value, shown, shown), first = true) { onOpen(Page.LibraryTabs) }
+                val tabs = library.tabs.count { it.shown }
+                ValueRow(SettingItem.TABS, pluralStringResource(R.plurals.set_tabs_value, tabs, tabs), first = true) { onOpen(Page.LibraryTabs) }
                 val skipped = library.foldersToSkip.size
                 ValueRow(SettingItem.SKIP_FOLDERS, if (skipped > 0) pluralStringResource(R.plurals.set_skip_value, skipped, skipped) else stringResource(R.string.set_skip_none)) {
                     onOpen(Page.FoldersToSkip)
@@ -239,8 +189,10 @@ fun SettingsScreen(
                     onChange { it.copy(library = it.library.copy(showFileNames = on)) }
                 }
                 // Its background lookups follow the switch (similar/SimilarWork.kt).
-                SwitchRow(SettingItem.SIMILAR, stringResource(R.string.set_similar_detail), library.findSimilarOnline) { on ->
-                    onChange { it.copy(library = it.library.copy(findSimilarOnline = on)) }
+                if (SettingItem.SIMILAR in shown) {
+                    SwitchRow(SettingItem.SIMILAR, stringResource(R.string.set_similar_detail), library.findSimilarOnline) { on ->
+                        onChange { it.copy(library = it.library.copy(findSimilarOnline = on)) }
+                    }
                 }
             }
             section(SettingsSection.DISPLAY, sections) {
@@ -257,29 +209,12 @@ fun SettingsScreen(
                 // The bar the user makes (KJB 3.1): its look and how many icons it holds now.
                 val icons = LocalDockBar.current.items.size
                 ValueRow(SettingItem.BAR, pluralStringResource(R.plurals.set_bar_value, icons, stringResource(display.dockStyle.label), icons)) { onOpen(Page.BottomBar()) }
-                // Every KJB widget's look (4.1.1): its theme, and how see-through it is.
-                ValueRow(SettingItem.WIDGET, widgetValue(settings.widget)) { onOpen(Page.WidgetSettings()) }
+                if (SettingItem.WIDGET in shown) phoneRow(SettingItem.WIDGET, false)
             }
-            section(SettingsSection.LYRICS, sections) {
-                GrantRow(SettingItem.NOTIFICATIONS, R.string.set_notifications_detail, grants.access.notifications, R.string.setup_done, R.string.settings_turn_on, grants.onOpenNotificationAccess, first = true)
-                GrantRow(SettingItem.FILES, R.string.settings_files, grants.access.allFiles, R.string.setup_done, R.string.settings_turn_on, grants.onOpenAllFilesAccess)
-                GrantRow(SettingItem.BATTERY, R.string.settings_battery, grants.unrestricted, R.string.settings_unrestricted, R.string.open_app_info, grants.onOpenAppInfo)
-                val locked = settings.lyrics.showWhenLocked
-                SwitchRow(SettingItem.LOCK, stringResource(if (locked) R.string.set_lock_on else R.string.set_lock_off), locked, onSwitch = showWhenLocked)
-            }
-            section(SettingsSection.AI, sections) {
-                SwitchRow(
-                    SettingItem.AI,
-                    if (ai.supported) null else stringResource(if (ai.chip == null) R.string.tools_ai_no_chip else R.string.tools_ai_update),
-                    ai.enabled,
-                    enabled = ai.supported && !ai.stopping,
-                    first = true,
-                    onSwitch = aiActions.onSwitch,
-                )
-                if (ai.supported) ValueRow(SettingItem.AI_DOWNLOAD, aiDownloadText(ai.models)) { onOpen(Page.Ai) }
-            }
-            downloadsSettings(sections, onOpen)
-            section(SettingsSection.HUDDLE, sections) {
+            phone(SettingsSection.LYRICS)
+            phone(SettingsSection.AI)
+            phone(SettingsSection.DOWNLOADS)
+            if (SettingsSection.HUDDLE in drawn) section(SettingsSection.HUDDLE, sections) {
                 // Huddle's song files follow the switch (huddle/HuddleGraph.kt): the downloads still to come move to it.
                 val wifiOnly = settings.huddle.wifiOnly
                 SwitchRow(SettingItem.HUDDLE_WIFI, stringResource(if (wifiOnly) R.string.set_huddle_wifi_on else R.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
@@ -291,68 +226,27 @@ fun SettingsScreen(
                     onChange { it.copy(huddle = it.huddle.copy(autoDownload = on)) }
                 }
                 // A friend's open Camp (cm1): a notification, or only its card in KJB (the default).
-                val openCamps = settings.huddle.openCamps
-                SwitchRow(SettingItem.HUDDLE_OPEN_CAMPS, stringResource(if (openCamps) R.string.set_huddle_open_camps_on else R.string.set_huddle_open_camps_off), openCamps) { on ->
-                    onChange { it.copy(huddle = it.huddle.copy(openCamps = on)) }
+                if (SettingItem.HUDDLE_OPEN_CAMPS in shown) {
+                    val openCamps = settings.huddle.openCamps
+                    SwitchRow(SettingItem.HUDDLE_OPEN_CAMPS, stringResource(if (openCamps) R.string.set_huddle_open_camps_on else R.string.set_huddle_open_camps_off), openCamps) { on ->
+                        onChange { it.copy(huddle = it.huddle.copy(openCamps = on)) }
+                    }
                 }
                 // A friend's "Get <name>'s copy" (item 140): Ask me, a notification and an ask on the Huddle page first, or
                 // Send automatically (fx13).
                 ValueRow(SettingItem.HUDDLE_ASK, stringResource(if (settings.huddle.askFirst) R.string.set_huddle_ask_me else R.string.set_huddle_ask_auto)) { sheet = SettingsSheet.SONG_REQUESTS }
             }
-            section(SettingsSection.BACKUP, sections) {
-                // Data a store could not read: older backups are kept until a restore brings it back or the user starts fresh.
-                if (backup.lost) {
-                    GroupedRow(
-                        R.drawable.ic_error,
-                        stringResource(R.string.backup_lost_title),
-                        tile = MaterialTheme.colorScheme.errorContainer,
-                        onTile = MaterialTheme.colorScheme.onErrorContainer,
-                        first = true,
-                        supporting = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(stringResource(R.string.backup_lost_line))
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
-                                    LyrifyButton(stringResource(R.string.backup_start_fresh), onClick = { sheet = SettingsSheet.START_FRESH }, kind = ButtonKind.GHOST, compact = true, contentColor = MaterialTheme.colorScheme.onSurface)
-                                    LyrifyButton(stringResource(R.string.restore_button), onClick = backup.restore, kind = ButtonKind.SECONDARY, compact = true)
-                                }
-                            }
-                        },
-                    )
-                }
-                ActionRow(SettingItem.BACKUP_NOW, first = !backup.lost, onClick = backup.backUpNow)
-                ActionRow(SettingItem.RESTORE, onClick = backup.restore)
-                ValueRow(SettingItem.IMPORT, stringResource(R.string.import_row_detail), onClick = backup.importFromApp)
-                SwitchRow(SettingItem.AUTO_BACKUP, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic)
-            }
+            phone(SettingsSection.BACKUP)
             section(SettingsSection.ABOUT, sections) {
-                // Show tour: Settings closes and the tour starts from its first step; setup and the grants stay as they are.
-                if (tour != null) {
-                    val brand = LocalBrandColors.current
-                    GroupedRow(
-                        SettingItem.TOUR.icon,
-                        stringResource(SettingItem.TOUR.title),
-                        tile = brand.highlightContainer,
-                        onTile = brand.onHighlightContainer,
-                        modifier = Modifier.foundMark(SettingItem.TOUR),
-                        first = true,
-                        supporting = { Text(stringResource(R.string.tour_show_line)) },
-                        onClick = {
-                            onBack()
-                            tour.start()
-                        },
-                        trailing = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(20.dp)) },
-                    )
-                }
-                // What's new (WhatsNew.kt): every release's cards, the newest first, as after an update.
-                ValueRow(SettingItem.WHATS_NEW, stringResource(R.string.whats_new_show_line, RELEASES.first().name), first = tour == null) { sheet = SettingsSheet.WHATS_NEW }
+                if (SettingItem.TOUR in shown) phoneRow(SettingItem.TOUR, first(SettingItem.TOUR))
+                if (SettingItem.WHATS_NEW in shown) phoneRow(SettingItem.WHATS_NEW, first(SettingItem.WHATS_NEW))
                 // The version beside the app's own mark, the Note arm K on black.
-                GroupedRow(R.drawable.ic_brand_k, stringResource(R.string.version_label, versionName), tile = BrandBlack, onTile = Color.Unspecified)
-                // The update check and the crash reports (AboutSheets.kt): nothing leaves the phone but the hourly check's one request.
-                ValueRow(SettingItem.UPDATES, updateLine(updates), onClick = checkNow)
-                ValueRow(SettingItem.CRASHES, crashLine(sheet)) { sheet = SettingsSheet.CRASHES }
-                ActionRow(SettingItem.LICENCES) { onOpen(Page.Licences) }
+                GroupedRow(R.drawable.ic_brand_k, stringResource(R.string.version_label, versionName), tile = BrandBlack, onTile = Color.Unspecified, first = SettingItem.TOUR !in shown && SettingItem.WHATS_NEW !in shown)
+                if (SettingItem.UPDATES in shown) phoneRow(SettingItem.UPDATES, false)
+                if (SettingItem.CRASHES in shown) phoneRow(SettingItem.CRASHES, false)
+                if (SettingItem.LICENCES in shown) ActionRow(SettingItem.LICENCES) { onOpen(Page.Licences) }
             }
-            item(key = "advanced", contentType = "advanced") {
+            if (shown.any { it.section == null }) item(key = "advanced", contentType = "advanced") {
                 // Spoken as a section's title is: Expanded or Collapsed, with Expand or Collapse.
                 val state = stringResource(if (advanced) R.string.set_section_expanded else R.string.set_section_collapsed)
                 val action = stringResource(if (advanced) R.string.set_section_collapse else R.string.set_section_expand)
@@ -372,16 +266,11 @@ fun SettingsScreen(
                     )
                     if (advanced) CompositionLocalProvider(LocalFoundSetting provides found) {
                         val engine = settings.advanced
-                        SwitchRow(SettingItem.GAPLESS, stringResource(R.string.set_gapless_detail), engine.gaplessPlayback) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
-                        val eq by remember(context) { LiveEq.of(context.applicationContext).sound }.collectAsStateWithLifecycle()
-                        val camp by CampPart.live.collectAsStateWithLifecycle()
-                        val whyOff = offloadOff(settings, eq, camp)
-                        SwitchRow(SettingItem.OFFLOAD, stringResource(whyOff ?: R.string.set_offload_detail), engine.audioOffload && whyOff == null, enabled = whyOff == null) { on ->
-                            setAdvanced { it.copy(audioOffload = on) }
-                        }
-                        ValueRow(SettingItem.NOTIFICATION_BUTTONS, stringResource(engine.notificationButtons.label)) { sheet = SettingsSheet.NOTIFICATION_BUTTONS }
-                        if (settings.audio.levelling != Levelling.OFF) ValueRow(SettingItem.BOOST, stringResource(R.string.set_boost_value, engine.levellingBoostDb)) { sheet = SettingsSheet.BOOST }
-                        if (settings.audio.crossfadeSeconds > 0) SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(R.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
+                        if (SettingItem.GAPLESS in shown) SwitchRow(SettingItem.GAPLESS, stringResource(R.string.set_gapless_detail), engine.gaplessPlayback) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
+                        if (SettingItem.OFFLOAD in shown) phoneRow(SettingItem.OFFLOAD, false)
+                        if (SettingItem.NOTIFICATION_BUTTONS in shown) ValueRow(SettingItem.NOTIFICATION_BUTTONS, stringResource(engine.notificationButtons.label)) { sheet = SettingsSheet.NOTIFICATION_BUTTONS }
+                        if (SettingItem.BOOST in shown) ValueRow(SettingItem.BOOST, stringResource(R.string.set_boost_value, engine.levellingBoostDb)) { sheet = SettingsSheet.BOOST }
+                        if (SettingItem.ALBUMS_GAPLESS in shown) SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(R.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
                             setAdvanced { it.copy(keepAlbumsGapless = on) }
                         }
                     }
@@ -425,9 +314,6 @@ fun SettingsScreen(
         SettingsSheet.THEME -> ChoiceSheet(R.string.set_theme, R.string.set_theme_sheet, ThemeChoice.entries, settings.display.theme, { it.label }, { it.detail }, close) { choice ->
             onChange { it.copy(display = it.display.copy(theme = choice)) }
         }
-        SettingsSheet.START_WHEN_CONNECTED -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) StartWhenConnectedSheet(playback.connectDevices, close)
-        SettingsSheet.CRASHES -> CrashReportsSheet(close)
-        SettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)
         SettingsSheet.SONG_REQUESTS -> ChoiceSheet(
             R.string.set_huddle_ask,
             R.string.set_huddle_ask_sheet,
@@ -437,34 +323,43 @@ fun SettingsScreen(
             { if (it) R.string.set_huddle_ask_on else R.string.set_huddle_ask_off },
             close,
         ) { choice -> onChange { it.copy(huddle = it.huddle.copy(askFirst = choice)) } }
-        // Start fresh lets rotation delete the backups that still hold the lost data, so it asks first.
-        SettingsSheet.START_FRESH -> ConfirmDialog(
-            title = stringResource(R.string.backup_fresh_title),
-            confirm = stringResource(R.string.backup_start_fresh),
-            dismiss = stringResource(R.string.restore_cancel),
-            onConfirm = {
-                close()
-                backup.startFresh()
-            },
-            onDismiss = close,
-            text = stringResource(R.string.backup_fresh_line),
-            icon = R.drawable.ic_error,
-        )
         null -> Unit
     }
 }
 
 /**
- * Why Audio offload's switch would do nothing now, the first that applies: what keeps
- * [app.lyrify.player.offloadWanted] off besides the switch itself, from the same inputs (Volume levelling, the equalizer
- * [eq] of the output playing, a live [camp]); null when nothing does.
+ * Whether this phone's KJB has [item]'s row in Settings, by its [features], and the row sets something now: Levelling boost
+ * with Volume levelling off sets nothing. Every row is named, so a new one chooses.
  */
-@StringRes
-internal fun offloadOff(settings: Settings, eq: EqSound, camp: Boolean): Int? = when {
-    settings.audio.levelling != Levelling.OFF -> R.string.set_offload_levelling
-    eq.enabled -> R.string.set_offload_eq
-    camp -> R.string.set_offload_camp
-    else -> null
+@HiddenFromObjC
+fun settingShown(item: SettingItem, features: UiFeatures, settings: Settings): Boolean = when (item) {
+    SettingItem.CLIPS, SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.HIDDEN, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
+    SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR, SettingItem.BAR_HIDE,
+    SettingItem.TOUR, SettingItem.WHATS_NEW, SettingItem.LICENCES,
+    -> true
+    SettingItem.REMEMBER, SettingItem.SKIPS, SettingItem.LEVELLING, SettingItem.GAPLESS -> features.player
+    SettingItem.BOOST -> features.player && settings.audio.levelling != Levelling.OFF
+    SettingItem.HEADSET, SettingItem.OFFLOAD, SettingItem.NOTIFICATION_BUTTONS -> features.mediaService
+    SettingItem.AUTOSTART -> features.startWhenConnected
+    SettingItem.PLAY_SHARE -> features.playCounts
+    SettingItem.CROSSFADE -> features.crossfade
+    SettingItem.ALBUMS_GAPLESS -> features.crossfade && settings.audio.crossfadeSeconds > 0
+    SettingItem.AUTOPLAY, SettingItem.SMART_SHUFFLE, SettingItem.ADVENTURE, SettingItem.REASONS, SettingItem.WEEKLY_MIX,
+    SettingItem.SOUND_PAUSE, SettingItem.NEVER, SettingItem.HEALTH, SettingItem.SIMILAR,
+    -> features.suggestions
+    SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY -> features.suggestions && settings.suggestions.weeklyMix
+    SettingItem.WIDGET, SettingItem.WIDGET_TRANSPARENCY, SettingItem.WIDGET_COVER -> features.widgets
+    SettingItem.NOTIFICATIONS, SettingItem.FILES, SettingItem.BATTERY -> features.phoneAccess
+    SettingItem.LOCK -> features.lockLyrics
+    SettingItem.AI, SettingItem.AI_DOWNLOAD -> features.ai
+    SettingItem.DL_QUALITY, SettingItem.DL_LANGUAGE, SettingItem.DL_AUDIO_FOLDER, SettingItem.DL_VIDEO_FOLDER, SettingItem.DL_COPIES,
+    SettingItem.DL_CLIPBOARD, SettingItem.DL_UPDATE,
+    -> features.downloads
+    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle
+    SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp
+    SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
+    SettingItem.UPDATES -> features.updates
+    SettingItem.CRASHES -> features.crashReports
 }
 
 /**
@@ -506,7 +401,7 @@ fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> 
                 GroupedRows(Modifier.padding(bottom = 16.dp)) {
                     GroupedRow(
                         R.drawable.ic_flag,
-                        stringResource(R.string.set_tabs_opens, stringResource(opensOn.label)),
+                        stringResource(R.string.set_tabs_opens, stringResource(opensOn.words)),
                         tile = tile,
                         onTile = onTile,
                         first = true,
@@ -524,7 +419,7 @@ fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> 
             item(contentType = "group") {
                 GroupedRows {
                     tabs.forEachIndexed { index, setting ->
-                        val name = stringResource(setting.tab.label)
+                        val name = stringResource(setting.tab.words)
                         val last = setting.shown && tabs.count { it.shown } == 1
                         GroupedRow(
                             R.drawable.ic_tab,
@@ -560,47 +455,6 @@ private fun LazyListScope.section(section: SettingsSection, sections: SettingsSe
     item(key = section.name, contentType = "section") {
         SettingsSectionCard(section, sections, first) { GroupedRows { rows() } }
     }
-}
-
-/** A row that does one thing when tapped. */
-@Composable
-private fun ActionRow(item: SettingItem, first: Boolean = false, onClick: () -> Unit) {
-    val (tile, onTile) = neutralTile()
-    GroupedRow(item.icon, stringResource(item.title), tile = tile, onTile = onTile, modifier = Modifier.foundMark(item), first = first, onClick = onClick)
-}
-
-/** A grant: its icon, title and setting, then [onLabel] with a check while it is on, else a button that opens it. */
-@Composable
-private fun GrantRow(
-    item: SettingItem,
-    @StringRes setting: Int,
-    on: Boolean,
-    @StringRes onLabel: Int,
-    @StringRes action: Int,
-    onAction: () -> Unit,
-    first: Boolean = false,
-) {
-    val colors = MaterialTheme.colorScheme
-    val highlight = LocalBrandColors.current.highlight
-    GroupedRow(
-        item.icon,
-        stringResource(item.title),
-        tile = if (on) colors.surfaceContainerHighest else colors.errorContainer,
-        onTile = if (on) colors.onSurfaceVariant else colors.onErrorContainer,
-        modifier = Modifier.foundMark(item),
-        first = first,
-        supporting = { Text(stringResource(setting)) },
-        trailing = {
-            if (on) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = highlight, modifier = Modifier.size(18.dp))
-                    Text(stringResource(onLabel), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                }
-            } else {
-                LyrifyButton(stringResource(action), onClick = onAction, kind = ButtonKind.GHOST, compact = true)
-            }
-        },
-    )
 }
 
 // Sheets
@@ -716,29 +570,5 @@ private val NotificationButtons.detail: Int
         NotificationButtons.SHUFFLE_REPEAT -> R.string.set_nbtn_shuffle_detail
     }
 
-/** A Library tab's name, for Settings and for the Library itself. */
-@get:StringRes
-val LibraryTab.label: Int
-    get() = when (this) {
-        LibraryTab.SONGS -> R.string.library_tab_songs
-        LibraryTab.ALBUMS -> R.string.library_tab_albums
-        LibraryTab.ARTISTS -> R.string.library_tab_artists
-        LibraryTab.FOLDERS -> R.string.library_tab_folders
-        LibraryTab.PLAYLISTS -> R.string.library_tab_playlists
-        LibraryTab.GENRES -> R.string.library_tab_genres
-        LibraryTab.BOOKS -> R.string.library_tab_books
-    }
-
 @Composable
 private fun crossfadeText(seconds: Int): String = if (seconds == 0) stringResource(R.string.set_crossfade_off) else stringResource(R.string.set_seconds, seconds)
-
-/** The AI download's size and state; null states read as not downloaded yet. */
-@Composable
-private fun aiDownloadText(models: ModelState?): String {
-    val context = LocalContext.current
-    return when (models) {
-        is ModelState.Ready -> stringResource(R.string.ai_models_ready, Formatter.formatShortFileSize(context, models.totalBytes))
-        is ModelState.Downloading -> stringResource(R.string.ai_downloading, Formatter.formatShortFileSize(context, models.doneBytes), Formatter.formatShortFileSize(context, models.totalBytes))
-        else -> stringResource(R.string.set_ai_not_downloaded)
-    }
-}

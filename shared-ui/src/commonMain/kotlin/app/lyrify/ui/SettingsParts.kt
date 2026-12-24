@@ -130,6 +130,13 @@ fun ValueRow(item: SettingItem, value: String, first: Boolean = false, onClick: 
     )
 }
 
+/** A row that does one thing when tapped. */
+@Composable
+fun ActionRow(item: SettingItem, first: Boolean = false, onClick: () -> Unit) {
+    val (tile, onTile) = neutralTile()
+    GroupedRow(item.icon, stringResource(item.title), tile = tile, onTile = onTile, modifier = Modifier.foundMark(item), first = first, onClick = onClick)
+}
+
 /** A row with a switch: one TalkBack stop with its name, its line and its state. */
 @Composable
 fun SwitchRow(

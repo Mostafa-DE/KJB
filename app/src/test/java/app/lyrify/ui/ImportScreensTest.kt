@@ -35,7 +35,7 @@ class ImportScreensTest {
 
     @Test
     fun `Settings, Backup has Import from app under Restore, opening the import`() {
-        val settings = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
+        val settings = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
         val backup = File("src/main/java/app/lyrify/ui/BackupScreens.kt").readText()
 
         val restore = settings.indexOf("SettingItem.RESTORE, onClick = backup.restore")
