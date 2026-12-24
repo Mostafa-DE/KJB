@@ -207,9 +207,12 @@ internal class AvNodeGraph(
 
     override val running: Boolean get() = engine.running
 
-    override fun rest() = Unit
+    override fun rest() = engine.pause()
 
-    override fun release() = Unit
+    override fun release() {
+        slots.indices.forEach(::stop)
+        engine.stop()
+    }
 
     /** Nothing to drop: no decoded buffer is kept here. */
     override fun keepBuffers(paths: Set<String>) = Unit

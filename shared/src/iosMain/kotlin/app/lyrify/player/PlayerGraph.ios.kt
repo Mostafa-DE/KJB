@@ -69,17 +69,19 @@ internal class IosPlayerGraph(
         scope.launch { savePlaces(playing, save = ::savePlace) }
     }
 
-    /** Play or pause; while it plays, the engine is ticked. */
+    /** Play or pause; while it plays, the engine is ticked, and once its last sound is out it rests. */
     fun setPlayWhenReady(play: Boolean) {
         engine.setPlayWhenReady(play)
         // A pause before the first tick is no change of [playing].
         if (!play) return savePlace()
-        if (ticks?.isActive == true) return
+        ticks?.cancel()
         ticks = scope.launch {
             while (engine.playWhenReady) {
                 engine.tick()
                 delay(TICK_MS)
             }
+            delay(engine.restInMs)
+            engine.rest()
         }
     }
 
@@ -89,6 +91,7 @@ internal class IosPlayerGraph(
     /** Its work stopped, the job over once all of it is: for tests, as the process's graph lives as long as KJB. */
     fun close(): Job {
         setPlayWhenReady(false)
+        engine.release()
         return scope.coroutineContext.job.also { it.cancel() }
     }
 

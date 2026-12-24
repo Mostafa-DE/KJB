@@ -121,7 +121,7 @@ private const val END_MARGIN_US: Long = 100_000
  */
 @HiddenFromObjC
 class SlotEngine(
-    private val graph: NodeGraph,
+    private var graph: NodeGraph,
     private val listener: SlotListener,
     private val log: (String) -> Unit = {},
     private val following: () -> Boolean = { false },
@@ -134,7 +134,10 @@ class SlotEngine(
     private var next: Segment? = null
     private var currentIndex = -1
 
-    /** Where the song is while no render places it: paused, or since a seek or a load till the slot renders. */
+    /**
+     * Where the song is while no render places it: paused, since a seek or a load till the slot renders, or, as last heard,
+     * once the phone stopped the graph.
+     */
     private var heldMs = 0L
 
     /** Per slot, when its last play was asked: a render from before it is an older song's. */
@@ -146,6 +149,8 @@ class SlotEngine(
     private var failedInARow = 0
     private var repeat = Repeat.OFF
     private var rate = 1f
+    private var pitch = 1f
+    private var keepPitch = true
 
     /** A next song that could not be opened, and the song playing it was to follow: not opened again till either changes. */
     private var unreadable: Pair<Segment, Projected>? = null
@@ -188,7 +193,8 @@ class SlotEngine(
             entry(::promoteIfStarted)
             val segment = current ?: return heldMs
             val render = rendered(segment) ?: return heldMs
-            return heard(segment, render, graph.pathDelayUs).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / segment.format.sampleRate
+            heldMs = heard(segment, render, graph.pathDelayUs).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / segment.format.sampleRate
+            return heldMs
         }
 
     override fun load(items: List<Projected>, index: Int, positionMs: Long) = entry {
@@ -241,9 +247,10 @@ class SlotEngine(
         if (index != currentIndex || current == null) seek(index, 0)
     }
 
+    /** Play or pause. A Play while asked to play starts a graph that stopped again ([playAgain]). */
     fun setPlayWhenReady(play: Boolean) = entry {
         promoteIfStarted()
-        if (play == playWhenReady) return@entry
+        if (play == playWhenReady) return@entry if (play && !graph.running) playAgain() else Unit
         if (!play) heldMs = positionMs
         playWhenReady = play
         if (play) {
@@ -254,15 +261,42 @@ class SlotEngine(
         }
     }
 
-    fun playAgain() = Unit
+    /**
+     * The song goes on from the place last heard, after the phone stopped the graph (a call, a new output): up to a tick's
+     * time of it is heard twice, none is skipped. Nothing while paused, or once the queue ended.
+     */
+    fun playAgain() = entry {
+        promoteIfStarted()
+        if (!playWhenReady || current == null) return@entry
+        heldMs = positionMs
+        drop()
+        begin()
+    }
 
-    val restInMs: Long get() = 0
+    /** How long after a pause its last sound is out, and [rest] cuts nothing. */
+    val restInMs: Long get() = (graph.pathDelayUs + END_MARGIN_US) / 1000
 
-    fun rest() = Unit
+    /** The graph rests till the next play, unless it is asked to play. */
+    fun rest() {
+        if (!playWhenReady && graph.running) graph.rest()
+    }
 
-    fun replace(graph: NodeGraph) = Unit
+    /** On to a new [graph], the old one released (a media services reset): at the place and speed it had, playing if it was. */
+    fun replace(graph: NodeGraph) = entry {
+        promoteIfStarted()
+        heldMs = positionMs
+        val played = current != null
+        release()
+        this.graph = graph
+        graph.setRate(rate, pitch, keepPitch)
+        if (played) begin()
+    }
 
-    fun release() = Unit
+    /** Stopped for good, its [graph] too. */
+    fun release() {
+        drop()
+        graph.release()
+    }
 
     fun setRepeat(repeat: Repeat) = entry {
         promoteIfStarted()
@@ -274,6 +308,8 @@ class SlotEngine(
     fun setSpeed(speed: Float, pitch: Float, keepPitch: Boolean) = entry {
         promoteIfStarted()
         rate = speed
+        this.pitch = pitch
+        this.keepPitch = keepPitch
         graph.setRate(speed, pitch, keepPitch)
     }
 
@@ -289,6 +325,8 @@ class SlotEngine(
         }
         val segment = current ?: return@entry
         val render = rendered(segment) ?: return@entry
+        // The phone may stop the graph before the next tick.
+        heldMs = positionMs
         failedInARow = 0
         if (heard(segment, render, graph.pathDelayUs + END_MARGIN_US) > segment.format.frames) {
             log("no done for song ${segment.uid}, ended by the tick")

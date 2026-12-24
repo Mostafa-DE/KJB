@@ -684,7 +684,13 @@ class SlotEngineTest {
         engine.rest()
         assertEquals("rest", graph.calls.last())
         engine.setPlayWhenReady(true)
-        assertEquals(listOf("schedule 0 01 from ${frames(176)}", "play 0 now"), graph.calls.dropLast(2).takeLast(2))
+        assertEquals(listOf("rest", "schedule 0 01 from ${175_925L * 48}", "play 0 now"), graph.calls.dropLast(2).takeLast(3))
+
+        // Stopped by the phone: nothing to rest.
+        engine.setPlayWhenReady(false)
+        graph.stopItself()
+        engine.rest()
+        assertEquals(1, graph.calls.count { it == "rest" })
     }
 
     @Test
