@@ -148,6 +148,40 @@ class ReceivedCardTest {
     }
 
     @Test
+    fun aSavedSongTheIphoneCannotPlaySaysSoNeverThatItIsBeingAddedAndAndroidsIsAddedAsBefore() {
+        // The iPhone's library lists no .opus or .ogg, so "adding to your library" would stay for ever.
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        var saved by mutableStateOf(IncomingFile(file.fileId, "f-wren", lantern, file, FileStage.SAVED))
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    override val songFiles = object : SongFilesPort by app.songFiles {
+                        override suspend fun onDisk(path: String) = true
+                    }
+                }
+            }) {
+                Column {
+                    HaveChip(Match.Missing, file = saved.stage to copyWords(CopyState.File(saved), "Wren", wifiOnly = false))
+                    FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(saved), onPlay = {})
+                }
+            }
+        }
+        val adding = "Saved, adding to your library"
+        val cannotPlay = "Saved, but it can't play on this phone"
+        for ((path, words) in listOf(
+            "kjb-docs:/Paper Lantern.opus" to cannotPlay,
+            "kjb-docs:/Paper Lantern.OGG" to cannotPlay,
+            "kjb-docs:/Paper Lantern.mp3" to adding,
+            "/storage/emulated/0/Music/kjb/Paper Lantern.opus" to adding,
+        )) {
+            saved = saved.copy(saved = path)
+            compose.waitForIdle()
+            // The chip and the button.
+            for (text in listOf(adding, cannotPlay)) assertEquals("$path: $text", if (text == words) 2 else 0, compose.onAllNodes(hasText(text)).fetchSemanticsNodes().size)
+        }
+    }
+
+    @Test
     fun aSongSavedAndDeletedSinceOffersGetTheirCopyAndOneStillOnDiskSaysSaved() {
         val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
         val here = File.createTempFile("lantern", ".mp3").apply { deleteOnExit() }
