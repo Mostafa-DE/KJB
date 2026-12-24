@@ -135,4 +135,6 @@
     <string name="lib_leave_selection">Leave selection</string>
     <string name="lib_all">All</string>
     <string name="lib_not_saved">Couldn't save. Try again.</string>
+    <string name="lib_delete">Delete</string>
+    <string name="lib_view_all">View all</string>
 </resources>
