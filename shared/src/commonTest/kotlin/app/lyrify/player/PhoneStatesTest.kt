@@ -46,8 +46,8 @@ class PhoneStatesTest {
         var starts = true
         private var sounds = false
 
-        /** A host's last jobs take this long. */
-        var jobsMs = 0L
+        /** A host's last jobs take this long; null with no Camp. */
+        var jobsMs: Long? = null
 
         override fun front(on: Boolean) {
             front = on
@@ -65,8 +65,9 @@ class PhoneStatesTest {
         }
 
         override suspend fun callOutlived() {
+            val lastMs = jobsMs ?: return
             asked += "last jobs"
-            delay(jobsMs)
+            delay(lastMs)
             asked += "last jobs done"
         }
     }
