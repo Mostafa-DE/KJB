@@ -16,9 +16,9 @@ data class Render(val frame: Long, val nodeFrame: Long, val hostNs: Long)
 
 /**
  * The iPhone's audio graph as [SlotEngine] drives it, on the main thread: two player slots (0 and 1) into one mixer, then
- * the speed unit and the output. AvNodeGraph over AVAudioEngine on the iPhone, a fake in tests. Each slot is connected at
- * its song's format (sample rate and channels), so its player and node time count that song's frames, and a node sample
- * of one slot is mapped onto the other's at the other's rate.
+ * the speed unit and the output. AvNodeGraph over AVAudioEngine on the iPhone, a fake in tests. A slot's player and node
+ * time count its own song's frames, whatever rate the graph connects it at, and a node sample of one slot is mapped onto
+ * the other's at the other's rate.
  */
 interface NodeGraph {
     /** The format of the song at [path]; null when it cannot be read (a file gone or unreadable) or holds no frame. */
