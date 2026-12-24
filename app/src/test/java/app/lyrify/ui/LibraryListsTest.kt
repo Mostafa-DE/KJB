@@ -387,9 +387,9 @@ class LibraryListsTest {
 
     @Test
     fun `no lyrics dot is left in the rows, and no help text explains one`() {
-        val parts = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText()
+        val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryParts.kt").readText()
         assertFalse(parts.contains("LyricsMarkDot"))
-        val strings = File("src/main/res/values").listFiles().orEmpty().filter { it.name.startsWith("strings") }.joinToString("\n") { it.readText() }
+        val strings = listOf("src/main/res/values", "../shared-ui/src/commonMain/composeResources/values").flatMap { File(it).listFiles().orEmpty().toList() }.filter { it.name.startsWith("strings") }.joinToString("\n") { it.readText() }
         // The one dot left in the copy is Android's own "three dots" menu.
         assertFalse(Regex("(?i)\\bdots?\\b").containsMatchIn(strings.replace("tap the three dots", "")))
     }
@@ -418,14 +418,14 @@ class LibraryListsTest {
     @Test
     fun `the length ends the artist's line before the menu, small and on one line, and the artist gives way first so a note fits too (the wiring, read from the source)`() {
         // No Compose renderer on the JVM: the format and the words are the tests above.
-        val row = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("fun SongRow(").substringBefore("\n}\n")
+        val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("fun SongRow(").substringBefore("\n}\n")
         // The length and its words as every row shows them (SongLength, lengthWords: LN2).
         assertTrue(row.contains("null, reason, lengthWords(song.durationMs).ifEmpty { null })"))
         // The artist, the note and the lyrics icon share, in a row of their own, what the length leaves; the artist is cut
         // first, a note never.
         val shrinking = row.substringAfter("Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {").substringBefore("\n                    }\n")
         assertTrue(shrinking.contains("modifier = Modifier.weight(1f, fill = false)"))
-        assertTrue(shrinking.contains("if (note != null) Text(stringResource(R.string.lib_after_dot, note)"))
+        assertTrue(shrinking.contains("if (note != null) Text(stringResource(Res.string.lib_after_dot, note)"))
         assertTrue(shrinking.contains("LyricsIcon(Modifier.padding(start = 6.dp))"))
         assertFalse(row.contains("listOfNotNull(artist, note)"))
         // The length after that row, at the line's end before "⋯", unweighted so it is measured first and never cut: the
@@ -694,8 +694,8 @@ class LibraryListsTest {
     @Test
     fun `album cards carry a tag a device test finds them by, never their album's name`() {
         // UiAutomator sees a Compose test tag only as a resource id, and only where the tree asks for that.
-        val card = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("fun AlbumCard(").substringBefore("\n}\n")
+        val card = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("fun AlbumCard(").substringBefore("\n}\n")
         assertTrue(card.contains(".testTag(ALBUM_CARD_TAG)"))
-        assertTrue(card.contains("testTagsAsResourceId = true"))
+        assertTrue(card.contains("tagsAsResourceIds()"))
     }
 }

@@ -169,7 +169,7 @@ class LibrarySmoothnessTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Kit made-up song 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
         val before = pages
-        val synced = compose.activity.getString(R.string.lib_mark_synced)
+        val synced = sharedWords("lib_mark_synced")
         assertEquals(0, compose.onAllNodesWithContentDescription(synced, substring = true).fetchSemanticsNodes().size)
         // A sweep looks one song up: its row says so, and the page with every other row is left as it was.
         val song = songs.first()

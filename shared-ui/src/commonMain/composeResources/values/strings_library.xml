@@ -51,4 +51,11 @@
     <string name="lib_done">Done</string>
     <string name="lib_move_up">Move up</string>
     <string name="lib_move_down">Move down</string>
+
+    <!-- A song's row -->
+    <string name="lib_after_dot">" · %1$s"</string>
+    <string name="lib_mark_synced">Synced lyrics</string>
+    <string name="lib_mark_plain">Lyrics</string>
+    <string name="lib_playing">Playing</string>
+    <string name="lib_more_for">More for %1$s</string>
 </resources>

@@ -241,7 +241,7 @@ class SongMenuSheetTest {
     }
 
     private fun more(title: String) {
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.lib_more_for, title)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("lib_more_for", title)).performClick()
         compose.waitForIdle()
     }
 

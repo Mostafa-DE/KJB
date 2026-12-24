@@ -212,6 +212,7 @@ fun LazyListScope.songRows(
             selected = song.path in list.selection.paths,
             note = note?.invoke(song),
             reason = reason?.invoke(song),
+            reasonLine = { ReasonLine(it) },
             onTap = { list.tap(song, index) },
             onCheck = { list.check(song) },
             onLongPress = { list.onSelection(SongSelection(setOf(song.path))) },

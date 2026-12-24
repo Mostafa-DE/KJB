@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
@@ -208,6 +209,8 @@ internal actual fun graphemeCut(text: String, max: Int): String {
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = this
+
+internal actual fun SemanticsPropertyReceiver.tagsAsResourceIds() = Unit
 
 /**
  * The back swipe CMP reports on the iPhone, handed to [PredictiveBack]'s collector as Android's PredictiveBackHandler

@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -945,26 +944,6 @@ fun favouritesRow(songs: Int): FavouritesRow = FavouritesRow(
     if (songs > 0) ToolLine.Count(R.plurals.lib_songs, songs) else ToolLine.Text(R.string.lib_none_yet),
     Page.BuiltIn(BuiltInList.FAVOURITES),
 )
-
-/** Whether a song has lyrics, as its row and the Songs filter see it: synced, plain, or none. */
-enum class LyricsMark { SYNCED, PLAIN, NONE }
-
-/** The mark for a song whose ledger status is [status] (null: KJB has not looked it up). */
-fun lyricsMark(status: LyricsStatus?): LyricsMark = when (status) {
-    LyricsStatus.SYNCED, LyricsStatus.EXISTING, LyricsStatus.AI_ALIGNED, LyricsStatus.AI_TRANSCRIBED -> LyricsMark.SYNCED
-    LyricsStatus.PLAIN_ONLY, LyricsStatus.EXISTING_PLAIN -> LyricsMark.PLAIN
-    else -> LyricsMark.NONE
-}
-
-/**
- * What a song's row marks besides its title: the lyrics icon after the artist ([lyrics]: synced or plain, none without
- * lyrics), and the green dot before it for the song [playing] now, which only one row of a list can have.
- */
-@Immutable
-data class RowMarks(val lyrics: LyricsMark, val playing: Boolean)
-
-/** The marks of the row of the song at [path], whose ledger status is [status], while the song at [playingPath] plays. */
-fun rowMarks(status: LyricsStatus?, path: String, playingPath: String?): RowMarks = RowMarks(lyricsMark(status), playing = path == playingPath)
 
 /** Whether a song with [mark] shows under the Songs tab's "Show" filter. */
 fun LyricsFilter.shows(mark: LyricsMark): Boolean = when (this) {

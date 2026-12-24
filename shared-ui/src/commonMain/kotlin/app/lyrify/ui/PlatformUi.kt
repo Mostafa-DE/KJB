@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +73,7 @@ internal enum class Glyph {
     BLUETOOTH, DRAG_INDICATOR, HEADPHONES, LOCAL_FIRE_DEPARTMENT, LOGOUT, PERSON, SKIP_NEXT_FILL, STOP_CIRCLE,
     ADD_REACTION, EXPAND_LESS, EXPAND_MORE, MAIL, SETTINGS,
     ALBUM, CHECK_CIRCLE, EDIT, HISTORY, SWAP_HORIZ, VISIBILITY_OFF, FOLDER_OFF,
-    CHECKLIST, MERGE, PLAYLIST_REMOVE, QUEUE_PLAY_NEXT,
+    CHECKLIST, MERGE, PLAYLIST_REMOVE, QUEUE_PLAY_NEXT, GRAPHIC_EQ,
 }
 
 /**
@@ -186,6 +187,9 @@ internal fun nameScriptOf(letter: String): NameScript {
 @Composable
 @HiddenFromObjC
 expect fun rememberTouchExploring(): Boolean
+
+/** Test tags under this node are resource ids too, as UiAutomator finds them on Android; nothing on the iPhone. */
+internal expect fun SemanticsPropertyReceiver.tagsAsResourceIds()
 
 /** Keeps the system's back gesture off this area, as Android's systemGestureExclusion; nothing on the iPhone. */
 internal expect fun Modifier.systemGestureExclusion(): Modifier

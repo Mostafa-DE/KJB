@@ -1,23 +1,18 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.graphics.RectangleShape
-import app.lyrify.library.SongRef
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,32 +28,48 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.lyrify.R
+import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Artist
 import app.lyrify.library.Playlist
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.check_no_artist
+import app.lyrify.sharedui.lib_after_dot
+import app.lyrify.sharedui.lib_mark_plain
+import app.lyrify.sharedui.lib_mark_synced
+import app.lyrify.sharedui.lib_more_for
+import app.lyrify.sharedui.lib_play
+import app.lyrify.sharedui.lib_playing
+import app.lyrify.sharedui.lib_select
+import app.lyrify.sharedui.lib_view_all
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.stringResource
 
 // What every Library page's list is made of: a song's row, and the tiles, cards and headings.
@@ -71,8 +82,9 @@ import org.jetbrains.compose.resources.stringResource
  * press selects (none without [onLongPress]). Search passes its [shownTitle] with the match highlighted, and for a song
  * found in its lyrics the matching [line] under the artist. While selecting, a tap on the row or on its round check
  * ([onCheck], 48 dp) picks or unpicks it, and a picked row has its own rounded fill ([rowFill]). In a custom order the
- * row starts with its [handle], before the cover, and TalkBack gets the row's [moves]. A suggested song may carry its [reason] in
- * grey under it (suggestions/). The song's length ends the artist's line ([SongLength]).
+ * row starts with its [handle], before the cover, and TalkBack gets the row's [moves]. A suggested song may carry its
+ * [reason] in grey under it, drawn by [reasonLine] (Android's ReasonLine). The song's length ends the artist's line
+ * ([SongLength]).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -92,22 +104,23 @@ fun SongRow(
     shownTitle: AnnotatedString? = null,
     line: AnnotatedString? = null,
     reason: String? = null,
+    reasonLine: @Composable (String) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val title = shownTitle?.text ?: ui.title(song)
-    val artist = song.artist ?: stringResource(R.string.check_no_artist)
+    val artist = song.artist ?: stringResource(Res.string.check_no_artist)
     // Its own status only: a ledger write that leaves it as it was does not draw this row again.
     val status by remember(ui, song) { derivedStateOf { ui.status(song) } }
     val marks = rowMarks(status, song.path, LocalPlayingPath.current)
     val markWords = when (marks.lyrics) {
-        LyricsMark.SYNCED -> stringResource(R.string.lib_mark_synced)
-        LyricsMark.PLAIN -> stringResource(R.string.lib_mark_plain)
+        LyricsMark.SYNCED -> stringResource(Res.string.lib_mark_synced)
+        LyricsMark.PLAIN -> stringResource(Res.string.lib_mark_plain)
         LyricsMark.NONE -> null
     }
     // TalkBack says the length in words, "5 minutes 7 seconds".
-    val description = songRowWords(title, artist, markWords, note, line?.text, if (marks.playing) stringResource(R.string.lib_playing) else null, reason, lengthWords(song.durationMs).ifEmpty { null })
-    val tapLabel = stringResource(if (selecting) R.string.lib_select else R.string.lib_play)
-    val holdLabel = if (onLongPress != null) stringResource(R.string.lib_select) else null
+    val description = songRowWords(title, artist, markWords, note, line?.text, if (marks.playing) stringResource(Res.string.lib_playing) else null, reason, lengthWords(song.durationMs).ifEmpty { null })
+    val tapLabel = stringResource(if (selecting) Res.string.lib_select else Res.string.lib_play)
+    val holdLabel = if (onLongPress != null) stringResource(Res.string.lib_select) else null
     val tap = rememberWaitingTap(onTap)
     val brand = LocalBrandColors.current
     val playing = marks.playing
@@ -147,7 +160,7 @@ fun SongRow(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // The song playing (.srow.playing): the equalizer mark and its title in coral.
                     RowMark(playing, reduced) {
-                        Icon(painterResource(R.drawable.ic_graphic_eq), contentDescription = null, tint = if (selected) brand.onHighlightContainer else brand.highlight, modifier = Modifier.padding(end = 4.dp).size(18.dp))
+                        Icon(painterOf(glyph(Glyph.GRAPHIC_EQ)), contentDescription = null, tint = if (selected) brand.onHighlightContainer else brand.highlight, modifier = Modifier.padding(end = 4.dp).size(18.dp))
                     }
                     Text(
                         shownTitle ?: AnnotatedString(title),
@@ -171,7 +184,7 @@ fun SongRow(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (note != null) Text(stringResource(R.string.lib_after_dot, note), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (note != null) Text(stringResource(Res.string.lib_after_dot, note), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         // A song with lyrics, synced or plain: the lyrics icon right after its artist.
                         if (marks.lyrics != LyricsMark.NONE) LyricsIcon(Modifier.padding(start = 6.dp))
                     }
@@ -180,11 +193,11 @@ fun SongRow(
                 }
                 if (line != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        Icon(painterResource(R.drawable.ic_lyrics), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.padding(top = 2.dp).size(16.dp))
+                        Icon(painterOf(glyph(Glyph.LYRICS)), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.padding(top = 2.dp).size(16.dp))
                         Text(line, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (reason != null) ReasonLine(reason)
+                if (reason != null) reasonLine(reason)
             }
         }
         // Selection starts and ends with "⋯" and the checkbox fading through each other, never swapped at once.
@@ -201,7 +214,7 @@ fun SongRow(
                         .clickable(interactionSource = press, indication = null, onClick = onCheck),
                 ) { LyrifyCheckbox(selected, Modifier.indication(press, PressIndication(CircleShape, 0.9f))) }
             } else {
-                ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.lib_more_for, title), onMore, glass = false, tint = colors.onSurfaceVariant)
+                ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.lib_more_for, title), onMore, glass = false, tint = colors.onSurfaceVariant)
             }
         }
     }
@@ -211,6 +224,7 @@ fun SongRow(
  * What TalkBack says for a song's row: its title, artist, lyrics, note, [length] in words and lyrics line, ([playing]) that
  * it plays, and a suggestion's [reason].
  */
+@HiddenFromObjC
 fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, reason: String? = null, length: String? = null): String =
     listOfNotNull(title, artist, lyrics, note, length, line, playing, reason).joinToString(", ")
 
@@ -218,11 +232,35 @@ fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, 
  * The path of the song KJB's own player has loaded; the shell provides it, so its row shows it playing. A song change
  * redraws the rows that read it, not the whole shell under it (area council u1).
  */
+@HiddenFromObjC
 val LocalPlayingPath = compositionLocalOf<String?> { null }
+
+/** Whether a song has lyrics, as its row and the Songs filter see it: synced, plain, or none. */
+@HiddenFromObjC
+enum class LyricsMark { SYNCED, PLAIN, NONE }
+
+/** The mark for a song whose ledger status is [status] (null: KJB has not looked it up). */
+@HiddenFromObjC
+fun lyricsMark(status: LyricsStatus?): LyricsMark = when (status) {
+    LyricsStatus.SYNCED, LyricsStatus.EXISTING, LyricsStatus.AI_ALIGNED, LyricsStatus.AI_TRANSCRIBED -> LyricsMark.SYNCED
+    LyricsStatus.PLAIN_ONLY, LyricsStatus.EXISTING_PLAIN -> LyricsMark.PLAIN
+    else -> LyricsMark.NONE
+}
+
+/**
+ * What a song's row marks besides its title: the lyrics icon after the artist ([lyrics]: synced or plain, none without
+ * lyrics), and the green dot before it for the song [playing] now, which only one row of a list can have.
+ */
+@HiddenFromObjC
+@Immutable
+data class RowMarks(val lyrics: LyricsMark, val playing: Boolean)
+
+/** The marks of the row of the song at [path], whose ledger status is [status], while the song at [playingPath] plays. */
+@HiddenFromObjC
+fun rowMarks(status: LyricsStatus?, path: String, playingPath: String?): RowMarks = RowMarks(lyricsMark(status), playing = path == playingPath)
 
 /** A selected row's fill: the brand's container at 62% (.srow.sel). */
 private const val SELECTED_ALPHA = 0.62f
-
 
 /** A mark of the song playing that fades and slides in and out beside the words, never appearing at once. */
 @Composable
@@ -240,20 +278,21 @@ private fun PlayingDot(modifier: Modifier) {
 /** The lyrics icon after a song's artist, in the secondary ink. Decorative: the row says "Synced lyrics" or "Lyrics". */
 @Composable
 fun LyricsIcon(modifier: Modifier = Modifier) {
-    Icon(painterResource(R.drawable.ic_lyrics), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier.size(15.dp))
+    Icon(painterOf(glyph(Glyph.LYRICS)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier.size(15.dp))
 }
 
 /** "New playlist", "New queue": a row with a plus tile and a coral title. */
 @Composable
 fun NewRow(title: String, onClick: () -> Unit) {
     val brand = LocalBrandColors.current
-    NavRow(title = title, sub = null, titleColor = brand.highlight, lead = { Tile(R.drawable.ic_add, MaterialTheme.colorScheme.surfaceContainerHigh, brand.highlight) }, trailing = null, onClick = onClick)
+    NavRow(title = title, sub = null, titleColor = brand.highlight, lead = { Tile(glyph(Glyph.ADD), MaterialTheme.colorScheme.surfaceContainerHigh, brand.highlight) }, trailing = null, onClick = onClick)
 }
 
 /**
  * The covers of a list's mosaic (the prototype's .mosaic): the first song of each folder (an album, mostly), the first
  * four; two or three fill the four places in turn; one stays a single cover.
  */
+@HiddenFromObjC
 fun mosaicCovers(songs: List<SongRef>): List<SongRef> {
     val firsts = songs.distinctBy { it.path.substringBeforeLast('/') }.take(MOSAIC)
     return if (firsts.size in 2 until MOSAIC) List(MOSAIC) { firsts[it % firsts.size] } else firsts
@@ -274,7 +313,7 @@ fun MosaicTile(songs: List<SongRef>, size: Dp = 48.dp, corner: Dp = if (size > 6
     val covers = remember(songs) { mosaicCovers(songs) }
     val shape = RoundedCornerShape(corner)
     when (covers.size) {
-        0 -> Tile(R.drawable.ic_queue_music, size = size, corner = corner)
+        0 -> Tile(glyph(Glyph.QUEUE_MUSIC), size = size, corner = corner)
         1 -> covers.single().let { SongCover(SongArt(it.path, it.mediaStoreId), size = size, shape = shape) }
         else -> Column(Modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
             covers.chunked(2).forEach { pair ->
@@ -315,7 +354,7 @@ fun AlbumCard(title: String, sub: String?, cover: Song?, modifier: Modifier = Mo
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = words
-                testTagsAsResourceId = true
+                tagsAsResourceIds()
             }
             .testTag(ALBUM_CARD_TAG)
             .padding(bottom = 8.dp),
@@ -328,6 +367,7 @@ fun AlbumCard(title: String, sub: String?, cover: Song?, modifier: Modifier = Mo
 }
 
 /** An album card's test tag. */
+@HiddenFromObjC
 const val ALBUM_CARD_TAG: String = "album card"
 
 /** An album card's title (.acard .at, 15/20 medium) and line (.aa, 13/18). */
@@ -354,7 +394,7 @@ fun ListHeading(title: String, count: Int? = null, top: Dp = 8.dp, height: Dp = 
             )
         }
         Box(Modifier.weight(1f))
-        if (onViewAll != null) LyrifyButton(stringResource(R.string.lib_view_all), onViewAll, kind = ButtonKind.GHOST, compact = true)
+        if (onViewAll != null) LyrifyButton(stringResource(Res.string.lib_view_all), onViewAll, kind = ButtonKind.GHOST, compact = true)
     }
 }
 

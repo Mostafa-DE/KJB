@@ -39,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
@@ -196,6 +198,7 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.MERGE -> R.drawable.ic_merge
     Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
     Glyph.QUEUE_PLAY_NEXT -> R.drawable.ic_queue_play_next
+    Glyph.GRAPHIC_EQ -> R.drawable.ic_graphic_eq
 }
 
 @Composable
@@ -309,6 +312,10 @@ actual fun rememberTouchExploring(): Boolean {
 }
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = excludeSystemGesture()
+
+internal actual fun SemanticsPropertyReceiver.tagsAsResourceIds() {
+    testTagsAsResourceId = true
+}
 
 @Composable
 internal actual fun SheetWindowExit() {

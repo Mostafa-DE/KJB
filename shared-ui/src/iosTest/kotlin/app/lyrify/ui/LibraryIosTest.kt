@@ -28,10 +28,13 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.ListSort
+import app.lyrify.settings.Settings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
 import kotlin.test.AfterTest
@@ -186,5 +189,26 @@ class LibraryIosTest {
         onNodeWithText("Oldest first").performClick()
         waitForIdle()
         assertEquals(ListSort(SortSongs.RECENTLY_ADDED, reversed = true), sort)
+    }
+
+    @Test
+    fun aSongsRowSaysItsLyricsAndLengthAndATapOnMoreOpensItsMenu() = runComposeUiTest {
+        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        val entry = LedgerEntry("Music/tide.mp3", "Made-up Tide", "Wren", durationMs = 200_000, status = LyricsStatus.SYNCED, updatedAt = 0)
+        var menus = 0
+        coverPort = IosCovers
+        setContent {
+            val ledger = remember { mutableStateOf(LedgerState(mapOf(entry.path to entry))) }
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph, LocalLedger provides ledger) {
+                LyrifyTheme {
+                    val ui = remember { LibraryUi(LibraryState.Loading, Settings(), PlaylistsState(), ledger) }
+                    SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = { menus++ })
+                }
+            }
+        }
+        onNodeWithContentDescription("Made-up Tide, Wren, Synced lyrics, 3 minutes 20 seconds").assertExists()
+        onNodeWithContentDescription("More for Made-up Tide").performClick()
+        waitForIdle()
+        assertEquals(1, menus)
     }
 }
