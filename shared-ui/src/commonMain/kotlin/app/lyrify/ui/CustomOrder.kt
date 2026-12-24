@@ -69,8 +69,6 @@ import app.lyrify.library.songOrder
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.ListSort
 import app.lyrify.settings.SongList
-import app.lyrify.settings.SortAlbums
-import app.lyrify.settings.SortArtists
 import app.lyrify.settings.SortSongs
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.lib_after
