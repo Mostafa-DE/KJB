@@ -140,7 +140,6 @@ private fun QueueBook.openedAsBook(queue: Queue, library: Library?, state: BookS
 fun QueueBook.resumeAsBook(queueId: String, library: Library?, state: BookState, copyOf: (SongRef) -> Song?, now: Long): Switched =
     queue(queueId)?.let { openedAsBook(it, library, state, copyOf, now) } ?: asBook(resume(queueId, now), library, state, now)
 
-
 /**
  * `books.json` with the place of the book [queues] play now kept as its own, at [now]: what an "Opened file" queue that
  * became the book ([openedAsBook]) brings, so the Books tab's Continue and the next start go on from there. Unchanged
