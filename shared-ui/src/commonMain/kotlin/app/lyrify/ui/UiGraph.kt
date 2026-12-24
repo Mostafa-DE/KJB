@@ -64,9 +64,11 @@ interface UiGraph {
     val plays: PlaysQuery
     val playsWritten: StateFlow<Int>
 
-    /** Search: what it searched before, the songs it finds by their lyrics, and that it looks at their lyrics again soon. */
+    /** Search: what was searched before, and the songs it finds by their lyrics. */
     val recentSearches: RecentSearches
     val lyricsSearch: LyricsSearch
+
+    /** Has [lyricsSearch] read the lyrics that changed, soon: Search opened, or lyrics were written or removed. */
     fun refreshLyrics()
 
     /** What the user does besides playing, noted for Insights and Suggestions. */
@@ -272,7 +274,7 @@ data class UiFeatures(
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played. */
     val playCounts: Boolean,
-    /** Search finds songs by their lyrics: off on the iPhone till its lyrics index (I4f). */
+    /** [UiGraph.lyricsSearch] finds songs, so the two go together: off on the iPhone till its lyrics index (I4f). */
     val lyricsSearch: Boolean,
     /** The song sheet, Add to and a selection's verbs: off on the iPhone till U4c brings them. */
     val songSheets: Boolean,

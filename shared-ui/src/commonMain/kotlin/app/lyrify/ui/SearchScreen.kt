@@ -424,13 +424,13 @@ private suspend fun lyricSongs(graph: UiGraph, query: String): List<Song> {
  */
 private suspend fun listRows(library: Library, playlists: PlaylistsState, names: Map<BuiltInList, String>, graph: UiGraph, settings: LibrarySettings): List<ListRow> =
     withContext(Dispatchers.Default) {
-        val counts = mapOf(
-            BuiltInList.FAVOURITES to library.listed(playlists.favouriteSongs).size,
-            BuiltInList.MOST_PLAYED to mostPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
-            BuiltInList.RECENTLY_PLAYED to recentlyPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
-            BuiltInList.RECENTLY_ADDED to recentlyAdded(library, sinceOf(settings.periodOf(SongList.RECENTLY_ADDED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
-            BuiltInList.NOT_PLAYED to notPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size,
-        )
+        fun count(list: BuiltInList): Int = when (list) {
+            BuiltInList.FAVOURITES -> library.listed(playlists.favouriteSongs).size
+            BuiltInList.MOST_PLAYED -> mostPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+            BuiltInList.RECENTLY_PLAYED -> recentlyPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+            BuiltInList.RECENTLY_ADDED -> recentlyAdded(library, sinceOf(settings.periodOf(SongList.RECENTLY_ADDED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+            BuiltInList.NOT_PLAYED -> notPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+        }
         val icons = mapOf(
             BuiltInList.FAVOURITES to glyph(Glyph.QUEUE_MUSIC),
             BuiltInList.MOST_PLAYED to glyph(Glyph.BAR_CHART),
@@ -438,7 +438,7 @@ private suspend fun listRows(library: Library, playlists: PlaylistsState, names:
             BuiltInList.RECENTLY_ADDED to glyph(Glyph.SCHEDULE),
             BuiltInList.NOT_PLAYED to glyph(Glyph.TIMER_OFF),
         )
-        BuiltInList.entries.filter { graph.features.playCounts || it !in LISTS_BY_PLAYS }.map { ListRow(Page.BuiltIn(it), names.getValue(it), counts.getValue(it), icons.getValue(it)) } +
+        BuiltInList.entries.filter { graph.features.playCounts || it !in LISTS_BY_PLAYS }.map { ListRow(Page.BuiltIn(it), names.getValue(it), count(it), icons.getValue(it)) } +
             playlists.playlists.map { ListRow(Page.Playlist(it.id), it.name, library.listed(it.songs).size, glyph(Glyph.QUEUE_MUSIC)) }
     }
 
@@ -462,7 +462,7 @@ private fun rememberPlay(onCommit: (Target) -> Unit): (SearchResults, Song) -> U
 
 /**
  * [group]'s rows: songs are the library's song rows (a tap plays from the results' queue, "⋯" opens the song sheet,
- * [onMore]), anything else opens its page.
+ * [onMore], and is not there without it), anything else opens its page.
  */
 private fun LazyListScope.resultRows(
     results: SearchResults,
