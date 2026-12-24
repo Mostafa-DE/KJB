@@ -123,10 +123,11 @@ class HuddleGraphIosTest {
         val first = graph()
         first.answer(answer.song, answer.path, answer.yes)
         assertEquals(listOf(answer), withTimeoutOrNull(5.seconds) { first.answers.kept.first { it.isNotEmpty() } })
+        // It shows before it is written, and close() drops a write not done.
+        assertTrue(mainUntil { FileSystem.SYSTEM.exists(folder / "datastore" / "card-answers.json") }, "written")
         first.close()
 
         assertEquals(listOf(answer), graph().answers.kept.first())
-        assertTrue(FileSystem.SYSTEM.exists(folder / "datastore" / "card-answers.json"))
     }
 
     @OptIn(ExperimentalForeignApi::class)
