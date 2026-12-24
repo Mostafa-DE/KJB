@@ -52,7 +52,10 @@ class PhoneStatesTest {
         player = engine::setPlayWhenReady,
         rebuild = {
             rebuilt++
-            engine.replace(SlotEngineTest.FakeNodeGraph().apply { formats += graph.formats })
+            engine.replace(SlotEngineTest.FakeNodeGraph().apply {
+                formats += graph.formats
+                running = false
+            })
         },
         refused = { refusals++ },
         nowMs = { time.testScheduler.currentTime },
@@ -318,6 +321,29 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `headphones out after several notices of one configuration change stays silent`() {
+        playing()
+        configurationChanges()
+        after(100)
+        states.configurationChanged()
+        states.outputChanged(lost = true)
+        after(1_000)
+        assertPaused(PausedBy.USER)
+        assertEquals(emptyList(), starts)
+        assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `a configuration change that stopped nothing asks for nothing in the background`() {
+        playing()
+        states.inFront(false)
+        states.configurationChanged()
+        after(1_000)
+        assertEquals(emptyList(), asked)
+        assertEquals(emptyList(), starts)
+    }
+
+    @Test
     fun `a call or headphones out before or after a configuration change never lets it start`() {
         val held: List<Pair<() -> Unit, Boolean>> = listOf(
             { call() } to true,
@@ -470,19 +496,26 @@ class PhoneStatesTest {
 
     @Test
     fun `a call in the background pauses for the phone before the task runs out and its end still plays on`() {
-        playing()
-        states.inFront(false)
-        call()
-        assertEquals(listOf("task begins"), asked)
-        after(10_000)
-        assertTrue(states.suppressed)
-        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
-        after(1_000)
-        assertPaused(PausedBy.PHONE)
-        assertEquals("task ends", asked.last())
-        callEnds()
-        assertEquals(listOf(startAt(100_000)), starts)
-        assertEquals(1, asked.count { it == "task begins" })
+        // KJB left the front before the call, or in it.
+        for (first in listOf(true, false)) {
+            states.inFront(true)
+            phone.taskLeftMs = 30_000
+            playing()
+            if (first) states.inFront(false)
+            call()
+            if (!first) states.inFront(false)
+            assertEquals(listOf("task begins"), asked)
+            after(10_000)
+            assertTrue(states.suppressed)
+            phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+            after(1_000)
+            assertPaused(PausedBy.PHONE)
+            // The call has the session: none is given back.
+            assertEquals(listOf("task begins", "task ends"), asked)
+            callEnds()
+            assertEquals(listOf(startAt(100_000)), starts)
+            assertEquals(1, asked.count { it == "task begins" })
+        }
     }
 
     @Test

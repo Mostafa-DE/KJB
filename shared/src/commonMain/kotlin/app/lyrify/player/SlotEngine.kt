@@ -443,6 +443,8 @@ class SlotEngine(
         val segment = Segment(0, item.uid, item.song.path, format, (heldMs * format.sampleRate / 1000).coerceIn(0, format.frames))
         current = segment
         if (segment.fromFrame == format.frames) return ended(segment)
+        // Till [playAgain]: no render from before places it.
+        if (suppressed) return playedAtNs.set(0, graph.nowNs)
         graph.setGain(0, volume)
         graph.schedule(0, segment.path, segment.fromFrame) { entry { ended(segment) } }
         play(0, null)
@@ -461,7 +463,7 @@ class SlotEngine(
      */
     private fun lookAhead() {
         val segment = current ?: return
-        if (next != null) return
+        if (next != null || suppressed) return
         val at = nextIndex().takeIf { it >= 0 } ?: return
         val render = rendered(segment) ?: Render(0, startNode[segment.slot], 0)
         val sampleRate = segment.format.sampleRate
