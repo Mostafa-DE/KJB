@@ -7,10 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.data.LedgerState
 import app.lyrify.settings.DockTab
@@ -47,6 +49,10 @@ class LibraryIosTest {
         onNodeWithContentDescription("Remove feat.").performClick()
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Remove feat.").fetchSemanticsNodes().isEmpty() }
         onNodeWithContentDescription("Remove ft.").assertExists()
+        // The names never split, last on the page, with the merge icon.
+        onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        waitForIdle()
+        onNodeWithContentDescription("Remove AC/DC").assertExists()
     }
 
     @Test
