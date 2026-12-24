@@ -388,6 +388,8 @@ class LibrarySmoothnessTest {
         assertEquals(LibrarySettings(listSorts = mapOf(year)), read)
     }
 
+    // With plays off the page's key and the store's are the same: which of them is written is
+    // aSortPickedAndTurnedRoundBeforeThePageShowsItKeepsThePick's.
     @Test
     fun turningATabsDefaultSortRoundWherePlaysAreNotKeptStoresThatSort() {
         val stored = MutableStateFlow(sortedByPlays)
@@ -519,6 +521,23 @@ class LibrarySmoothnessTest {
         openSortSheet("Sort by File name")
         compose.onNode(hasText("File name") and isSelected()).performClick()
         compose.waitUntil(10_000) { stored.value.library.listSorts[SongList.FOLDER] == ListSort(SortSongs.FILE_NAME) }
+    }
+
+    @Test
+    fun aTapOnASongPagesChosenSortOrWayLeavesTheSettingsAsTheyAre() {
+        val stored = MutableStateFlow(Settings())
+        val graph = phoneOf(Library.of(songs, Settings()), stored, stored, playCounts = true)
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { CollectionPage(Page.Folder("Music/KJB test/Made up")) } }
+        }
+        openSortSheet("Sort by File name")
+        listOf("File name", "A to Z").forEach { chosen ->
+            compose.onNode(hasText(chosen) and isSelected()).performClick()
+            compose.waitForIdle()
+            assertEquals(chosen, Settings(), stored.value)
+        }
+        compose.onAllNodesWithText("Z to A").onFirst().performClick()
+        compose.waitUntil(10_000) { stored.value.library.listSorts[SongList.FOLDER] == ListSort(SortSongs.FILE_NAME, reversed = true) }
     }
 
     /** Taps the sort chip that says [chip], the one on the screen: a header measures its chip twice, and a pager places its neighbour's. */
