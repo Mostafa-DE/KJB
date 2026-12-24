@@ -366,6 +366,17 @@ class SlotFollowTest {
     }
 
     @Test
+    fun `a start's own time to its sound is what the next one leads by once the speaker takes longer`() = runTest {
+        val kit = listening()
+        assertEquals(40L, kit.follower.leadMs(CampSeek.START), "the put-on's")
+        kit.graph.pathDelayUs = 90_000
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        wait(12_000)
+        assertEquals(refs[1].path, kit.playing)
+        assertTrue(kit.follower.leadMs(CampSeek.START) in 90..110, "${kit.follower.leadMs(CampSeek.START)} ms")
+    }
+
+    @Test
     fun `a member's iPhone whose sound the phone keeps asks each turn and is in step once it is free`() = runTest {
         val kit = IPhone(this, camped(own = setOf("kit"))).also { it.free = false }
         kit.follows()
