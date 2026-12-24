@@ -1,14 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.activity.compose.BackHandler
-import app.lyrify.library.LibraryState
-import app.lyrify.library.LibraryGraph
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -25,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -55,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameMillis
@@ -86,7 +81,6 @@ import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.relocation.bringIntoView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -101,16 +95,39 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
-import app.lyrify.R
+import app.lyrify.library.LibraryState
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.ob_skip_tour
+import app.lyrify.sharedui.step_count
+import app.lyrify.sharedui.tour_back
+import app.lyrify.sharedui.tour_done
+import app.lyrify.sharedui.tour_lyrics_body
+import app.lyrify.sharedui.tour_lyrics_title
+import app.lyrify.sharedui.tour_next
+import app.lyrify.sharedui.tour_play_body
+import app.lyrify.sharedui.tour_play_title
+import app.lyrify.sharedui.tour_search_body
+import app.lyrify.sharedui.tour_search_title
+import app.lyrify.sharedui.tour_skip
+import app.lyrify.sharedui.tour_tabs_body
+import app.lyrify.sharedui.tour_tabs_title
+import app.lyrify.sharedui.tour_tools_body
+import app.lyrify.sharedui.tour_tools_title
+import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 // The tour's rules, pure so they are tested on the JVM
 
@@ -118,25 +135,29 @@ import kotlin.math.roundToInt
  * The tour's stops in order. [step] is the number on the card ("2 of 5"): Play a song has two stops, a song and then
  * the Now bar. The cut-out is the target grown by [grow] dp, its corners [corner] dp ([PILL]: round ends).
  */
-enum class TourStop(val step: Int, @StringRes val title: Int, @StringRes val body: Int, val grow: Int, val corner: Int) {
-    TABS(1, R.string.tour_tabs_title, R.string.tour_tabs_body, grow = 0, corner = 24),
-    SONG(2, R.string.tour_play_title, R.string.tour_play_body, grow = 0, corner = 18),
-    NOW_BAR(2, R.string.tour_play_title, R.string.tour_play_body, grow = 4, corner = PILL),
-    LYRICS(3, R.string.tour_lyrics_title, R.string.tour_lyrics_body, grow = 4, corner = 32),
-    SEARCH(4, R.string.tour_search_title, R.string.tour_search_body, grow = 4, corner = 22),
-    TOOLS(5, R.string.tour_tools_title, R.string.tour_tools_body, grow = 4, corner = 22),
+@HiddenFromObjC
+enum class TourStop(val step: Int, val title: StringResource, val body: StringResource, val grow: Int, val corner: Int) {
+    TABS(1, Res.string.tour_tabs_title, Res.string.tour_tabs_body, grow = 0, corner = 24),
+    SONG(2, Res.string.tour_play_title, Res.string.tour_play_body, grow = 0, corner = 18),
+    NOW_BAR(2, Res.string.tour_play_title, Res.string.tour_play_body, grow = 4, corner = PILL),
+    LYRICS(3, Res.string.tour_lyrics_title, Res.string.tour_lyrics_body, grow = 4, corner = 32),
+    SEARCH(4, Res.string.tour_search_title, Res.string.tour_search_body, grow = 4, corner = 22),
+    TOOLS(5, Res.string.tour_tools_title, Res.string.tour_tools_body, grow = 4, corner = 22),
 }
 
 /** The tour's steps, when all of them apply. */
+@HiddenFromObjC
 const val TOUR_STEPS: Int = 5
 
 /** A corner as round as the cut-out allows. */
+@HiddenFromObjC
 const val PILL: Int = Int.MAX_VALUE
 
 /**
  * The stops that apply on this phone, decided when the tour starts so the count never jumps: Play a song when the library
  * has [songs] (its song) or a Now bar shows ([bar]), and Synced lyrics only when KJB's player has a song ([ownSong]).
  */
+@HiddenFromObjC
 fun tourPlan(songs: Boolean, bar: Boolean, ownSong: Boolean): List<TourStop> = TourStop.entries.filter {
     when (it) {
         TourStop.TABS, TourStop.SEARCH, TourStop.TOOLS -> true
@@ -150,6 +171,7 @@ fun tourPlan(songs: Boolean, bar: Boolean, ownSong: Boolean): List<TourStop> = T
  * Where the tour is: the [stop] shown, and whether it got there going [forward], so a stop that can't show is passed the
  * same way, among the stops of its [plan].
  */
+@HiddenFromObjC
 @Immutable
 data class TourState(val stop: TourStop = TourStop.TABS, val forward: Boolean = true, val plan: List<TourStop> = TourStop.entries) {
     /** The step's number among the steps that apply: "2 of 4". */
@@ -179,6 +201,7 @@ data class TourState(val stop: TourStop = TourStop.TABS, val forward: Boolean = 
  * (finished, skipped, or declined on the first run's last screen), so it does not open by itself again. Kept across a
  * turn of the phone and process death ([Saver]).
  */
+@HiddenFromObjC
 @Stable
 class Tour(state: TourState? = null, ended: Boolean = false) {
     var state: TourState? by mutableStateOf(state)
@@ -244,6 +267,7 @@ class Tour(state: TourState? = null, ended: Boolean = false) {
 }
 
 /** The app's [Tour]; null outside the shell (tests, previews), where targets mark nothing. */
+@HiddenFromObjC
 val LocalTour = staticCompositionLocalOf<Tour?> { null }
 
 /**
@@ -251,9 +275,11 @@ val LocalTour = staticCompositionLocalOf<Tour?> { null }
  * phone updated from an earlier version), once the library has been read ([libraryRead]), so there is something real to
  * point at; not again once it [ended] in this session, nor while it is [showing].
  */
+@HiddenFromObjC
 fun tourStarts(seen: Boolean, ended: Boolean, showing: Boolean, libraryRead: Boolean): Boolean = !seen && !ended && !showing && libraryRead
 
 /** Whether a stop can look for its control yet: [GO], [WAIT] (what it needs may still come), or [PASS] (it won't). */
+@HiddenFromObjC
 enum class Ready { GO, WAIT, PASS }
 
 /**
@@ -261,6 +287,7 @@ enum class Ready { GO, WAIT, PASS }
  * the song was played; the Now bar needs a bar ([bar]), which comes only once a song was [played] in the tour. Each waits
  * at most [ARRIVE_WAIT_MS] ([waitedMs] so far).
  */
+@HiddenFromObjC
 fun stopReady(stop: TourStop, ownSong: Boolean, bar: Boolean, played: Boolean, waitedMs: Long): Ready {
     val late = if (waitedMs > ARRIVE_WAIT_MS) Ready.PASS else Ready.WAIT
     return when (stop) {
@@ -275,6 +302,7 @@ fun stopReady(stop: TourStop, ownSong: Boolean, bar: Boolean, played: Boolean, w
 }
 
 /** What a stop does on its way to its control ([arriveStep]): wait for the shell, move it there, or look for the control. */
+@HiddenFromObjC
 enum class Arrive { WAIT, MOVE, LOOK }
 
 /**
@@ -284,6 +312,7 @@ enum class Arrive { WAIT, MOVE, LOOK }
  * the layer rests again, on the page it moved to. A layer that does not rest holds it at most [SETTLE_WAIT_MS]
  * ([waitedMs]).
  */
+@HiddenFromObjC
 fun arriveStep(settled: Boolean, moved: Boolean, waitedMs: Long): Arrive = when {
     !settled && waitedMs <= SETTLE_WAIT_MS -> Arrive.WAIT
     !moved -> Arrive.MOVE
@@ -291,15 +320,18 @@ fun arriveStep(settled: Boolean, moved: Boolean, waitedMs: Long): Arrive = when 
 }
 
 /** A page layer that does not come to rest holds a stop at most this long. */
+@HiddenFromObjC
 const val SETTLE_WAIT_MS: Long = 1_000
 
 /** What the tour does with a stop's target: show it, scroll it into view first, or pass the stop. */
+@HiddenFromObjC
 enum class Aim { SHOW, SCROLL, PASS }
 
 /**
  * A target's [bounds] whole inside [room]: shown. Not whole yet: scrolled into view once; still not whole after that
  * ([scrolled]), or not there at all: the stop is passed. A card never points at nothing.
  */
+@HiddenFromObjC
 fun aim(bounds: Rect?, room: Rect, scrolled: Boolean): Aim = when {
     bounds == null || bounds.width <= 0f || bounds.height <= 0f -> Aim.PASS
     room.holds(bounds) -> Aim.SHOW
@@ -313,6 +345,7 @@ fun aim(bounds: Rect?, room: Rect, scrolled: Boolean): Aim = when {
  * bar and the dock on a small phone or with large text, or further down its list), the nearest above or below the room,
  * in its column; never a row beside it (another page of Library's tabs).
  */
+@HiddenFromObjC
 fun <T> pickTarget(marks: List<T>, room: Rect, nearby: Boolean = false, bounds: (T) -> Rect): T? =
     marks.filter { room.holds(bounds(it)) }.minByOrNull { bounds(it).top }
         ?: marks.filter { bounds(it).overlaps(room) }.minByOrNull { bounds(it).top }
@@ -331,6 +364,7 @@ private const val EPSILON = 1f
  * Where a stop's target has to be whole: a song between the bottom of Library's tabs ([tabsBottom]) and the top of the
  * Now bar and the dock ([chromeTop]), which cover the list's ends; anything else anywhere in the [window].
  */
+@HiddenFromObjC
 fun targetRoom(stop: TourStop, window: Rect, tabsBottom: Float?, chromeTop: Float?): Rect =
     if (stop == TourStop.SONG) Rect(window.left, tabsBottom ?: window.top, window.right, chromeTop ?: window.bottom) else window
 
@@ -339,6 +373,7 @@ fun targetRoom(stop: TourStop, window: Rect, tabsBottom: Float?, chromeTop: Floa
  * target or above it, never over it. [compact]: neither side has room for the whole card (a short screen, very large
  * text), so it keeps to one row of buttons on the larger side, [short] px less than it would like.
  */
+@HiddenFromObjC
 @Immutable
 data class CardRoom(val x: Float, val width: Float, val maxHeight: Float, val below: Boolean, val compact: Boolean = false, val short: Float = 0f)
 
@@ -348,6 +383,7 @@ data class CardRoom(val x: Float, val width: Float, val maxHeight: Float, val be
  * [narrowMax] wide, centred on the target and [edge] from the sides; with large text ([wide]) the area's width less
  * [wideEdge] each side.
  */
+@HiddenFromObjC
 fun cardRoom(
     target: Rect?,
     area: Rect,
@@ -378,6 +414,7 @@ fun cardRoom(
 }
 
 /** The card's top once it is measured [height] tall in [room]: beside the target, or in the middle while there is none. */
+@HiddenFromObjC
 fun cardTop(room: CardRoom, target: Rect?, area: Rect, gap: Float, height: Float): Float = when {
     target == null -> (area.center.y - height / 2).coerceIn(area.top, max(area.top, area.bottom - height))
     room.below -> target.bottom + gap
@@ -385,9 +422,11 @@ fun cardTop(room: CardRoom, target: Rect?, area: Rect, gap: Float, height: Float
 }
 
 /** The card's share of the area at most. */
+@HiddenFromObjC
 const val MAX_CARD_SHARE: Float = 0.6f
 
 /** The dock tab a stop points at, if any. */
+@HiddenFromObjC
 fun dockStop(tab: DockTab): TourStop? = when (tab) {
     DockTab.SEARCH -> TourStop.SEARCH
     DockTab.TOOLS -> TourStop.TOOLS
@@ -401,6 +440,7 @@ fun dockStop(tab: DockTab): TourStop? = when (tab) {
  * points here, a tap on the cut-out does what a tap on the control does ([onTap], spoken as [label]): a song plays, the
  * bar opens the player. It only registers the control with the shell's [Tour]; nothing is measured until the tour shows.
  */
+@HiddenFromObjC
 fun Modifier.tourTarget(stop: TourStop?, label: String? = null, onTap: (() -> Unit)? = null): Modifier =
     if (stop == null) this else this then TourTargetElement(stop, label, onTap)
 
@@ -408,6 +448,7 @@ fun Modifier.tourTarget(stop: TourStop?, label: String? = null, onTap: (() -> Un
  * Marks the bottom chrome (the bar), which covers a list's end: a song the tour points at stays above it, whatever items
  * the bar holds. Never a stop of its own.
  */
+@HiddenFromObjC
 fun Modifier.tourChrome(): Modifier = this then TourTargetElement(null, null, null)
 
 private data class TourTargetElement(val stop: TourStop?, val label: String?, val onTap: (() -> Unit)?) : ModifierNodeElement<TourTargetNode>() {
@@ -424,6 +465,7 @@ private data class TourTargetElement(val stop: TourStop?, val label: String?, va
  * A marked control from its first placement until it is detached: where it is now, and a way to bring it into view.
  * Without a [stop] it is the bottom chrome ([tourChrome]).
  */
+@HiddenFromObjC
 class TourTargetNode internal constructor(var stop: TourStop?, var label: String?, var onTap: (() -> Unit)?) :
     Modifier.Node(),
     CompositionLocalConsumerModifierNode,
@@ -454,6 +496,7 @@ class TourTargetNode internal constructor(var stop: TourStop?, var label: String
 }
 
 /** The marked controls while they are attached. Main thread only, read once a frame while the tour shows. */
+@HiddenFromObjC
 class TourTargets {
     private val nodes = mutableListOf<TourTargetNode>()
 
@@ -465,10 +508,10 @@ class TourTargets {
         nodes -= node
     }
 
-    internal fun of(stop: TourStop): List<TourTargetNode> = nodes.filter { it.stop == stop }
+    fun of(stop: TourStop): List<TourTargetNode> = nodes.filter { it.stop == stop }
 
     /** The bottom chrome's marks ([tourChrome]). */
-    internal fun chrome(): List<TourTargetNode> = nodes.filter { it.stop == null }
+    fun chrome(): List<TourTargetNode> = nodes.filter { it.stop == null }
 }
 
 // The tour over the shell
@@ -499,8 +542,7 @@ fun TourHost(content: @Composable () -> Unit) {
  */
 @Composable
 fun TourShell(nav: Navigator, bar: NowBarShows, settled: () -> PageLayer?) {
-    val context = LocalContext.current
-    val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
+    val library by LocalUiGraph.current.library.collectAsStateWithLifecycle()
     TourShell(nav, songs = (library as? LibraryState.Ready)?.library?.songs?.isNotEmpty() == true, bar = bar != NowBarShows.Hidden, ownSong = bar is NowBarShows.Own, settled = settled)
 }
 
@@ -509,7 +551,7 @@ fun TourShell(nav: Navigator, bar: NowBarShows, settled: () -> PageLayer?) {
  * the page layer it rests on ([settled]; a shell without page moves always rests on what [nav] shows).
  */
 @Composable
-internal fun TourShell(nav: Navigator, songs: Boolean, bar: Boolean, ownSong: Boolean, settled: () -> PageLayer? = { pageLayerOf(nav.state) }) {
+fun TourShell(nav: Navigator, songs: Boolean, bar: Boolean, ownSong: Boolean, settled: () -> PageLayer? = { pageLayerOf(nav.state) }) {
     val tour = LocalTour.current ?: return
     SideEffect {
         tour.navigator = nav
@@ -816,10 +858,10 @@ private fun TourCard(tour: Tour, state: TourState, compact: Boolean) {
     val colors = MaterialTheme.colorScheme
     val chrome = LocalChromeColors.current
     val shape = RoundedCornerShape(28.dp)
-    val skipLabel = stringResource(R.string.ob_skip_tour)
+    val skipLabel = stringResource(Res.string.ob_skip_tour)
     val skip: @Composable () -> Unit = {
         LyrifyButton(
-            stringResource(R.string.tour_skip),
+            stringResource(Res.string.tour_skip),
             onClick = tour::skip,
             modifier = Modifier.semantics { contentDescription = skipLabel },
             kind = ButtonKind.GHOST,
@@ -828,8 +870,8 @@ private fun TourCard(tour: Tour, state: TourState, compact: Boolean) {
         )
     }
     val moves: @Composable () -> Unit = {
-        if (state.hasBack) LyrifyButton(stringResource(R.string.tour_back), onClick = tour::back, kind = ButtonKind.SECONDARY, compact = true)
-        LyrifyButton(stringResource(if (state.last) R.string.tour_done else R.string.tour_next), onClick = tour::next, compact = true)
+        if (state.hasBack) LyrifyButton(stringResource(Res.string.tour_back), onClick = tour::back, kind = ButtonKind.SECONDARY, compact = true)
+        LyrifyButton(stringResource(if (state.last) Res.string.tour_done else Res.string.tour_next), onClick = tour::next, compact = true)
     }
     val title = remember { FocusRequester() }
     LaunchedEffect(Unit) { title.requestFocus() }
@@ -890,7 +932,7 @@ private fun StepCount(state: TourState, modifier: Modifier, dots: Boolean = fals
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = modifier) {
         if (dots) StepDots(state.step, state.steps, Modifier.clearAndSetSemantics {})
         Text(
-            stringResource(R.string.step_count, state.step, state.steps),
+            stringResource(Res.string.step_count, plainNumber(state.step.toLong()), plainNumber(state.steps.toLong())),
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold).tabular(),
             color = colors.onSurfaceVariant,
             maxLines = 1,

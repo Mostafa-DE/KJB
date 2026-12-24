@@ -217,7 +217,7 @@ class TourTest {
         // Picked, it is scrolled into view once.
         assertEquals(Aim.SCROLL, aim(further, room, scrolled = false))
         // The tour layer asks for it for the song stop only: the Now bar, the lyrics and the dock are no list's rows.
-        val tour = java.io.File("src/main/java/app/lyrify/ui/Tour.kt").readText()
+        val tour = java.io.File("src/commonMain/kotlin/app/lyrify/ui/Tour.kt").readText()
         assertTrue(tour.contains("pickTarget(marks, clear, nearby = state.stop == TourStop.SONG) { it.second }"))
     }
 

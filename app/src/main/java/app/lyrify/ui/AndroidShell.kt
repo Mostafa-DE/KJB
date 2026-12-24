@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lyrify.BuildConfig
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
@@ -357,7 +358,7 @@ fun AppShell(
         // A Camp: what it says once, the host's answer to Ask to skip, a song tapped in a Camp, another version of its song.
         CampHost()
         // What's new after an update, once, at a calm moment (WhatsNew.kt).
-        WhatsNewHost(settings.nav.whatsNewSeen, settings.nav.tourSeen, rememberCampView().phase, onSettings)
+        WhatsNewHost(settings.nav.whatsNewSeen, settings.nav.tourSeen, rememberCampView().phase, onSettings, BuildConfig.VERSION_CODE)
     }
     // A page that left its stack forgets its saved scroll and fields.
     var kept by remember { mutableStateOf(state) }

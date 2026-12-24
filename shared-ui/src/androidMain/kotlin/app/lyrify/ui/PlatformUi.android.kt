@@ -245,6 +245,9 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.BOOKMARK -> R.drawable.ic_bookmark
     Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
     Glyph.SELL -> R.drawable.ic_sell
+    Glyph.EMOJI_EVENTS -> R.drawable.ic_emoji_events
+    Glyph.PAUSE_CIRCLE -> R.drawable.ic_pause_circle
+    Glyph.TOUCH_APP -> R.drawable.ic_touch_app
 }
 
 @Composable

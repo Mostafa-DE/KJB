@@ -1,7 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,8 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -40,12 +38,98 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import app.lyrify.BuildConfig
-import app.lyrify.R
 import app.lyrify.huddle.CampPhase
 import app.lyrify.settings.Settings
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.tour_done
+import app.lyrify.sharedui.tour_next
+import app.lyrify.sharedui.tour_skip
+import app.lyrify.sharedui.whats_new_added_by_text
+import app.lyrify.sharedui.whats_new_added_by_title
+import app.lyrify.sharedui.whats_new_built_text
+import app.lyrify.sharedui.whats_new_built_title
+import app.lyrify.sharedui.whats_new_camp_queue_text
+import app.lyrify.sharedui.whats_new_camp_queue_title
+import app.lyrify.sharedui.whats_new_camp_text
+import app.lyrify.sharedui.whats_new_camp_title
+import app.lyrify.sharedui.whats_new_camps_text
+import app.lyrify.sharedui.whats_new_camps_title
+import app.lyrify.sharedui.whats_new_card_count
+import app.lyrify.sharedui.whats_new_control_text
+import app.lyrify.sharedui.whats_new_control_title
+import app.lyrify.sharedui.whats_new_crew_text
+import app.lyrify.sharedui.whats_new_crew_title
+import app.lyrify.sharedui.whats_new_dedicate_text
+import app.lyrify.sharedui.whats_new_dedicate_title
+import app.lyrify.sharedui.whats_new_exit_text
+import app.lyrify.sharedui.whats_new_exit_title
+import app.lyrify.sharedui.whats_new_eyebrow
+import app.lyrify.sharedui.whats_new_face_text
+import app.lyrify.sharedui.whats_new_face_title
+import app.lyrify.sharedui.whats_new_fixes_text
+import app.lyrify.sharedui.whats_new_fixes_title
+import app.lyrify.sharedui.whats_new_getting_text
+import app.lyrify.sharedui.whats_new_getting_title
+import app.lyrify.sharedui.whats_new_join_text
+import app.lyrify.sharedui.whats_new_join_title
+import app.lyrify.sharedui.whats_new_listeners_text
+import app.lyrify.sharedui.whats_new_listeners_title
+import app.lyrify.sharedui.whats_new_lyrics_text
+import app.lyrify.sharedui.whats_new_lyrics_title
+import app.lyrify.sharedui.whats_new_mood_text
+import app.lyrify.sharedui.whats_new_mood_title
+import app.lyrify.sharedui.whats_new_one_row_text
+import app.lyrify.sharedui.whats_new_one_row_title
+import app.lyrify.sharedui.whats_new_pause_text
+import app.lyrify.sharedui.whats_new_pause_title
+import app.lyrify.sharedui.whats_new_photo_text
+import app.lyrify.sharedui.whats_new_photo_title
+import app.lyrify.sharedui.whats_new_pit_text
+import app.lyrify.sharedui.whats_new_pit_title
+import app.lyrify.sharedui.whats_new_queue_text
+import app.lyrify.sharedui.whats_new_queue_title
+import app.lyrify.sharedui.whats_new_react18_text
+import app.lyrify.sharedui.whats_new_react18_title
+import app.lyrify.sharedui.whats_new_react_text
+import app.lyrify.sharedui.whats_new_react_title
+import app.lyrify.sharedui.whats_new_recap_text
+import app.lyrify.sharedui.whats_new_recap_title
+import app.lyrify.sharedui.whats_new_send_text
+import app.lyrify.sharedui.whats_new_send_title
+import app.lyrify.sharedui.whats_new_share_text
+import app.lyrify.sharedui.whats_new_share_title
+import app.lyrify.sharedui.whats_new_shout_text
+import app.lyrify.sharedui.whats_new_shout_title
+import app.lyrify.sharedui.whats_new_skip
+import app.lyrify.sharedui.whats_new_smooth_text
+import app.lyrify.sharedui.whats_new_smooth_title
+import app.lyrify.sharedui.whats_new_social_text
+import app.lyrify.sharedui.whats_new_social_title
+import app.lyrify.sharedui.whats_new_sorted_text
+import app.lyrify.sharedui.whats_new_sorted_title
+import app.lyrify.sharedui.whats_new_speed_text
+import app.lyrify.sharedui.whats_new_speed_title
+import app.lyrify.sharedui.whats_new_stage_text
+import app.lyrify.sharedui.whats_new_stage_title
+import app.lyrify.sharedui.whats_new_start_text
+import app.lyrify.sharedui.whats_new_start_title
+import app.lyrify.sharedui.whats_new_steady_text
+import app.lyrify.sharedui.whats_new_steady_title
+import app.lyrify.sharedui.whats_new_suggest_text
+import app.lyrify.sharedui.whats_new_suggest_title
+import app.lyrify.sharedui.whats_new_together_text
+import app.lyrify.sharedui.whats_new_together_title
+import app.lyrify.sharedui.whats_new_try
+import app.lyrify.sharedui.whats_new_update_text
+import app.lyrify.sharedui.whats_new_update_title
+import app.lyrify.sharedui.whats_new_widget_text
+import app.lyrify.sharedui.whats_new_widget_title
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 // What's new (KJB 4.2, lane fx9; the owner's mockup whats-new-v1): once after an update, a sheet of cards about what
 // came in the releases since the one last seen, newest first, each with Try it where there is a place to try it. Settings
@@ -55,16 +139,19 @@ import kotlinx.coroutines.launch
  * Where a card's Try it goes: the Huddle page (a Camp starts there), there at your photo and name ([PHOTO], av1), the
  * player or its lyrics ([needsSong]), or For you.
  */
+@HiddenFromObjC
 enum class TryIt(val needsSong: Boolean) { HUDDLE(false), PHOTO(false), PLAYER(true), LYRICS(true), FOR_YOU(false) }
 
 /**
  * A card: its [title] and [text], its [art] (the panel's gradient, the same in both themes, as Huddle's grounds are) with
  * the [icon] on it in [BrandLilac], and where Try it goes ([tryIt]; none: no Try it).
  */
+@HiddenFromObjC
 @Immutable
-data class WhatsNewCard(@StringRes val title: Int, @StringRes val text: Int, @DrawableRes val icon: Int, val art: List<Color>, val tryIt: TryIt? = null)
+data class WhatsNewCard(val title: StringResource, val text: StringResource, val icon: Int, val art: List<Color>, val tryIt: TryIt? = null)
 
 /** A release's [cards], by its [versionCode]; its [name] is the eyebrow's ("New in KJB 4.2"). */
+@HiddenFromObjC
 @Immutable
 data class Release(val versionCode: Int, val name: String, val cards: List<WhatsNewCard>)
 
@@ -82,85 +169,86 @@ data class Release(val versionCode: Int, val name: String, val cards: List<Whats
  * violet to the ink violet. 4.6: a friend's pink to amber, the coral glow to the ticket's pink, a friend's blue to the
  * ticket's purple, a friend's coral to the ticket's purple, and the story's teal sea.
  */
+@HiddenFromObjC
 val RELEASES: List<Release> = listOf(
     Release(
         26,
         "4.6",
         listOf(
-            WhatsNewCard(R.string.whats_new_added_by_title, R.string.whats_new_added_by_text, R.drawable.ic_person, listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_stage_title, R.string.whats_new_stage_text, R.drawable.ic_send, listOf(HuddleEmptyGlows[0], HuddleTicket[2])),
-            WhatsNewCard(R.string.whats_new_crew_title, R.string.whats_new_crew_text, R.drawable.ic_group, listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_pit_title, R.string.whats_new_pit_text, R.drawable.ic_huddle, listOf(FriendColors[0], HuddleTicket[0])),
-            WhatsNewCard(R.string.whats_new_one_row_title, R.string.whats_new_one_row_text, R.drawable.ic_music_note, listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
+            WhatsNewCard(Res.string.whats_new_added_by_title, Res.string.whats_new_added_by_text, glyph(Glyph.PERSON), listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_stage_title, Res.string.whats_new_stage_text, glyph(Glyph.SEND), listOf(HuddleEmptyGlows[0], HuddleTicket[2])),
+            WhatsNewCard(Res.string.whats_new_crew_title, Res.string.whats_new_crew_text, glyph(Glyph.GROUP), listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_pit_title, Res.string.whats_new_pit_text, glyph(Glyph.HUDDLE), listOf(FriendColors[0], HuddleTicket[0])),
+            WhatsNewCard(Res.string.whats_new_one_row_title, Res.string.whats_new_one_row_text, glyph(Glyph.MUSIC_NOTE), listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
         ),
     ),
     Release(
         25,
         "4.5",
         listOf(
-            WhatsNewCard(R.string.whats_new_shout_title, R.string.whats_new_shout_text, R.drawable.ic_add_reaction, listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_dedicate_title, R.string.whats_new_dedicate_text, R.drawable.ic_mail, listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_suggest_title, R.string.whats_new_suggest_text, R.drawable.ic_playlist_add, listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_exit_title, R.string.whats_new_exit_text, R.drawable.ic_logout, listOf(StoryTeal[0], OwnFaceColor), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_recap_title, R.string.whats_new_recap_text, R.drawable.ic_emoji_events, listOf(FriendColors[0], HuddleTicket[0])),
-            WhatsNewCard(R.string.whats_new_social_title, R.string.whats_new_social_text, R.drawable.ic_system_update, listOf(MedalViolet[1], OwnFaceColor)),
+            WhatsNewCard(Res.string.whats_new_shout_title, Res.string.whats_new_shout_text, glyph(Glyph.ADD_REACTION), listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_dedicate_title, Res.string.whats_new_dedicate_text, glyph(Glyph.MAIL), listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_suggest_title, Res.string.whats_new_suggest_text, glyph(Glyph.PLAYLIST_ADD), listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_exit_title, Res.string.whats_new_exit_text, glyph(Glyph.LOGOUT), listOf(StoryTeal[0], OwnFaceColor), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_recap_title, Res.string.whats_new_recap_text, glyph(Glyph.EMOJI_EVENTS), listOf(FriendColors[0], HuddleTicket[0])),
+            WhatsNewCard(Res.string.whats_new_social_title, Res.string.whats_new_social_text, glyph(Glyph.SYSTEM_UPDATE), listOf(MedalViolet[1], OwnFaceColor)),
         ),
     ),
     Release(
         24,
         "4.4.2",
         listOf(
-            WhatsNewCard(R.string.whats_new_speed_title, R.string.whats_new_speed_text, R.drawable.ic_speed, listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
-            WhatsNewCard(R.string.whats_new_listeners_title, R.string.whats_new_listeners_text, R.drawable.ic_headphones, listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_camp_queue_title, R.string.whats_new_camp_queue_text, R.drawable.ic_queue_music, listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_fixes_title, R.string.whats_new_fixes_text, R.drawable.ic_tune, listOf(MedalViolet[1], OwnFaceColor)),
+            WhatsNewCard(Res.string.whats_new_speed_title, Res.string.whats_new_speed_text, glyph(Glyph.SPEED), listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
+            WhatsNewCard(Res.string.whats_new_listeners_title, Res.string.whats_new_listeners_text, glyph(Glyph.HEADPHONES), listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_camp_queue_title, Res.string.whats_new_camp_queue_text, glyph(Glyph.QUEUE_MUSIC), listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_fixes_title, Res.string.whats_new_fixes_text, glyph(Glyph.TUNE), listOf(MedalViolet[1], OwnFaceColor)),
         ),
     ),
     Release(
         23,
         "4.4.1",
         listOf(
-            WhatsNewCard(R.string.whats_new_smooth_title, R.string.whats_new_smooth_text, R.drawable.ic_headphones, listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_sorted_title, R.string.whats_new_sorted_text, R.drawable.ic_send, listOf(FriendColors[1], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_smooth_title, Res.string.whats_new_smooth_text, glyph(Glyph.HEADPHONES), listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_sorted_title, Res.string.whats_new_sorted_text, glyph(Glyph.SEND), listOf(FriendColors[1], HuddleTicket[2]), TryIt.HUDDLE),
         ),
     ),
     Release(
         22,
         "4.4",
         listOf(
-            WhatsNewCard(R.string.whats_new_together_title, R.string.whats_new_together_text, R.drawable.ic_system_update, listOf(MedalViolet[1], OwnFaceColor)),
-            WhatsNewCard(R.string.whats_new_start_title, R.string.whats_new_start_text, R.drawable.ic_schedule, listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_pause_title, R.string.whats_new_pause_text, R.drawable.ic_pause_circle, listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_queue_title, R.string.whats_new_queue_text, R.drawable.ic_queue_music, listOf(StoryTeal[0], OwnFaceColor), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_react18_title, R.string.whats_new_react18_text, R.drawable.ic_add_reaction, listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_steady_title, R.string.whats_new_steady_text, R.drawable.ic_headphones, listOf(FriendColors[6], StoryTeal[2])),
-            WhatsNewCard(R.string.whats_new_share_title, R.string.whats_new_share_text, R.drawable.ic_share, listOf(FriendColors[1], HuddleTicket[2]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_camps_title, R.string.whats_new_camps_text, R.drawable.ic_bar_chart, listOf(FriendColors[0], HuddleTicket[0])),
+            WhatsNewCard(Res.string.whats_new_together_title, Res.string.whats_new_together_text, glyph(Glyph.SYSTEM_UPDATE), listOf(MedalViolet[1], OwnFaceColor)),
+            WhatsNewCard(Res.string.whats_new_start_title, Res.string.whats_new_start_text, glyph(Glyph.SCHEDULE), listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_pause_title, Res.string.whats_new_pause_text, glyph(Glyph.PAUSE_CIRCLE), listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_queue_title, Res.string.whats_new_queue_text, glyph(Glyph.QUEUE_MUSIC), listOf(StoryTeal[0], OwnFaceColor), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_react18_title, Res.string.whats_new_react18_text, glyph(Glyph.ADD_REACTION), listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_steady_title, Res.string.whats_new_steady_text, glyph(Glyph.HEADPHONES), listOf(FriendColors[6], StoryTeal[2])),
+            WhatsNewCard(Res.string.whats_new_share_title, Res.string.whats_new_share_text, glyph(Glyph.SHARE), listOf(FriendColors[1], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_camps_title, Res.string.whats_new_camps_text, glyph(Glyph.BAR_CHART), listOf(FriendColors[0], HuddleTicket[0])),
         ),
     ),
     Release(
         21,
         "4.3",
         listOf(
-            WhatsNewCard(R.string.whats_new_join_title, R.string.whats_new_join_text, R.drawable.ic_group, listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_control_title, R.string.whats_new_control_text, R.drawable.ic_touch_app, listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_react_title, R.string.whats_new_react_text, R.drawable.ic_add_reaction, listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_getting_title, R.string.whats_new_getting_text, R.drawable.ic_headphones, listOf(StoryTeal[0], OwnFaceColor), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_widget_title, R.string.whats_new_widget_text, R.drawable.ic_widgets, listOf(FriendColors[6], StoryTeal[2])),
-            WhatsNewCard(R.string.whats_new_update_title, R.string.whats_new_update_text, R.drawable.ic_system_update, listOf(MedalViolet[1], OwnFaceColor)),
-            WhatsNewCard(R.string.whats_new_photo_title, R.string.whats_new_photo_text, R.drawable.ic_photo_library, listOf(FriendColors[1], HuddleTicket[2]), TryIt.PHOTO),
-            WhatsNewCard(R.string.whats_new_face_title, R.string.whats_new_face_text, R.drawable.ic_person, listOf(FriendColors[0], HuddleTicket[0]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_join_title, Res.string.whats_new_join_text, glyph(Glyph.GROUP), listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_control_title, Res.string.whats_new_control_text, glyph(Glyph.TOUCH_APP), listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_react_title, Res.string.whats_new_react_text, glyph(Glyph.ADD_REACTION), listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_getting_title, Res.string.whats_new_getting_text, glyph(Glyph.HEADPHONES), listOf(StoryTeal[0], OwnFaceColor), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_widget_title, Res.string.whats_new_widget_text, glyph(Glyph.WIDGETS), listOf(FriendColors[6], StoryTeal[2])),
+            WhatsNewCard(Res.string.whats_new_update_title, Res.string.whats_new_update_text, glyph(Glyph.SYSTEM_UPDATE), listOf(MedalViolet[1], OwnFaceColor)),
+            WhatsNewCard(Res.string.whats_new_photo_title, Res.string.whats_new_photo_text, glyph(Glyph.PHOTO_LIBRARY), listOf(FriendColors[1], HuddleTicket[2]), TryIt.PHOTO),
+            WhatsNewCard(Res.string.whats_new_face_title, Res.string.whats_new_face_text, glyph(Glyph.PERSON), listOf(FriendColors[0], HuddleTicket[0]), TryIt.HUDDLE),
         ),
     ),
     Release(
         19,
         "4.2",
         listOf(
-            WhatsNewCard(R.string.whats_new_camp_title, R.string.whats_new_camp_text, R.drawable.ic_local_fire_department, listOf(HuddleEmptyGlows[0], HuddleTicket[1]), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_send_title, R.string.whats_new_send_text, R.drawable.ic_send, listOf(FriendColors[5], OwnFaceColor), TryIt.HUDDLE),
-            WhatsNewCard(R.string.whats_new_mood_title, R.string.whats_new_mood_text, R.drawable.ic_graphic_eq, listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
-            WhatsNewCard(R.string.whats_new_built_title, R.string.whats_new_built_text, R.drawable.ic_explore, listOf(FriendColors[3], FriendColors[0]), TryIt.FOR_YOU),
-            WhatsNewCard(R.string.whats_new_lyrics_title, R.string.whats_new_lyrics_text, R.drawable.ic_lyrics, listOf(FriendColors[2], OwnFaceColor), TryIt.LYRICS),
+            WhatsNewCard(Res.string.whats_new_camp_title, Res.string.whats_new_camp_text, glyph(Glyph.LOCAL_FIRE_DEPARTMENT), listOf(HuddleEmptyGlows[0], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_send_title, Res.string.whats_new_send_text, glyph(Glyph.SEND), listOf(FriendColors[5], OwnFaceColor), TryIt.HUDDLE),
+            WhatsNewCard(Res.string.whats_new_mood_title, Res.string.whats_new_mood_text, glyph(Glyph.GRAPHIC_EQ), listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
+            WhatsNewCard(Res.string.whats_new_built_title, Res.string.whats_new_built_text, glyph(Glyph.EXPLORE), listOf(FriendColors[3], FriendColors[0]), TryIt.FOR_YOU),
+            WhatsNewCard(Res.string.whats_new_lyrics_title, Res.string.whats_new_lyrics_text, glyph(Glyph.LYRICS), listOf(FriendColors[2], OwnFaceColor), TryIt.LYRICS),
         ),
     ),
 )
@@ -174,9 +262,11 @@ val RELEASES: List<Release> = listOf(
  * and one from 2.0 skips it with both grants (settings.json is kept by an update and never comes back from Android's
  * backup), so its cards show.
  */
+@HiddenFromObjC
 fun whatsNewFirstSeen(seen: Int, setupDone: Boolean, setupShows: Boolean, current: Int): Int? = current.takeIf { seen == 0 && !setupDone && setupShows }
 
 /** The [releases] whose cards show after the one last [seen], up to this version ([current]), the newest first. */
+@HiddenFromObjC
 fun whatsNewDue(seen: Int, current: Int, releases: List<Release> = RELEASES): List<Release> =
     releases.filter { it.versionCode in seen + 1..current }.sortedByDescending { it.versionCode }
 
@@ -185,6 +275,7 @@ fun whatsNewDue(seen: Int, current: Int, releases: List<Release> = RELEASES): Li
  * hosting), no tour showing or still to come ([touring]), and its window has the focus ([focused]; a sheet, a dialog or
  * Android's own question over KJB takes it).
  */
+@HiddenFromObjC
 fun whatsNewOpens(due: Boolean, camp: CampPhase, touring: Boolean, focused: Boolean): Boolean =
     due && camp !in setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING) && !touring && focused
 
@@ -197,7 +288,7 @@ fun whatsNewOpens(due: Boolean, camp: CampPhase, touring: Boolean, focused: Bool
  * Not calm, it waits for the next calm moment, or the next start.
  */
 @Composable
-fun WhatsNewHost(seen: Int, tourSeen: Boolean, camp: CampPhase, onSettings: ((Settings) -> Settings) -> Unit, current: Int = BuildConfig.VERSION_CODE) {
+fun WhatsNewHost(seen: Int, tourSeen: Boolean, camp: CampPhase, onSettings: ((Settings) -> Settings) -> Unit, current: Int) {
     // The version seen before the sheet opened, while it shows: kept across a turn of the phone, as settings say seen.
     var after by rememberSaveable { mutableStateOf<Int?>(null) }
     val tour = LocalTour.current
@@ -228,8 +319,8 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
     val (release, card) = cards[pager.currentPage]
     val tryIt = card.tryIt?.takeIf { !it.needsSong || LocalPlayingPath.current != null }
     val last = pager.currentPage == cards.lastIndex
-    val skip = stringResource(R.string.whats_new_skip)
-    val count = stringResource(R.string.whats_new_card_count, pager.currentPage + 1, cards.size)
+    val skip = stringResource(Res.string.whats_new_skip)
+    val count = stringResource(Res.string.whats_new_card_count, plainNumber(pager.currentPage + 1L), plainNumber(cards.size.toLong()))
     LyrifySheet(
         onDismiss = onDismiss,
         padding = 0.dp,
@@ -237,7 +328,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 if (tryIt != null) {
                     LyrifyButton(
-                        stringResource(R.string.whats_new_try),
+                        stringResource(Res.string.whats_new_try),
                         onClick = {
                             onDismiss()
                             when (tryIt) {
@@ -253,7 +344,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
                     )
                 }
                 LyrifyButton(
-                    stringResource(if (last) R.string.tour_done else R.string.tour_next),
+                    stringResource(if (last) Res.string.tour_done else Res.string.tour_next),
                     onClick = { if (last) onDismiss() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
                     modifier = Modifier.weight(1f),
                 )
@@ -261,9 +352,9 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
         },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 20.dp, end = 8.dp)) {
-            Text(stringResource(R.string.whats_new_eyebrow, release.name).uppercase(), style = CardKicker, color = colors.primary, modifier = Modifier.weight(1f))
+            Text(stringResource(Res.string.whats_new_eyebrow, release.name).uppercase(), style = CardKicker, color = colors.primary, modifier = Modifier.weight(1f))
             LyrifyButton(
-                stringResource(R.string.tour_skip),
+                stringResource(Res.string.tour_skip),
                 onClick = onDismiss,
                 modifier = Modifier.semantics { contentDescription = skip },
                 kind = ButtonKind.GHOST,
@@ -282,7 +373,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
                         .height(168.dp)
                         .background(Brush.linearGradient(shown.art), RoundedCornerShape(24.dp)),
                 ) {
-                    Icon(painterResource(shown.icon), contentDescription = null, tint = BrandLilac, modifier = Modifier.size(64.dp))
+                    Icon(painterOf(shown.icon), contentDescription = null, tint = BrandLilac, modifier = Modifier.size(64.dp))
                 }
                 Text(stringResource(shown.title), style = display(22, 28, tracking = -0.01, weight = 650), modifier = Modifier.padding(top = 12.dp).semantics { heading() })
                 Text(stringResource(shown.text), style = body(15f, 22), color = colors.onSurfaceVariant)
@@ -300,4 +391,5 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
 }
 
 /** How long KJB stays calm before What's new opens by itself: a sheet or dialog about to show comes first. */
+@HiddenFromObjC
 const val CALM_MS: Long = 1_000
