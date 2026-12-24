@@ -548,6 +548,15 @@ class AvNodeGraphIosTest {
     fun `songs join whatever the frames of a render`() {
         for (block in listOf(128, 256, 1_024)) {
             renderedBy(block)
+            engine.setSpeed(1.04f, 1f, keepPitch = true)
+            load("first-48-mono.wav", "second-48-mono.wav")
+            playToEnd()
+            output.render(64)
+            val faster = output.span
+            assertEquals(28_800 / 1.04, faster.count().toDouble(), 300.0, "$block at 1.04: ${output.heard()}")
+            output.assertOneTone(faster.first + 3_000..faster.last - 3_000)
+
+            renderedBy(block)
             load("first-48-mono.wav", "second-44-stereo.wav")
             playToEnd()
             output.render(64)
@@ -645,6 +654,82 @@ class AvNodeGraphIosTest {
         engine.setPlayWhenReady(false)
         playToEnd()
         assertEquals(14_400, output.span.count(), 40)
+    }
+
+    @Test
+    fun `a next song whose song before never started waits and a pause then Play starts that one at its place`() {
+        var pauses = 0
+        // The first wait runs out, a second one would not.
+        graph = AvNodeGraph(fileOf, output.engine) { if (++pauses > 500) output.render() }
+        engine = slotEngine()
+        load("first-48-mono.wav", "second-48-mono.wav")
+        engine.seek(0, 100)
+        engine.setPlayWhenReady(true)
+        repeat(20) {
+            output.render()
+            engine.tick()
+        }
+        assertEquals(listOf("started 1"), told)
+        assertEquals(listOf<Any>(0, 100L, true, false), listOf(engine.index, engine.positionMs, engine.playWhenReady, engine.isPlaying))
+        assertEquals(-1, output.span.first, output.heard())
+        engine.setPlayWhenReady(false)
+        output.left.clear()
+        playToEnd()
+        val heard = output.span
+        assertEquals(24_000, heard.count(), 60)
+        output.assertOneTone(heard.first + 200..heard.last - 200)
+        assertEquals(listOf("started 1", "started 2", "ended"), told)
+    }
+
+    @Test
+    fun `an engine that stops while its first render is waited for ends the wait and plays nothing`() {
+        var pauses = 0
+        graph = AvNodeGraph(fileOf, output.engine) {
+            pauses++
+            output.engine.stop()
+        }
+        engine = slotEngine()
+        load("first-48-mono.wav")
+        engine.setPlayWhenReady(true)
+        assertEquals(1, pauses)
+        assertEquals(false, output.engine.running)
+        assertEquals(false, engine.isPlaying)
+    }
+
+    @Test
+    fun `a clock that tells nothing and then the old time after a start tells no new time yet`() {
+        fun pausesTill(before: List<Long?>, vararg told: List<Long?>): Int? {
+            var at = 0
+            return if (tellNewTime(before, { told[at.coerceAtMost(told.lastIndex)] }, { true }, { at++ })) at else null
+        }
+        val none = listOf<Long?>(null, null)
+        val old = listOf<Long?>(900, 900)
+        assertEquals(3, pausesTill(none, none, old, old, listOf(1_412, 1_412)))
+        assertEquals(3, pausesTill(none, none, old, listOf(null, 1_412), listOf(512, 512)), "begun again")
+        assertEquals(2, pausesTill(old, old, listOf(1_412, 900), listOf(1_412, 1_412)), "one of the two still old")
+        assertEquals(0, pausesTill(old, listOf(1_412, 1_412)))
+        assertNull(pausesTill(none, none, old), "no render at all")
+    }
+
+    @Test
+    fun `two clocks are as far apart as a read with no render inside it tells`() {
+        /** The clocks as each read finds them, the last one from then on; a pause goes to the next render. */
+        fun apart(other: Long, held: List<Long>): Long {
+            var reads = 0
+            var renders = 0
+            return clocksApart(
+                { held.getOrElse(reads++) { held.last() } + renders * 512 },
+                { other + renders * 512 },
+                { renders++ },
+            ).also { assertTrue(reads <= 8, "$reads reads") }
+        }
+        assertEquals(0, apart(5_120, listOf(5_120)))
+        assertEquals(512, apart(5_120, listOf(5_632)))
+        assertEquals(-512, apart(5_120, listOf(4_608)))
+        assertEquals(0, apart(5_120, listOf(4_608, 5_120)), "a render inside the first read")
+        // Each read of the one slot finds one more render: no read can be taken.
+        var held = 4_608L
+        assertEquals(0, clocksApart({ held.also { held += 512 } }, { held - 1_024 }, {}), "a render inside every read")
     }
 
     private fun assertEquals(expected: Int, actual: Int, within: Int) = assertTrue(abs(expected - actual) <= within, "expected $expected within $within, was $actual, ${output.heard()}")

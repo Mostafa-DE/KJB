@@ -151,7 +151,7 @@ internal class AvNodeGraph(
         val otherStart = other.start
         val otherSource = other.source
         val start = if (atNodeFrame != null && otherStart != null && otherSource != null) {
-            otherStart + apart(held, other) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
+            otherStart + clocksApart(held::clock, other::clock, pause) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
         } else {
             // Two IO buffers on, as a render may run meanwhile.
             now + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
@@ -242,30 +242,13 @@ internal class AvNodeGraph(
             stale = slots.map { it.clock }
         }
         val before = stale ?: return true
-        repeat(FIRST_RENDER_MS) {
-            if (slots.zip(before).all { (slot, was) -> slot.clock.let { it != null && it != was } }) {
-                stale = null
-                return true
-            }
-            pause()
+        if (tellNewTime(before, { slots.map { it.clock } }, engine::running, pause)) {
+            stale = null
+            return true
         }
         NSLog("KJB: player engine stopped, no render in $FIRST_RENDER_MS ms")
         engine.stop()
         return false
-    }
-
-    /** How far [held]'s clock is ahead of [other]'s: a render between their two connects leaves them apart, one between two reads only seems to. */
-    private fun apart(held: Slot, other: Slot): Long {
-        fun read() = (held.clock ?: 0) - (other.clock ?: 0)
-        var apart = read()
-        repeat(3) {
-            if (apart == 0L) return 0
-            pause()
-            val again = read()
-            if (again == apart) return apart
-            apart = again
-        }
-        return apart
     }
 
     private fun speed(): Double = timePitch.rate.toDouble() * varispeed.rate
@@ -284,6 +267,30 @@ internal class AvNodeGraph(
         /** What the time pitch unit reads ahead, in [MIX_RATE] samples of the song: this, and this much more at its rate. */
         const val LOOK_AHEAD = 2_048
         const val LOOK_AHEAD_AT_RATE = 1_536
-        const val FIRST_RENDER_MS = 500
     }
+}
+
+private const val FIRST_RENDER_MS = 500
+
+/** Whether [clocks] tell a new time, each another than in [before], within [FIRST_RENDER_MS] [pause]s. */
+internal fun tellNewTime(before: List<Long?>, clocks: () -> List<Long?>, running: () -> Boolean, pause: () -> Unit): Boolean {
+    repeat(FIRST_RENDER_MS) {
+        if (clocks().zip(before).all { (now, was) -> now != null && now != was }) return true
+        pause()
+    }
+    return false
+}
+
+/** How far the clock [held] is ahead of [other]: a render between their two connects leaves them apart, one between two reads only seems to. */
+internal fun clocksApart(held: () -> Long?, other: () -> Long?, pause: () -> Unit): Long {
+    fun read() = (held() ?: 0) - (other() ?: 0)
+    var apart = read()
+    repeat(3) {
+        if (apart == 0L) return 0
+        pause()
+        val again = read()
+        if (again == apart) return apart
+        apart = again
+    }
+    return apart
 }
