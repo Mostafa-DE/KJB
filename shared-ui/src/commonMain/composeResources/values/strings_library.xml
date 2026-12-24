@@ -57,6 +57,7 @@
     <string name="lib_mark_synced">Synced lyrics</string>
     <string name="lib_mark_plain">Lyrics</string>
     <string name="lib_playing">Playing</string>
+    <!-- TalkBack name of a row's "⋯". -->
     <string name="lib_more_for">More for %1$s</string>
 
     <!-- The tabs' sorts, headings and "Show" filter -->
@@ -71,6 +72,7 @@
     <string name="lib_filter_plain_short">Plain</string>
     <string name="lib_filter_none">No lyrics</string>
     <string name="lib_this_month">This month</string>
+    <!-- The heading for songs without an artist or album, when sorted by them. -->
     <string name="lib_no_name">Unnamed</string>
     <string name="lib_mark_synced_short">Synced</string>
     <string name="lib_sort_albums">Sort albums</string>
