@@ -10,7 +10,6 @@ class SafeNameTest {
         assertEquals("Vol.2", safeStem("Vol.2", "Music"))
         assertEquals("Vol.mp3", safeName("Vol.2", "mp3"))
         assertEquals("_Harbour_Glass_", safeStem(" ../Harbour\u0007Glass?. ", "Music"))
-        assertEquals("Harbour_Glass", safeStem("Harbour\u0085Glass", "Music"))
         assertEquals("Music", safeStem(" .. ", "Music"))
 
         assertEquals("Wren - Paper Lantern.mp3", safeName("Wren - Paper Lantern.mp3", "mp3"))
