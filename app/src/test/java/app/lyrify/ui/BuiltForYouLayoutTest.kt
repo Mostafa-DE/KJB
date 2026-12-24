@@ -256,7 +256,12 @@ class BuiltForYouLayoutTest {
     fun onTheDayTheWeeklyMixIsMadeItsCardIsNewAndSaysSo() {
         val app = compose.activity.application
         val today = LocalDate.now()
-        val kept = File(app.filesDir, "weekly-mix.json")
+        // The shelf reads the app's one Suggestions, whose file is in the folder of the test that made it first, maybe an
+        // earlier class's. No seam gives the shelf another instance.
+        val suggestions = SuggestionsGraph.suggestions(app)
+        fun field(name: String) = Suggestions::class.java.getDeclaredField(name).apply { isAccessible = true }
+        val kept = field("weeklyFile").get(suggestions) as File
+        kept.parentFile?.mkdirs()
         // Today is the mix day and this week's mix is kept, as the day the mix is made reads it.
         runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(forYouCard = false, weeklyDay = today.dayOfWeek.toKotlinDayOfWeek())) } }
         kept.writeText("""{"day":"$today","songs":[]}""")
@@ -269,10 +274,8 @@ class BuiltForYouLayoutTest {
         } finally {
             kept.delete()
             runBlocking { Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) } }
-            // The shelf reads the app's one Suggestions, which keeps this week's mix in memory: forget the made-up one,
-            // under its lock, so a later test on a mix day does not read it. No seam gives the shelf another instance.
-            val suggestions = SuggestionsGraph.suggestions(app)
-            fun field(name: String) = Suggestions::class.java.getDeclaredField(name).apply { isAccessible = true }
+            // It keeps this week's mix in memory: forget the made-up one, under its lock, so a later test on a mix day does
+            // not read it.
             runBlocking { (field("lock").get(suggestions) as Mutex).withLock { field("thisWeek").set(suggestions, null) } }
         }
     }
