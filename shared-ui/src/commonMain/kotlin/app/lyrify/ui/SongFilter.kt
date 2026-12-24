@@ -141,7 +141,7 @@ internal fun librarySongs(library: LibraryState): LedgerState = when (library) {
             song.path to LedgerEntry(song.path, song.title, song.artist, song.album, song.durationMs, LyricsStatus.NOT_FOUND, updatedAt = song.addedAt ?: 0)
         },
     )
-    LibraryState.Loading, LibraryState.Unreadable -> LedgerState()
+    LibraryState.Loading, LibraryState.Unreadable -> LedgerState(readable = false)
 }
 
 /** The songs of the "Check these" screen: those waiting for the user to pick lyrics, with something to pick, newest first. */

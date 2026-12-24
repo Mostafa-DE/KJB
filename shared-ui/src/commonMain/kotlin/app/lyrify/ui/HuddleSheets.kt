@@ -760,7 +760,7 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
             val read = (library as? LibraryState.Ready)?.library
             val picked = sheet.song
             when {
-                picked == null -> SongPickerScreen(ledger.value, onDismiss = close) { onSheet(sheet.copy(song = it.path.substringAfterLast('/'))) }
+                picked == null -> SongPickerScreen(ledger.value, onDismiss = close) { onSheet(sheet.copy(song = it.path)) }
                 // Picked while the library is read: Send to waits for it.
                 read == null -> Unit
                 // Gone from the library meanwhile: pick again.

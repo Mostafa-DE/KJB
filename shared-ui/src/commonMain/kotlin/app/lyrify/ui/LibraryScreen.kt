@@ -185,7 +185,7 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     }
     return remember(opensOn, recap) {
         derivedStateOf(structuralEqualityPolicy()) {
-            if ((state.value == null || inbox.value == null || (recap != null && recap.value == null))) return@derivedStateOf null
+            if (!waited && (state.value == null || inbox.value == null || (recap != null && recap.value == null))) return@derivedStateOf null
             LibraryHead(opensOn, recap?.value?.month, state.value?.friends.orEmpty().isNotEmpty(), state, inbox)
         }
     }.value
@@ -196,7 +196,7 @@ fun libraryTabShows(tab: LibraryTab, library: Library?): Boolean = tab != Librar
 
 /** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books only with a book, on a phone with [books]); Songs at least. */
 fun shownLibraryTabs(settings: LibrarySettings, library: Library?, books: Boolean): List<LibraryTab> =
-    settings.tabs.filter { it.shown && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
+    settings.tabs.filter { it.shown && (books || it.tab != LibraryTab.BOOKS) && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
 
 /**
  * Playlists, the second tab, at its root: the same list as Library's Playlists tab ([PlaylistsTab]) and the same "⋯",
@@ -457,7 +457,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     // The lists Built for you shows: the built-in ones, those by plays only where plays are kept, On Repeat, and the
     // Weekly mix while it is on.
     val byPlays = setOf(BuiltInList.MOST_PLAYED, BuiltInList.RECENTLY_PLAYED, BuiltInList.NOT_PLAYED)
-    val builtIn = BuiltInList.entries.size + listOfNotNull(weekly, repeat).size
+    val builtIn = BuiltInList.entries.count { features.playCounts || it !in byPlays } + listOfNotNull(weekly, repeat).size
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
@@ -494,7 +494,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                     NavRow(stringResource(Res.string.suggest_on_repeat), repeat, rowMotion(reduced), lead = { Tile(glyph(Glyph.REPEAT), brand.suggestionContainer, brand.suggestion) }) { nav.open(Page.OnRepeat) }
                 }
             }
-            if (features.playCounts) item(key = "most", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.MOST_PLAYED, most) } }
+            item(key = "most", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.MOST_PLAYED, most) } }
             if (features.playCounts) item(key = "played", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_PLAYED, played) } }
             item(key = "added", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_ADDED, added) } }
             if (features.playCounts) item(key = "unplayed", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.NOT_PLAYED, unplayed) } }

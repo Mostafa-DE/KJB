@@ -390,7 +390,7 @@ class SongActions(
         if (!playlists.removeAt(playlist.id, setOf(position))) return Outcome(Said.NotSaved)
         val removed = playlist.songs.getOrNull(position) ?: return Outcome(Said.RemovedFrom(playlist.name))
         return Outcome(Said.RemovedFrom(playlist.name)) {
-            playlists.edit(playlist.id) { it.copy(songs = it.songs + removed) }
+            playlists.edit(playlist.id) { it.copy(songs = it.songs.take(position) + removed + it.songs.drop(position)) }
         }
     }
 
@@ -505,7 +505,7 @@ fun rememberSongActions(): SongActions {
     val graph = LocalUiGraph.current
     val camp = rememberCamp()
     val playNext = rememberUpdatedState(rememberPlayNextTo())
-    return remember(graph, camp) { SongActions(graph.player, uiGraph.playlists) { songs -> camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs) } }
+    return remember(graph, camp) { SongActions(graph.player, graph.playlists) { songs -> camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs) } }
 }
 
 /** Shows what [outcome] says, with Undo when it has one; an Undo that could not be stored says so. */

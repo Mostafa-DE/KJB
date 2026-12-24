@@ -195,6 +195,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         // A row gone meanwhile (another copy of the queue, a restart) is not said to be removed.
                         SheetRow.REMOVE_FROM_QUEUE -> (step.place as? SheetPlace.Queue)?.let { place ->
                             sheets.close()
+                            if (queued(place) == null) return@let
                             onActed()
                             val undo = connection.remove(place.id, place.uid)
                             lasting.launch { toasts.say(Outcome(Said.RemovedFromQueue, undo?.let { taken -> { taken.undo(); true } })) }
@@ -399,7 +400,7 @@ fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, u
     val bar: @Composable () -> Unit = {
         val picked = selection.picked(list)
         val refs = picked.map { it.ref }
-        val source = app.lyrify.player.QueueSource(app.lyrify.player.SourceKind.SONGS, "picked", pluralStringResource(R.plurals.lib_songs, refs.size, refs.size))
+        val source = pickedSource(pluralStringResource(R.plurals.lib_songs, refs.size, refs.size))
         val name = sourceLabel(source)
         SelectionBar(
             onPlay = {

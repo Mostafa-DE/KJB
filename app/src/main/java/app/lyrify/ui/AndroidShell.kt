@@ -271,7 +271,6 @@ fun AppShell(
                                 when (val page = shown.stack.lastOrNull()) {
                                     null -> when (shown.tab) {
                                         DockTab.LIBRARY -> LibraryPage(
-                                            tabsMark = Modifier.tourTarget(TourStop.TABS),
                                             barMark = { tab -> Modifier.tourTarget(dockStop(tab)) },
                                             songMark = { title, tap -> Modifier.tourTarget(TourStop.SONG, stringResource(R.string.tour_play_song, title), tap) },
                                         )

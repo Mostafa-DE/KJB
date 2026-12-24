@@ -97,7 +97,7 @@ fun SongPickerScreen(ledger: LedgerState, onDismiss: () -> Unit, onPick: (Ledger
         Column(Modifier.fillMaxSize()) {
             SongSearchBar(query, { query = it }, onBack = onDismiss)
             Box(Modifier.weight(1f)) {
-                if (library == LibraryState.Loading) graph.LibraryUnavailable(LibraryState.Unreadable, Modifier) else SongsScreen(songs, query, { query = it }, onPick)
+                if (library == LibraryState.Unreadable) graph.LibraryUnavailable(LibraryState.Unreadable, Modifier) else SongsScreen(songs, query, { query = it }, onPick)
             }
             // Messages float over the end of the list, above the keyboard.
             ToastSlot(Modifier.navigationBarsPadding().imePadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
@@ -175,7 +175,7 @@ private fun SongsScreen(ledger: LedgerState, query: SongQuery, onQuery: (SongQue
     Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         // An unreadable song list is not an empty library: nothing is known, so nothing shows.
         list?.takeIf { ledger.readable }?.let { songs ->
-            StatusBar(songs, query, onQuery, Modifier.padding(horizontal = ScreenPadding))
+            if (LocalUiGraph.current.features.otherPlayers) StatusBar(songs, query, onQuery, Modifier.padding(horizontal = ScreenPadding))
             if (songs.statuses.isNotEmpty()) StatusChips(songs, query, onQuery)
             ResultLine(songs.shown, query, onQuery)
             SongSections(songs, ledger.entries.isEmpty(), query, onQuery, listState) { path -> ledger.entries[path]?.let(onPick) }

@@ -79,7 +79,7 @@ class PageSongs(
     fun tap(song: Song, at: Int) = if (selection.active) onSelection(selection.toggle(song)) else play(at)
 
     /** A tap on [song]'s round check: it is picked or unpicked, as a tap on its row while selecting; it never plays. */
-    fun check(song: Song) = onSelection(SongSelection(setOf(song.path)))
+    fun check(song: Song) = onSelection(selection.toggle(song))
 }
 
 /**
@@ -213,7 +213,7 @@ fun LazyListScope.songRows(
             onTap = { list.tap(song, index) },
             onCheck = { list.check(song) },
             onLongPress = if (opens) ({ list.onSelection(SongSelection(setOf(song.path))) }) else null,
-            onMore = if (list.songs.isNotEmpty()) ({ list.sheets.show(OpenSheet.Menu(song.ref, place(index))) }) else null,
+            onMore = if (opens) ({ list.sheets.show(OpenSheet.Menu(song.ref, place(index))) }) else null,
             handle = reorder?.let { { DragHandle(it, shown, at, key) { height } } },
             moves = if (reorder == null) emptyList() else rowMoves(at, shown.size).map { move -> CustomAccessibilityAction(stringResource(move.words)) { reorder.move(at, move.to, shown.size); true } },
             // An extension on the list, not a composable: reduced motion is read in the row.
@@ -221,7 +221,7 @@ fun LazyListScope.songRows(
                 reorderMotion(reorder, key, lift, MaterialTheme.colorScheme.surfaceContainerHigh, reduced, LocalDensity.current).onSizeChanged { height = it.height.toFloat() }
             } else {
                 rowMotion(reduced)
-            },
+            }.then(mark(song) { list.tap(song, index) }),
         )
     }
 }
@@ -239,7 +239,7 @@ fun songRowKeys(songs: List<Song>): List<Any> = songs.map { "song ${it.path}" }
  * no row's and saveable as a lazy list's key must be, never a crash.
  */
 @HiddenFromObjC
-fun songRowKey(keys: List<Any>, at: Int): Any = keys.getOrNull(at) ?: "past the keys"
+fun songRowKey(keys: List<Any>, at: Int): Any = keys.getOrNull(at) ?: "past the keys $at"
 
 /** The longest Library waits for what leads its list before it shows the songs without it. */
 internal const val HEAD_WAIT_MS: Long = 250

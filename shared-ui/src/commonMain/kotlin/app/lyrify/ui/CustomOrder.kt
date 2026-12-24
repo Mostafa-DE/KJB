@@ -311,7 +311,7 @@ fun <T> rememberSorted(plays: Map<String, SongPlays>?, vararg keys: Any?, sort: 
 fun rememberPlays(needed: Boolean): Map<String, SongPlays>? {
     val graph = LocalUiGraph.current
     val written by remember(graph) { graph.playsWritten }.collectAsState()
-    val read by produceState<Map<String, SongPlays>?>(null, needed) { if (needed) value = graph.plays.everySong() }
+    val read by produceState<Map<String, SongPlays>?>(null, needed, written) { if (needed) value = graph.plays.everySong() }
     return if (needed) read else emptyMap()
 }
 
