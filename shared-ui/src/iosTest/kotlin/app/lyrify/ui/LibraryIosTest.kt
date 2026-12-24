@@ -16,7 +16,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -274,6 +277,7 @@ class LibraryIosTest {
         onNodeWithText("Songs").assertExists()
         onNodeWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").assertExists()
         assertEquals(0, onAllNodesWithContentDescription("More for Made-up Tide").fetchSemanticsNodes().size)
+        assertEquals(0, onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -333,7 +337,8 @@ class LibraryIosTest {
             artists = tab
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
             onNodeWithContentDescription(row).assertExists()
-            onNodeWithContentDescription(chip).performClick()
+            // The placed one: the header measures its chip with its word and without.
+            onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Date added").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(0, onAllNodesWithText("Play count").fetchSemanticsNodes().size)
             assertEquals(0, onAllNodesWithText("Last played").fetchSemanticsNodes().size)
