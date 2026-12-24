@@ -36,7 +36,7 @@ object LrcFormat {
     const val DURATION_SLACK_MS: Long = 5_000
 
     /** An LRCLIB timestamp: `[mm:ss]`, `[mm:ss.x]`, `[mm:ss.xx]` or `[mm:ss.xxx]` (also with `:` before the fraction). */
-    private val LRCLIB_STAMP = Regex("""^\s*\[(\d{1,4}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+    private val LRCLIB_STAMP = Regex("""\s*\[(\d{1,4}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
 
     /** Samsung: a bracket at the very start of the line, then `mm:ss.SS` at the start of its content. */
     private val SAMSUNG_TAG = Regex("""^\[([^\[\]]+)]""")
@@ -74,13 +74,13 @@ object LrcFormat {
 
     private fun parseLrclibLine(line: String): List<LrcLine> {
         val times = mutableListOf<Long>()
-        var rest = line
+        var at = 0
         while (true) {
-            val stamp = LRCLIB_STAMP.find(rest) ?: break
+            val stamp = LRCLIB_STAMP.matchAt(line, at) ?: break
             times += stamp.minutes() * MS_PER_MINUTE + stamp.seconds() * MS_PER_SECOND + fractionMs(stamp.groupValues[3])
-            rest = rest.substring(stamp.range.last + 1)
+            at = stamp.range.last + 1
         }
-        val text = rest.replace(UNPRINTABLE, "").trim()
+        val text = line.substring(at).replace(UNPRINTABLE, "").trim()
         return times.map { LrcLine(it, text) }
     }
 
