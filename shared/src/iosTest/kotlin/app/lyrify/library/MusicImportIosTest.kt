@@ -25,7 +25,9 @@ import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
 import platform.Foundation.NSFileCreationDate
+import platform.Foundation.NSFileImmutable
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFilePosixPermissions
 import platform.Foundation.NSFileWriteOutOfSpaceError
 import platform.Foundation.NSPOSIXErrorDomain
 import platform.Foundation.NSString
@@ -52,8 +54,9 @@ import kotlin.time.Duration.Companion.seconds
 /** Imports into a library folder of its own. On CI only, on the simulator, which has no Music library: its list is for a real iPhone (I6). */
 class MusicImportIosTest {
     private val temporary = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-import-${Random.nextLong().toULong()}").also { FileSystem.SYSTEM.createDirectories(it / "library") }
-    private val graph = IosLibraryGraph(temporary / "library", { _, song, _ -> TagsRead.Read(song) }, flowOf(Settings()))
-    private val import = MusicImport(graph)
+    /** Made after the files a test starts with, as it looks at the folder at once. */
+    private val graph by lazy { IosLibraryGraph(temporary / "library", { _, song, _ -> TagsRead.Read(song) }, flowOf(Settings())) }
+    private val import by lazy { MusicImport(graph) }
     private val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags"
 
     @AfterTest
@@ -98,12 +101,59 @@ class MusicImportIosTest {
     @Test
     fun `a name with a backslash that Finder put in is made safe before the scan and nothing is replaced`() = runBlocking {
         listOf("AC\\DC.mp3", "AC\\DC.lrc", "AC_DC.mp3", "Wren\\Auk/Tide\\Bell.flac", ".hid\\den.mp3").forEach { write("library/$it") }
-        graph.repository.refresh()
+        write("library/notes\\1.pdf")
 
         assertEquals(listOf("kjb-docs:/AC_DC (2).mp3", "kjb-docs:/AC_DC.mp3", "kjb-docs:/Wren_Auk/Tide_Bell.flac"), listed(3).map { it.path })
         fun text(name: String): String = FileSystem.SYSTEM.read(temporary / "library" / name) { readUtf8() }
         assertEquals(listOf("library/AC\\DC.mp3", "library/AC\\DC.lrc", "library/AC_DC.mp3"), listOf("AC_DC (2).mp3", "AC_DC (2).lrc", "AC_DC.mp3").map(::text))
-        assertTrue(NSFileManager.defaultManager.fileExistsAtPath("$temporary/library/.hid\\den.mp3"))
+        for (name in listOf(".hid\\den.mp3", "notes\\1.pdf")) assertTrue(NSFileManager.defaultManager.fileExistsAtPath("$temporary/library/$name"), name)
+    }
+
+    /** Sets one of the file's attributes that keep others out, then back so it can be cleared away. */
+    private suspend fun withAttribute(path: String, key: String?, value: Any, back: Any, run: suspend () -> Unit) {
+        fun set(to: Any) = assertTrue(NSFileManager.defaultManager.setAttributes(mapOf<Any?, Any?>(key to to), path, null))
+        set(value)
+        try {
+            run()
+        } finally {
+            set(back)
+        }
+    }
+
+    @Test
+    fun `a song with a backslash waits for its lyrics file so the two are never parted`() = runBlocking {
+        listOf("AC\\DC.mp3", "AC\\DC.lrc", "Tide Bell.mp3").forEach { write("library/$it") }
+
+        withAttribute("$temporary/library/AC\\DC.lrc", NSFileImmutable, value = true, back = false) {
+            assertEquals(listOf("kjb-docs:/Tide Bell.mp3"), listed(1).map { it.path })
+        }
+        graph.repository.refresh()
+
+        assertEquals(listOf("kjb-docs:/AC_DC.mp3", "kjb-docs:/Tide Bell.mp3"), listed(2).map { it.path })
+        assertTrue(FileSystem.SYSTEM.exists(temporary / "library/AC_DC.lrc"))
+    }
+
+    @Test
+    fun `a folder with one part that cannot be read is imported without it and names what is missing`() = runBlocking {
+        write("files/Wren/Tide Bell.mp3")
+        write("files/Wren/Locked/01.mp3")
+        // A song still in iCloud, as iOS may list it.
+        write("files/Wren/.Paper Lantern.mp3.icloud")
+
+        withAttribute("$temporary/files/Wren/Locked", NSFilePosixPermissions, value = 0, back = 448) {
+            val imported = import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Wren")))
+            assertEquals(Imported(listOf(SongRef("kjb-docs:/Wren/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Locked", "Paper Lantern.mp3")), imported)
+        }
+    }
+
+    @Test
+    fun `a file moved to a name another has stays where it is`() {
+        val songs = listOf("Tide Bell.mp3", "Paper Lantern.mp3").onEach { write(it) }.map { temporary / it }
+
+        assertFalse(moveNew(songs[0], songs[1]))
+        assertEquals(listOf("Tide Bell.mp3", "Paper Lantern.mp3"), songs.map { path -> FileSystem.SYSTEM.read(path) { readUtf8() } })
+        assertTrue(moveNew(songs[0], temporary / "library/Tide Bell.mp3"))
+        assertFalse(FileSystem.SYSTEM.exists(songs[0]))
     }
 
     /** The tags and length of what [MusicImport.export] makes of [name], and the file. */

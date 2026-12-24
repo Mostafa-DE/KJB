@@ -11,6 +11,7 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -20,10 +21,15 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -297,7 +303,7 @@ class FolderSourceTest {
             // Until three more are being read beside it, then a moment in which a fifth would show.
             runBlocking {
                 withTimeoutOrNull(20.seconds) { while (synchronized(lock) { most } < 4) delay(5.milliseconds) }
-                withTimeoutOrNull(30.milliseconds) { while (synchronized(lock) { most } < 5) delay(5.milliseconds) }
+                withTimeoutOrNull(200.milliseconds) { while (synchronized(lock) { most } < 5) delay(5.milliseconds) }
             }
             synchronized(lock) { reading-- }
             TagsRead.Read(song.copy(artist = "Wren"))
@@ -495,7 +501,7 @@ class FolderSourceTest {
 
         assertEquals(Imported(emptyList(), listOf(SongRef("kjb-docs:/Tide_Bell.mp3")), emptyList(), emptyList()), source.importFiles(bell))
         assertEquals(mapOf("Tide_Bell.mp3" to "bell"), held())
-        source.importFiles(bell + picked("Tide?Bell.lrc", "words"))
+        assertEquals(1, source.importFiles(bell + picked("Tide?Bell.lrc", "words")).lyrics)
         assertEquals(mapOf("Tide_Bell.mp3" to "bell", "Tide_Bell.lrc" to "words"), held())
         // Other lyrics for the same song: the ones here stay, and it says so.
         assertEquals(Imported(emptyList(), listOf(SongRef("kjb-docs:/Tide_Bell.mp3")), emptyList(), listOf("Tide?Bell.lrc")), source.importFiles(bell + picked("Tide?Bell.lrc", "new words")))
@@ -521,7 +527,7 @@ class FolderSourceTest {
     fun `lyrics picked by themselves join the song already there`() = runTest {
         write("Tide Bell.mp3", bytes = 0)
 
-        assertEquals(Imported(emptyList(), emptyList(), emptyList(), emptyList()), source.importFiles(listOf(picked("Tide Bell.lrc"))))
+        assertEquals(Imported(emptyList(), emptyList(), emptyList(), emptyList(), lyrics = 1), source.importFiles(listOf(picked("Tide Bell.lrc"))))
         assertEquals(mapOf("Tide Bell.mp3" to "", "Tide Bell.lrc" to "Tide Bell.lrc"), held())
     }
 
@@ -586,6 +592,10 @@ class FolderSourceTest {
         assertEquals(Imported(listOf(SongRef("kjb-docs:/Paper Lantern.mp3")), emptyList(), listOf("notes.pdf"), emptyList(), noRoom = 3), imported)
         assertEquals(listOf("Tide Bell.mp3"), asked)
         assertEquals(mapOf("Paper Lantern.mp3" to "Paper Lantern.mp3"), held())
+
+        // Room for a song but not for its lyrics: they come in together, once there is.
+        assertEquals(Imported(emptyList(), emptyList(), emptyList(), emptyList(), noRoom = 2), source.importFiles(listOf(picked("Wren.mp3"), full("Wren.lrc"), picked("Kite.mp3"))))
+        assertEquals(mapOf("Paper Lantern.mp3" to "Paper Lantern.mp3"), held())
     }
 
     @Test
@@ -634,5 +644,166 @@ class FolderSourceTest {
         val imported = source.importFiles(listOf(picked(" Live? .MP3"), picked("...mp3"), picked("a\u0007b.m4a"), picked("$long.mp3")))
 
         assertEquals(listOf("kjb-docs:/Live_.mp3", "kjb-docs:/Song.mp3", "kjb-docs:/a_b.m4a", "kjb-docs:/${"\uD83C\uDFB5".repeat(50)}.mp3"), imported.songs.map { it.path })
+    }
+
+    @Test
+    fun `two songs whose names differ only in the type's capitals are both imported`() = runTest {
+        val two = listOf(picked("01.mp3", "bell"), picked("01.MP3", "lantern"), picked("01.lrc", "bell words"))
+        val imported = source.importFiles(two)
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/01.mp3"), SongRef("kjb-docs:/01 (2).mp3")), emptyList(), emptyList(), emptyList()), imported)
+        assertEquals(mapOf("01.mp3" to "bell", "01.lrc" to "bell words", "01 (2).mp3" to "lantern"), held())
+        assertEquals(imported.songs, source.importFiles(two).alreadyThere)
+        assertEquals(3, held().size)
+    }
+
+    @Test
+    fun `two imports at once take turns and both songs of one name are kept`() = runBlocking {
+        // The second starts at each moment the first asks for the name, and has time to end there.
+        for (moment in 1..3) {
+            val lock = SynchronizedObject()
+            var asked = 0
+            val events = mutableListOf<String>()
+            fun event(what: String) = synchronized(lock) { events += what }
+            val chosen = CompletableDeferred<Unit>()
+            val ended = CompletableDeferred<Unit>()
+            val disk = object : ForwardingFileSystem(files) {
+                override fun metadataOrNull(path: Path): FileMetadata? = super.metadataOrNull(path).also {
+                    if (path.name == "Tide Bell.mp3" && synchronized(lock) { ++asked } == moment) {
+                        chosen.complete(Unit)
+                        runBlocking { withTimeoutOrNull(500.milliseconds) { ended.await() } }
+                    }
+                }
+            }
+            val source = FolderSource(disk, root, lanternTags, emptyFlow())
+            fun bell(text: String) = listOf(Picked("Rips", "Tide Bell.mp3") { path -> event("$text copied"); files.write(path) { writeUtf8(text) } })
+            val first = async(Dispatchers.Default) { source.importFiles(bell("bell")).also { event("bell ended"); chosen.complete(Unit) } }
+            launch(Dispatchers.Default) {
+                chosen.await()
+                source.importFiles(bell("lantern"))
+                ended.complete(Unit)
+            }.join()
+
+            assertEquals(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), first.await().songs, "moment $moment")
+            assertEquals(mapOf("Tide Bell.mp3" to "bell", "Tide Bell (2).mp3" to "lantern"), held(), "moment $moment")
+            assertEquals(listOf("bell copied", "bell ended", "lantern copied"), events, "moment $moment")
+            held().keys.forEach { files.delete(root / it) }
+        }
+    }
+
+    /** KJB's folder, a copy put in its place by [move]. */
+    private fun moving(move: (Path, Path) -> Boolean) = FolderSource(files, root, lanternTags, emptyFlow(), Dispatchers.Unconfined, move)
+
+    @Test
+    fun `an import killed as a song is put in its place leaves no empty song and can be done again`() = runTest {
+        class Killed : Error()
+
+        assertFailsWith<Killed> { moving { _, _ -> throw Killed() }.importFiles(listOf(picked("Paper Lantern.mp3"))) }
+
+        assertEquals(emptyMap(), held())
+        assertEquals(listOf(SongRef("kjb-docs:/Paper Lantern.mp3")), source.importFiles(listOf(picked("Paper Lantern.mp3"))).songs)
+    }
+
+    @Test
+    fun `a look at the folder while a song is put in its place sees no song yet`() = runTest {
+        var seen: List<Song>? = null
+
+        moving { part, to -> seen = songs(); files.atomicMove(part, to).let { true } }.importFiles(listOf(picked("Paper Lantern.mp3")))
+
+        assertEquals(emptyList(), seen)
+        assertEquals(listOf("Paper Lantern"), songs().map { it.title })
+    }
+
+    @Test
+    fun `a name another app takes at the last moment is left to it and the song takes the next one with its lyrics`() = runTest {
+        var taken = false
+        val taking = moving { part, to ->
+            if (taken) files.atomicMove(part, to) else files.write(to) { writeUtf8("other") }
+            taken.also { taken = true }
+        }
+
+        val imported = taking.importFiles(listOf(picked("Tide Bell.mp3", "bell"), picked("Tide Bell.lrc", "words")))
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Tide Bell (2).mp3")), emptyList(), emptyList(), emptyList()), imported)
+        assertEquals(mapOf("Tide Bell.mp3" to "other", "Tide Bell (2).mp3" to "bell", "Tide Bell (2).lrc" to "words"), held())
+    }
+
+    @Test
+    fun `a song that cannot be put in its place is told of and leaves nothing behind and the others are imported`() = runTest {
+        val parts = mutableListOf<Path>()
+        val full = moving { part, to ->
+            parts += part
+            if (to.name.startsWith("Tide Bell")) throw IOException("made-up")
+            files.atomicMove(part, to).let { true }
+        }
+
+        val imported = full.importFiles(listOf(picked("Tide Bell.mp3"), picked("Tide Bell.lrc"), picked("Paper Lantern.mp3")))
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Paper Lantern.mp3")), emptyList(), emptyList(), listOf("Tide Bell.mp3", "Tide Bell.lrc")), imported)
+        assertEquals(setOf("Paper Lantern.mp3"), held().keys)
+        assertEquals(emptyList(), parts.filter(files::exists))
+    }
+
+    @Test
+    fun `an import stopped as a song is put in its place still gives the song its lyrics`() = runTest {
+        val stopping = launch {
+            val job = checkNotNull(currentCoroutineContext()[Job])
+            moving { part, to -> job.cancel(); files.atomicMove(part, to).let { true } }
+                .importFiles(listOf(picked("Tide Bell.mp3"), picked("Tide Bell.lrc"), picked("Paper Lantern.mp3")))
+        }
+        stopping.join()
+
+        assertEquals(setOf("Tide Bell.mp3", "Tide Bell.lrc"), held().keys)
+    }
+
+    @Test
+    fun `an import stopped between a song and its lyrics puts neither in`() = runTest {
+        var part: Path? = null
+        val stopping = launch {
+            source.importFiles(listOf(
+                Picked("Rips", "Tide Bell.mp3") { path -> part = path; files.write(path) { writeUtf8("bell") }; currentCoroutineContext().cancel() },
+                Picked("Rips", "Tide Bell.lrc") { error("copied after the import was stopped") },
+            ))
+        }
+        stopping.join()
+
+        assertEquals(emptyMap(), held())
+        assertFalse(files.exists(assertNotNull(part)))
+    }
+
+    @Test
+    fun `lyrics that cannot be copied are told of and their song is imported`() = runTest {
+        val imported = source.importFiles(listOf(Picked("Rips", "Tide Bell.lrc") { throw IOException("made-up") }, picked("Tide Bell.mp3")))
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Tide Bell.lrc")), imported)
+        assertEquals(setOf("Tide Bell.mp3"), held().keys)
+    }
+
+    @Test
+    fun `a copy that cannot be cleared away does not end the import`() = runTest {
+        val disk = object : ForwardingFileSystem(files) {
+            override fun delete(path: Path, mustExist: Boolean) = throw IOException("made-up")
+        }
+
+        val imported = FolderSource(disk, root, lanternTags, emptyFlow(), Dispatchers.Unconfined).importFiles(listOf(picked("Tide Bell.mp3"), picked("Paper Lantern.mp3")))
+
+        assertEquals(listOf(SongRef("kjb-docs:/Tide Bell.mp3"), SongRef("kjb-docs:/Paper Lantern.mp3")), imported.songs)
+    }
+
+    @Test
+    fun `a song put in by hand with its type in capitals is already there`() = runTest {
+        files.write(root / "Tide Bell.MP3") { writeUtf8("bell") }
+
+        assertEquals(1, source.importFiles(listOf(picked("Tide Bell.mp3", "bell"))).alreadyThere.size)
+        assertEquals(listOf("bell"), held().values.toList())
+    }
+
+    @Test
+    fun `an audiobook whose tags changed since it was imported is still already there`() = runTest {
+        fun book(tags: String) = listOf(Picked("Books", "Lantern Keeper.m4b") { path -> files.write(path) { write(TagFixtures.m4a(tags.encodeToByteArray())) } })
+        source.importFiles(book("Lantern Keeper"))
+
+        assertEquals(listOf(SongRef("kjb-docs:/Lantern Keeper.m4b")), source.importFiles(book("The Lantern Keeper of Auk")).alreadyThere)
+        assertEquals(1, held(text = false).size)
     }
 }

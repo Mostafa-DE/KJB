@@ -18,6 +18,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileMetadata
@@ -65,9 +67,10 @@ class NoRoomException : IOException("no room")
 
 /**
  * The songs an import added, those that were there already, and the names of the files it left out: those KJB can't play
- * here (S-7) and those that couldn't be copied. [noRoom] counts the songs it did not get to once the phone was full.
+ * here (S-7) and those that couldn't be copied. [noRoom] counts the songs it did not get to once the phone was full, and
+ * [lyrics] the .lrc files that came without a new song.
  */
-data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val noRoom: Int = 0)
+data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val noRoom: Int = 0, val lyrics: Int = 0)
 
 /**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
@@ -88,12 +91,19 @@ class FolderSource(
     override val changes: Flow<Unit>,
     /** Where [tags] reads, [TAGS_AT_ONCE] songs at a time, and where an import copies. */
     private val reads: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(TAGS_AT_ONCE),
+    /**
+     * Moves an import's copy to its name in one step, false when something has that name. This one looks first and moves then,
+     * so it's for a folder no one else writes to: the iPhone has its own ([moveNew]).
+     */
+    private val move: (part: Path, to: Path) -> Boolean = { part, to -> !files.exists(to) && files.atomicMove(part, to).let { true } },
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
     @Volatile private var tagged: Map<Song, Tagged> = emptyMap()
 
     /** The files that hung in this scan. */
     private val hung = atomic(0)
+
+    private val importing = Mutex()
 
     override fun read(): SongsRead = try {
         val before = tagged
@@ -176,10 +186,11 @@ class FolderSource(
      * Copies [picked] into [root], songs and their .lrc files, in the folders they were in, with names both phones can have
      * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
      * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
-     * itself keeps its name, so it finds its song. The first song there is no room for ends it. [onSong] hears before each
-     * song, and at the end, how many are done, of how many, and what came of them: all there is to tell once it's cancelled.
+     * itself keeps its name, so it finds its song. The first song there is no room for ends it. One import at a time: another
+     * waits for this one. [onSong] hears before each song, and at the end, how many are done, of how many, and what came of
+     * them: all there is to tell once it's cancelled.
      */
-    suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = withContext(reads) {
+    suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = importing.withLock { withContext(reads) {
         val (wanted, others) = picked.partition { it.type in PLAYABLE || it.type == LYRICS }
         val songs = mutableListOf<SongRef>()
         val there = mutableListOf<SongRef>()
@@ -187,9 +198,14 @@ class FolderSource(
         // Picked by itself, any file is told of; a folder may hold covers and notes, which nobody asked for.
         val notPlayable = others.filter { it.folders.isEmpty() || it.type in NOT_PLAYABLE }.map { it.name }
         var noRoom = 0
-        fun soFar() = Imported(songs.toList(), there.toList(), notPlayable, failed.toList(), noRoom)
-        val groups = wanted.groupBy { file -> Triple(file.from, file.folders.map { normalize(it, NormalForm.NFC) }, normalize(file.name.substringBeforeLast('.'), NormalForm.NFC)) }
-        groups.entries.forEachIndexed { done, (song, group) ->
+        var lyrics = 0
+        fun soFar() = Imported(songs.toList(), there.toList(), notPlayable, failed.toList(), noRoom, lyrics)
+        // A song and its .lrc by their name; 01.mp3 and 01.MP3 are two songs, each with a .lrc of its own if there are two.
+        val groups = wanted.groupBy { file -> Triple(file.from, file.folders.map { normalize(it, NormalForm.NFC) }, normalize(file.name.substringBeforeLast('.'), NormalForm.NFC)) }.flatMap { (song, files) ->
+            val types = files.groupBy { it.type }.values
+            List(types.maxOf { it.size }) { at -> song to types.mapNotNull { it.getOrNull(at) } }
+        }
+        groups.forEachIndexed { done, (song, group) ->
             if (noRoom > 0) {
                 noRoom++
                 return@forEachIndexed
@@ -199,60 +215,83 @@ class FolderSource(
             val base = safeStem(song.third, "Song")
             // Whole before it's in [root], so a copy cut short is never listed.
             val parts = group.associateWith { FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-import-${Random.nextLong().toULong()}.${it.type}" }
-            val left = group.sortedBy { it.type == LYRICS }.toMutableList()
+            val (words, music) = group.partition { it.type == LYRICS }
+            val left = group.toMutableList()
             try {
-                parts.forEach { (file, part) ->
+                for (file in music + words) {
                     currentCoroutineContext().ensureActive()
-                    file.copyTo(part)
-                }
-                fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
-                fun same(name: String, file: Picked): Boolean = files.exists(at(name, file)) && content(at(name, file)) == content(parts.getValue(file))
-                val music = group.filter { it.type != LYRICS }
-                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
-                    .first { name -> music.all { same(name, it) } || group.all { !files.exists(at(name, it)) || same(name, it) } }
-                while (left.isNotEmpty()) {
-                    val file = left.first()
-                    val to = at(name, file)
-                    val ref = SongRef(DOCUMENTS + to.relativeTo(root).segments.joinToString("/"))
-                    when {
-                        !files.exists(to) -> {
-                            put(parts.getValue(file), to)
-                            if (file in music) songs += ref
-                        }
-                        file in music -> there += ref
-                        // Its song has other lyrics here, which stay.
-                        !same(name, file) -> failed += file.name
+                    try {
+                        file.copyTo(parts.getValue(file))
+                    } catch (e: IOException) {
+                        if (file in music || e is NoRoomException) throw e
+                        failed += file.name
+                        left -= file
                     }
-                    left.removeAt(0)
+                }
+                fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/"))
+                fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
+                fun same(at: Path, file: Picked): Boolean = files.exists(at) && content(at) == content(parts.getValue(file))
+                /** Where [file]'s song is already under [name]; Finder may have put it in with its type in capitals. */
+                fun held(name: String, file: Picked): Path? = listOf(file.type, file.type.uppercase()).map { folder / "$name.$it" }.firstOrNull { same(it, file) }
+                val names = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
+                val free = names.first { name -> music.all { held(name, it) != null } || left.all { file -> at(name, file).let { !files.exists(it) || same(it, file) } } }
+                var own = free
+                val before = songs.size
+                for (file in music) {
+                    // Another app may have taken the name by now.
+                    val placed = names.dropWhile { it != free }.first { name ->
+                        val held = held(name, file)
+                        when {
+                            held != null -> there += ref(held)
+                            put(parts.getValue(file), at(name, file)) -> songs += ref(at(name, file))
+                            else -> return@first false
+                        }
+                        true
+                    }
+                    if (file == music.first()) own = placed
+                    left -= file
+                }
+                for (file in words.filter { it in left }) {
+                    val to = at(own, file)
+                    when {
+                        same(to, file) -> Unit
+                        put(parts.getValue(file), to) -> if (songs.size == before) lyrics++
+                        // Its song has other lyrics here, which stay.
+                        else -> failed += file.name
+                    }
+                    left -= file
                 }
             } catch (_: NoRoomException) {
                 noRoom++
             } catch (e: IOException) {
                 failed += left.map { it.name }
             } finally {
-                parts.values.forEach { files.delete(it) }
+                parts.values.forEach { part ->
+                    try {
+                        files.delete(part)
+                    } catch (_: IOException) {
+                        // safe: it's in the temporary folder, which iOS clears itself
+                    }
+                }
             }
         }
         soFar().also { onSong(groups.size, groups.size, it) }
-    }
+    } }
 
-    /** What tells the file at [path] from others: a song's audio, so new tags or another export of it make no difference, else every byte. */
-    private fun content(path: Path): String = PayloadHash.of(path)?.let { "${it.format} ${it.sha256}" }
+    /**
+     * What tells the file at [path] from others: a song's audio, so new tags or another export of it make no difference, else
+     * every byte. An m4b is an m4a by another name.
+     */
+    private fun content(path: Path): String = PayloadHash.of(if (path.type == "m4b") "m4a" else path.name, { PayloadHash.handle(path) })?.let { "${it.format} ${it.sha256}" }
         ?: HashingSource.sha256(files.source(path)).use { source ->
             source.buffer().readAll(blackholeSink())
             source.hash.hex()
         }
 
-    /** Moves [part] to [to]. The name is taken by creating it, so nothing is ever replaced. */
-    private fun put(part: Path, to: Path) {
+    /** Moves [part] to [to]; false when something has that name. */
+    private fun put(part: Path, to: Path): Boolean {
         files.createDirectories(checkNotNull(to.parent))
-        files.sink(to, mustCreate = true).close()
-        try {
-            files.atomicMove(part, to)
-        } catch (e: IOException) {
-            files.delete(to)
-            throw e
-        }
+        return move(part, to)
     }
 
     /** Whether the walk leaves out what is at [relative] to [root]: a dot file or folder, or an Application Support folder at the top. */
@@ -316,6 +355,9 @@ class FolderSource(
         private const val TRIES: Int = 2
         private const val SHORT_MS: Long = 250
         private const val MANY_HUNG: Int = 8
+
+        /** The files KJB reads here, by their type in lower case. */
+        val READ: Set<String> = PLAYABLE.keys + NOT_PLAYABLE + LYRICS
 
         const val APP_DATA: String = "Application Support"
 

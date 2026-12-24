@@ -13,6 +13,8 @@ import kotlinx.cinterop.value
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -136,7 +138,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                 urls.flatMap { url ->
                     try {
                         download(url)
-                        list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList())
+                        list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList(), unread)
                     } catch (_: NoRoomException) {
                         full++
                         emptyList()
@@ -184,16 +186,28 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         if (error != null) throw failure("not brought here", error)
     }
 
-    /** The file at [path], or every file in the folder there, to be kept in [folders]. Hidden ones and links are left out. */
-    private fun list(path: String, folders: List<String>): List<Picked> {
+    /**
+     * The file at [path], or every file in the folder there, to be kept in [folders]. Hidden ones and links are left out, and
+     * the name of what can't be read goes to [unread].
+     */
+    private suspend fun list(path: String, folders: List<String>, unread: MutableList<String>): List<Picked> {
+        currentCoroutineContext().ensureActive()
         val own = checkNotNull(NSURL.fileURLWithPath(library.folder.toString()).URLByResolvingSymlinksInPath?.path)
         if ("$path/".startsWith("$own/")) return emptyList()
         val name = path.substringAfterLast('/')
         return when (manager.attributesOfItemAtPath(path, null)?.get(NSFileType)) {
             NSFileTypeRegular -> listOf(Picked(path.substringBeforeLast('/'), name, folders) { to -> copy(path, to) })
-            NSFileTypeDirectory -> (manager.contentsOfDirectoryAtPath(path, null) ?: throw IOException("unreadable folder"))
-                .map { it as String }.filterNot { it.startsWith('.') }.sorted().flatMap { list("$path/$it", folders + name) }
-            null -> throw IOException("unreadable")
+            NSFileTypeDirectory -> manager.contentsOfDirectoryAtPath(path, null)?.map { it as String }?.sorted()?.flatMap { child ->
+                when {
+                    // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
+                    child.startsWith('.') && child.endsWith(".icloud") -> child.removeSurrounding(".", ".icloud").let { real ->
+                        listOf(Picked(path, real, folders + name) { to -> download(NSURL.fileURLWithPath("$path/$real")); copy("$path/$real", to) })
+                    }
+                    child.startsWith('.') -> emptyList()
+                    else -> list("$path/$child", folders + name, unread)
+                }
+            } ?: emptyList<Picked>().also { unread += name }
+            null -> emptyList<Picked>().also { unread += name }
             else -> emptyList()
         }
     }

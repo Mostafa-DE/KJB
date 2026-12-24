@@ -12,6 +12,7 @@ import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.autoreleasepool
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.readBytes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okio.FileSystem
+import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.AVFoundation.AVKeyValueStatusLoaded
@@ -54,6 +56,10 @@ import platform.darwin.dispatch_semaphore_create
 import platform.darwin.dispatch_semaphore_signal
 import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_time
+import platform.posix.EEXIST
+import platform.posix.RENAME_EXCL
+import platform.posix.errno
+import platform.posix.renamex_np
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import kotlin.time.Duration.Companion.seconds
@@ -75,6 +81,7 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
             val observer = NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationWillEnterForegroundNotification, null, null) { _ -> trySend(Unit) }
             awaitClose { NSNotificationCenter.defaultCenter.removeObserver(observer) }
         },
+        move = ::moveNew,
     )
 
     val repository = LibraryRepository(
@@ -92,8 +99,9 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
     val music = MusicImport(this)
 
     /**
-     * Gives what Finder put into the folder at [path] with a backslash in its name one both phones can have, as Okio can't
-     * name such a file, so the scan would leave it out. A song and its .lrc stay together, and nothing is ever replaced.
+     * Gives the folders, songs and .lrc files Finder put into the folder at [path] with a backslash in their name one both
+     * phones can have, as Okio can't name such a file, so the scan would leave it out. Nothing is ever replaced. The .lrc goes
+     * first and its song only after it, so the two are never parted: the next scan does what this one couldn't.
      */
     private fun renameBackslashes(path: String, top: Boolean) {
         val manager = NSFileManager.defaultManager
@@ -102,15 +110,15 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
             .filterNot { it.startsWith('.') || (top && it.equals(FolderSource.APP_DATA, ignoreCase = true)) }
         val (folders, others) = names.partition { isFolder("$path/$it") }
         folders.forEach { renameBackslashes("$path/$it", top = false) }
-        (folders.map { it to "" } + others.map { name -> name.substringBeforeLast('.') to name.removePrefix(name.substringBeforeLast('.')) })
-            .filter { (stem, type) -> '\\' in stem && '\\' !in type }
+        (folders.map { it to "" } + others.filter { it.substringAfterLast('.', "").lowercase() in FolderSource.READ }.map { name -> name.substringBeforeLast('.') to name.removePrefix(name.substringBeforeLast('.')) })
+            .filter { (stem) -> '\\' in stem }
             .groupBy({ it.first }, { it.second })
             .forEach { (stem, types) ->
                 val base = safeStem(stem, "Song")
                 val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
                     .first { name -> types.none { manager.fileExistsAtPath("$path/$name$it") } }
-                // Refuses when something has the name by now; then the next scan tries again.
-                types.forEach { manager.moveItemAtPath("$path/$stem$it", "$path/$name$it", null) }
+                // Refuses when something has the name by now.
+                types.sortedByDescending { it.equals(".lrc", ignoreCase = true) }.all { manager.moveItemAtPath("$path/$stem$it", "$path/$name$it", null) }
             }
     }
 
@@ -149,11 +157,18 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
     }
 }
 
+/** Moves the file [from] to [to] in one step, so it's never seen there in part; false when something has that name. */
+internal fun moveNew(from: Path, to: Path): Boolean {
+    if (renamex_np(from.toString(), to.toString(), RENAME_EXCL.convert()) == 0) return true
+    val error = errno
+    return if (error == EEXIST) false else throw IOException("not moved: $error")
+}
+
 /**
  * Song tags as AVFoundation gives them (design 6.4 has what it gives for each format), by the names Android's own readers
  * take (its MetaDataUtils, MP3Extractor and MPEG4Extractor, and MediaProvider's scan). On purpose it gives two things more: a year
  * from an ID3v2.4 TDRC or a FLAC's DATE, which Android lists without one, and the name of a genre's number ("(17)", an M4A's
- * gnre), which Android lists as it stands. [open] makes a file's asset.
+ * gnre), which Android lists as it stands. [open] makes a file's asset and [load] loads it.
  */
 internal class AvTagReader(
     /** Starts loading an asset's tags and length, and tells when that has ended. */

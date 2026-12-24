@@ -418,14 +418,15 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
 
 /**
  * [ChapterReader] for the iPhone, whose AVFoundation gives no chapters, on its own thread: an MP4's QuickTime chapter track
- * ([quickTimeChapters]), else its Nero chpl ([neroChapters]), else an MP3's ID3 chapters. The chapters Media3Chapters
- * reads on Android, save an Ogg's, which the iPhone does not play.
+ * ([quickTimeChapters]), else its Nero chpl ([neroChapters]), else an MP3's ID3 chapters, else a FLAC's comments. The
+ * chapters Media3Chapters reads on Android, save an Ogg's, which the iPhone does not play.
  */
 class FileChapters(private val log: (String) -> Unit = {}) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
         try {
             PayloadHash.handle(path.toPath()).use { file ->
-                chaptersInOrder(quickTimeChapters(file).ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }, durationMs)
+                val marks = quickTimeChapters(file).ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }
+                if (marks.isEmpty()) oggChapters(EmbeddedLyrics.flacComments(file), durationMs) else chaptersInOrder(marks, durationMs)
             }
         } catch (e: IOException) {
             log("books: chapters not read (${e::class.simpleName})")
