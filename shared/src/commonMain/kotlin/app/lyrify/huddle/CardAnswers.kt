@@ -51,9 +51,9 @@ object CardAnswersJson {
 /**
  * The iPhone's answers to "Is this the song?", which has no Downloads to keep them beside: on DataStore over Okio,
  * `card-answers.json` at [file]; one that is no JSON object first copied to [backupDir] ([keepAside]), then started over;
- * none while it cannot be read, then what it holds; a failed write tried again a few times, then false,
- * and that answer shows all the same and is written with the next one, as Android's Downloads does. One per file and
- * process. `syncFile` syncs by path, so [fileSystem]'s paths are FileSystem.SYSTEM's.
+ * none while it cannot be read, then what it holds; a failed write tried again a few times, then false, and that answer
+ * shows all the same and is written with the next one, as Android's Downloads does. One per file and process. `syncFile`
+ * syncs by path, so [fileSystem]'s paths are FileSystem.SYSTEM's.
  */
 internal class OkioCardAnswers(
     private val fileSystem: FileSystem,
@@ -72,25 +72,20 @@ internal class OkioCardAnswers(
 
     private val reads = ReadAgain()
 
-    /** The answers not written yet, the newest first. */
-    private val unwritten = MutableStateFlow(emptyList<CardAnswer>())
+    /** The answers given since KJB started, the newest first. Written ones stay, so [kept] never tells the list without one. */
+    private val given = MutableStateFlow(emptyList<CardAnswer>())
 
     /** The newest first. */
     val kept: Flow<List<CardAnswer>> = reads.reading(store.data) { e ->
         log("card-answers unreadable: ${e::class.simpleName}")
         emptyList()
-    }.combine(unwritten) { stored, more -> stored.with(more) }
+    }.combine(given) { stored, more -> stored.with(more) }
 
     suspend fun answered(song: CardSong, path: String, yes: Boolean): Boolean {
-        unwritten.update { it.answered(song, path, yes) }
+        given.update { it.answered(song, path, yes) }
         return writeWithRetries(onFailure = { log("card-answers not written: ${it::class.simpleName}") }) {
-            var more = emptyList<CardAnswer>()
             // Read in the store's turn: an older answer still trying never goes over a newer one.
-            store.updateData { stored ->
-                more = unwritten.value
-                stored.with(more)
-            }
-            unwritten.update { it - more.toSet() }
+            store.updateData { it.with(given.value) }
         }.also { if (it) reads.worked() }
     }
 

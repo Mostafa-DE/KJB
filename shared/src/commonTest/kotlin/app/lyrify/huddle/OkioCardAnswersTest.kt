@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -58,6 +59,12 @@ class OkioCardAnswersTest {
     /** card-answers.json as a phone locked since its restart has it: no read of it works while [locked]. */
     private inner class Locked(var locked: Boolean = true) : ForwardingFileSystem(files) {
         override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
+    }
+
+    /** A disk with no space left while [full]: DataStore writes by [openReadWrite]. */
+    private inner class Full(var full: Boolean = true) : ForwardingFileSystem(files) {
+        override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
+            if (full) throw IOException("no space left") else super.openReadWrite(file, mustCreate, mustExist)
     }
 
     private fun write(path: Path, text: String) {
@@ -112,6 +119,18 @@ class OkioCardAnswersTest {
     }
 
     @Test
+    fun `a file broken after answers were given starts over with those`() = runTest {
+        val store = store(scope = backgroundScope)
+        assertTrue(store.answered(lantern, "Music/a.mp3", yes = true))
+        files.write(file) { writeUtf8("not answers") }
+        assertTrue(store.answered(lantern, "Music/b.mp3", yes = false))
+        val kept = listOf(CardAnswer(lantern, "Music/b.mp3", yes = false), CardAnswer(lantern, "Music/a.mp3", yes = true))
+        assertEquals(kept, store.kept.first())
+        assertEquals("""{"version":1,"answers":${CardAnswersJson.encode(kept)}}""", files.read(file) { readUtf8() })
+        assertEquals("not answers", files.read(folder / "card-answers-corrupt-1800000000000.json") { readUtf8() })
+    }
+
+    @Test
     fun `while the answers cannot be read there are none and then the kept ones`() = runTest {
         val kept = CardAnswer(lantern, "Music/a.mp3", yes = true)
         write(file, """{"version":1,"answers":${CardAnswersJson.encode(listOf(kept))}}""")
@@ -161,24 +180,33 @@ class OkioCardAnswersTest {
     }
 
     @Test
-    fun `an answer that cannot be written shows all the same and is written with the next one`() = runBlocking {
-        var full = true
-        val phone = object : ForwardingFileSystem(files) {
-            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
-                if (full) throw IOException("no space left") else super.openReadWrite(file, mustCreate, mustExist)
-        }
-        val own = CoroutineScope(Dispatchers.Default + SupervisorJob())
-        val store = store(scope = own, fileSystem = phone)
+    fun `an answer that cannot be written shows all the same and is written with the next one`() = runTest {
+        val phone = Full()
+        val store = store(scope = backgroundScope, fileSystem = phone)
         assertFalse(store.answered(lantern, "Music/a.mp3", yes = false))
         assertFalse(store.answered(lantern, "Music/a.mp3", yes = true))
         assertEquals(listOf(CardAnswer(lantern, "Music/a.mp3", yes = true)), store.kept.first())
 
-        full = false
+        phone.full = false
         assertTrue(store.answered(lantern, "Music/b.mp3", yes = true))
         val kept = listOf(CardAnswer(lantern, "Music/b.mp3", yes = true), CardAnswer(lantern, "Music/a.mp3", yes = true))
         assertEquals(kept, store.kept.first())
-        own.coroutineContext.job.cancelAndJoin()
-        assertEquals(kept, store().kept.first())
+        assertEquals("""{"version":1,"answers":${CardAnswersJson.encode(kept)}}""", files.read(file) { readUtf8() })
+    }
+
+    @Test
+    fun `an older answer still trying never goes over a newer one`() = runTest {
+        val phone = Full()
+        val store = store(scope = backgroundScope, fileSystem = phone)
+        val no = async { store.answered(lantern, "Music/a.mp3", yes = false) }
+        runCurrent()
+        assertEquals(listOf("card-answers not written: IOException"), log.value)
+
+        phone.full = false
+        assertTrue(store.answered(lantern, "Music/a.mp3", yes = true))
+        assertFalse(no.isCompleted)
+        assertTrue(no.await())
+        assertEquals("""{"version":1,"answers":${CardAnswersJson.encode(listOf(CardAnswer(lantern, "Music/a.mp3", yes = true)))}}""", files.read(file) { readUtf8() })
     }
 
     @Test

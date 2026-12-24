@@ -82,8 +82,9 @@ import kotlin.time.Clock
  * ([graph]), made as KJB launches: an idle Camp ([camp]) and no song files yet (design I2c-D1); Android's SharedPlays and
  * matcher come with the items that bring plays and the library. Its files are in [folder] (I2c-D3): plays.db with the
  * started-over notes, card-answers.json and huddle-photos; huddle.json, which holds the keys, in a folder of its own that
- * iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with DataStore's
- * next write, which puts a new file in its place. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's header.
+ * iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with
+ * DataStore's next write, which puts a new file in its place. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's
+ * header.
  */
 @HiddenFromObjC
 class IosHuddleGraph(
