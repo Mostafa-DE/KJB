@@ -9,15 +9,19 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -34,11 +38,16 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Messages
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -65,7 +74,7 @@ import kotlin.test.Test
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b), and Huddle (U2h-a). */
 @OptIn(ExperimentalTestApi::class)
 class IosShellTest {
-    private val own = OwnSettings()
+    private val own = OwnSettings(library = true)
     private val offline = OfflineGraph()
 
     @BeforeTest
@@ -131,6 +140,106 @@ class IosShellTest {
             onNode(hasContentDescription(tab) and isSelectable()).assertIsSelected()
         }
         onNodeWithContentDescription("Downloads").assertDoesNotExist()
+    }
+
+    @Test
+    fun libraryAndPlaylistsOpenOnTheirPagesEmptyWhileTheSongsAreReadThenWithThem() = runComposeUiTest {
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val graph = object : UiGraph by offline {
+            override val library = songs
+        }
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        waitForIdle()
+        // While the songs are read, as on Android: Library's tabs under its header, no row and no words that there is none.
+        onNodeWithText("Albums").assertExists()
+        onNodeWithText("No songs yet").assertDoesNotExist()
+        songs.value = LibraryState.Ready(
+            Library.of(listOf("Tide", "Glass", "Lamp").map { Song(SongRef("Music/$it.mp3"), "Made-up $it", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg") }, Settings()),
+        )
+        for (title in listOf("Tide", "Glass", "Lamp")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Made-up $title, Wren, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty() }
+        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
+        // Playlists' own page: Library's pager also places that list, off the screen, before the tap.
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("2 playlists") and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aRowWhosePageIsNotOnTheIPhoneYetOpensOneWithAWayBack() = runComposeUiTest {
+        val graph = object : UiGraph by offline {
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(emptyList(), Settings())))
+        }
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        waitForIdle()
+        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
+        // Library's pager also places that list, off the screen.
+        val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
+        val favourites = hasContentDescription("Favourites, ", substring = true) and hasClickAction() and onScreen
+        waitFor(favourites)
+        onNode(favourites).performClick()
+        waitFor(hasContentDescription("Back"))
+        onNodeWithContentDescription("Back").performClick()
+        waitFor(hasContentDescription("2 playlists") and onScreen)
+        onNodeWithContentDescription("Back").assertDoesNotExist()
+    }
+
+    @Test
+    fun aDoubleTapOnALibrarySongKeepsItAsAFavourite() = runComposeUiTest {
+        val tide = Song(SongRef("Music/Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        val graph = object : UiGraph by offline {
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings())))
+        }
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        val row = hasContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds")
+        waitFor(row)
+        onNode(row).performTouchInput { doubleClick() }
+        waitFor(hasText("Added to Favourites"))
+        assertEquals(listOf(tide.ref), runBlocking { IosUiGraph.playlists.state.first() }.favouriteSongs)
+    }
+
+    @Test
+    fun librarysSongsAreTheFilesInKjbsFolder() {
+        // No audio in them, so each lists by its file's name.
+        for (name in listOf("Tide", "Glass")) FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
+        own.start()
+        runComposeUiTest {
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            waitForIdle()
+            onNodeWithText("Get started").performClick()
+            waitForIdle()
+            onNodeWithText("Skip tour").performClick()
+            for (name in listOf("Tide", "Glass")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("$name, No artist", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        }
     }
 
     @Test
