@@ -94,6 +94,9 @@ data class Cleared(val book: QueueBook, val gone: List<Deleted>)
  */
 data class Removed(val book: QueueBook, val queueId: String, val item: QueueItem, val at: Int, val queueGone: Boolean, val order: List<Long> = emptyList())
 
+/** Mutants: which one is on. */
+var lateMutant: Int = 0
+
 /**
  * Every queue KJB keeps: the one playing ([currentId]), Recent (newest first, at most [MAX_RECENT]) and the kept queues
  * ([saved]: made with New queue or by an import, or kept with Keep in 3.0.0; newest first, no cap), which the screens
@@ -671,21 +674,21 @@ data class QueueBook(
      * for it as from a tap ([switchTo]); with none playing here, it plays.
      */
     fun over(kept: QueueBook, now: Long): QueueBook {
-        if (queues.isEmpty()) return kept
-        val ids = kept.queues.withIndex().associate { (i, queue) -> queue.id to "q${nextId + i}" }
+        if (lateMutant != 24 && queues.isEmpty()) return kept
+        val ids = kept.queues.withIndex().associate { (i, queue) -> queue.id to if (lateMutant == 25) queue.id else "q${nextId + i}" }
         val theirs = kept.queues.map { queue ->
-            queue.copy(id = ids.getValue(queue.id), items = queue.items.map { it.copy(uid = nextUid + it.uid) }, unshuffled = queue.unshuffled?.map { nextUid + it })
+            queue.copy(id = ids.getValue(queue.id), items = queue.items.map { it.copy(uid = (if (lateMutant == 26) 0 else nextUid) + it.uid) }, unshuffled = queue.unshuffled?.map { (if (lateMutant == 27) 0 else nextUid) + it })
         }
         val all = copy(
             queues = queues + theirs,
-            currentId = kept.currentId?.let(ids::get),
-            recent = recent + kept.recent.mapNotNull(ids::get),
-            saved = saved + kept.saved.mapNotNull(ids::get),
-            pinned = pinned + kept.pinned.mapNotNull(ids::get),
-            nextId = nextId + kept.queues.size,
-            nextUid = nextUid + kept.nextUid,
+            currentId = kept.currentId?.takeIf { lateMutant != 34 }?.let(ids::get),
+            recent = recent + (if (lateMutant == 28) emptyList() else kept.recent).mapNotNull(ids::get),
+            saved = saved + (if (lateMutant == 29) emptyList() else kept.saved).mapNotNull(ids::get),
+            pinned = pinned + (if (lateMutant == 30) emptyList() else kept.pinned).mapNotNull(ids::get),
+            nextId = if (lateMutant == 31) nextId else nextId + kept.queues.size,
+            nextUid = if (lateMutant == 32) nextUid else nextUid + kept.nextUid,
         )
-        return currentId?.let { all.switchTo(it, now).book } ?: all
+        return currentId?.takeIf { lateMutant != 33 }?.let { all.switchTo(it, now).book } ?: all
     }
 
     /**
