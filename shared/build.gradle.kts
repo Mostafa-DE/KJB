@@ -87,8 +87,6 @@ tasks.withType<Test>().configureEach {
     inputs.files(fileTree("../.github/workflows"), "../codemagic.yaml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("workflows")
     // LyricsIndexStatementsTest reads the app's lyrics index statements.
     inputs.file("../app/src/main/java/app/lyrify/library/search/LyricsIndex.kt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("lyricsIndex")
-    // QuickTimeChaptersTest reads the device tests' books.
-    inputs.dir("../app/src/androidTest/assets/books").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("bookFixtures")
 }
 
 // What the first iOS runs print about Apple's providers (HuddleCryptoIosTest, HuddleCryptoTest) reaches CI's log only so.
@@ -109,19 +107,6 @@ tasks.withType<KotlinNativeTest>().configureEach {
     val player = layout.projectDirectory.dir("src/iosTest/resources/player")
     inputs.dir(player).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("playerFixtures")
     environment("SIMCTL_CHILD_KJB_PLAYER_FIXTURES", player.asFile.path)
-    // The device tests' books (BookFixtures.ios.kt).
-    val books = layout.projectDirectory.dir("../app/src/androidTest/assets/books")
-    inputs.dir(books).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("bookFixtures")
-    environment("SIMCTL_CHILD_KJB_BOOK_FIXTURES", books.asFile.path)
-}
-
-// Probe: in a booted simulator, whose servers (file coordination, audio encoding) a standalone test process lacks.
-tasks.withType<KotlinNativeSimulatorTest>().configureEach {
-    standalone.set(false)
-    val simulator = device
-    doFirst {
-        check(ProcessBuilder("/usr/bin/xcrun", "simctl", "bootstatus", simulator.get(), "-b").inheritIO().start().waitFor() == 0) { "the simulator didn't boot" }
-    }
 }
 
 // In a booted simulator: a standalone test process has none of iOS's servers (file coordination, audio encoding).
