@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -315,6 +316,56 @@ class HuddleProfileTest {
         compose.onNodeWithText(getting).assertExists()
         answer(photo)
         compose.onNodeWithText(use).assertExists()
+    }
+
+    @Test
+    fun cancelWhileAPickedPhotoIsReadLetsItGoAndKeepsTheTypedName() {
+        // U2h-c council r2: a slow photo from the cloud left closing the sheet as the only way out, and the name with it.
+        val toasts = ToastState()
+        lateinit var reading: () -> Unit
+        lateinit var picked: suspend (ImageBitmap?) -> Unit
+        lateinit var scope: CoroutineScope
+        var letGo = 0
+        var saved: Pair<String, NowCover?>? = null
+        val mine = photo(0xFF2244CC.toInt())
+        compose.setContent {
+            Shell(toasts) {
+                ProfileSheet("Kestrel", mine, onDismiss = {}, photoPicker = { _, onReading, onPicked ->
+                    // As the phones' own: its answers and its load end with it.
+                    scope = rememberCoroutineScope()
+                    DisposableEffect(Unit) { onDispose { letGo++ } }
+                    reading = onReading
+                    picked = onPicked
+                    { }
+                }) { name, photo -> saved = name to photo }
+            }
+        }
+        compose.onNodeWithText("Kestrel").performTextReplacement("Kestrel Vale")
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
+        val (firstScope, first) = scope to picked
+        compose.runOnUiThread { reading() }
+        assertEquals(0, letGo)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        assertEquals("the photo being read is let go", 1, letGo)
+        compose.onNodeWithText("Getting your photo…").assertDoesNotExist()
+        val picture = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).asImageBitmap()
+        compose.runOnUiThread { firstScope.launch { first(picture) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Use this photo").assertDoesNotExist()
+        assertNull(toasts.current?.toast)
+
+        // The next pick is read as the first was.
+        compose.runOnUiThread { reading() }
+        compose.onNodeWithText("Getting your photo…").assertExists()
+        compose.runOnUiThread { scope.launch { picked(picture) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Use this photo").assertExists()
+        // The crop's own Cancel.
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.huddle_save)).assertIsEnabled().performClick()
+        assertEquals("Kestrel Vale", saved?.first)
+        assertSame("the photo as it was", mine, saved?.second)
     }
 
     @Test

@@ -141,8 +141,9 @@ class AccessTest {
     }
 
     @Test
-    fun `the iPhone's Welcome says what leaves it without Android's update check or Huddle, and Ready where its music goes`() {
-        // U1g (u-plan.md U2b carry): design.md S-4 on Ready; Welcome's privacy line without github.com or Huddle.
+    fun `the iPhone's Welcome says what leaves it, Huddle too and no update check, and Ready where its music goes`() {
+        // U1g (u-plan.md U2b carry): design.md S-4 on Ready; Welcome's privacy line without github.com. Changed on purpose
+        // (U2h-c council r2): with Android's Huddle sentence, as Huddle and its photos are on there.
         var grants by mutableStateOf(false)
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides ToastState()) {
@@ -150,16 +151,28 @@ class AccessTest {
             }
         }
         val privacy = compose.onNode(hasText("Only names and lengths leave your phone.", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
-        for (part in listOf("LRCLIB", "MusicBrainz", "Cover Art Archive", "ListenBrainz")) assertTrue("$part: $privacy", part in privacy)
-        for (part in listOf("github.com", "Huddle")) assertFalse("$part: $privacy", part in privacy)
+        for (part in listOf("LRCLIB", "MusicBrainz", "Cover Art Archive", "ListenBrainz", "Huddle sends what you share with friends through its server, sealed so only their phones can read it.")) assertTrue("$part: $privacy", part in privacy)
+        assertFalse(privacy, "github.com" in privacy)
         compose.onNodeWithText("Get started").performClick()
-        compose.onNodeWithText("Put your music in KJB's folder: open the Files app, tap Browse and look for KJB. Or add songs from Files or your Music app.").assertExists()
-        compose.onNodeWithText("KJB is scanning your music now. Take a short tour, or start listening.").assertDoesNotExist()
+        val folder = "Put your music in KJB's folder: open the Files app, tap Browse, open your phone's own storage, then KJB. Or add songs from Files or your Music app."
+        val scanning = "KJB is scanning your music now. Take a short tour, or start listening."
+        val more = "You can turn on more in Settings. Lock screen lyrics, headphones and the AI each ask when you use them."
+        compose.onNodeWithText(folder).assertExists()
+        for (text in listOf(scanning, more)) compose.onNodeWithText(text).assertDoesNotExist()
+        // The Files app shows that folder only with both keys in the app's Info.plist.
+        val plist = File("../iosApp/project.yml").readText().substringAfter("      path: Info.plist\n").substringBefore("\n    settings:")
+        for (key in listOf("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace")) assertTrue(key, "\n        $key: true" in plist)
 
         // Android's own stay as they were.
         grants = true
         compose.waitForIdle()
         compose.onNode(hasText("github.com every hour", substring = true)).assertExists()
+        for (button in listOf("Get started", "Continue", "Not now")) {
+            compose.onNodeWithText(button).performClick()
+            compose.waitForIdle()
+        }
+        for (text in listOf(scanning, more)) compose.onNodeWithText(text).assertExists()
+        compose.onNodeWithText(folder).assertDoesNotExist()
     }
 
     @Test
