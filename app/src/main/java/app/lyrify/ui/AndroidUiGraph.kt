@@ -5,6 +5,8 @@ import android.content.res.Resources
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.Dp
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
@@ -25,6 +27,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.settings.SettingsStore
+import app.lyrify.suggestions.SuggestionsGraph
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,6 +94,11 @@ class AndroidUiGraph(
 
     @Composable
     override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = SongPickerScreen(ledger, onDismiss) { onPick(it.path) }
+
+    @Composable
+    override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = rememberAppIcon(packageName, size)
+
+    override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Downloads.answer(context, song, path, yes)
 
