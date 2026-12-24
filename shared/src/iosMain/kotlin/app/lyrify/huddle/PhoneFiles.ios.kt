@@ -57,8 +57,8 @@ internal class IosPhoneFiles(
     private val jobs: SongFileJobs,
     /** The name of a song with no title and no artist. */
     private val noName: String,
+    private val files: FileSystem = FileSystem.SYSTEM,
 ) : FilePhone {
-    private val files = FileSystem.SYSTEM
     private val keys = ContentKeys()
 
     override suspend fun hash(path: String, size: Long): String? = withContext(Dispatchers.IO) { fileAt(path)?.let { full(it, size) } }
@@ -68,14 +68,16 @@ internal class IosPhoneFiles(
         val target = try {
             // Written down by a run stopped before its song was there (c5): only ever the empty name it took, or none.
             val again = at?.takeIf { it.startsWith(FolderSource.DOCUMENTS) }?.removePrefix(FolderSource.DOCUMENTS)?.takeIf { it.isNotEmpty() && '/' !in it }?.let { documents / it }
-                ?.takeIf { path -> files.metadataOrNull(path).let { it == null || (it.isRegularFile && it.size == 0L) } }
+                ?.takeIf { !files.exists(it) || empty(it) }
             val target = again ?: generateSequence(1) { it + 1 }.map { documents / if (it == 1) name else "${name.substringBeforeLast('.')} ($it).$ext" }.first { !files.exists(it) }
             val hidden = documents / ".${target.name}.part"
             // Written down before the name is taken: a run stopped from here on finds it ([at]).
             if (!chosen(FolderSource.DOCUMENTS + target.name)) return@withContext null
             try {
                 files.copy(part, hidden)
-                place(hidden, target, taken = again != null && files.exists(target))
+                // On storage before the server and the part let it go.
+                syncFile(hidden)
+                place(hidden, target)
             } catch (e: IOException) {
                 files.delete(hidden)
                 throw e
@@ -164,7 +166,7 @@ internal class IosPhoneFiles(
         source.readLrc(SongRef(path))?.let { Messages.lyrics(it, durationMs, status = null) }
     }
 
-    // Without any from the friend the song has none: the iPhone looks no lyrics up. A `.lrc` already there is the person's own.
+    // Without any from the friend the song has none: the iPhone looks no lyrics up. A `.lrc` with words in it is the person's own.
     override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?): Unit = withContext(Dispatchers.IO) {
         val text = lyrics?.let { LrcFormat.convert(it.lrc, song.durationMs) as? Conversion.Ready }?.text ?: return@withContext
         val sidecar = songAt(path)?.let { LrcFormat.sidecarPath(it.toString()) }?.toPath() ?: return@withContext
@@ -181,9 +183,27 @@ internal class IosPhoneFiles(
         }
     }
 
-    /** [hidden], written whole, becomes [target]: the name is taken by creating it, unless [taken] before, so nothing is ever replaced. */
-    private fun place(hidden: Path, target: Path, taken: Boolean = false) {
-        if (!taken) files.write(target, mustCreate = true) {}
+    /**
+     * What a save cut short by KJB's end left in [documents]: its hidden copy, which the Files app does not show, and the name
+     * it took, still empty. As KJB starts, before any save.
+     */
+    suspend fun clearCutShort(): Unit = withContext(Dispatchers.IO) {
+        for (hidden in files.listOrNull(documents).orEmpty().filter { it.name.startsWith(".") && it.name.endsWith(".part") }) {
+            try {
+                (documents / hidden.name.removePrefix(".").removeSuffix(".part")).takeIf(::empty)?.let(files::delete)
+                files.delete(hidden)
+            } catch (e: IOException) {
+                phoneLog("song file: a save cut short not cleared (${e::class.simpleName})")
+            }
+        }
+    }
+
+    /**
+     * [hidden], written whole, becomes [target]: the name is taken by creating it, unless a save cut short left it empty, looked
+     * at just before, so no song is ever replaced.
+     */
+    private fun place(hidden: Path, target: Path) {
+        if (!empty(target)) files.write(target, mustCreate = true) {}
         try {
             files.atomicMove(hidden, target)
         } catch (e: IOException) {
@@ -192,6 +212,8 @@ internal class IosPhoneFiles(
             throw e
         }
     }
+
+    private fun empty(path: Path): Boolean = files.metadataOrNull(path)?.let { it.isRegularFile && it.size == 0L } == true
 
     private fun songAt(path: String): Path? = source.fileOf(SongRef(path))
 
