@@ -166,7 +166,8 @@ class IosShellTest {
         )
         for (title in listOf("Tide", "Glass", "Lamp")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Made-up $title, Wren, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty() }
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
+        // Playlists' own page: Library's pager also places that list, off the screen, before the tap.
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("2 playlists") and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
