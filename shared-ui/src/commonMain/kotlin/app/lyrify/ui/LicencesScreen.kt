@@ -74,6 +74,16 @@ val ART_SHIPPED: List<Shipped> = listOf(
     Shipped("Noto Emoji", "The Camp reactions' pig face, its still 128 px image", APACHE, "Google LLC", listOf(APACHE_TEXT)),
 )
 
+/** The Notices row: the app's NOTICE, then the full text of every licence of [thirdParty], each once. */
+@HiddenFromObjC
+fun noticesOf(thirdParty: List<Shipped>): Shipped = Shipped(
+    "Notices",
+    "Credits, trademarks, the Apache 2.0 NOTICE files, and the full text of every licence named",
+    "Credits and licences",
+    "KJB contributors",
+    listOf("NOTICE.txt") + thirdParty.flatMap { it.texts }.distinct(),
+)
+
 /**
  * [text] as paragraphs for a phone's width: split at blank lines, the hard line breaks within each joined, a byte order
  * mark dropped.
@@ -86,7 +96,7 @@ fun paragraphs(text: String): List<String> =
 
 private val BLANK_LINES = Regex("""\n[ \t]*\n""")
 
-/** Settings > About > Licences: KJB's licence and the notices; each row opens its page. */
+/** Settings > About > Licences: KJB's licence and the notices ([rows]); each row opens its page. */
 @Composable
 fun LicencesPage(rows: List<Shipped>) {
     val nav = LocalNavigator.current
