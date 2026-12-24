@@ -7,10 +7,15 @@ import org.junit.Assert.assertTrue
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** One phone of [SongFilesGoldenTest] in [root]: ids, keys, tokens, the clock and the server the same each run, so its files are too. */
 internal class SongFilesGoldenPhone(val root: File, private val server: GoldenServer, private val friend: Friend) : FileFriends, FilePhone {
     val cards = ArrayList<Pair<Card, CardLyrics?>>()
+
+    /** What friends heard at once ([post]), and the downloads queued ([receiveLater]). */
+    val posts = CopyOnWriteArrayList<Message>()
+    val queued = CopyOnWriteArrayList<String>()
 
     /** Heard in a save with the song's copy there and the book not saying so yet: KJB stopped there. */
     var afterCopy: () -> Unit = {}
@@ -45,7 +50,7 @@ internal class SongFilesGoldenPhone(val root: File, private val server: GoldenSe
 
     override suspend fun send(friendId: String, card: Card, lyrics: CardLyrics?): Boolean = cards.add(card to lyrics)
 
-    override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer = PostAnswer.POSTED
+    override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer = PostAnswer.POSTED.also { posts += make("p", NOW) }
 
     override suspend fun hash(path: String, size: Long): String? = File(path).takeIf { it.length() == size }?.let { "test:" + sha(it.readBytes()) }
 
@@ -61,7 +66,9 @@ internal class SongFilesGoldenPhone(val root: File, private val server: GoldenSe
 
     override fun canSave(): Boolean = true
 
-    override fun receiveLater(fileId: String, wifiOnly: Boolean, follow: Boolean) = Unit
+    override fun receiveLater(fileId: String, wifiOnly: Boolean, follow: Boolean) {
+        queued += fileId
+    }
 
     override fun sendLater(fileId: String) = Unit
 
