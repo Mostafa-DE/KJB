@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -311,7 +312,7 @@ class LibrarySmoothnessTest {
         listOf(false to "Sort by Title", true to "Sort by Name").forEach { (tab, chip) ->
             compose.runOnIdle { kept = true; artists = tab }
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodesWithContentDescription(chip).onFirst().performClick()
+            compose.onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
             compose.waitUntil(5_000) { offered().size == 3 }
             compose.runOnIdle { kept = false }
             compose.waitForIdle()
