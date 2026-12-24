@@ -54,7 +54,7 @@ class MusicImportIosTest {
     @AfterTest
     fun close() = runBlocking {
         graph.close()
-        FileSystem.SYSTEM.deleteRecursively(temporary)
+        assertTrue(NSFileManager.defaultManager.removeItemAtPath(temporary.toString(), null))
     }
 
     /** By NSFileManager, as Okio can't name a file with a backslash. */
