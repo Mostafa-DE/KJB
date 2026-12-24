@@ -190,9 +190,9 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     }.value
 }
 
-/** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books only with a book); Songs at least. */
+/** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books only with a book, on a phone with [books]); Songs at least. */
 fun shownLibraryTabs(settings: LibrarySettings, library: Library?, books: Boolean): List<LibraryTab> =
-    settings.tabs.filter { it.shown && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
+    settings.tabs.filter { it.shown && (books || it.tab != LibraryTab.BOOKS) && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
 
 /**
  * Playlists, the second tab, at its root: the same list as Library's Playlists tab ([PlaylistsTab]) and the same "⋯",
@@ -247,15 +247,19 @@ private fun rememberOpenHereFirst(tabs: List<LibraryTab>, opensOn: LibraryTab): 
 /** The Playlists list's "⋯": New playlist, then Export all and Import (B1). */
 @Composable
 private fun PlaylistsMenu(sheets: SongSheets, m3u: M3uActions) {
+    val features = LocalUiGraph.current.features
+    if (!features.newPlaylists && !features.backupFiles) return
     var menu by remember { mutableStateOf(false) }
     Box {
         ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.menu_more), { menu = true })
         LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
-            MenuRow(stringResource(R.string.lib_new_playlist), R.drawable.ic_playlist_add, onClick = {
-                menu = false
-                sheets.show(OpenSheet.NewPlaylist(emptyList()))
-            })
-            PlaylistsM3uRows(m3u, close = { menu = false })
+            if (features.newPlaylists) {
+                MenuRow(stringResource(R.string.lib_new_playlist), R.drawable.ic_playlist_add, onClick = {
+                    menu = false
+                    sheets.show(OpenSheet.NewPlaylist(emptyList()))
+                })
+            }
+            if (features.backupFiles) PlaylistsM3uRows(m3u, close = { menu = false })
         }
     }
 }
@@ -344,6 +348,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
     var sorting by rememberSaveable { mutableStateOf(false) }
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val source = SongsTabSource
+    val features = LocalUiGraph.current.features
     val reduced = LocalReducedMotion.current
     SongListFrame(ui, songs, source, topBar, state, loaded = listed != null, index = listed?.third) { list ->
         // Nothing until what leads the list is known too, so it never moves in above the songs (area council u4).
@@ -351,7 +356,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         recapCard(LibraryTab.SONGS, head)
         // Huddle's friends and the newest card a friend sent, on the tab Library opens on (plan part 3).
         huddleFriends(LibraryTab.SONGS, head)
-        item(key = "built for you", contentType = "built for you") { Box(rowMotion(reduced)) { BuiltForYouShelf(ui) } }
+        if (features.suggestions) item(key = "built for you", contentType = "built for you") { Box(rowMotion(reduced)) { BuiltForYouShelf(ui) } }
         item(key = "header", contentType = "header") {
             Box(rowMotion(reduced)) { ListHeader(songs.size, pluralStringResource(R.plurals.lib_noun_songs, songs.size), list::shuffle, { list.play() }, sort = songsOrder(settings), onSort = { sorting = true }) }
         }
@@ -451,6 +456,11 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     val repeat = rememberOnRepeat(library)
     val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
     val source = QueueSource(SourceKind.SONGS, "tab:playlists", stringResource(R.string.library_tab_playlists))
+    val features = LocalUiGraph.current.features
+    // The lists Built for you shows: the built-in ones, those by plays only where plays are kept, On Repeat, and the
+    // Weekly mix while it is on.
+    val byPlays = setOf(BuiltInList.MOST_PLAYED, BuiltInList.RECENTLY_PLAYED, BuiltInList.NOT_PLAYED)
+    val builtIn = BuiltInList.entries.count { features.playCounts || it !in byPlays } + if (!features.suggestions) 0 else if (ui.settings.suggestions.weeklyMix) 2 else 1
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
@@ -465,9 +475,8 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                 huddleFriends(LibraryTab.PLAYLISTS, head)
             }
             item(key = "header", contentType = "header") {
-                // The lists Built for you shows: the built-in ones, On Repeat, and the Weekly mix while it is on.
                 Box(rowMotion(reduced)) {
-                    val count = playlists.size + BuiltInList.entries.size + if (ui.settings.suggestions.weeklyMix) 2 else 1
+                    val count = playlists.size + builtIn
                     ListHeader(count, pluralStringResource(R.plurals.lib_noun_playlists, count), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size)
                 }
             }
@@ -478,7 +487,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
             }
             item(key = "built heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(R.string.lib_built_for_you)) } }
             item(key = "favourites", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.FAVOURITES, favourites.size) } }
-            if (ui.settings.suggestions.weeklyMix) {
+            if (features.suggestions && ui.settings.suggestions.weeklyMix) {
                 item(key = "weekly", contentType = "built in") {
                     NavRow(
                         stringResource(R.string.suggest_weekly),
@@ -495,7 +504,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                     ) { nav.open(Page.WeeklyMix) }
                 }
             }
-            item(key = "on repeat", contentType = "built in") {
+            if (features.suggestions) item(key = "on repeat", contentType = "built in") {
                 NavRow(
                     stringResource(R.string.suggest_on_repeat),
                     when {
@@ -508,17 +517,17 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                     lead = { Tile(R.drawable.ic_repeat, brand.suggestionContainer, brand.suggestion) },
                 ) { nav.open(Page.OnRepeat) }
             }
-            item(key = "most", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.MOST_PLAYED, most) } }
-            item(key = "played", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_PLAYED, played) } }
+            if (features.playCounts) item(key = "most", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.MOST_PLAYED, most) } }
+            if (features.playCounts) item(key = "played", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_PLAYED, played) } }
             item(key = "added", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.RECENTLY_ADDED, added) } }
-            item(key = "unplayed", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.NOT_PLAYED, unplayed) } }
-            item(key = "yours heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(R.string.lib_your_playlists)) } }
+            if (features.playCounts) item(key = "unplayed", contentType = "built in") { Box(rowMotion(reduced)) { BuiltInRow(BuiltInList.NOT_PLAYED, unplayed) } }
+            if (features.newPlaylists || playlists.isNotEmpty()) item(key = "yours heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(R.string.lib_your_playlists)) } }
             items(playlists, key = { "playlist ${it.first.id}" }, contentType = { "row" }) { (playlist, count) ->
                 NavRow(playlist.name, pluralStringResource(R.plurals.lib_songs, count, count), rowMotion(reduced), favourite = FavouriteTarget.playlist(playlist.id), lead = { PlaylistTile(playlist) }) {
                     nav.open(Page.Playlist(playlist.id))
                 }
             }
-            item(key = "new", contentType = "new") { Box(rowMotion(reduced)) { NewRow(stringResource(R.string.lib_new_playlist)) { sheets.show(OpenSheet.NewPlaylist(emptyList())) } } }
+            if (features.newPlaylists) item(key = "new", contentType = "new") { Box(rowMotion(reduced)) { NewRow(stringResource(R.string.lib_new_playlist)) { sheets.show(OpenSheet.NewPlaylist(emptyList())) } } }
         }
     }
 }
