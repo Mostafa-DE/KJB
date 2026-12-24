@@ -82,8 +82,8 @@ object PayloadHash {
 
     /**
      * What tells the WAV, AIFF or raw AAC song at [path] from others by its format and its sound alone, whatever its tags, for the
-     * iPhone's import. Apart from [of], as KJB never changes these files and the keys both phones share (ContentKeys) know them
-     * by every byte. Null for another format, a file that is not well formed or one that cannot be read; [active] as for [of].
+     * iPhone's import. Never part of [of]: that would change the keys both phones share (ContentKeys) and let the tag writer
+     * change these files. Null for another format, a file that is not well formed or one that cannot be read; [active] as for [of].
      */
     internal fun sound(path: Path, active: () -> Unit = {}): String? = try {
         handle(path).use { handle ->
