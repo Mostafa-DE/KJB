@@ -744,8 +744,9 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
         HuddleSheet.Ticket, HuddleSheet.Privately, null -> null
     }?.let { id ->
         state.friends.firstOrNull { it.id == id } ?: run {
-            // Gone meanwhile: they removed you, or you removed them.
-            LaunchedEffect(id) { close() }
+            // Gone meanwhile: they removed you, or you removed them. Without a [HuddleState.self], the empty Huddle that
+            // stands in while huddle.json can't be read: the sheet waits, not drawn, till the friend is read.
+            if (state.self != null) LaunchedEffect(id) { close() }
             return
         }
     }
