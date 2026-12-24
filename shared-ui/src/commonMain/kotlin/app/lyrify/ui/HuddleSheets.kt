@@ -410,7 +410,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         onDismiss()
         onSendBack(kept.friend)
     }
-    if (playNow && card.kind == CardKind.SONG) {
+    if (playNow && card.kind == CardKind.SONG && graph.features.player) {
         LaunchedEffect(found) { (found?.singleOrNull() as? Match.Found)?.let { play(listOf(it.song)) } }
     }
     if (card.kind == CardKind.SONG) {
@@ -460,8 +460,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                             kind = ButtonKind.SECONDARY,
                         )
                     }
-                    offer is PeekOffer.Play && graph.features.player -> {
-                        LyrifyButton(stringResource(Res.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
+                    offer is PeekOffer.Play -> {
+                        if (graph.features.player) LyrifyButton(stringResource(Res.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
                         if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
                     }
                     offer is PeekOffer.Ask && graph.features.player -> {

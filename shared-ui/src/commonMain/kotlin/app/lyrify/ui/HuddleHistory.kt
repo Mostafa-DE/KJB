@@ -271,7 +271,8 @@ private fun CardsPage(onBack: () -> Unit) {
                 SentToYouSelectionBar(sent, under, backdrop)
             } else {
                 BackTopBar(stringResource(Res.string.huddle_inbox_title), under, backdrop, actions = {
-                    if (sent.canPick) ChromeIconButton(glyph(Glyph.CHECKLIST), stringResource(Res.string.huddle_select_cards), { sent.startPicking() }, enabled = sent.pickReady)
+                    // Picking does nothing but Shuffle and Play: no Select without the player.
+                    if (sent.canPick && LocalUiGraph.current.features.player) ChromeIconButton(glyph(Glyph.CHECKLIST), stringResource(Res.string.huddle_select_cards), { sent.startPicking() }, enabled = sent.pickReady)
                 }, onBack = onBack)
             }
         },
@@ -313,7 +314,7 @@ private fun CardsPage(onBack: () -> Unit) {
                                 playNow = true
                                 opened = received.id
                             },
-                            onHold = if (sent.selecting || !sent.pickReady) null else ({ sent.startPicking(received.id) }),
+                            onHold = if (sent.selecting || !sent.pickReady || !LocalUiGraph.current.features.player) null else ({ sent.startPicking(received.id) }),
                             onPick = if (sent.selecting) ({ sent.toggle(received.id) }) else null,
                             pick = sent.pickOf(received.id),
                         )
@@ -435,8 +436,9 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                 },
                             ) {
                                 when (match) {
-                                    is Match.Found -> playIt(graph.player, match.song, play, name, player)
-                                    is Match.Maybe -> asking = play to match.song
+                                    is Match.Found -> if (graph.features.player) playIt(graph.player, match.song, play, name, player)
+                                    // Its question plays the song on Yes, as a card's sheet asks it only with the player.
+                                    is Match.Maybe -> if (graph.features.player) asking = play to match.song
                                     // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
                                     // its line says so.
                                     Match.Missing -> if (copy?.offered == true && !getting) {

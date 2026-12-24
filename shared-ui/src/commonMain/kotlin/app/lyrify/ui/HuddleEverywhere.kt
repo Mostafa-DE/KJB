@@ -298,9 +298,10 @@ fun FromCard(received: Received, friend: Friend, now: Long, matcher: CardMatcher
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp, end = 8.dp)) {
-            LyrifyButton(stringResource(Res.string.huddle_play), onClick = { onOpen(true) }, icon = glyph(Glyph.PLAY_ARROW_FILL), compact = true)
-            if (LocalUiGraph.current.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = onSendBack, kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND), compact = true)
+        val features = LocalUiGraph.current.features
+        if (features.player || features.sendSongs) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp, end = 8.dp)) {
+            if (features.player) LyrifyButton(stringResource(Res.string.huddle_play), onClick = { onOpen(true) }, icon = glyph(Glyph.PLAY_ARROW_FILL), compact = true)
+            if (features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = onSendBack, kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND), compact = true)
         }
     }
 }

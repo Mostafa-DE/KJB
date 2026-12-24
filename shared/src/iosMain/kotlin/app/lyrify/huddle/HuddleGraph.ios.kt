@@ -103,8 +103,10 @@ class IosHuddleGraph(
     /** Your photo and friends' (4.3, av1) in huddle-photos, read off the main thread as it is made. */
     val photos: HuddlePhotos = OkioHuddlePhotos(FileSystem.SYSTEM, folder / "huddle-photos", log = log).also { made -> scope.launch { made.load() } }
 
+    private val plays = DriverSql(BundledSQLiteDriver(), (folder / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, noteDir = folder, log = log)
+
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
-    val history = SqlHuddleLog(DriverSql(BundledSQLiteDriver(), (folder / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, noteDir = folder, log = log), log = log)
+    val history = SqlHuddleLog(plays, log = log)
 
     internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, it, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble) }
 
@@ -136,7 +138,7 @@ class IosHuddleGraph(
     private var networks: nw_path_monitor_t = null
     private var observers = emptyList<NSObjectProtocol>()
 
-    /** Its work and its front rule stopped: for tests, as the process's graph lives as long as KJB. */
+    /** Its work and its front rule stopped, then plays.db closed: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() {
         // Queued after watch's block, so a front rule not yet installed is still taken down.
         dispatch_async(dispatch_get_main_queue()) {
@@ -144,6 +146,7 @@ class IosHuddleGraph(
             networks?.let(::nw_path_monitor_cancel)
         }
         scope.coroutineContext.job.cancelAndJoin()
+        plays.close()
     }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
@@ -213,9 +216,14 @@ class IosHuddleGraph(
             }
         }
 
-        /** The process's graph let go ([close]), so the next [graph] makes it again: for tests, as IosSettings.close. */
+        /**
+         * The process's graph let go ([close]), so the next [graph] makes it again: for tests, as IosSettings.close. Let go
+         * only once closed, so no new graph opens its plays.db while the old one still has it open.
+         */
         suspend fun close() {
-            synchronized(lock) { made.also { made = null } }?.close()
+            val old = synchronized(lock) { made } ?: return
+            old.close()
+            synchronized(lock) { if (made === old) made = null }
         }
 
         /**

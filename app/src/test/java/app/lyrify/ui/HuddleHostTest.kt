@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -22,7 +23,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -30,9 +34,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import app.lyrify.BuildConfig
 import app.lyrify.Lyrify
@@ -455,6 +461,7 @@ class HuddleHostTest {
         val activity = compose.activity
         runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
         val asked = mutableListOf<Any?>()
+        val undecided = AtomicInteger()
         val registry = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
                 override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
@@ -463,14 +470,17 @@ class HuddleHostTest {
             }
         }
         compose.setContent {
-            Shell(graph = { app -> object : UiGraph by app { override suspend fun noticesUndecided() = true } }) {
+            Shell(graph = { app -> object : UiGraph by app { override suspend fun noticesUndecided() = true.also { undecided.incrementAndGet() } } }) {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                     HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState())
                 }
             }
         }
-        runCatching { compose.waitUntil(5_000) { runBlocking { Lyrify.settings(activity).settings.first().nav.huddleNotificationsAsked } } }
+        // Until the screen's effect, restarted by the stored mark, has asked the phone again (council r2 nit 2): only then
+        // could a second ask come.
+        runCatching { compose.waitUntil(5_000) { undecided.get() > 0 } }
         compose.waitForIdle()
+        assertTrue("the stored mark restarted the ask", undecided.get() > 0)
         assertEquals(listOf<Any?>(Manifest.permission.POST_NOTIFICATIONS), asked)
     }
 
@@ -598,56 +608,150 @@ class HuddleHostTest {
     }
 
     @Test
-    fun aPhoneWithoutThePlayerOffersNoPlayAnywhere() = playEntries(player = false)
+    fun aPhoneWithoutThePlayerOffersNoPlayAnywhere() = playEntries(withPlayer = false)
 
     @Test
-    fun aPhoneWithThePlayerOffersPlayOnEachOfItsPlaces() = playEntries(player = true)
+    fun aPhoneWithThePlayerOffersPlayOnEachOfItsPlaces() = playEntries(withPlayer = true)
 
     /**
-     * Each place a friend's song or card offers Play, there only with [player] (U2h-a council r1 I; the iPhone's player
-     * comes at U3h): a friend's song's sheet, a card's sheet, and the greyed Play of a past friend's card.
+     * Each way from Huddle to the player, there only [withPlayer] (U2h-a council r1 I and r2 B1; the iPhone's player comes
+     * at U3h): Play and "Is this the song?" on Listening now's card, Play on a friend's song's sheet, a song's and an
+     * album's sheet, a past friend's card, a postcard and Library's card from a friend; a card opened to play at once; Sent
+     * to you's Shuffle and Play, and its Select, whose only actions play; a recent play's tap, and its "Is this the
+     * song?"; Join and play in an invite. Send back stays on a found song's sheet. The Camp's ways in are behind its own
+     * switch (startEntries, joinEntry); the player's own friends are on the player.
      */
-    private fun playEntries(player: Boolean) {
+    private fun playEntries(withPlayer: Boolean) {
         val activity = compose.activity
-        val card = Received("c-tide", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(tideCard)))
-        val past = Received("c-past", "f-gone", System.currentTimeMillis(), Card(CardKind.SONG, listOf(tideCard.copy(title = "Made-up Shore"))))
+        val now = System.currentTimeMillis()
+        val card = Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard)))
+        val past = Received("c-past", "f-gone", now, Card(CardKind.SONG, listOf(tideCard.copy(title = "Made-up Shore"))))
+        val album = Received("c-album", wren.id, now, Card(CardKind.ALBUM, listOf(tideCard, tideCard.copy(title = "Made-up Reef"))))
+        val playing = FriendNow(wren, FriendPlay(wren.id, now, tideCard), playing = true)
+        val played = mutableListOf<String>()
         // Its words alone: "Playing now" says Play too.
         fun plays(words: String) = compose.onAllNodes(hasText(words) or hasContentDescription(words)).fetchSemanticsNodes().isNotEmpty()
         val play = sharedWords("huddle_play")
+        val back = sharedWords("huddle_send_back")
+        val maybe = sharedWords("huddle_maybe")
+        val random = SecureRandom()
+        val link = Invites.link(BuildConfig.HUDDLE_HOST, Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES) { it.toByte() }, "Auk", Card(CardKind.SONG, listOf(tideCard))), random)
         runBlocking {
             HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren), past = listOf(PastFriend("f-gone", "Rook", 1))) }
-            assertTrue(history().keep(listOf(card, past), playsFrom = 0))
+            // Two of Wren's plays: Tide, here, and one on another album, which asks "Is this the song?".
+            assertTrue(history().keep(listOf(card, past, album), listOf(FriendPlay(wren.id, now - 3_600_000, tideCard), FriendPlay(wren.id, now - 7_200_000, tideCard.copy(album = "Another Album"))), playsFrom = 0))
         }
         var at by mutableStateOf("peek")
         compose.setContent {
             Shell(
                 graph = { app ->
                     object : UiGraph by app {
-                        override val features = app.features.copy(player = player)
+                        override val features = app.features.copy(player = withPlayer)
                         override val cardMatcher = MutableStateFlow(cardMatcher(listOf(tide)))
+                        override val player = object : PlayerUiPort by app.player {
+                            override fun play(songs: List<SongRef>, start: Int, source: QueueSource) { played += "play" }
+
+                            override fun shuffle(songs: List<SongRef>, source: QueueSource) { played += "shuffle" }
+
+                            override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) { played += "along" }
+                        }
                     }
                 },
             ) {
                 when (at) {
-                    "peek" -> PeekSheet(wren, HuddleState(name = "Kit", friends = listOf(wren), live = mapOf(wren.id to Message.Now("n-1", System.currentTimeMillis() - 10_000, tideCard, NowState.PLAYING, 120_000))), cardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {})
+                    "peek" -> PeekSheet(wren, HuddleState(name = "Kit", friends = listOf(wren), live = mapOf(wren.id to Message.Now("n-1", now - 10_000, tideCard, NowState.PLAYING, 120_000))), cardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {})
+                    "card" -> FriendCard(playing, PeekOffer.Play(tide), null, "Wren", onPlay = {}, onOpen = {}, onSend = {}, onMore = {})
+                    "ask" -> FriendCard(playing, PeekOffer.Ask(tide), null, "Wren", onPlay = {}, onOpen = {}, onSend = {}, onMore = {})
                     "sheet" -> ReceivedHost(card.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "album" -> ReceivedHost(album.id, onPlayer = {}, onSendBack = {}, onClose = {})
                     "past" -> ReceivedHost(past.id, onPlayer = {}, onSendBack = {}, onClose = {})
                     // Sent to you's postcards, on the Huddle page, a thread and every card's list.
                     "postcard" -> KeptPostcard(card, "Wren", friendColor(wren.id), cardMatcher(listOf(tide)), tilt = 0f, onOpen = {}, onPlay = {})
+                    "from" -> FromCard(card, wren, now, null, Modifier, onOpen = {}, onSendBack = {}, onHide = {})
+                    // As the Huddle tab opens a card a notification or an invite brought.
+                    "now" -> ReceivedHost(card.id, onPlayer = {}, onSendBack = {}, playNow = true, onClose = {})
+                    "cards" -> HuddleHistoryPage(Page.HuddleCards)
+                    "plays" -> HuddleHistoryPage(Page.HuddlePlays(wren.id))
+                    "invite" -> AcceptInviteSheet(link, onDismiss = {}, onPlay = {})
                 }
             }
         }
-        showing(tideCard.title)
-        assertEquals("Wren's song's sheet", player, plays(play))
+        // Every way that is wrong, named, so one run tells them all; each stage waits on words its gate doesn't change.
+        val wrong = mutableListOf<String>()
+        fun way(name: String, offered: Boolean, expected: Boolean = withPlayer) {
+            if (offered != expected) wrong += "$name: " + if (offered) "offered" else "missing"
+        }
+        waitFor(tideCard.title)
+        way("Play on Wren's song's sheet", plays(play))
+        at = "card"
+        waitFor(sharedWords("huddle_friend_more", "Wren"))
+        way("Play on Listening now's card", plays(play))
+        at = "ask"
+        waitFor(sharedWords("huddle_friend_more", "Wren"))
+        way("Is this the song? on Listening now's card", shown(sharedWords("huddle_maybe_title")))
         at = "sheet"
-        showing(tideCard.title)
-        assertEquals("the card's sheet", player, plays(play))
+        waitFor(tideCard.title)
+        waitFor(back)
+        way("Send back on a found song's sheet", shown(back), expected = true)
+        way("Play on a song's sheet", plays(play))
+        at = "album"
+        // Made-up Reef is not here: said once the album's songs are matched.
+        waitFor(sharedPlural("huddle_missing_some", 1, "1"))
+        way("Play on an album's sheet", shown(sharedPlural("huddle_play_found", 1)))
         at = "past"
-        showing("Made-up Shore")
-        assertEquals("a past friend's card", player, plays(play))
+        waitFor("Made-up Shore")
+        way("Play on a past friend's card", plays(play))
         at = "postcard"
-        showing("From Wren")
-        assertEquals("a postcard", player, plays(sharedWords("huddle_play_card", "${tideCard.title} · ${tideCard.artist}")))
+        waitFor("From Wren")
+        way("Play on a postcard", plays(sharedWords("huddle_play_card", "${tideCard.title} · ${tideCard.artist}")))
+        at = "from"
+        waitFor(back)
+        way("Play on Library's card from a friend", plays(play))
+        at = "now"
+        // Made-up Tide is matched by the time its sheet says so (or after the wait), which is when it would play.
+        waitFor(tideCard.title)
+        waitFor(back)
+        compose.waitForIdle()
+        way("a card opened to play at once", "play" in played)
+        at = "cards"
+        waitFor("From Rook")
+        way("Shuffle in Sent to you", plays(sharedWords("lib_shuffle")))
+        way("Select in Sent to you", shown(sharedWords("huddle_select_cards")))
+        val held = says("From Wren") and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)
+        // Held, a card starts picking once Sent to you is read.
+        if (withPlayer) runCatching { compose.waitUntil(5_000) { compose.onAllNodes(held).fetchSemanticsNodes().isNotEmpty() } }
+        way("a card held to pick in Sent to you", compose.onAllNodes(held).fetchSemanticsNodes().isNotEmpty())
+        at = "plays"
+        waitFor(maybe)
+        played.clear()
+        compose.onNode(says(tideCard.title) and hasClickAction() and !says(maybe)).performClick()
+        compose.waitForIdle()
+        way("a recent play's tap", "along" in played)
+        compose.onNode(says(maybe) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        way("Is this the song? on a recent play", shown(sharedWords("huddle_maybe_title")))
+        at = "invite"
+        waitFor(sharedWords("huddle_accept_title", "Auk"))
+        way("Join and play in an invite", shown(sharedWords("huddle_join_play", tideCard.title)))
+        assertEquals(if (withPlayer) "ways to the player missing" else "ways to the player offered without it", emptyList<String>(), wrong)
+    }
+
+    @Test
+    fun aFriendsCardWithNoButtonLeavesNoEmptyRow() {
+        // U2h-a council r2 nit 4: a song still matched shows Play's 40 dp place only with the player; without it and Send,
+        // the card ends under the song, with no 12 dp gap over an empty row.
+        var withPlayer by mutableStateOf(true)
+        val playing = FriendNow(wren, FriendPlay(wren.id, System.currentTimeMillis(), tideCard), playing = true)
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val features get() = app.features.copy(player = withPlayer, sendSongs = false) } }) {
+                Box(Modifier.testTag("card")) { FriendCard(playing, PeekOffer.Waiting, null, "Wren", onPlay = {}, onOpen = {}, onSend = {}, onMore = {}) }
+            }
+        }
+        val tall = compose.onNodeWithTag("card").fetchSemanticsNode().size.height
+        withPlayer = false
+        compose.waitForIdle()
+        val short = compose.onNodeWithTag("card").fetchSemanticsNode().size.height
+        assertEquals(with(compose.density) { (40.dp + 12.dp).roundToPx() }, tall - short)
     }
 
     private fun shown(words: String) = compose.onAllNodes(says(words)).fetchSemanticsNodes().isNotEmpty()
