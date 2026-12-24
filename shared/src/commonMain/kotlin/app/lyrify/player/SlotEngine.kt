@@ -277,7 +277,7 @@ class SlotEngine(
     /** Whether the graph renders ([NodeGraph.running]). */
     val running: Boolean get() = graph.running
 
-    /** Asked to play a song it opened, and the graph did not start. */
+    /** Just after a start: asked to play a song it opened, and the graph did not start. */
     val stalled: Boolean get() = playWhenReady && current != null && !graph.running
 
     /** While the phone holds the sound (a call), nothing starts: a seek, a song chosen or an edit moves the place alone. */

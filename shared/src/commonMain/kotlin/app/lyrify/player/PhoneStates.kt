@@ -59,10 +59,6 @@ interface CampHold {
     suspend fun callOutlived()
 }
 
-/** What became of the Camp's own Play ([PhoneStates.campPlay]). */
-@HiddenFromObjC
-enum class CampStart { STARTED, HELD, FAILED }
-
 /**
  * What the phone's notices do to the [engine]: calls, outputs that come and go, a media services reset, and leaving the
  * front (i-plan.md, I3e). [player] is the player's Play and Pause, [rebuild] its new graph, [refused] tells the person that
@@ -116,7 +112,7 @@ class PhoneStates(
     /** A call's [FollowPort.SUPPRESS_LIMIT_MS]. */
     private var limit: Job? = null
 
-    /** The wait after a configuration change. */
+    /** The wait after a configuration change, or a start the engine did not make. */
     private var settling: Job? = null
 
     private val holds: Boolean get() = camp?.holds == true
@@ -124,7 +120,7 @@ class PhoneStates(
     /** In the background: a call's wait for its end, or the session's for the last sound. */
     private var leaving: Job? = null
 
-    /** When KJB last started after configuration changes. */
+    /** When KJB last started after such a wait. */
     private var starts = emptyList<Long>()
 
     fun play() {
@@ -144,13 +140,14 @@ class PhoneStates(
     }
 
     /**
-     * The Camp's own Play, [release] letting its held start go or beginning the hold. HELD: the phone keeps the sound, or KJB
-     * waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
-     * app's sound the person did not ask KJB for ([yields]). FAILED: the engine did not start, and KJB is paused for the phone.
+     * The Camp's own Play, [release] letting its held start go or beginning the hold. False: the phone keeps the sound, or
+     * KJB waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
+     * app's sound the person did not ask KJB for ([yields]). An engine that starts in none of its tries ends paused for the phone.
      */
-    fun campPlay(release: () -> Unit = {}): CampStart {
-        if (untilPerson || yields && phone.othersSound || !phone.activate()) return CampStart.HELD
-        return if (start(release)) CampStart.STARTED else CampStart.FAILED
+    fun campPlay(release: () -> Unit = {}): Boolean {
+        if (untilPerson || yields && phone.othersSound || !phone.activate()) return false
+        start(release)
+        return true
     }
 
     /** The person joined, started or came back into a Camp: they ask for its sound, also over another app's. */
@@ -214,8 +211,8 @@ class PhoneStates(
     fun interruptionEnded(mayResume: Boolean) {
         if (!held && !resumes) return
         if (resumes && mayResume && phone.activate()) {
-            start()
-            return
+            starts = emptyList()
+            return start()
         }
         held = false
         // Nor does the Camp start anything then.
@@ -241,6 +238,16 @@ class PhoneStates(
     fun configurationChanged() {
         // In front a start the Camp holds is the Camp's to begin.
         if (held || engine.running || settling?.isActive == true || (if (holds) front else !engine.playWhenReady)) return
+        forgetOldStarts()
+        settle()
+    }
+
+    /** Never between two tries of one start: those that fail after seconds each would then have no end. */
+    private fun forgetOldStarts() {
+        starts = starts.filter { nowMs() - it < STARTS_IN_MS }
+    }
+
+    private fun settle() {
         if (!front) beginTask()
         settling = scope.launch {
             delay(SETTLE_MS)
@@ -253,7 +260,6 @@ class PhoneStates(
         if (engine.running) return endTask()
         // Fallen back to the speaker, and no notice told why.
         if (output.kind != OutputKind.SPEAKER && phone.output.kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
-        starts = starts.filter { nowMs() - it < STARTS_IN_MS }
         if (holds) {
             if (starts.size >= MAX_STARTS) return leave()
             starts += nowMs()
@@ -261,13 +267,8 @@ class PhoneStates(
         }
         if (starts.size < MAX_STARTS && phone.activate()) {
             starts += nowMs()
-            start()
-        } else {
-            giveUp()
+            return start()
         }
-    }
-
-    private fun giveUp() {
         log("the player did not start, paused at its place")
         pause(PausedBy.PHONE)
     }
@@ -309,8 +310,8 @@ class PhoneStates(
         endTask()
     }
 
-    /** Playing on from its place, the session KJB's; [release] lets a held start go. False when the engine did not start. */
-    private fun start(release: () -> Unit = {}): Boolean {
+    /** Playing on from its place, the session KJB's; [release] lets a held start go. */
+    private fun start(release: () -> Unit = {}) {
         stopWaiting()
         held = false
         resumes = false
@@ -321,13 +322,10 @@ class PhoneStates(
         // Before the Play: a hold that begins in it is not heard.
         release()
         player(true)
-        if (engine.stalled) {
-            giveUp()
-            return false
-        }
+        // iOS may have stopped the engine for a new output just then: tried again.
+        if (engine.stalled) return settle()
         // Paused again in there (the queue's end), the task lasts till the session is back.
         if (leaving?.isActive != true) endTask()
-        return true
     }
 
     private fun pause(by: PausedBy) {
@@ -392,10 +390,10 @@ class PhoneStates(
     }
 
     companion object {
-        /** After a configuration change, how long KJB waits for what else the phone tells of it. A guess (I6). */
+        /** After a configuration change or a failed start, how long KJB waits for what else the phone tells of it. A guess (I6). */
         const val SETTLE_MS: Long = 250
 
-        /** At most [MAX_STARTS] starts in this long after configuration changes. */
+        /** At most [MAX_STARTS] starts in this long after such waits. */
         const val STARTS_IN_MS: Long = 5_000
         const val MAX_STARTS: Int = 3
 
