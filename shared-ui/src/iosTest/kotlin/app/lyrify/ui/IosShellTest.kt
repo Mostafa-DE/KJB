@@ -84,7 +84,7 @@ class IosShellTest {
 
     /** Onboarding's Welcome, once the settings are read, then Get started and Skip tour. */
     private fun ComposeUiTest.skipSetup() {
-        runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() } }
+        waitFor(hasText("Get started"))
         onNodeWithText("Get started").performClick()
         waitForIdle()
         onNodeWithText("Skip tour").performClick()
@@ -161,7 +161,7 @@ class IosShellTest {
         waitForIdle()
         own.start()
         runOnUiThread { launch = 1 }
-        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasContentDescription("Library") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        waitFor(hasContentDescription("Library") and isSelectable())
         onNodeWithText("Get started").assertDoesNotExist()
     }
 
@@ -174,7 +174,7 @@ class IosShellTest {
                 IosApp(DisplaySettings.DEFAULT_DOCK)
             }
         }
-        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasContentDescription("Library") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        waitFor(hasContentDescription("Library") and isSelectable())
         onNodeWithText("Get started").assertDoesNotExist()
     }
 
@@ -190,12 +190,13 @@ class IosShellTest {
                 IosApp(DisplaySettings.DEFAULT_DOCK)
             }
         }
-        runCatching { waitUntil(timeoutMillis = 2_500) { onAllNodesWithText("Get started").fetchSemanticsNodes().isNotEmpty() } }
+        runCatching { waitUntil(timeoutMillis = 2_500) { onAllNodes(hasText("Get started")).fetchSemanticsNodes().isNotEmpty() } }
         onNodeWithText("Get started").assertDoesNotExist()
         onNode(hasContentDescription("Library") and isSelectable()).assertDoesNotExist()
 
         chmod(own.file.toString(), 0x180u) // 0600
-        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("Library") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        // Read again on its backoff: 1, 3, then 7 s after the first try.
+        waitFor(hasContentDescription("Library") and isSelectable(), timeout = 10_000)
         onNodeWithText("Get started").assertDoesNotExist()
     }
 
@@ -377,10 +378,10 @@ class IosShellTest {
         }
     }
 
-    /** Waits up to 5 s for a node [matching]; else fails with [why] and the whole screen, so one run tells the cause. */
-    private fun ComposeUiTest.waitFor(matching: SemanticsMatcher, why: () -> String = { "" }) {
+    /** Waits up to [timeout] for a node [matching]; else fails with [why] and the whole screen, so one run tells the cause. */
+    private fun ComposeUiTest.waitFor(matching: SemanticsMatcher, timeout: Long = 5_000, why: () -> String = { "" }) {
         try {
-            waitUntil(timeoutMillis = 5_000) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = timeout) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
         } catch (_: ComposeTimeoutException) {
             fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString()}")
         }
