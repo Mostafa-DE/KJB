@@ -123,10 +123,12 @@ class MusicImportIosTest {
         write("files/Wren/Locked/01.mp3")
         // A song still in iCloud, as iOS may list it.
         write("files/Wren/.Paper Lantern.mp3.icloud")
+        // Folders still in iCloud, and a cover, which nobody asked for.
+        listOf("Glass Harbour", "Night Ferry Vol. 2", "cover.jpg").forEach { write("files/Wren/.$it.icloud") }
 
         withAttribute("$temporary/files/Wren/Locked", NSFilePosixPermissions, value = 0, back = 448) {
             val imported = import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Wren")))
-            assertEquals(Imported(listOf(SongRef("kjb-docs:/Wren/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Locked", "Paper Lantern.mp3")), imported)
+            assertEquals(Imported(listOf(SongRef("kjb-docs:/Wren/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Glass Harbour", "Night Ferry Vol. 2", "Locked", "Paper Lantern.mp3")), imported)
         }
     }
 
