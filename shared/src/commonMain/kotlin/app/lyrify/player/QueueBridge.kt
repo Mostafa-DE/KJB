@@ -244,7 +244,7 @@ interface PlayerPort {
 
     val positionMs: Long
 
-    /** Replaces everything: [items], from [index] at [positionMs] (-1: nothing). Keeps whether it plays. */
+    /** Replaces everything: [items], from [index] at [positionMs] (-1: nothing). Keeps whether it plays, though with nothing to play an engine may pause. */
     fun load(items: List<Projected>, index: Int, positionMs: Long)
 
     fun apply(edit: Edit)

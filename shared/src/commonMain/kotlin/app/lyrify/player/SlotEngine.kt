@@ -256,11 +256,11 @@ class SlotEngine(
 
     /**
      * A jump a queue edit made: the song at [index] goes on when it is the one sounding, as a next song started at its turn.
-     * Paused, nothing sounds: it seeks from the start, as Media3's seek(index, 0) does.
+     * Paused or held, nothing sounds: it seeks from the start, as Media3's seek(index, 0) does.
      */
     override fun jumpAfterEdit(index: Int) = entry {
         promoteIfStarted()
-        if (index != currentIndex || current == null) seek(index, 0)
+        if (index != currentIndex || current == null || campHolding) seek(index, 0)
     }
 
     /** Play or pause. A Play while asked to play starts a graph that stopped again ([playAgain]). */
@@ -290,7 +290,7 @@ class SlotEngine(
     fun playAgain() = entry {
         promoteIfStarted()
         if (!playWhenReady) return@entry
-        if (current == null) return@entry keepRunning()
+        if (current == null) return@entry startHeld()
         heldMs = positionMs
         drop()
         begin()
@@ -337,8 +337,9 @@ class SlotEngine(
 
     /**
      * Holds the player for a live Camp's start, the graph running and the song scheduled, or lets it go to play. With no song
-     * to schedule (at a song's end, one not to be read) the let-go schedules, and in a call it starts all of it. A Pause ends
-     * the hold; a Play leaves it. The phone's session, needed from the hold on, and the owner's [tick]s are the caller's to start.
+     * to schedule (at a song's end or on its last frame, one not to be read, none on) the let-go schedules; one in a call leaves
+     * it all to the call's end. A Pause ends the hold; a Play leaves it. The phone's session, needed from the hold on, and the
+     * owner's [tick]s are the caller's to start.
      */
     fun campHold(hold: Boolean) = entry {
         promoteIfStarted()
@@ -354,11 +355,11 @@ class SlotEngine(
         playWhenReady = true
         pausedAtEnd = false
         if (hold) silence()
-        if (hold && atItemEnd) keepRunning() else goOn()
+        if (hold && atItemEnd) startHeld() else goOn()
     }
 
-    /** A hold with no song to schedule keeps the graph running all the same, so its let-go waits for no start. */
-    private fun keepRunning() {
+    /** Starts the graph for a hold with no song to schedule all the same, so its let-go waits for no start. */
+    private fun startHeld() {
         if (campHolding && !suppressed) graph.start()
     }
 
@@ -547,7 +548,7 @@ class SlotEngine(
      * end, it ended. One that cannot be read goes on to the next song, stops where it is, or waits for the Camp ([afterError]).
      */
     private fun begin() {
-        val item = items.getOrNull(currentIndex) ?: return keepRunning()
+        val item = items.getOrNull(currentIndex) ?: return startHeld()
         val format = graph.open(item.song.path)
         if (format == null) {
             failedInARow++
@@ -556,7 +557,7 @@ class SlotEngine(
             when (val step = afterError(at, failedInARow, items.size, following())) {
                 is AfterError.Skip -> start(step.index, 0, currentUid())
                 AfterError.Stop -> setPlayWhenReady(false)
-                AfterError.Wait -> keepRunning()
+                AfterError.Wait -> startHeld()
             }
             return
         }
@@ -565,7 +566,7 @@ class SlotEngine(
         if (segment.fromFrame == format.frames && !campHolding) return ended(segment)
         // Till [playAgain], or the hold let go: no render from before places it.
         playedAtNs[0] = graph.nowNs
-        if (suppressed || segment.fromFrame == format.frames) return keepRunning()
+        if (suppressed || segment.fromFrame == format.frames) return startHeld()
         graph.setGain(0, volume * campGain)
         graph.schedule(0, segment.path, segment.fromFrame) { entry { ended(segment) } }
         if (campHolding) return run { ready = segment.takeIf { graph.start() } }
