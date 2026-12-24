@@ -13,14 +13,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -451,4 +459,148 @@ interface ExtrasPort : PlayerPort {
 
     /** 0 to 1: the sleep timer's fade. */
     var volume: Float
+}
+
+/**
+ * The extras on the player ([port]), in the service: each song plays at its speed, the part repeating loops between A
+ * and B, and Remember my place keeps a song's place when it is left or paused and picks it up when the song starts from
+ * its beginning ([PlayerExtras.say] tells the screens). [songOf] names the songs the player holds; [mode] is Remember my
+ * place. Main thread.
+ */
+class ExtrasDriver(
+    private val port: ExtrasPort,
+    private val extras: PlayerExtras,
+    private val songOf: (Long) -> Playing?,
+    /** The speed of the book playing, null while music plays: a book plays at its own speed (books/BookPlayback.kt). */
+    private val bookSpeed: Flow<Speed?> = flowOf(null),
+    /**
+     * A live Camp's speed, the drift loop's (player/CampPart.kt), null outside one: the Camp's songs play at it, never
+     * loop a part, and neither keep nor resume a place of their own (spec 2.7).
+     */
+    private val campSpeed: StateFlow<Speed?> = MutableStateFlow(null),
+    private val mode: () -> RememberPlace,
+) {
+    private var current: Playing? = null
+
+    /** Where the song playing was last seen: at a song change the player is in the next one already. */
+    private var lastMs: Long = 0
+    private val path = MutableStateFlow<String?>(null)
+    private val playing = MutableStateFlow(false)
+
+    /** A Camp is live ([campSpeed]): read as it is now, as a Camp's song can start inside the change that set it. */
+    private val inCamp: Boolean get() = campSpeed.value != null
+
+    /** Runs until cancelled. */
+    suspend fun run() = coroutineScope {
+        launch { combine(path, extras.state, bookSpeed, campSpeed) { song, state, book, camp -> camp ?: book ?: state.speedOf(song) }.distinctUntilChanged().collect { port.setSpeed(it.speed, it.pitch) } }
+        // A part set or moved while its song plays takes the player into it; the loop runs while the song plays. In a Camp
+        // neither moves the player: the Camp does (cs1 item 10).
+        val part = combine(path, extras.state.map { it.part }.distinctUntilChanged()) { song, part -> part?.takeIf { it.path == song } }
+        launch {
+            extras.state.map { it.part }.distinctUntilChanged().collect { moved ->
+                if (moved != null && moved.path == path.value && !inCamp) intoPart(moved, port.positionMs)?.let { port.seek(port.index, it) }
+            }
+        }
+        launch {
+            combine(part, playing, campSpeed) { on, playing, camp -> on.takeIf { playing && camp == null } }.collectLatest { looping ->
+                if (looping == null) return@collectLatest
+                while (true) {
+                    loopTo(looping, port.positionMs)?.let { port.seek(port.index, it) }
+                    delay(((looping.endMs - port.positionMs) / port.speed.coerceAtLeast(MIN_LOOP_SPEED)).toLong().coerceIn(LOOP_MIN_WAIT_MS, LOOP_MAX_WAIT_MS))
+                }
+            }
+        }
+        launch {
+            playing.collectLatest { on ->
+                while (on) {
+                    lastMs = port.positionMs
+                    delay(LOOK_EVERY_MS)
+                }
+            }
+        }
+    }
+
+    /** The song [uid] started (`EngineListener.onSongStarted` in :app). */
+    fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
+        val looping = extras.state.value.part
+        val parked = extras.parked == uid
+        extras.parked = null
+        // A part repeating keeps its song: one that played to its end (past the loop) goes back to A, not on; in a Camp the
+        // Camp moves the player (cs1 item 10).
+        current?.takeIf { natural && !inCamp && looping?.path == it.path }?.let { left ->
+            val at = port.loaded.indexOf(left.uid)
+            if (at >= 0) {
+                port.seek(at, looping!!.startMs)
+                lastMs = looping.startMs
+                return
+            }
+        }
+        current?.let { left ->
+            // Played to its end (or round again for Repeat one): its place goes.
+            if (left.uid != uid || lap) keep(left, if (natural) left.durationMs else lastMs)
+        }
+        val song = songOf(uid)
+        current = song
+        lastMs = port.positionMs
+        path.value = song?.path
+        if (song == null) return
+        if (extras.state.value.part?.let { it.path != song.path } == true) extras.change { it.copy(part = null) }
+        val jump = extras.jumpingTo == song.path
+        extras.jumpingTo = null
+        // Not a new play: a lap, a bookmark's jump, a park at the start, or a song held by its part. A book's part
+        // starts where its book's place says (books/BookPlayback.kt), a Camp's song at the Camp's place, never at a place
+        // of its own.
+        if (lap || jump || parked || song.inBook || inCamp || extras.state.value.part?.path == song.path) return
+        val kept = extras.state.value.places[song.path] ?: return
+        // Come in at its place already (crossfade loads the next song there): nothing to move, only the toast.
+        if (natural && startedAtPlace(mode(), song.durationMs, kept, port.positionMs)) return extras.say(ExtrasSaid.Resumed(song.path, kept))
+        val at = resumeAt(mode(), song.durationMs, kept, port.positionMs) ?: return
+        port.seek(port.index, at)
+        lastMs = at
+        extras.say(ExtrasSaid.Resumed(song.path, at))
+    }
+
+    fun playingChanged(playing: Boolean) {
+        this.playing.value = playing
+        if (playing) extras.parked = null
+        lastMs = port.positionMs
+        if (!playing) current?.let { keep(it, lastMs) }
+    }
+
+    /** A seek inside the song playing: past B of its part, it goes back to A at once (before A, it plays on into the part); not in a Camp. */
+    fun seeked(toMs: Long) {
+        lastMs = toMs
+        val part = extras.state.value.part?.takeIf { it.path == current?.path && !inCamp } ?: return
+        loopTo(part, toMs)?.let {
+            port.seek(port.index, it)
+            lastMs = it
+        }
+    }
+
+    /** The queue played to its end with Repeat off: the player waits at its first song, which is parked there. */
+    fun ended() {
+        extras.parked = port.loaded.getOrNull(port.index)
+    }
+
+    /** The service stops: the place of the song playing is kept. */
+    fun stopped() {
+        current?.let { keep(it, port.positionMs) }
+    }
+
+    /** The place of [song] left at [positionMs], or none, when that changes anything; never for a book's part. */
+    private fun keep(song: Playing, positionMs: Long) {
+        if (song.inBook || inCamp) return
+        val place = placeToKeep(mode(), song.durationMs, positionMs)
+        if (extras.state.value.places[song.path] != place) extras.change { it.withPlace(song.song, place) }
+    }
+
+    private companion object {
+        /** How often the position is noted while playing. */
+        const val LOOK_EVERY_MS: Long = 1_000
+
+        /** The loop looks again at most this often near B, and at least this often. */
+        const val LOOP_MIN_WAIT_MS: Long = 20
+        const val LOOP_MAX_WAIT_MS: Long = 500
+        const val MIN_LOOP_SPEED: Float = 0.1f
+    }
 }
