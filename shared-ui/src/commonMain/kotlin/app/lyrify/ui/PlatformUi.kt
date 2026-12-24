@@ -81,6 +81,7 @@ internal enum class Glyph {
     MERGE, PLAYLIST_REMOVE, QUEUE_PLAY_NEXT,
     DESCRIPTION,
     GRAPHIC_EQ, SNOOZE, SPEED,
+    EDIT_NOTE,
 }
 
 /**

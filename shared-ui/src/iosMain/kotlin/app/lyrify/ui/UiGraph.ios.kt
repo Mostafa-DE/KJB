@@ -35,6 +35,7 @@ import app.lyrify.library.NoFavourites
 import app.lyrify.library.NoPlaylists
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.SongRef
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
@@ -137,6 +138,18 @@ internal object IosUiGraph : UiGraph {
             lines.forEach { Text(it, Modifier.fillMaxWidth(), style = style, textAlign = align, color = MaterialTheme.colorScheme.onSurface) }
         }
     }
+
+    @Composable
+    override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? =
+        error("No player on the iPhone's screens yet: IosUiGraph reads a song's lyrics from its files at U3h (u-plan.md D4).")
+
+    /** Never asked: the iPhone looks no lyrics up (u-plan.md 8.1). */
+    @Composable
+    override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("No Search myself on the iPhone.")
+
+    /** None till U3f's f-4 lets the lyrics' words be selected: nothing is quoted before. */
+    @Composable
+    override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = Unit
 
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")

@@ -31,6 +31,7 @@ import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.SongRef
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -129,6 +130,15 @@ class AndroidUiGraph(
         held: HeldLine?,
         onDone: (() -> Unit)?,
     ) = app.lyrify.ui.SelectableLyrics(lines, style, align, gap, padding, ui, entry, quote, enabled, fade, held, onDone)
+
+    @Composable
+    override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = app.lyrify.ui.rememberSongLyrics(path, entries, book)
+
+    @Composable
+    override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = app.lyrify.ui.LyricsSearchSheet(track, onDismiss)
+
+    @Composable
+    override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = app.lyrify.ui.QuoteSheet(quote, onDismiss)
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 

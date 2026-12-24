@@ -24,6 +24,7 @@ import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.SongRef
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
@@ -135,6 +136,28 @@ interface UiGraph {
         held: HeldLine?,
         onDone: (() -> Unit)?,
     )
+
+    /**
+     * The lyrics of the song at [path] as the views show them ([songLyrics]), read when shown: null while they are read, and
+     * while it is not known whether it is a [book]. [entries]: the ledger's. Android's is LyricsViews.kt's, with a Camp's
+     * song files and the lyrics LRCLIB has.
+     */
+    @Composable
+    fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics?
+
+    /**
+     * "Search myself" for [track], a song without lyrics. A slot (u-plan.md 8.1's Slots rule): Android's is LyricsViews.kt's,
+     * which stays in :app with LRCLIB; the iPhone has none.
+     */
+    @Composable
+    fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit)
+
+    /**
+     * Quote's card for the words selected in the lyrics ([SelectableLyrics]). A slot (u-plan.md 8.1's Slots rule): Android's
+     * is LyricsSelection.kt's, till U3f's f-4 moves it and drops this.
+     */
+    @Composable
+    fun QuoteSheet(quote: Quote, onDismiss: () -> Unit)
 
     /**
      * About one song in how many Smart shuffle now makes a suggestion, for its message; asked only as Shuffle turns to it

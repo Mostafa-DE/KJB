@@ -82,7 +82,6 @@
     <string name="player_no_lyrics">No lyrics yet</string>
     <string name="player_search_lyrics">Search</string>
     <string name="player_full_screen">Full screen</string>
-    <string name="player_lyrics_text">Lyrics text: size, weight and alignment</string>
 
     <!-- Queues -->
     <string name="queue_title">Queue</string>

@@ -194,14 +194,14 @@ fun PlayerView(settings: Settings) {
         snapshotFlow { writing == 0 }.collectLatest { idle -> if (idle) store.settings.collect { lyricsSide = it.playerUi.showLyrics } }
     }
     val extras = rememberPlayerExtras()
-    // A book's part, however it plays: its cover only, never the lyrics (LyricsViews.kt songLyrics), nor Share lyrics. Not
+    // A book's part, however it plays: its cover only, never the lyrics (PanelLyrics.kt songLyrics), nor Share lyrics. Not
     // known yet while the library is read (null): no lyrics read, the flip as for a song.
     val book = knownBookPart(ui.item.song.path, ui.library)
     val bookPart = book == true
     val lyricsShare = if (book != false) null else rememberLyricsShare(ui.item.song.path, LocalLyrics.current.ledger.entries[ui.item.song.path])
     val route: (PlayerRoute) -> Unit = { route ->
         when (route) {
-            // The lyrics panel's Search and "Aa" (LyricsViews.kt).
+            // The lyrics panel's Search and "Aa" (FullLyrics.kt).
             PlayerRoute.SEARCH_LYRICS, PlayerRoute.LYRICS_TEXT -> lyricsRoute = route
             else -> extras.route(route, ui, settings.library, lyricsShare)
         }

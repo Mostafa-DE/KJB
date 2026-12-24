@@ -44,6 +44,7 @@ import app.lyrify.library.NoFavourites
 import app.lyrify.library.NoPlaylists
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
@@ -692,6 +693,15 @@ class ChromeTest {
             held: HeldLine?,
             onDone: (() -> Unit)?,
         ) = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = error("ChromeTest shows no lyrics")
 
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 

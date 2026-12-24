@@ -206,9 +206,9 @@ class LyricsQuoteTest {
     @Test
     fun bothLyricsViewsKeepQuotesCardAboveTheirKindsOfLyrics() {
         // The player's lyrics panel and full screen lyrics: one card each, outside `when (lyrics)`.
-        for ((file, start) in listOf("PlayerScreen.kt" to "internal fun LyricsPanel(", "LyricsViews.kt" to "fun FullLyricsView(")) {
-            val body = File("src/main/java/app/lyrify/ui/$file").readText().substringAfter(start).substringBefore("\n}\n")
-            assertTrue(file, body.contains("quote.value?.let { QuoteSheet(it) { quote.value = null } }"))
+        for ((file, start) in listOf("src/main/java/app/lyrify/ui/PlayerScreen.kt" to "internal fun LyricsPanel(", "../shared-ui/src/commonMain/kotlin/app/lyrify/ui/FullLyrics.kt" to "fun FullLyricsView(")) {
+            val body = File(file).readText().substringAfter(start).substringBefore("\n}\n")
+            assertTrue(file, Regex("""quote\.value\?\.let \{ (graph\.)?QuoteSheet\(it\) \{ quote\.value = null } }""") in body)
             assertTrue(file, body.indexOf("val quote = remember { mutableStateOf<Quote?>(null) }") in 0 until body.indexOf("when ("))
         }
         assertTrue("the text no longer keeps its own card", "QuoteSheet(" !in File("src/main/java/app/lyrify/ui/LyricsSelection.kt").readText().substringAfter("internal fun SelectableLyrics(").substringBefore("\n}\n"))

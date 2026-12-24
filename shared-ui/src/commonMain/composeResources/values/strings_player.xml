@@ -70,6 +70,11 @@
     <string name="player_queue_open">Open the queue. Or swipe up.</string>
     <string name="queue_title">Queue</string>
     <string name="queue_close">Close the queue</string>
+    <!-- The lyrics panel and full lyrics -->
+    <string name="player_finding_lyrics">Finding lyrics</string>
+    <string name="player_no_lyrics">No lyrics yet</string>
+    <string name="player_search_lyrics">Search</string>
+    <string name="player_lyrics_text">Lyrics text: size, weight and alignment</string>
     <!-- Books: the player's chapter buttons, a book's cover and its chapter in the title's place. -->
     <string name="books_chapters">Chapters</string>
     <string name="book_previous_chapter">Previous chapter</string>

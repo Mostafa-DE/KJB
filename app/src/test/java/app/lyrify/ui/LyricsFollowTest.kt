@@ -367,7 +367,7 @@ class LyricsFollowTest {
         compose.waitUntil(5_000) { shows(none) }
         compose.onAllNodesWithText(search).assertCountEquals(0)
         // Full screen lyrics' Edit timing opens an editor that cannot save such a file either (SyncEditor.kt).
-        val full = File("src/main/java/app/lyrify/ui/LyricsViews.kt").readText().substringAfter("fun FullLyricsView(").substringBefore("\n}\n")
+        val full = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/FullLyrics.kt").readText().substringAfter("fun FullLyricsView(").substringBefore("\n}\n")
         assertTrue(full.contains("syncAction(lyrics)?.takeIf { ui.song != null }?.let { action -> SyncMenu(action)"))
     }
 
