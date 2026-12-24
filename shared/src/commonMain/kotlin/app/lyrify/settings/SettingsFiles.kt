@@ -47,12 +47,17 @@ internal class OkioSettingsFiles(
     private val stored = MutableStateFlow(0)
 
     /** Read again after a failed read for as long as it is collected: an iPhone woken before its first unlock cannot yet. */
-    override val settings: Flow<Settings> = flow {
+    override val settings: Flow<Settings> = kept(standIn = true)
+
+    /** [settings] with no defaults standing in: nothing until the file is read, so setup is not taken as never done (U1g). */
+    val read: Flow<Settings> = kept(standIn = false)
+
+    private fun kept(standIn: Boolean): Flow<Settings> = flow {
         var seen = stored.value
         emitAll(
             store.data.retryWhen { e, failures ->
                 if (e !is IOException) return@retryWhen false
-                if (failures == 0L) {
+                if (failures == 0L && standIn) {
                     log("settings unreadable: ${e::class.simpleName}, using the defaults")
                     emit(Settings())
                 }

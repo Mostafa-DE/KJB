@@ -162,6 +162,22 @@ class OkioSettingsFilesTest {
     }
 
     @Test
+    fun `the iPhone's setup reads nothing while settings_json cannot be read and then the kept settings once it can`() = runTest {
+        // U1g: the defaults standing in must not show Welcome to someone who finished it.
+        write(file, ANDROID_SETTINGS)
+        val locked = Locked { IOException("not permitted") }
+        val read = mutableListOf<Settings>()
+        val store = store(scope = backgroundScope, fileSystem = locked)
+        backgroundScope.launch { store.read.toList(read) }
+        advanceTimeBy(10_000)
+        assertEquals(emptyList(), read)
+
+        locked.refuses = null
+        advanceTimeBy(30_000)
+        assertEquals(listOf(SettingsJson.decode(ANDROID_SETTINGS)), read)
+    }
+
+    @Test
     fun `a change made as soon as settings_json can be read shows at once on a screen still waiting to read it`() = runTest {
         write(file, ANDROID_SETTINGS)
         val locked = Locked { IOException("not permitted") }
