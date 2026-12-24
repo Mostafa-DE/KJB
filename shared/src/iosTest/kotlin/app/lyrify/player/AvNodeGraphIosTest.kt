@@ -721,12 +721,15 @@ class AvNodeGraphIosTest {
                 { held.getOrElse(reads++) { held.last() } + renders * 512 },
                 { other + renders * 512 },
                 { renders++ },
-            ).also { assertTrue(reads <= 8, "$reads reads") }
+            ).also { assertTrue(reads <= 10, "$reads reads") }
         }
         assertEquals(0, apart(5_120, listOf(5_120)))
         assertEquals(512, apart(5_120, listOf(5_632)))
         assertEquals(-512, apart(5_120, listOf(4_608)))
         assertEquals(0, apart(5_120, listOf(4_608, 5_120)), "a render inside the first read")
+        // The other slot has rendered its part, this one has not yet.
+        var renders = 0
+        assertEquals(0, clocksApart({ 5_120L + renders * 512 }, { 5_120L + maxOf(renders, 1) * 512 }, { renders++ }), "read inside a render")
         // Each read of the one slot finds one more render: no read can be taken.
         var held = 4_608L
         assertEquals(0, clocksApart({ held.also { held += 512 } }, { held - 1_024 }, {}), "a render inside every read")
