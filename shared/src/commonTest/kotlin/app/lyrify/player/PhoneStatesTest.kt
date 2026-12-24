@@ -652,6 +652,13 @@ class PhoneStatesTest {
                 assertTrue(states.campPlay())
             }
             camp.holds = true
+            // Three in the background: a count the front ends.
+            states.inFront(false)
+            repeat(PhoneStates.MAX_RETRIES) {
+                configurationChanges()
+                after(PhoneStates.SETTLE_MS)
+            }
+            states.inFront(true)
             repeat(PhoneStates.MAX_RETRIES + 1) {
                 configurationChanges()
                 after(PhoneStates.SETTLE_MS)
