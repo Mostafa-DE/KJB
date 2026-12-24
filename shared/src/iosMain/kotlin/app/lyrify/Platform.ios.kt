@@ -17,6 +17,7 @@ import platform.Foundation.NSString
 import platform.Foundation.decomposedStringWithCanonicalMapping
 import platform.Foundation.decomposedStringWithCompatibilityMapping
 import platform.Foundation.localizedCompare
+import platform.Foundation.lowercaseString
 import platform.Foundation.precomposedStringWithCanonicalMapping
 import platform.Foundation.precomposedStringWithCompatibilityMapping
 import platform.Foundation.uppercaseString
@@ -169,6 +170,29 @@ internal actual fun regexText(text: String): String = if (text.none(Char::isSurr
         append(kind)
         at += 2
     }
+}
+
+actual fun isLetterOrDigitCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
+    codePoint.toChar().isLetterOrDigit()
+} else {
+    isLetterCodePoint(codePoint) || NSCharacterSet.decimalDigitCharacterSet.longCharacterIsMember(codePoint.toUInt())
+}
+
+// Foundation's non-base characters are M, its control characters Cc and Cf; no Cc is above the BMP.
+actual fun isMarkOrFormatCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
+    codePoint.toChar().category in MARKS_AND_FORMAT
+} else {
+    NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt()) ||
+        NSCharacterSet.controlCharacterSet.longCharacterIsMember(codePoint.toUInt())
+}
+
+private val MARKS_AND_FORMAT = setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK, CharCategory.FORMAT)
+
+@Suppress("CAST_NEVER_SUCCEEDS")
+actual fun lowerCodePoint(codePoint: Int): Int {
+    if (codePoint <= Char.MAX_VALUE.code) return codePoint.toChar().lowercaseChar().code
+    val lower = (buildString { Utf16.append(this, codePoint) } as NSString).lowercaseString
+    return Utf16.codePointAt(lower, 0).takeIf { Utf16.size(it) == lower.length } ?: codePoint
 }
 
 // SpecialCasing.txt maps only BMP code points: above the BMP, Foundation's full mapping is the simple one.

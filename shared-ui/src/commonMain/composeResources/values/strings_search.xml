@@ -2,6 +2,8 @@
 <!-- The Search tab (milestone L2). -->
 <resources>
     <string name="search_field_hint">Songs, artists, lyrics</string>
+    <!-- The field where no lyrics are searched. -->
+    <string name="search_field_hint_names">Songs, artists, albums</string>
     <string name="search_recent">Recent</string>
     <string name="search_recent_none">Nothing yet</string>
     <!-- A recent search's "×", for TalkBack: the search's words. -->
@@ -24,11 +26,7 @@
     <string name="search_reading_lyrics">Reading your lyrics…</string>
     <!-- For TalkBack, as the words change. -->
     <plurals name="search_results">
-        <item quantity="one">%d result</item>
-        <item quantity="other">%d results</item>
-    </plurals>
-    <plurals name="search_songs">
-        <item quantity="one">%s song</item>
-        <item quantity="other">%s songs</item>
+        <item quantity="one">%1$s result</item>
+        <item quantity="other">%1$s results</item>
     </plurals>
 </resources>
