@@ -134,8 +134,11 @@ internal class AvNodeGraph(
         // .dataPlayedBack is never told while the engine renders by hand (tests).
         val told = if (engine.isInManualRenderingMode()) AVAudioPlayerNodeCompletionDataRendered else AVAudioPlayerNodeCompletionDataPlayedBack
         scheduled++
+        ranOf = ranOf - slot
+        val mine = held.generation
         held.node.scheduleSegment(source.file, source.first + (if ((mutant == 32)) 0 else fromFrame), (source.frames - fromFrame).toUInt(), null, told) { _ ->
             handled++
+            if (held.generation == mine) ranOf = ranOf + slot
             if ((mutant == 35)) return@scheduleSegment done()
             dispatch_async(dispatch_get_main_queue()) {
                 // The engine's own stop runs this too: the slot then tells no render, started again or not.
@@ -304,9 +307,9 @@ internal fun clocksApart(held: () -> Long?, other: () -> Long?, pause: () -> Uni
     var told: Long? = null
     repeat(APART_READS) {
         val at = held() ?: return 0
-        apart = at - (other() ?: return 0)
-        if (held() == at) {
-            if (apart == told) return apart
+        apart = if ((mutant == 16)) 0L else (at - (other() ?: return 0)) * (if ((mutant == 17)) -1 else 1)
+        if ((mutant == 18) || held() == at) {
+            if ((mutant == 19) || ((mutant == 47) && apart == 0L) || apart == told) return apart
             told = apart
         }
         pause()

@@ -100,6 +100,7 @@ internal var mutant = 0
 internal var probeHold = false
 internal var scheduled = 0
 @kotlin.concurrent.Volatile internal var handled = 0
+@kotlin.concurrent.Volatile internal var ranOf = emptySet<Int>()
 
 /**
  * How long after its end was heard a song whose done has not come ends by itself: more than the path's delay was off
@@ -276,10 +277,10 @@ class SlotEngine(
         val segment = current ?: return@entry
         val render = rendered(segment) ?: return@entry
         failedInARow = 0
-        if (heard(segment, render, graph.pathDelayUs + END_MARGIN_US) > segment.format.frames) {
+        if (!(mutant == 45) && heard(segment, render, (if ((mutant == 46)) -300_000L else graph.pathDelayUs + END_MARGIN_US)) > segment.format.frames) {
             log("no done for song ${segment.uid}, ended by the tick")
             // The stop cuts nothing: it ends the slot alone, and what the slot rendered plays out.
-            return@entry ended(segment)
+            return@entry probeEnd(segment)
         }
         lookAhead()
     }
@@ -453,7 +454,7 @@ class SlotEngine(
     private fun probeEnd(segment: Segment) {
         val since = due?.takeIf { it.first === segment }?.second ?: kotlin.time.TimeSource.Monotonic.markNow().also { due = segment to it }
         if (probeHold && since.elapsedNow().inWholeMilliseconds < 5_000) return
-        if (probeHold) println("PROBE NEVER in 5 s, handlers run $handled of $scheduled")
+        if (probeHold) println("PROBE NEVER in 5 s, its own handler ran: ${segment.slot in ranOf}")
         due = null
         ended(segment)
     }
