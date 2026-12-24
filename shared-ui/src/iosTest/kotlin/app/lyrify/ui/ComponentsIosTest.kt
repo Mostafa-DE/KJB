@@ -1,0 +1,87 @@
+package app.lyrify.ui
+
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Received
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+/** A LyrifySheet on the iPhone: it opens with its handle; a button or a swipe down puts it away (u-plan.md, U1e). A friend's postcard (U2c). */
+@OptIn(ExperimentalTestApi::class)
+class ComponentsIosTest {
+    // A postcard asks the settings whether a song waits for Wi-Fi.
+    private val own = OwnSettings()
+
+    @BeforeTest
+    fun open() = own.start()
+
+    @AfterTest
+    fun close() = own.close()
+
+    @Test
+    fun `a sheet opens and closes`() = runComposeUiTest {
+        var open by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme {
+                    if (open) {
+                        LyrifySheet(onDismiss = { open = false }) {
+                            LyrifyButton("Close", { open = false })
+                        }
+                    }
+                }
+            }
+        }
+        onNodeWithTag(SHEET_HANDLE_TAG).assertExists()
+        onNodeWithText("Close").performClick()
+        waitForIdle()
+        onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a swipe down puts the sheet away through its own dismissal`() = runComposeUiTest {
+        var open by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme {
+                    if (open) LyrifySheet(onDismiss = { open = false }) { BasicText("Notes") }
+                }
+            }
+        }
+        onNodeWithTag(SHEET_HANDLE_TAG).performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
+        waitForIdle()
+        assertFalse(open)
+        onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a friend's postcard draws on the iPhone in the colour Android gives them`() = runComposeUiTest {
+        // A friend's colour is from their id's hash, the JVM's on both phones: "out-f1"'s is below zero.
+        assertEquals(FriendColors[5], friendColor("f1"))
+        assertEquals(FriendColors[4], friendColor("out-f1"))
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme { KeptPostcard(Received("m1", "f1", 5, Card(CardKind.SONG, listOf(lantern))), "Wren", friendColor("f1"), matcher = null, tilt = 0f, onOpen = {}, onPlay = {}) }
+            }
+        }
+        onNodeWithText("From Wren").assertExists()
+        onNodeWithText("NEW").assertExists()
+    }
+}

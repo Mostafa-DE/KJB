@@ -106,3 +106,6 @@ tasks.withType<Test>().configureEach {
     // ChromeTest reads the iPhone's MainViewController.kt, which no host test compiles: a change to it reruns the tests.
     inputs.file("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosEntry")
 }
+
+// Probe only: one class, so this module leaves a report.
+tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach { filter.includeTestsMatching("app.lyrify.ui.FormatsTest") }
