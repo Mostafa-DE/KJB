@@ -473,7 +473,8 @@ class PlayerViewTest {
             }
         }
         return {
-            val shot = compose.onNodeWithContentDescription(track().title, substring = true).captureToImage().asAndroidBitmap()
+            // Asserted first: for a bar it does not find, captureToImage says only IllegalArgumentException.
+            val shot = compose.onNodeWithContentDescription(track().title, substring = true).assertExists().captureToImage().asAndroidBitmap()
             // The middle of the ring's 2.5 dp stroke, clockwise from the top: 48 dp wide, 8 dp in.
             (0 until 100).count { n ->
                 val angle = 2 * PI * (n + 0.5) / 100
@@ -490,6 +491,8 @@ class PlayerViewTest {
         val ticks = mutableListOf<State<*>>()
         val writes = Snapshot.registerGlobalWriteObserver { if (it is State<*> && it.value is Long) ticks += it }
         fun later(ms: Long) {
+            // Now, not by Compose's own message on the main thread, which can come after these frames.
+            Snapshot.sendApplyNotifications()
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
             compose.mainClock.advanceTimeBy(ms)
             compose.mainClock.advanceTimeByFrame()
@@ -532,6 +535,8 @@ class PlayerViewTest {
     @Test
     fun theRingOfAnotherAppsSongKeepsItsSpeedRestsAsItPausesAndStartsOverWithTheNextSong() {
         fun later(ms: Long) {
+            // Now, not by Compose's own message on the main thread, which can come after these frames.
+            Snapshot.sendApplyNotifications()
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
             compose.mainClock.advanceTimeBy(ms)
             compose.mainClock.advanceTimeByFrame()
