@@ -1,7 +1,13 @@
 package app.lyrify.library
 
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.core.okio.OkioSerializer
+import androidx.datastore.core.okio.OkioStorage
 import app.lyrify.data.writeWithRetries
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -14,7 +20,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okio.BufferedSink
+import okio.BufferedSource
+import okio.FileSystem
 import okio.IOException
+import okio.Path
 
 /**
  * The stored form of [PlaylistsState]: JSON with a schema version. Read leniently, item by item, as the ledger is: keys
@@ -189,3 +199,31 @@ class PlaylistsRepository(
     private suspend fun write(change: (PlaylistsState) -> PlaylistsState): Boolean =
         writeWithRetries(onFailure = { log("playlists not written: ${it::class.simpleName}") }) { store.updateData(change) }
 }
+
+/** The iPhone's playlists over Okio, for now without what keeps them safe: the tests come first. */
+@Suppress("UNUSED_PARAMETER")
+internal fun okioPlaylistsStore(
+    fileSystem: FileSystem,
+    file: Path,
+    backupDir: Path,
+    scope: CoroutineScope,
+    clock: () -> Long,
+    sync: (Path) -> Unit,
+    log: (String) -> Unit,
+): DataStore<PlaylistsState> = DataStoreFactory.create(
+    storage = OkioStorage(
+        fileSystem,
+        object : OkioSerializer<PlaylistsState> {
+            override val defaultValue: PlaylistsState = PlaylistsState()
+
+            override suspend fun readFrom(source: BufferedSource): PlaylistsState =
+                PlaylistsJson.decode(source.readUtf8()) ?: throw CorruptionException("Unreadable playlists")
+
+            override suspend fun writeTo(t: PlaylistsState, sink: BufferedSink) {
+                sink.writeUtf8(PlaylistsJson.encode(t))
+            }
+        },
+    ) { file },
+    corruptionHandler = ReplaceFileCorruptionHandler { PlaylistsState() },
+    scope = scope,
+)
