@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -67,10 +66,12 @@ import java.time.ZoneId
 import java.util.Date
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -348,12 +349,13 @@ class HuddleHostTest {
             HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) }
             Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false)) }
         }
+        assertNull(shadowOf(activity).lastRequestedPermission)
         compose.setContent {
-            // The stored settings reach the screen a frame before the store's update returns, as on a busy phone.
             Shell(graph = { app ->
                 object : UiGraph by app {
                     override val settings = object : SettingsStore by app.settings {
-                        override suspend fun update(change: (Settings) -> Settings) = app.settings.update(change).also { repeat(2) { withFrameNanos { } } }
+                        // Stored, then held until the screen has the stored mark: that restarts the ask's effect, which cancels this call.
+                        override suspend fun update(change: (Settings) -> Settings) = app.settings.update(change).also { withTimeoutOrNull(10_000) { awaitCancellation() } }
                     }
                 }
             }) { HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState()) }
@@ -361,6 +363,18 @@ class HuddleHostTest {
         runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
         compose.waitUntil(5_000) { runBlocking { Lyrify.settings(activity).settings.first().nav.huddleNotificationsAsked } }
+    }
+
+    @Test
+    fun huddleDoesNotAskToNotifyAgainOnceItHasAsked() {
+        val activity = compose.activity
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) }
+            Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
+        }
+        compose.setContent { Shell { HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState()) } }
+        runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
+        assertNull(shadowOf(activity).lastRequestedPermission)
     }
 
     @Test
