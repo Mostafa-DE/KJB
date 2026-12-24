@@ -261,6 +261,17 @@ class QueuePlaceTest {
     }
 
     @Test
+    fun `a queue started before the queues are read is stored as it lands`() = runTest {
+        val files = Files()
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        core.switch { it.play(songs, 3, album, currentTime) }
+        assertFalse(core.ready.value)
+        runCurrent()
+        assertEquals(songs, core.book.value.current?.items?.map { it.song })
+        assertEquals(core.book.value, files.book)
+    }
+
+    @Test
     fun `a saved queue left for a song tapped in any list keeps its song and position to the millisecond and Resume goes on from there`() = runTest {
         val kjb = Kjb(this, Files())
         val trip = kjb.newQueue("Road trip", listOf(songs[1], songs[4], songs[6], songs[9]))
