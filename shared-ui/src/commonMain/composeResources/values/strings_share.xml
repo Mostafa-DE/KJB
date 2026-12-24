@@ -9,4 +9,5 @@
     <string name="share_as_text_line">The words, without times</string>
     <string name="share_lyrics_file">Lyrics file</string>
     <string name="share_lyrics_file_line">The synced .lrc, as it is</string>
+    <string name="share">Share</string>
 </resources>

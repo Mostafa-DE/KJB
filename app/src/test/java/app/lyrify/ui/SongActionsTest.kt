@@ -350,7 +350,7 @@ class SongActionsTest {
             addTargets(listOf(campQueue, older), emptyList(), camp = "c1", playNext = PlayNextTo.CAMP),
         )
         assertTrue(AddTarget.PlayNext in addTargets(listOf(campQueue, older), emptyList(), camp = "c1"))
-        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
+        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText()
         assertTrue(sheet.contains("val playNext = rememberPlayNextTo()\n    val targets = remember(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) }"))
         assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next)"))
     }
@@ -358,7 +358,7 @@ class SongActionsTest {
     /** Sense audit M-20: the queue playing's row and Add to end were both AddToQueue(playing). */
     @Test
     fun `Wren's Add to offers the queue playing once, as Add to end, with no row of its own`() {
-        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
         assertFalse(sheet.contains("R.plurals.lib_queue_playing"))
         assertTrue(sheet.contains("stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue)"))
         assertFalse("lib_queue_playing" in File("src/main/res/values/strings_library.xml").readText())
