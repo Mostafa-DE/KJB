@@ -13,6 +13,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -97,6 +98,7 @@ class OkioQueueFilesTest {
         assertEquals(emptyList(), logged)
     }
 
+    /** What catches a sync at DataStore's flush: the file is not whole yet then. */
     @Test
     fun `each write of queues_json is on storage before it takes the old one's place`() = runBlocking {
         val did = MutableStateFlow<List<String>>(emptyList())
@@ -111,11 +113,14 @@ class OkioQueueFilesTest {
         assertEquals(listOf("sync queues.json.tmp ${QueuesJson.encode(book())}", "move queues.json.tmp queues.json"), did.value)
     }
 
+    /** DataStore's memory is what the second load() reads. */
     @Test
-    fun `a write of queues_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+    fun `a write of queues_json that cannot be put on storage is a failed one and the file and the queues before stay`() = runBlocking {
         write(queuesFile, ANDROID_QUEUES)
         val store = queues(fileSystem = files, sync = { throw IOException("not synced") })
+        val before = store.load()
         assertFalse(store.saveBook(QueueBook()))
+        assertEquals(before, store.load())
         assertEquals(4, logged.count { it == "queues not written: IOException" })
         assertEquals(ANDROID_QUEUES, files.read(queuesFile) { readUtf8() })
         assertEquals(listOf("queues.json"), files.list(checkNotNull(queuesFile.parent)).map { it.name })
@@ -184,6 +189,19 @@ class OkioQueueFilesTest {
         assertIs<IOException>(runCatching { queues().load() }.exceptionOrNull())
         assertContentEquals("[not queues]".encodeToByteArray(), files.read(queuesFile) { readByteArray() })
         assertEquals(setOf("datastore", "queues-started-over"), names())
+    }
+
+    @Test
+    fun `an unreadable queues file that cannot be started over at first is tried again and then the queues start over`() = runBlocking {
+        write(queuesFile, "[not queues]")
+        val syncs = MutableStateFlow(0)
+        val store = queues(sync = { if (syncs.getAndUpdate { it + 1 } == 0) throw IOException("not synced") })
+        val main = Dispatchers.Default.limitedParallelism(1)
+        val core = PlayerCore(store, CoroutineScope(scope.coroutineContext + main), wall = { 70 }, log = { line -> log.update { it + line } })
+        assertNotNull(withTimeoutOrNull(10_000) { core.ready.first { it } }, "the queues were never read: $logged")
+        assertTrue(core.stored, "$logged")
+        assertEquals(2, syncs.value)
+        assertEquals(QueuesJson.encode(QueueBook()), read(queuesFile))
     }
 
     @Test
