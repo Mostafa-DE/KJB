@@ -536,6 +536,8 @@ class SongMenuSheetTest {
         val send = shadowOf(compose.activity).nextStartedActivity?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
         assertEquals(Intent.ACTION_SEND_MULTIPLE, send?.action)
         assertEquals(listOf(12, 11).map { "content://media/external/audio/media/$it" }, send?.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.map(Uri::toString))
+        assertEquals(Shared.Opened, sheet.shareSongs(listOf(lantern)) { "Rook's lantern" })
+        assertEquals("Rook's lantern", shadowOf(compose.activity).nextStartedActivity?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.getStringExtra(Intent.EXTRA_SUBJECT))
         media.ids = mapOf(lantern.path to 11)
         assertEquals(Shared.NotFound(1), sheet.shareSongs(listOf(bell, lantern), Song::title))
         assertEquals(null, shadowOf(compose.activity).nextStartedActivity)
