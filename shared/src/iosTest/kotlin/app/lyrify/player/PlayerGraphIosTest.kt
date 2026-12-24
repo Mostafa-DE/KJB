@@ -149,13 +149,14 @@ class PlayerGraphIosTest {
     }
 
     @Test
-    fun `a queue whose last done never comes was heard whole and parks at its start`() {
+    fun `a queue none of whose dones comes was heard whole and parks at its start`() {
         dones = false
-        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav", "long-48000-2.wav").map { song("Music/$it") }
         val player = player()
         until("the queues read") { player.core.ready.value }
         player.playAll()
         until("in the second song") { player.engine.index == 1 }
+        until("in the third song") { player.engine.index == 2 }
         until("parked") { !player.engine.playWhenReady }
         assertEquals(0 to 0L, player.engine.index to player.engine.positionMs)
         assertEquals(0, player.core.book.value.current?.index)
@@ -164,7 +165,7 @@ class PlayerGraphIosTest {
         mainUntil(within = 1.seconds, turns = 0) { false }
         assertEquals(0L, storedMs(), "the place stored")
         output.render(12)
-        assertTrue(output.span.count() in 2 * 388_800 - 60..2 * 388_800 + 60, output.heard())
+        assertTrue(output.span.count() in 3 * 388_800 - 60..3 * 388_800 + 60, output.heard())
     }
 
     @Test

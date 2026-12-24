@@ -87,6 +87,7 @@ class AvNodeGraphIosTest {
     private fun playToEnd(blocks: Int = 1) {
         engine.setPlayWhenReady(true)
         val ended = mainUntil(each = { output.render(blocks); engine.tick() }) { "ended" in told }
+        assertTrue(output.span.first >= 0, "nothing heard: $told, last render ${graph.lastRender(0)} ${graph.lastRender(1)}")
         assertTrue(ended, "not ended: $told, last render ${graph.lastRender(0)} ${graph.lastRender(1)}, ${output.heard()}")
         output.render(12)
     }
