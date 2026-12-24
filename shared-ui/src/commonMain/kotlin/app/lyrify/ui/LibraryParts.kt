@@ -83,8 +83,7 @@ import org.jetbrains.compose.resources.stringResource
  * found in its lyrics the matching [line] under the artist. While selecting, a tap on the row or on its round check
  * ([onCheck], 48 dp) picks or unpicks it, and a picked row has its own rounded fill ([rowFill]). In a custom order the
  * row starts with its [handle], before the cover, and TalkBack gets the row's [moves]. A suggested song may carry its
- * [reason] in grey under it, drawn by [reasonLine] (Android's ReasonLine). The song's length ends the artist's line
- * ([SongLength]).
+ * [reason] in grey under it ([ReasonLine]). The song's length ends the artist's line ([SongLength]).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -104,7 +103,6 @@ fun SongRow(
     shownTitle: AnnotatedString? = null,
     line: AnnotatedString? = null,
     reason: String? = null,
-    reasonLine: @Composable (String) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val title = shownTitle?.text ?: ui.title(song)
@@ -197,7 +195,7 @@ fun SongRow(
                         Text(line, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (reason != null) reasonLine(reason)
+                if (reason != null) ReasonLine(reason)
             }
         }
         // Selection starts and ends with "⋯" and the checkbox fading through each other, never swapped at once.
