@@ -49,7 +49,7 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     Shipped("nanopb", "nanopb, brought in by Firebase", "zlib", "Petteri Aimonen", listOf("zlib-nanopb.txt")),
     Shipped("Skiko", "org.jetbrains.skiko: skiko 0.156.1, brought in by Compose Multiplatform", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("Skia", "Skia m156, in Skiko", "BSD 3-Clause", "Google Inc.", listOf("bsd-3-clause-skia.txt")),
-    Shipped("HarfBuzz", "HarfBuzz, in Skiko", "Old MIT", "The HarfBuzz authors", listOf("old-mit-harfbuzz.txt")),
+    Shipped("HarfBuzz", "HarfBuzz, in Skiko, its tables made from Unicode's and Microsoft's data", "Old MIT, MIT and Unicode License V3", "The HarfBuzz authors, Microsoft Corporation and Unicode, Inc.", listOf("old-mit-harfbuzz.txt", "mit-harfbuzz-use.txt", "unicode-icu.txt")),
     Shipped("ICU", "International Components for Unicode, in Skiko", "Unicode License V3", "Unicode, Inc. and others", listOf("unicode-icu.txt")),
     Shipped("libjpeg-turbo", "libjpeg-turbo, in Skiko", "IJG and BSD 3-Clause", "D. R. Commander, the Independent JPEG Group and others", listOf("libjpeg-turbo.txt", "ijg-libjpeg.txt")),
     Shipped("libpng", "libpng, in Skiko", "PNG Reference Library License 2", "The PNG Reference Library Authors", listOf("libpng.txt")),
