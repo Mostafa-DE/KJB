@@ -25,9 +25,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,6 +34,11 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,7 +79,6 @@ import app.lyrify.library.Album
 import app.lyrify.library.Song
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
-import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.LibraryCard
 import app.lyrify.stats.ListeningPeriod
@@ -86,12 +87,17 @@ import app.lyrify.stats.MilestonesCard
 import app.lyrify.stats.NextMilestone
 import app.lyrify.stats.PagePeriod
 import app.lyrify.stats.SpokenCard
+import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Trait
 import app.lyrify.stats.TraitKind
+import app.lyrify.stats.recapDue
+import app.lyrify.stats.recapMonthOf
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.toJavaYearMonth
 import kotlinx.datetime.toKotlinYearMonth
 
@@ -545,7 +551,7 @@ internal fun monthText(month: YearMonth, today: YearMonth = YearMonth.now(), sho
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RecapStartCard(month: YearMonth, modifier: Modifier) {
+internal fun RecapStartCard(month: YearMonth, modifier: Modifier) {
     val nav = LocalNavigator.current
     val change = rememberSettingsChange()
     val done = { change { it.copy(nav = it.nav.copy(recapSeen = month.toKotlinYearMonth())) } }
@@ -576,22 +582,6 @@ private fun RecapStartCard(month: YearMonth, modifier: Modifier) {
     }
 }
 
-/** The recap card ([RecapStartCard]) as the first row of Library's [tab] list while [head] has it there. */
-fun LazyListScope.recapCard(tab: LibraryTab, head: LibraryHead) {
-    val month = head.recap?.takeIf { tab == head.opensOn } ?: return
-    item(key = "recap", contentType = "recap") {
-        RecapStartCard(month.toJavaYearMonth(), rowMotion(LocalReducedMotion.current).padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp, bottom = 4.dp))
-    }
-}
-
-/** The recap card as the first row of Library's [tab] grid (Albums, Books), whose sides are the grid's. */
-fun LazyGridScope.recapCard(tab: LibraryTab, head: LibraryHead) {
-    val month = head.recap?.takeIf { tab == head.opensOn } ?: return
-    item(key = "recap", span = { GridItemSpan(maxLineSpan) }, contentType = "recap") {
-        RecapStartCard(month.toJavaYearMonth(), rowMotion(LocalReducedMotion.current).padding(top = 8.dp, bottom = 4.dp))
-    }
-}
-
 private const val REACHED = 4
 
 private const val LIBRARY_RING_MS = 1_300
@@ -601,3 +591,44 @@ private const val SHINE_MS = 4_000
 private const val NEVER_PLAYED_KEY: String = "insights-never-played"
 
 internal const val FORGOTTEN_KEY: String = "insights-forgotten"
+
+/**
+ * The recap the month owes ([RecapDue]); null until it is read. Read again when a song is left out of Insights or let
+ * back in: a month whose plays all left has no recap.
+ */
+@Composable
+internal fun rememberRecapDue(settings: Settings): State<RecapDue?> {
+    val context = LocalContext.current
+    // The day, so an app kept running across the 1st (the player keeps it alive) turns to the new month's card.
+    val today = rememberToday()
+    val zone = ZoneId.systemDefault()
+    val month = remember(today) { recapMonthOf(System.currentTimeMillis(), zone) }
+    val seen = settings.nav.recapSeen?.toJavaYearMonth()
+    // Opened or closed already this month: no need to read the plays.
+    val open = seen?.let { it >= month } != true
+    // Read off the main thread; never null again once read or skipped, so a card coming due while the app runs leaves
+    // the tabs showing while it is read. Each with the month it was read in: on the 1st, last month's list decides only
+    // last month's card, kept until this month's read is done, never the new month's (council round 3).
+    val months by produceState<Pair<YearMonth, List<YearMonth>>?>(null, month, settings.library.leftOutOfInsights, open) {
+        value = if (open) month to withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value ?: (month to emptyList())
+        // Kept only from this read: on the 1st the months read last month are still shown until it is done.
+        if (open) {
+            val due = recapDue(month, value?.second.orEmpty(), seen)
+            Lyrify.settings(context).update { if (it.nav.recapRead == month.toKotlinYearMonth() && it.nav.recapDue == due) it else it.copy(nav = it.nav.copy(recapRead = month.toKotlinYearMonth(), recapDue = due)) }
+        }
+    }
+    // What the month's first read found, kept in settings: a later cold start that month waits for no read of the play
+    // log (council round 2). The read still runs, and what it finds is shown and kept.
+    val kept = settings.nav.recapDue.takeIf { settings.nav.recapRead == month.toKotlinYearMonth() }
+    return remember(month, seen, open, kept) {
+        derivedStateOf {
+            val read = months
+            when {
+                !open -> RecapDue(null)
+                read != null -> RecapDue(read.first.takeIf { recapDue(it, read.second, seen) }?.toKotlinYearMonth())
+                kept != null -> RecapDue(month.takeIf { kept }?.toKotlinYearMonth())
+                else -> null
+            }
+        }
+    }
+}

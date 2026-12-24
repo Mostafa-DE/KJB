@@ -75,9 +75,6 @@ import kotlinx.coroutines.launch
 // Audiobook mode on screen (features 2026-11-15, item 13): "Mark as book" and "Not a book" in the song and folder menus,
 // and the Books tab with its Continue row and cards. The player's book parts are in PlayerControls.kt and PlayerSheets.kt.
 
-/** Whether Library shows [tab] now: the Books tab only while the library holds a book. */
-fun libraryTabShows(tab: LibraryTab, library: Library?): Boolean = tab != LibraryTab.BOOKS || library?.books?.isNotEmpty() == true
-
 // The menus
 
 /** A book row of the song or folder menu acted on: [change] to `books.json`, then its toast, whose Undo puts the marks back. */

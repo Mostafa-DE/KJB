@@ -38,10 +38,11 @@ class HuddleIosTest {
         onNodeWithText("Wren sent you a song").assertExists()
         onNodeWithText("Made-up Tide").assertExists()
         onNodeWithText("Play").performClick()
-        onNodeWithText("Send back").performClick()
+        // Changed on purpose (U2h-a): no song picker on the iPhone until U4b, so nothing to send back with.
+        onNodeWithText("Send back").assertDoesNotExist()
         onNodeWithText("Hide").performClick()
         waitForIdle()
-        assertEquals(listOf("open true", "back", "hide"), taps)
+        assertEquals(listOf("open true", "hide"), taps)
     }
 
     @Test

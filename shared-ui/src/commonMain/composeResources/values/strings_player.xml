@@ -110,11 +110,10 @@
     <string name="suggest_keep_mood">Keep this mood</string>
     <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
     <string name="suggest_mood_lost">Not feeling it?</string>
-    <!-- The cover, and an opened file's line under its title. -->
+    <!-- The cover. -->
     <string name="player_lyrics_chip">Lyrics</string>
     <string name="player_show_lyrics">Show the lyrics</string>
     <string name="player_cover">Cover of %1$s. Tap for lyrics, swipe to skip.</string>
-    <string name="open_queue">Opened file</string>
     <!-- The player as a pane; its queue's handle at the foot (a swipe up from there, or a tap, opens the queue) and the queue's panel. -->
     <string name="player_pane">Player</string>
     <string name="player_next_open">Open the queue. Next: %1$s. Or swipe up.</string>

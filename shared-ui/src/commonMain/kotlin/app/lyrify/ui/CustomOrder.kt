@@ -1,6 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import androidx.annotation.StringRes
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animate
@@ -8,22 +9,31 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -32,67 +42,76 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import app.lyrify.Lyrify
-import app.lyrify.library.needsPlays
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import app.lyrify.settings.SongList
-import app.lyrify.stats.StatsGraph
-import app.lyrify.stats.dateOf
-import app.lyrify.R
 import app.lyrify.library.RECENTLY_ADDED_DAYS
 import app.lyrify.library.Song
-import app.lyrify.library.displayTitle
-import app.lyrify.library.nameLetter
 import app.lyrify.library.SongRef
 import app.lyrify.library.arranged
+import app.lyrify.library.displayTitle
+import app.lyrify.library.nameLetter
+import app.lyrify.library.needsPlays
 import app.lyrify.library.songOrder
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.ListSort
-import app.lyrify.stats.SongPlays
+import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.lib_after
+import app.lyrify.sharedui.lib_done
+import app.lyrify.sharedui.lib_move_down
+import app.lyrify.sharedui.lib_move_up
+import app.lyrify.sharedui.lib_sort
+import app.lyrify.sharedui.lib_sort_album
+import app.lyrify.sharedui.lib_sort_artist
+import app.lyrify.sharedui.lib_sort_date_added
+import app.lyrify.sharedui.lib_sort_file_name
+import app.lyrify.sharedui.lib_sort_last_played
+import app.lyrify.sharedui.lib_sort_length
+import app.lyrify.sharedui.lib_sort_play_count
+import app.lyrify.sharedui.lib_sort_title
+import app.lyrify.sharedui.lib_sort_way
+import app.lyrify.sharedui.lib_sort_year
+import app.lyrify.sharedui.lib_way_a_z
+import app.lyrify.sharedui.lib_way_fewest
+import app.lyrify.sharedui.lib_way_longest
+import app.lyrify.sharedui.lib_way_most
+import app.lyrify.sharedui.lib_way_newest
+import app.lyrify.sharedui.lib_way_oldest
+import app.lyrify.sharedui.lib_way_shortest
+import app.lyrify.sharedui.lib_way_z_a
+import app.lyrify.stats.SongPlays
+import app.lyrify.stats.dateOf
+import kotlin.coroutines.coroutineContext
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.math.abs
+import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
-import kotlin.coroutines.coroutineContext
-import kotlin.math.abs
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 // Custom order (user feedback 2026-11-13): Favourites' songs and every playlist list in their custom order by default,
 // the order the rows' handles change. A handle (at the row's start, before the cover) dragged lifts its row at once with
@@ -145,28 +164,30 @@ fun <T> rememberInOrder(entries: List<T>, sort: ListSort, settings: LibrarySetti
 val ListSort.reorders: Boolean get() = key == null
 
 /** A key's two ways round, each as the sort sheet says it: its first way, then the other ([SortSongs]). */
-enum class SortWays(@StringRes val first: Int, @StringRes val other: Int) {
-    NAMES(R.string.lib_way_a_z, R.string.lib_way_z_a),
-    TIMES(R.string.lib_way_newest, R.string.lib_way_oldest),
-    COUNTS(R.string.lib_way_most, R.string.lib_way_fewest),
-    LENGTHS(R.string.lib_way_longest, R.string.lib_way_shortest),
+@HiddenFromObjC
+enum class SortWays(val first: StringResource, val other: StringResource) {
+    NAMES(Res.string.lib_way_a_z, Res.string.lib_way_z_a),
+    TIMES(Res.string.lib_way_newest, Res.string.lib_way_oldest),
+    COUNTS(Res.string.lib_way_most, Res.string.lib_way_fewest),
+    LENGTHS(Res.string.lib_way_longest, Res.string.lib_way_shortest),
 }
 
-@get:StringRes
-internal val SortSongs.words: Int
+@HiddenFromObjC
+val SortSongs.words: StringResource
     get() = when (this) {
-        SortSongs.TITLE -> R.string.lib_sort_title
-        SortSongs.ARTIST -> R.string.lib_sort_artist
-        SortSongs.ALBUM -> R.string.lib_sort_album
-        SortSongs.YEAR -> R.string.lib_sort_year
-        SortSongs.RECENTLY_ADDED -> R.string.lib_sort_date_added
-        SortSongs.PLAY_COUNT -> R.string.lib_sort_play_count
-        SortSongs.LAST_PLAYED -> R.string.lib_sort_last_played
-        SortSongs.DURATION -> R.string.lib_sort_length
-        SortSongs.FILE_NAME -> R.string.lib_sort_file_name
+        SortSongs.TITLE -> Res.string.lib_sort_title
+        SortSongs.ARTIST -> Res.string.lib_sort_artist
+        SortSongs.ALBUM -> Res.string.lib_sort_album
+        SortSongs.YEAR -> Res.string.lib_sort_year
+        SortSongs.RECENTLY_ADDED -> Res.string.lib_sort_date_added
+        SortSongs.PLAY_COUNT -> Res.string.lib_sort_play_count
+        SortSongs.LAST_PLAYED -> Res.string.lib_sort_last_played
+        SortSongs.DURATION -> Res.string.lib_sort_length
+        SortSongs.FILE_NAME -> Res.string.lib_sort_file_name
     }
 
-internal val SortSongs.ways: SortWays
+@HiddenFromObjC
+val SortSongs.ways: SortWays
     get() = when (this) {
         SortSongs.TITLE, SortSongs.ARTIST, SortSongs.ALBUM, SortSongs.FILE_NAME -> SortWays.NAMES
         SortSongs.YEAR, SortSongs.RECENTLY_ADDED, SortSongs.LAST_PLAYED -> SortWays.TIMES
@@ -176,17 +197,17 @@ internal val SortSongs.ways: SortWays
 
 /** The list header's chip for [words] [reversed] or not on [ways]: "Year", or "Year · Oldest first". */
 @Composable
-internal fun sortChip(@StringRes words: Int, ways: SortWays?, reversed: Boolean): String =
-    if (ways != null && reversed) stringResource(R.string.lib_after, stringResource(words), stringResource(ways.other)) else stringResource(words)
+fun sortChip(words: String, ways: SortWays, reversed: Boolean): String =
+    if (reversed) stringResource(Res.string.lib_after, words, stringResource(ways.other)) else words
 
 /** The chip of a song page in [sort], its own order called [own]. */
 @Composable
-internal fun sortChip(sort: ListSort, @StringRes own: Int): String = sort.key?.let { sortChip(it.words, it.ways, sort.reversed) } ?: stringResource(own)
+fun sortChip(sort: ListSort, own: String): String = sort.key?.let { sortChip(stringResource(it.words), it.ways, sort.reversed) } ?: own
 
 /** The sort sheet's "Order": the key's two [ways] round, the chosen one [reversed] or not. */
 @Composable
-internal fun SortWayChips(ways: SortWays, reversed: Boolean, onReversed: (Boolean) -> Unit) {
-    SectionTitle(stringResource(R.string.lib_sort_way), Modifier.padding(top = 16.dp, bottom = 8.dp))
+fun SortWayChips(ways: SortWays, reversed: Boolean, onReversed: (Boolean) -> Unit) {
+    SectionTitle(stringResource(Res.string.lib_sort_way), Modifier.padding(top = 16.dp, bottom = 8.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.selectableGroup()) {
         listOf(false to ways.first, true to ways.other).forEach { (way, words) ->
             LyrifyChip(selected = reversed == way, onClick = { onReversed(way) }, role = Role.RadioButton) { Text(stringResource(words), maxLines = 1) }
@@ -194,29 +215,82 @@ internal fun SortWayChips(ways: SortWays, reversed: Boolean, onReversed: (Boolea
     }
 }
 
-/**
- * A song page's sort sheet: its own order ([own], when [list] has one) first, then every key, and the way round of the
- * key chosen. A key chosen anew starts its first way round.
- */
+/** The sorts a sheet offers: those by plays only where plays are kept ([UiFeatures.playCounts]). */
 @Composable
-fun ListSortSheet(list: SongList, sort: ListSort, @StringRes own: Int, onSort: (ListSort) -> Unit, onDismiss: () -> Unit) {
-    val keys = (if (list.own) listOf<SortSongs?>(null) else emptyList()) + SortSongs.entries
-    SortSheet(
-        stringResource(R.string.lib_sort),
-        keys.map { key -> key to stringResource(key?.words ?: own) },
-        sort.key,
-        onSelect = { key -> if (key != sort.key) onSort(ListSort(key)) },
-        onDismiss = onDismiss,
-    ) {
-        sort.key?.let { key -> SortWayChips(key.ways, sort.reversed) { reversed -> onSort(sort.copy(reversed = reversed)) } }
+fun songSorts(): List<SortSongs> {
+    val plays = LocalUiGraph.current.features.playCounts
+    return SortSongs.entries.filter { plays || !it.needsPlays }
+}
+
+/**
+ * These settings for a phone that keeps no plays ([UiFeatures.playCounts]): a list left sorted by plays, as a backup of a
+ * phone that keeps them can bring, has its default sort. Not Most played and Recently played, whose default is by plays:
+ * that phone has neither.
+ */
+internal fun LibrarySettings.withoutPlays(): LibrarySettings {
+    val defaults = LibrarySettings()
+    val songs = songSort.needsPlays
+    val albums = albumSort.needsPlays
+    val artists = artistSort.needsPlays
+    return copy(
+        songSort = if (songs) defaults.songSort else songSort,
+        songReversed = songReversed && !songs,
+        albumSort = if (albums) defaults.albumSort else albumSort,
+        albumReversed = albumReversed && !albums,
+        artistSort = if (artists) defaults.artistSort else artistSort,
+        artistReversed = artistReversed && !artists,
+        listSorts = listSorts.filterValues { it.key?.needsPlays != true },
+    )
+}
+
+/**
+ * These settings as a phone with [features] shows them ([rememberLibraryUi]). A list stores its way round with the key this
+ * has, so a stored sort by plays goes once its stand-in is turned round.
+ */
+internal fun LibrarySettings.shownWith(features: UiFeatures): LibrarySettings = if (features.playCounts) this else withoutPlays()
+
+/** One choice of a few in a sort sheet: the chosen one on the brand's container with a check. */
+@Composable
+fun <T> SortSheet(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}) {
+    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, footer = { LyrifyButton(stringResource(Res.string.lib_done), onDismiss, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) }) {
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
+        Column(Modifier.selectableGroup()) {
+            options.forEach { (value, words) -> MenuRow(words, icon = null, onClick = { onSelect(value) }, selected = value == selected) }
+        }
+        extra()
     }
 }
 
-/** A song page's order, remembered for its kind of page in settings.json, and how its sheet changes it. */
+/**
+ * A song page's sort sheet: its own order ([own], when [list] has one) first, then every key, and the way round of the
+ * key chosen. A key chosen anew starts its first way round. [onSort] is given how to change the order the settings hold,
+ * which a tap just before may have changed since [sort] was drawn.
+ */
 @Composable
-fun rememberListSort(ui: LibraryUi, list: SongList): Pair<ListSort, (ListSort) -> Unit> {
+fun ListSortSheet(list: SongList, sort: ListSort, own: String, onSort: ((ListSort) -> ListSort) -> Unit, onDismiss: () -> Unit) {
+    val keys = (if (list.own) listOf<SortSongs?>(null) else emptyList()) + songSorts()
+    SortSheet(
+        stringResource(Res.string.lib_sort),
+        keys.map { key -> key to (key?.let { stringResource(it.words) } ?: own) },
+        sort.key,
+        onSelect = { key -> onSort { if (key == it.key) it else ListSort(key) } },
+        onDismiss = onDismiss,
+    ) {
+        sort.key?.let { key -> SortWayChips(key.ways, sort.reversed) { reversed -> onSort { if (it.key == null) it else it.copy(reversed = reversed) } } }
+    }
+}
+
+/** A song page's order, remembered for its kind of page in settings.json, and how its sheet changes the one stored. */
+@Composable
+fun rememberListSort(ui: LibraryUi, list: SongList): Pair<ListSort, ((ListSort) -> ListSort) -> Unit> {
     val change = rememberSettingsChange()
-    return ui.settings.library.sortOf(list) to { sort -> change { it.copy(library = it.library.copy(listSorts = it.library.listSorts + (list to sort))) } }
+    val features = LocalUiGraph.current.features
+    return ui.settings.library.sortOf(list) to { turn ->
+        change {
+            val sort = turn(it.library.shownWith(features).sortOf(list))
+            if (sort == it.library.sortOf(list)) it else it.copy(library = it.library.copy(listSorts = it.library.listSorts + (list to sort)))
+        }
+    }
 }
 
 /**
@@ -235,9 +309,9 @@ fun <T> rememberSorted(plays: Map<String, SongPlays>?, vararg keys: Any?, sort: 
  */
 @Composable
 fun rememberPlays(needed: Boolean): Map<String, SongPlays>? {
-    val context = LocalContext.current
-    val written by remember(context) { StatsGraph.counter(context).written }.collectAsState()
-    val read by produceState<Map<String, SongPlays>?>(null, needed, written) { if (needed) value = Lyrify.plays(context).everySong() }
+    val graph = LocalUiGraph.current
+    val written by remember(graph) { graph.playsWritten }.collectAsState()
+    val read by produceState<Map<String, SongPlays>?>(null, needed, written) { if (needed) value = graph.plays.everySong() }
     return if (needed) read else emptyMap()
 }
 
@@ -297,12 +371,12 @@ private fun sinceWhen(at: Long, now: Long, zone: TimeZone): AddedWhen {
 private const val WEEK_DAYS = 7L
 
 /** One of TalkBack's moves on a row in a custom order: its [words], and the place the song goes to. */
-data class RowMove(@StringRes val words: Int, val to: Int)
+data class RowMove(val words: StringResource, val to: Int)
 
 /** TalkBack's moves for the row at [place] of [size]: Move up unless it is the first, Move down unless it is the last. */
 fun rowMoves(place: Int, size: Int): List<RowMove> = listOfNotNull(
-    RowMove(R.string.lib_move_up, place - 1).takeIf { place > 0 },
-    RowMove(R.string.lib_move_down, place + 1).takeIf { place < size - 1 },
+    RowMove(Res.string.lib_move_up, place - 1).takeIf { place > 0 },
+    RowMove(Res.string.lib_move_down, place + 1).takeIf { place < size - 1 },
 )
 
 /**
@@ -499,7 +573,6 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val rows by rememberUpdatedState(places)
     val latest by rememberUpdatedState(store)
     val reorder = remember(state, haptics, entries) {
@@ -512,7 +585,7 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
                 scope.launch {
                     var failed: Outcome? = null
                     entries.write(songs) { shown -> latest(shown).also { failed = it } == null }
-                    failed?.let { toasts.say(resources, it) }
+                    failed?.let { toasts.say(it) }
                 }
             },
         )
@@ -597,7 +670,7 @@ fun DragHandle(reorder: SongReorder, songs: List<Song>, place: Int, key: Any, ro
                 ) { _, amount -> reorder.drag(amount.y, row()) }
             },
     ) {
-        Icon(painterResource(R.drawable.ic_drag_indicator), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Icon(painterOf(glyph(Glyph.DRAG_INDICATOR)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -625,33 +698,6 @@ fun LazyItemScope.reorderMotion(reorder: SongReorder, key: Any, lift: State<Floa
             if (up > 0f) drawOutline(RowFillShape.createOutline(size, layoutDirection, this), raised, alpha = up)
         }
 }
-
-// Row fills: a highlighted row's, and a held row's lift
-
-/**
- * Where a highlighted row's fill (a selected song, the queue's song here) goes in a row of [size]: its own rounded
- * rectangle, [ROW_FILL_INSET] in from the sides and [ROW_FILL_GAP] from the top and the bottom, corners [ROW_FILL_CORNER],
- * so two highlighted neighbours read as separate rows (user feedback 2026-11-13). The row and its touch target keep their size.
- */
-fun rowFill(size: Size, density: Density): RoundRect = with(density) {
-    val inset = ROW_FILL_INSET.toPx()
-    val gap = ROW_FILL_GAP.toPx()
-    RoundRect(inset, gap, size.width - inset, size.height - gap, CornerRadius(ROW_FILL_CORNER.toPx()))
-}
-
-/** [rowFill] as a shape: the queue's song here, and a held row's lift and shadow. */
-val RowFillShape: Shape = object : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = Outline.Rounded(rowFill(size, density))
-}
-
-/** Draws a highlighted row's fill ([rowFill]); a clear [color] draws nothing. */
-fun DrawScope.drawRowFill(color: Color) {
-    if (color.alpha > 0f) drawOutline(Outline.Rounded(rowFill(size, this)), color)
-}
-
-val ROW_FILL_INSET = 8.dp
-val ROW_FILL_GAP = 2.dp
-val ROW_FILL_CORNER = 12.dp
 
 /** The round check's test tag: TalkBack has it on the row, so device tests find it by this. */
 const val CHECK_TAG: String = "song check"

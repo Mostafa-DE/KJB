@@ -485,7 +485,7 @@ internal fun offloadOff(settings: Settings, eq: EqSound, camp: Boolean): Int? = 
 fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val tabs = settings.library.tabs
-    val shown = shownLibraryTabs(settings.library, rememberLibraryUi()?.library)
+    val shown = shownLibraryTabs(settings.library, rememberLibraryUi()?.library, LocalUiGraph.current.features.books)
     val opensOn = libraryOpensOn(shown, settings.library.opensOn)
     val chosen = settings.library.opensOn in shown
     fun move(from: Int, to: Int) = onChange { current ->

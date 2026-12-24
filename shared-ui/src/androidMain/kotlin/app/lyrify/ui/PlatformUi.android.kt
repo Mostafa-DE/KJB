@@ -39,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
@@ -193,7 +195,18 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.HISTORY -> R.drawable.ic_history
     Glyph.SWAP_HORIZ -> R.drawable.ic_swap_horiz
     Glyph.VISIBILITY_OFF -> R.drawable.ic_visibility_off
+    Glyph.FOLDER_OFF -> R.drawable.ic_folder_off
     Glyph.CHECKLIST -> R.drawable.ic_checklist
+    Glyph.MERGE -> R.drawable.ic_merge
+    Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
+    Glyph.QUEUE_PLAY_NEXT -> R.drawable.ic_queue_play_next
+    Glyph.GRAPHIC_EQ -> R.drawable.ic_graphic_eq
+    Glyph.FOLDER_FILL -> R.drawable.ic_folder_fill
+    Glyph.SCHEDULE -> R.drawable.ic_schedule
+    Glyph.TIMER_OFF -> R.drawable.ic_timer_off
+    Glyph.CATEGORY -> R.drawable.ic_category
+    Glyph.CALENDAR_MONTH -> R.drawable.ic_calendar_month
+    Glyph.FLAG -> R.drawable.ic_flag
     Glyph.CHAPTER_NEXT -> R.drawable.ic_chapter_next
     Glyph.CHAPTER_PREVIOUS -> R.drawable.ic_chapter_previous
     Glyph.EXPLORE -> R.drawable.ic_explore
@@ -209,17 +222,14 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.REPLAY_15 -> R.drawable.ic_replay_15
     Glyph.REPLAY_30 -> R.drawable.ic_replay_30
     Glyph.SKIP_PREVIOUS_FILL -> R.drawable.ic_skip_previous_fill
-    Glyph.GRAPHIC_EQ -> R.drawable.ic_graphic_eq
     Glyph.SNOOZE -> R.drawable.ic_snooze
     Glyph.SPEED -> R.drawable.ic_speed
-    Glyph.MERGE -> R.drawable.ic_merge
     Glyph.DESCRIPTION -> R.drawable.ic_description
     Glyph.BOOKMARK -> R.drawable.ic_bookmark
     Glyph.BOOKMARK_ADD -> R.drawable.ic_bookmark_add
     Glyph.REMOVE -> R.drawable.ic_remove
     Glyph.RESUME -> R.drawable.ic_resume
     Glyph.SPEAKER -> R.drawable.ic_speaker
-    Glyph.TIMER_OFF -> R.drawable.ic_timer_off
 }
 
 @Composable
@@ -334,6 +344,10 @@ actual fun rememberTouchExploring(): Boolean {
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = excludeSystemGesture()
 
+internal actual fun SemanticsPropertyReceiver.tagsAsResourceIds() {
+    testTagsAsResourceId = true
+}
+
 @Composable
 internal actual fun SheetWindowExit() {
     val view = LocalView.current
@@ -405,3 +419,6 @@ actual val REACTION_ART: List<Int> = listOf(
     R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_drum,
     R.raw.reaction_mindblown, R.raw.reaction_hearthands, R.raw.reaction_sleepy, R.raw.reaction_cool,
 )
+
+@Composable
+internal actual fun ReportDrawn() = androidx.activity.compose.ReportDrawn()

@@ -12,6 +12,7 @@ import android.os.Looper
 import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
 import android.view.WindowManager
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
@@ -37,12 +38,16 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
@@ -116,6 +121,8 @@ import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 import app.lyrify.player.PlayerGraph
 import app.lyrify.audio.LiveEq
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.media.CurrentTrack
 import app.lyrify.media.Player
 
@@ -162,6 +169,56 @@ class AppShellTest {
         compose.runOnUiThread { nav.select(DockTab.PLAYLISTS) }
         compose.waitForIdle()
         assertEquals(2, built[DockTab.PLAYLISTS])
+    }
+
+    /** U2b council r1 N10: what is left of a swipe begun on a leaf that left mid-swipe is a back for no one under it. */
+    @Test
+    fun aSwipeBegunOnALeafThatLeavesMidSwipeCommitsNoBackOnTheViewsOrThePagesUnderIt() {
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var leaf by mutableStateOf(false)
+        compose.setContent {
+            val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+            val swipe = remember { BackSwipe() }
+            CompositionLocalProvider(LocalNavigator provides nav) {
+                PagesBack(nav, pages, swipe, reduced = true)
+                PageLayers(pages, swipe, rtl = false, reduced = true) { Box(Modifier.fillMaxSize()) }
+                ViewsBack(nav, swipe, reduced = true)
+                if (leaf) PredictiveBack { events -> events.collect {} }
+            }
+        }
+        compose.runOnUiThread {
+            nav.open(Page.Huddle())
+            nav.show(FullScreen.FullLyrics)
+        }
+        compose.waitForIdle()
+        val back = compose.activity.onBackPressedDispatcher
+        // The leaf comes over the view's Back, as a view's own sheet does, and leaves as the swipe on it is under way.
+        fun leftMidSwipe() {
+            compose.runOnUiThread { leaf = true }
+            compose.waitForIdle()
+            compose.runOnUiThread {
+                back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+                back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+            }
+            compose.waitForIdle()
+            compose.runOnUiThread { leaf = false }
+            compose.waitForIdle()
+            compose.runOnUiThread { back.onBackPressed() }
+            compose.waitForIdle()
+        }
+        fun pressBack() {
+            compose.runOnUiThread { back.onBackPressed() }
+            compose.waitForIdle()
+        }
+
+        leftMidSwipe()
+        assertEquals(listOf<FullScreen>(FullScreen.FullLyrics), nav.state.views)
+        pressBack()
+        assertEquals(emptyList<FullScreen>(), nav.state.views)
+        leftMidSwipe()
+        assertEquals(listOf<Page>(Page.Huddle()), nav.state.pages)
+        pressBack()
+        assertEquals(emptyList<Page>(), nav.state.pages)
     }
 
     @Test
@@ -665,19 +722,50 @@ class AppShellTest {
         assertEquals(1, tour.targets.of(TourStop.SEARCH).size)
         assertEquals(1, tour.targets.of(TourStop.TOOLS).size)
         assertEquals(1, tour.targets.chrome().size)
+        assertEquals(1, tour.targets.of(TourStop.TABS).size)
+        // Library's Songs marks its rows, for the tour's Play a song: a late song times out here, a missing mark fails below.
+        compose.waitUntil("Library's song shows", 5_000) { compose.onAllNodesWithContentDescription("Paper Lantern", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, tour.targets.of(TourStop.SONG).size)
         // Nothing is loaded, so there is no bar to point at.
         assertEquals(0, tour.targets.of(TourStop.NOW_BAR).size)
+    }
+
+    @Test
+    fun aDoubleTapOnASongInTheRealShellMakesItAFavouriteAndSaysSo() {
+        val playlists = LibraryGraph.playlists(compose.activity.application)
+        val lantern = song("Music/Paper Lantern.mp3").ref
+        fun kept() = runBlocking { playlists.state.first() }.favouriteSongs.any { it.path == lantern.path }
+        assertFalse(kept())
+        try {
+            showShell(Tour(), track = null)
+            val row = hasContentDescription("Paper Lantern, Wren", substring = true)
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNode(row).performTouchInput { doubleClick() }
+            val said = hasText("Added to Favourites")
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNode(said).assertExists()
+            assertTrue(kept())
+        } finally {
+            runBlocking { playlists.setSongs(listOf(lantern), favourite = false) }
+        }
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
     private fun showShell(tour: Tour, track: CurrentTrack?) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
         compose.setContent {
             val toasts = remember { ToastState() }
+            val app = rememberAndroidUiGraph(toasts)
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
+                }
+            }
             val scope = rememberCoroutineScope()
             LyrifyTheme {
-                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts), LocalTour provides tour) {
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph, LocalTour provides tour) {
                     TourHost {
                         AppShell(
                             settings = Settings(nav = NavSettings(setupDone = true)),
@@ -813,7 +901,7 @@ class AppShellTest {
         assertTrue(shell.substringAfter("private fun backFromPages(").substringBefore("\n}\n").contains("nav.back()"))
         val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
         assertTrue(Regex("""ic_arrow_back[^\n]*\{ nav\.back\(\) }""").containsMatchIn(collections))
-        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(Regex("""glyph\(Glyph\.ARROW_BACK\)[^\n]*onBack\)""").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()))
         assertTrue("BackTopBar(title, under, backdrop) { nav.back() }" in library)
     }
@@ -822,7 +910,7 @@ class AppShellTest {
     @Test
     fun `a deleted playlist goes back only from its own page on top`() {
         val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        val delete = collections.substringAfter("val deleted = actions.delete(playlist)").substringBefore("toasts.say(resources, deleted)")
+        val delete = collections.substringAfter("val deleted = actions.delete(playlist)").substringBefore("toasts.say(deleted)")
         assertTrue(delete.contains("nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)"))
     }
 

@@ -37,7 +37,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** The one door: the song sheet's rows, Add to, selection, and every change's toast with its Undo. Made-up names only. */
+/** The one door (SongActions.kt): the song sheet's rows, Add to's targets, and every change's toast with its Undo; the sheets are SongMenuSheetTest's. Made-up names only. */
 class SongActionsTest {
     private val lantern = song("Music/Harbour Glass/01 Paper Lantern.mp3", id = 11)
     private val bell = song("Music/Harbour Glass/02 Tide Bell.mp3", id = 12)
@@ -371,10 +371,10 @@ class SongActionsTest {
         assertTrue(SheetRow.PLAY_NEXT in sheetRows(SheetPlace.List, album = true, artist = true, coversTags = true))
         assertEquals(albumRows(artistPage = true, coversTags = true) - CollectionRow.PLAY_NEXT, albumRows(artistPage = true, coversTags = true, playNext = false))
         assertEquals(artistRows() - CollectionRow.PLAY_NEXT, artistRows(playNext = false))
-        val host = File("src/main/java/app/lyrify/ui/SongActions.kt").readText()
+        val host = File("src/main/java/app/lyrify/ui/SongSheetsHost.kt").readText()
         assertTrue(host.contains("val playNext = rememberPlayNextTo() != null"))
         assertTrue(host.contains("rows = sheetRows(step.place, album != null, artists.isNotEmpty(), SongSheetSlots.coversTags != null, cut, suggested, playNext),"))
-        assertTrue(host.contains("camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs)"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs)"))
         val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
         assertTrue(collections.contains("if (rememberPlayNextTo() == null) return null"))
         assertTrue(collections.contains("playNext = playSongsNext != null),"))
@@ -683,12 +683,13 @@ class SongActionsTest {
 
     @Test
     fun `the toasts say Hidden, how many songs, and Hidden songs is a short label`() {
-        val strings = File("src/main/res/values/strings_library_extras.xml").readText()
-        assertTrue("""<string name="lib_hidden">Hidden</string>""" in strings)
-        assertTrue("""<string name="lib_hide">Hide</string>""" in strings)
-        assertTrue("""<string name="set_hidden">Hidden songs</string>""" in strings)
-        assertTrue("""<string name="lib_hide_folder">Hide folder</string>""" in strings)
-        assertTrue("""<string name="lib_unhide">Unhide</string>""" in strings)
+        val app = File("src/main/res/values/strings_library_extras.xml").readText()
+        val shared = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
+        assertTrue("""<string name="lib_hide">Hide</string>""" in app)
+        assertTrue("""<string name="lib_hidden">Hidden</string>""" in shared)
+        assertTrue("""<string name="lib_hide_folder">Hide folder</string>""" in shared)
+        assertTrue("""<string name="lib_unhide">Unhide</string>""" in shared)
+        listOf(app, shared).forEach { assertTrue("""<string name="set_hidden">Hidden songs</string>""" in it) }
     }
 
     @Test
