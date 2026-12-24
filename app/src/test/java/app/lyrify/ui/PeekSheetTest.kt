@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -394,19 +395,25 @@ class PeekSheetTest {
         return HuddleFiles(huddleStore(file, folder.root, scope, { 1L }) {}) {}
     }
 
-    /** The page with [sheet] asked for over it, Huddle on [files]. */
     @Composable
-    private fun SheetOver(files: HuddleFiles, sheet: HuddleSheet?, onTap: () -> Unit = {}, onBack: () -> Unit = {}, onSheet: (HuddleSheet?) -> Unit) {
+    private fun OnHuddle(files: HuddleFiles, content: @Composable () -> Unit) {
         val kept = remember {
             Huddle(files, FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
         }
-        Shell(graph = { app -> object : UiGraph by app { override val huddle: Huddle get() = kept } }) {
+        Shell(graph = { app -> object : UiGraph by app { override val huddle: Huddle get() = kept } }, content = content)
+    }
+
+    /** The page with [sheet] asked for over it, Huddle on [files]. */
+    @Composable
+    private fun SheetOver(files: HuddleFiles, sheet: HuddleSheet?, onTap: () -> Unit = {}, onBack: () -> Unit = {}, onSheet: (HuddleSheet?) -> Unit) {
+        OnHuddle(files) {
             BackHandler(onBack = onBack)
             LyrifyButton("The page", onClick = onTap)
             HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}, onSheet = onSheet)
         }
     }
 
+    /** [HuddleState.self] alone would pass this too: [aFriendsSheetClosesWhenHuddleStartedOver] is the one that needs [HuddleState.standIn]. */
     @Test
     fun aFriendsSheetWaitsUnseenWhileTheHuddleCannotBeReadAndClosesOnceTheyAreGone() {
         // A newer KJB's: it can't be read, and is left as it is.
@@ -439,8 +446,31 @@ class PeekSheetTest {
         val files = huddleFiles("{ not a huddle")
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
         compose.setContent { SheetOver(files, sheet) { sheet = it } }
+        runCatching { compose.waitUntil(5_000) { sheet == null } }
         compose.runOnIdle { assertNull(sheet) }
         assertTrue(files.readable)
+    }
+
+    @Test
+    fun aFriendsPagesSayTheyAreGoneOnlyOnceTheHuddleIsRead() {
+        // A notification opens the one, a restored screen either, while a newer KJB's huddle.json can't be read.
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        val pages = listOf<Page.HuddlePages>(Page.HuddleThread(wren.id), Page.HuddlePlays(wren.id))
+        var page by mutableStateOf(pages.first())
+        compose.setContent { OnHuddle(files) { HuddleHistoryPage(page) } }
+        // How often each page says it, and how many lists it draws (their words would name nobody).
+        fun shown() = pages.associateWith {
+            compose.runOnIdle { page = it }
+            compose.waitForIdle()
+            count("No longer friends") to compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().size
+        }
+        assertEquals(pages.associateWith { 0 to 0 }, shown())
+        file.writeText(HuddleJson.encode(HuddleState(name = "Me", self = "s-me", friends = listOf(wren))))
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        assertEquals(pages.associateWith { 0 to 1 }, shown())
+        runBlocking { assertTrue(files.change { it.copy(friends = emptyList()) }) }
+        assertEquals(pages.associateWith { 1 to 0 }, shown())
     }
 
     @Test
