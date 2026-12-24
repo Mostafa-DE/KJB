@@ -117,11 +117,14 @@ class IosHuddleGraph(
 
     internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, it, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble) }
 
+    /** The hosts KJB reads invite links of, as Android's HuddleGraph.hosts. */
+    val hosts: List<String> = listOf(host, domain)
+
     val huddle = Huddle(
         OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, ::syncFile, log),
         HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log),
         host,
-        listOf(host, domain),
+        hosts,
         ::now,
         SecureRandom(),
         scope,

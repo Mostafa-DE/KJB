@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Invites
+import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
@@ -54,8 +56,10 @@ internal fun KjbRoot(content: @Composable () -> Unit) {
 /** A Huddle invite link that opened KJB, until the shell has shown it, as Android's MainActivity keeps it. */
 internal val openedInvite = MutableStateFlow<String?>(null)
 
-/** A [link] iOS opened KJB with (KJBApp.swift). */
-fun openLink(link: String) = Unit
+/** A [link] iOS opened KJB with (KJBApp.swift): an invite is kept until the shell shows it, anything else opens nothing. */
+fun openLink(link: String) {
+    if (Invites.opens(link, IosHuddleGraph.graph().hosts)) openedInvite.value = link
+}
 
 /** The iPhone app (iosApp/Sources/KJBApp.swift): onboarding's Welcome, then You're ready, then the shell ([IosApp]). */
 @Suppress("FunctionName") // Swift calls it like a type, Compose Multiplatform's convention
@@ -154,7 +158,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                     }
                 }
                 // No player on the iPhone until U3h, and no card it could play: nothing here shows one.
-                HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = ledger.value)
+                HuddleHost(openedInvite.collectAsState().value, onInviteTaken = { openedInvite.value = null }, onPlayer = {}, ledger = ledger.value)
                 CampHost()
             }
             // A page that left its stack forgets its saved state.
