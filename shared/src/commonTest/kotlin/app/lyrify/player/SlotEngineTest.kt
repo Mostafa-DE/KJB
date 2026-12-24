@@ -1,8 +1,14 @@
 package app.lyrify.player
 
+import app.lyrify.huddle.CampFollower
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,6 +22,7 @@ import kotlin.test.assertTrue
  * position, seeks, queue edits that never touch the song playing, the queue's end, errors, memory warnings, and the queue
  * bridge driving it. Made-up names only.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class SlotEngineTest {
     /**
      * Two slots as AVAudioPlayerNode holds them: what is called ([calls], each song by its track number), the files opened
@@ -79,6 +86,13 @@ class SlotEngineTest {
         override fun lastRender(slot: Int): Render? = renders[slot]
 
         override var running = true
+
+        override fun start(): Boolean {
+            calls += "start"
+            running = !refuses
+            if (refuses) held.clear()
+            return running
+        }
 
         override fun rest() {
             calls += "rest"
@@ -1511,6 +1525,41 @@ class SlotEngineTest {
         assertEquals(listOf("started 2 lap false natural true"), heard)
         assertEquals(listOf("stop 0"), graph.calls)
         assertTrue(engine.isPlaying)
+        // It pauses at its own end.
+        graph.finish(1)
+        graph.deliver()
+        assertTrue(engine.atItemEnd)
+        assertEquals(1, engine.index)
+    }
+
+    @Test
+    fun `a song shorter than the look-ahead pauses at its end too with no next song scheduled`() {
+        graph.formats[songs[1].path] = SongFormat(48_000, frames(3))
+        engine.setPauseAtEndOfItems(true)
+        playing(index = 1)
+        graph.render(0, frames(1), atNs = 1_000)
+        engine.tick()
+        assertEquals(emptyList(), graph.scheduled(1))
+        graph.finish(0)
+        graph.deliver()
+        assertTrue(engine.atItemEnd)
+        assertEquals(1, engine.index)
+        assertEquals(3_000L, engine.positionMs)
+    }
+
+    @Test
+    fun `a late done of the next song taken back changes nothing`() {
+        playing()
+        graph.render(0, frames(176), atNs = 1_000)
+        engine.tick()
+        graph.finish(1)
+        engine.setPauseAtEndOfItems(true)
+        heard.clear()
+        graph.deliver()
+        assertEquals(emptyList(), heard)
+        assertEquals(0, engine.index)
+        assertTrue(engine.isPlaying)
+        assertFalse(engine.atItemEnd)
     }
 
     @Test
@@ -1535,6 +1584,10 @@ class SlotEngineTest {
         assertEquals(emptyList(), graph.calls)
         assertEquals(3, engine.index)
         assertFalse(engine.atItemEnd)
+        // As Media3's ended player: asked to play, not playing, at the end.
+        assertTrue(engine.playWhenReady)
+        assertFalse(engine.isPlaying)
+        assertEquals(180_000L, engine.positionMs)
     }
 
     @Test
@@ -1575,8 +1628,21 @@ class SlotEngineTest {
     @Test
     fun `an empty queue put on at a song's end is at no song's end`() {
         atSongEnd()
+        assertTrue(engine.atItemEnd)
         engine.load(emptyList(), -1, 0)
         assertFalse(engine.atItemEnd)
+    }
+
+    @Test
+    fun `an empty queue put on ends a held start`() {
+        playing()
+        engine.campHold(true)
+        engine.load(emptyList(), -1, 0)
+        assertFalse(engine.campHolding)
+        assertEquals(emptyList(), graph.scheduled(0))
+        graph.calls.clear()
+        engine.load(items, 1, 0)
+        assertEquals("play 0 now", graph.calls.last())
     }
 
     @Test
@@ -1594,6 +1660,9 @@ class SlotEngineTest {
         assertEquals(0, engine.index)
     }
 
+    /** The slots asked to play since the calls were cleared. */
+    private val plays: List<String> get() = graph.calls.filter { it.startsWith("play") }
+
     @Test
     fun `a live Camp's held start is silent yet reads as playing and plays from its place when let go`() {
         playing()
@@ -1602,7 +1671,7 @@ class SlotEngineTest {
         graph.calls.clear()
         heard.clear()
         engine.campHold(true)
-        assertEquals(listOf("stop 0"), graph.calls)
+        assertEquals(listOf("stop 0", "schedule 0 01 from ${frames(30)}", "start"), graph.calls)
         assertEquals(listOf("playing false"), heard)
         assertTrue(engine.playWhenReady)
         assertTrue(engine.campHolding)
@@ -1614,10 +1683,13 @@ class SlotEngineTest {
         engine.tick()
         assertEquals(1, engine.index)
         assertEquals(5_000L, engine.positionMs)
-        assertEquals(listOf("stop 0"), graph.calls.distinct())
+        assertEquals(emptyList(), plays)
+        assertEquals(listOf("schedule 0 02 from ${frames(5)}"), graph.scheduled(0))
         graph.calls.clear()
+        graph.opened.clear()
         engine.campHold(false)
-        assertEquals(listOf("schedule 0 02 from ${frames(5)}", "play 0 now"), graph.calls.filter { it != "stop 0" })
+        assertEquals(listOf("play 0 now"), graph.calls)
+        assertEquals(emptyList(), graph.opened)
         assertTrue(engine.playWhenReady)
         assertFalse(engine.campHolding)
         assertFalse(engine.isPlaying)
@@ -1631,6 +1703,7 @@ class SlotEngineTest {
         playing()
         graph.render(0, frames(30), atNs = 1_000)
         engine.campHold(true)
+        assertTrue(engine.campHolding)
         graph.calls.clear()
         engine.setPlayWhenReady(false)
         assertFalse(engine.playWhenReady)
@@ -1639,17 +1712,68 @@ class SlotEngineTest {
         engine.campHold(false)
         assertEquals(30_000L, engine.positionMs)
         assertEquals(emptyList(), graph.calls.filter { it != "stop 0" })
+        assertEquals(emptyList(), graph.scheduled(0))
         assertFalse(engine.playWhenReady)
     }
 
     @Test
     fun `a start held from a pause plays when let go`() {
         engine.load(items, 1, 7_000)
+        graph.running = false
         engine.campHold(true)
         assertTrue(engine.playWhenReady)
-        assertEquals(emptyList(), graph.calls)
+        assertEquals(listOf("schedule 0 02 from ${frames(7)}", "start"), graph.calls)
+        assertTrue(engine.running)
+        graph.calls.clear()
         engine.campHold(false)
-        assertEquals(listOf("schedule 0 02 from ${frames(7)}", "play 0 now"), graph.calls)
+        assertEquals(listOf("play 0 now"), graph.calls)
+    }
+
+    @Test
+    fun `a start held at a song's end plays the next song when let go`() {
+        atSongEnd()
+        engine.campHold(true)
+        assertEquals(emptyList(), plays)
+        assertEquals(0, engine.index)
+        engine.campHold(false)
+        assertEquals(1, engine.index)
+        assertEquals(listOf("schedule 0 02 from 0"), graph.scheduled(0))
+        assertEquals(listOf("play 0 now"), plays)
+    }
+
+    @Test
+    fun `a held start on a graph the phone stopped is ready again at a Play and else starts when let go`() {
+        playing()
+        graph.render(0, frames(30), atNs = 1_000)
+        engine.campHold(true)
+        graph.stopItself()
+        engine.setPlayWhenReady(true)
+        assertTrue(engine.running)
+        assertEquals(listOf("schedule 0 01 from ${frames(30)}"), graph.scheduled(0))
+        graph.calls.clear()
+        engine.campHold(false)
+        assertEquals(listOf("play 0 now"), graph.calls)
+
+        engine.campHold(true)
+        graph.stopItself()
+        graph.calls.clear()
+        engine.campHold(false)
+        assertEquals(listOf("schedule 0 01 from ${frames(30)}", "play 0 now"), graph.calls.filter { it != "stop 0" })
+    }
+
+    @Test
+    fun `a held start the phone refuses to get ready is tried again when let go`() {
+        engine.load(items, 0, 0)
+        graph.running = false
+        graph.refuses = true
+        engine.campHold(true)
+        assertTrue(engine.campHolding)
+        graph.refuses = false
+        graph.calls.clear()
+        engine.campHold(false)
+        assertEquals(listOf("schedule 0 01 from 0"), graph.scheduled(0))
+        assertEquals("play 0 now", graph.calls.last())
+        assertTrue(engine.running)
     }
 
     @Test
@@ -1670,9 +1794,10 @@ class SlotEngineTest {
         engine.tick()
         assertEquals(2, engine.index)
         assertEquals(180_000L, engine.positionMs)
-        assertEquals(emptyList(), graph.calls.filter { it != "stop 0" })
+        assertEquals(emptyList(), plays)
+        assertEquals(emptyList(), graph.scheduled(0))
         assertTrue(engine.campHolding)
-        assertFalse(engine.running)
+        assertTrue(engine.running)
     }
 
     @Test
@@ -1699,7 +1824,8 @@ class SlotEngineTest {
         assertTrue("error UNREADABLE next 2" in heard)
         assertEquals(2, engine.index)
         assertTrue(engine.campHolding)
-        assertEquals(emptyList(), graph.calls)
+        assertEquals(listOf("schedule 0 03 from 0"), graph.scheduled(0))
+        assertEquals(emptyList(), plays)
     }
 
     @Test
@@ -1724,16 +1850,85 @@ class SlotEngineTest {
     fun `the graph rests neither while a start is held nor while a live Camp waits at a song's end`() {
         atSongEnd()
         engine.campWaits = true
-        engine.rest()
+        assertFalse(engine.rest())
         assertTrue(engine.running)
         engine.campHold(true)
         assertFalse(engine.pausedAtEnd)
-        engine.rest()
+        assertFalse(engine.rest())
         assertTrue(engine.running)
         engine.campWaits = false
         engine.setPlayWhenReady(false)
-        engine.rest()
+        assertTrue(engine.rest())
         assertFalse(engine.running)
+        assertTrue(engine.rest())
+        assertEquals(1, graph.calls.count { it == "rest" })
+    }
+
+    @Test
+    fun `at a song's end in a live Camp the graph rests a follower's turn later than after any other pause`() {
+        playing()
+        engine.setPlayWhenReady(false)
+        val paused = engine.restInMs
+        atSongEnd()
+        assertEquals(paused + CampFollower.STEP_MS, engine.restInMs)
+        engine.setPauseAtEndOfItems(false)
+        assertEquals(paused, engine.restInMs)
+    }
+
+    @Test
+    fun `once a live Camp's queue ran out the graph rests and a start held then has it running before it is let go`() = runTest {
+        following = true
+        engine.setPauseAtEndOfItems(true)
+        playing(index = 3)
+        graph.finish(0)
+        graph.deliver()
+        assertTrue(engine.atItemEnd)
+        val ticks = backgroundScope.launch { engine.keepTicking() }
+        advanceTimeBy(CampFollower.STEP_MS)
+        runCurrent()
+        assertTrue(engine.running)
+        advanceTimeBy(engine.restInMs)
+        runCurrent()
+        assertFalse(engine.running)
+        assertTrue(ticks.isCompleted)
+        graph.calls.clear()
+        engine.campHold(true)
+        engine.load(items, 1, 0)
+        assertTrue(engine.running)
+        assertEquals(emptyList(), plays)
+        graph.calls.clear()
+        engine.campHold(false)
+        assertEquals(listOf("play 0 now"), graph.calls)
+    }
+
+    @Test
+    fun `a live Camp's wait at a song's end keeps the graph up and once it is over with no Play the graph rests`() = runTest {
+        atSongEnd()
+        engine.campWaits = true
+        val ticks = backgroundScope.launch { engine.keepTicking() }
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(engine.running)
+        engine.campWaits = false
+        advanceTimeBy(engine.restInMs)
+        runCurrent()
+        assertFalse(engine.running)
+        assertTrue(ticks.isCompleted)
+    }
+
+    @Test
+    fun `a song that plays after a live Camp's wait at a song's end is ticked again`() = runTest {
+        atSongEnd()
+        engine.campWaits = true
+        backgroundScope.launch { engine.keepTicking() }
+        advanceTimeBy(60_000)
+        runCurrent()
+        engine.campHold(true)
+        engine.campHold(false)
+        graph.render(0, 480, atNs = 2_000)
+        advanceTimeBy(engine.restInMs + 1_000)
+        runCurrent()
+        assertTrue("playing true" in heard)
     }
 
     @Test
@@ -1757,67 +1952,7 @@ class SlotEngineTest {
     }
 
     @Test
-    fun `a live Camp's host takes each move of its player before the engine moves and the engine moves only when it does not`() {
-        playing()
-        graph.render(0, frames(30), atNs = 1_000)
-        engine.tick()
-        graph.calls.clear()
-        heard.clear()
-        val asked = mutableListOf<Triple<Long, Long, Long>>()
-        var takes = true
-        engine.campMoves = { uid, positionMs -> takes.also { asked += Triple(uid, positionMs, engine.positionMs) } }
-        engine.seek(2, 0)
-        engine.seek(0, 42_000)
-        engine.seek(9, 0)
-        assertEquals(listOf(Triple(3L, 0L, 30_000L), Triple(1L, 42_000L, 30_000L)), asked)
-        assertEquals(0, engine.index)
-        assertEquals(emptyList(), graph.calls + heard)
-        takes = false
-        engine.seek(1, 0)
-        assertEquals(1, engine.index)
-        assertEquals("play 0 now", graph.calls.last())
-    }
-
-    @Test
-    fun `another queue's song a live Camp's host takes is loaded held and one it does not take plays`() {
-        playing()
-        graph.render(0, frames(30), atNs = 1_000)
-        graph.calls.clear()
-        var takes = true
-        engine.campMoves = { _, _ -> takes }
-        engine.load(items.reversed(), 1, 3_000)
-        assertTrue(engine.campHolding)
-        assertEquals(3L, engine.loaded[engine.index])
-        assertEquals(3_000L, engine.positionMs)
-        assertEquals(listOf("stop 0"), graph.calls.distinct())
-        engine.setPlayWhenReady(false)
-        engine.setPlayWhenReady(true)
-        takes = false
-        engine.load(items, 0, 0)
-        assertFalse(engine.campHolding)
-        assertEquals(listOf("schedule 0 01 from 0"), graph.scheduled(0))
-        takes = true
-        engine.load(emptyList(), -1, 0)
-        assertFalse(engine.campHolding)
-    }
-
-    @Test
-    fun `the queue's own songs go on without asking a live Camp's host`() {
-        var asked = 0
-        engine.campMoves = { _, _ -> true.also { asked++ } }
-        playing()
-        asked = 0
-        engine.campHold(false)
-        graph.formats -= songs[1].path
-        graph.finish(0)
-        graph.deliver()
-        engine.apply(Edit.Remove(2, 1))
-        assertEquals(4L, engine.loaded[engine.index])
-        assertEquals(0, asked)
-    }
-
-    @Test
-    fun `after a media services reset a held start and a wait at a song's end stay silent till a Play`() {
+    fun `after a media services reset a held start is over and a wait at a song's end goes on as no one's Pause`() {
         playing()
         graph.render(0, frames(30), atNs = 1_000)
         engine.campHold(true)
@@ -1829,13 +1964,21 @@ class SlotEngineTest {
         engine.campHold(false)
         assertEquals(emptyList(), second.scheduled(0))
 
-        // While it waits at a song's end the reset stands as a Pause: no song starts by itself after it.
         engine.setPauseAtEndOfItems(true)
         engine.setPlayWhenReady(true)
         second.finish(0)
         second.deliver()
         engine.campWaits = true
-        engine.replace(FakeNodeGraph())
-        assertTrue(engine.takeWaitPause())
+        val third = FakeNodeGraph().apply { formats += second.formats }
+        engine.replace(third)
+        assertFalse(engine.takeWaitPause())
+        assertTrue(engine.atItemEnd)
+        assertEquals(180_000L, engine.positionMs)
+        // A Play waits as before the reset, and plays once the wait is over.
+        engine.setPlayWhenReady(true)
+        assertEquals(emptyList(), third.scheduled(0))
+        engine.campWaits = false
+        engine.setPlayWhenReady(true)
+        assertEquals(listOf("schedule 0 02 from 0"), third.scheduled(0))
     }
 }

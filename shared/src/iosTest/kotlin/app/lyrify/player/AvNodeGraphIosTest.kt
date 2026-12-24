@@ -760,6 +760,46 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `a graph started before its song renders silence and the song then starts with no render waited for`() {
+        val songs = listOf("first-44-stereo.wav", "first-48-mono.wav").map(::path)
+        for (song in songs) {
+            graph.schedule(0, song, 0) {}
+            assertTrue(graph.start(), song)
+            assertTrue(graph.running, song)
+            assertNull(graph.lastRender(0), song)
+            output.render(40)
+            assertEquals(-1, output.span.first, "$song ${output.heard()}")
+            // Let go as SlotEngine does it: scheduled anew at the rate the nodes have by then.
+            graph.stop(0)
+            graph.schedule(0, song, 0) {}
+            val rendered = output.left.size
+            assertTrue(graph.start(), song)
+            graph.play(0, null)
+            assertEquals(rendered, output.left.size, "$song waited for a render")
+            output.render(80)
+            val heard = output.span
+            assertTrue(heard.first - rendered in 1 until 6_000, "$song ${output.heard()}, asked at $rendered")
+            assertEquals(14_400, heard.count(), 80)
+            graph.stop(0)
+            output.render(20)
+            output.left.clear()
+        }
+    }
+
+    @Test
+    fun `a graph that renders nothing as it is started is not running and a later play sounds`() {
+        var renders = false
+        graph = AvNodeGraph(fileOf, output.engine) { if (renders) output.render() }
+        engine = slotEngine()
+        assertEquals(false, graph.start())
+        assertEquals(false, graph.running)
+        renders = true
+        load("first-48-mono.wav")
+        playToEnd()
+        assertEquals(14_400, output.span.count(), 40)
+    }
+
+    @Test
     fun `a next song whose song before never started waits and a pause then Play starts that one at its place`() {
         var pauses = 0
         // The first wait runs out, a second one would not.

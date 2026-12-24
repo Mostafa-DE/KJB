@@ -9,7 +9,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,14 +74,7 @@ internal class IosPlayerGraph(
         // A pause before the first tick is no change of [playing].
         if (!play) return savePlace()
         ticks?.cancel()
-        ticks = scope.launch {
-            while (engine.playWhenReady) {
-                engine.tick()
-                delay(TICK_MS)
-            }
-            delay(engine.restInMs)
-            engine.rest()
-        }
+        ticks = scope.launch { engine.keepTicking() }
     }
 
     /** After a media services reset: a new graph, paused at its place till a Play, as Apple asks. */
@@ -126,10 +118,5 @@ internal class IosPlayerGraph(
             // The pause stored the end, and a queue of one song starts no other.
             savePlace()
         }
-    }
-
-    private companion object {
-        /** SlotEngine asks for a tick at least every second. */
-        const val TICK_MS: Long = 250
     }
 }

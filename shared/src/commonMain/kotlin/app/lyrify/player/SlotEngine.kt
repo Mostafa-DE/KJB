@@ -2,6 +2,7 @@
 
 package app.lyrify.player
 
+import kotlinx.coroutines.delay
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -62,10 +63,16 @@ interface NodeGraph {
     /** The host clock in ns (mach host time), monotonic: [Render.hostNs]'s, so a render after a [play] reads later than it did then. */
     val nowNs: Long
 
-    /** Whether it renders: not before the first [play], at [rest], nor once the phone stopped it (a call, a new output). */
+    /**
+     * Renders silence with no slot playing, so that the next [play] only has to start its slot. Whether it renders now; true
+     * when it did already. False: it is not running, and what was scheduled is gone. The session is the caller's to activate.
+     */
+    fun start(): Boolean
+
+    /** Whether it renders: not before the first [start] or [play], at [rest], nor once the phone stopped it (a call, a new output). */
     val running: Boolean
 
-    /** Renders nothing till the next [play], which starts it again. */
+    /** Renders nothing till the next [start] or [play]. */
     fun rest()
 
     /** Stopped for good: no done of it is told any more. */
@@ -110,6 +117,8 @@ private const val NEXT_AHEAD_MS: Long = 5_000
  * offline (6 ms at most), so nothing of it is cut and a done on time comes first, and less than a tick.
  */
 private const val END_MARGIN_US: Long = 100_000
+
+private const val TICK_MS: Long = 250
 
 /**
  * The iPhone's player over [graph] (design 6.3): the songs [loaded] as the queue bridge hands them, the song playing on a
@@ -200,7 +209,6 @@ class SlotEngine(
     override fun load(items: List<Projected>, index: Int, positionMs: Long) = entry {
         promoteIfStarted()
         val before = currentUid()
-        if (index in items.indices && campMoves?.invoke(items[index].uid, positionMs) == true) campHold(true)
         this.items = items
         failedInARow = 0
         if (items.isEmpty() || index < 0) {
@@ -234,7 +242,7 @@ class SlotEngine(
 
     override fun seek(index: Int, positionMs: Long) = entry {
         promoteIfStarted()
-        if (index !in items.indices || campMoves?.invoke(items[index].uid, positionMs) == true) return@entry
+        if (index !in items.indices) return@entry
         val from = this.positionMs
         if (index == currentIndex) tell { onSeeked(from, positionMs) }
         start(index, positionMs, currentUid())
@@ -299,7 +307,7 @@ class SlotEngine(
         lookAhead()
     }
 
-    /** It paused itself at its song's end ([setPauseAtEndOfItems]) and has not moved since: no seek, load, Play or song start. */
+    /** It paused itself at its song's end ([setPauseAtEndOfItems]) and is still there: a seek, a load, a song start or a Play that need not wait ([campWaits]) ends it. */
     var atItemEnd: Boolean = false
         private set
 
@@ -347,18 +355,23 @@ class SlotEngine(
             applyGain()
         }
 
-    /**
-     * Asked before each move from outside to a song's uid and place: true when a live Camp's host takes it, to make it itself
-     * at its start. A new queue's song taken is loaded all the same, held.
-     */
-    var campMoves: ((uid: Long, positionMs: Long) -> Boolean)? = null
-
     /** How long after a pause its last sound is out, and [rest] cuts nothing. */
     val restInMs: Long get() = (graph.pathDelayUs + END_MARGIN_US) / 1000
 
     /** The graph rests till the next play, unless it is asked to play or a live Camp waits at a song's end. */
-    fun rest() {
+    fun rest(): Boolean {
         if (!playWhenReady && !(campWaits && atItemEnd) && graph.running) graph.rest()
+        return true
+    }
+
+    /** Ticked while it is asked to play, then rested once its last sound is out ([rest]). */
+    suspend fun keepTicking() {
+        while (playWhenReady) {
+            tick()
+            delay(TICK_MS)
+        }
+        delay(restInMs)
+        rest()
     }
 
     /** On to a new [graph], the old one released (a media services reset): paused, at the place and speed it had. */

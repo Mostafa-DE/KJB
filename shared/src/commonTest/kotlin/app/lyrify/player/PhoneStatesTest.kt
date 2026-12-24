@@ -303,6 +303,23 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a configuration change or a call while a live Camp's start is held leaves it held and let go it plays`() {
+        for (change in listOf<() -> Unit>(::configurationChanges, { call(); callEnds() })) {
+            playing()
+            engine.campHold(true)
+            change()
+            after(PhoneStates.SETTLE_MS)
+            assertTrue(engine.campHolding)
+            assertTrue(engine.playWhenReady)
+            assertTrue(engine.running)
+            assertFalse(states.suppressed)
+            graph.calls.clear()
+            engine.campHold(false)
+            assertEquals(listOf("play 0 now"), graph.calls)
+        }
+    }
+
+    @Test
     fun `a configuration change in the background holds the task till KJB plays again or the session goes`() {
         playing()
         states.inFront(false)
