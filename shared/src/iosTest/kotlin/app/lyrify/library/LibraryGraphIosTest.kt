@@ -56,12 +56,19 @@ class LibraryGraphIosTest {
     private val read = mutableListOf<String>()
     private val lock = SynchronizedObject()
     private var nextLook = IosLibraryGraph.NEXT_LOOK
-    private val graph by lazy { IosLibraryGraph(folder, { path, song, _ -> TagsRead.Read(song).also { synchronized(lock) { read += path.name } } }, flowOf(Settings()), nextLook) }
+    private var asRead: (Song) -> Unit = {}
+    private val lazyGraph = lazy {
+        IosLibraryGraph(folder, { path, song, _ ->
+            asRead(song)
+            TagsRead.Read(song).also { synchronized(lock) { read += path.name } }
+        }, flowOf(Settings()), nextLook)
+    }
+    private val graph by lazyGraph
     private val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags"
 
     @AfterTest
     fun close() = runBlocking {
-        graph.close()
+        if (lazyGraph.isInitialized()) graph.close()
         FileSystem.SYSTEM.deleteRecursively(folder)
     }
 
@@ -108,15 +115,16 @@ class LibraryGraphIosTest {
 
     @Test
     fun `a song still being copied and the next one are listed whole while KJB stays in front`() = runBlocking {
-        titles(0)
+        // The rest comes while the first part is being read, and is told to nobody: only the graph's own next look can find it.
+        asRead = { song ->
+            if (song.sizeBytes == 10L) {
+                write("Tide Bell.mp3", ByteArray(20))
+                write("Paper Lantern.mp3")
+            }
+        }
         write("Tide Bell.mp3", ByteArray(10))
-        graph.repository.look()
-        assertEquals(listOf("Tide Bell"), titles(1))
-
-        // Told to nobody: only the graph's own next look can find them.
-        write("Tide Bell.mp3", ByteArray(20))
-        write("Paper Lantern.mp3")
         assertEquals(listOf("Paper Lantern", "Tide Bell"), titles(2))
+        assertEquals(listOf("Paper Lantern.mp3", "Tide Bell.mp3", "Tide Bell.mp3"), read.sorted())
         assertEquals(20L, (graph.repository.state.value as LibraryState.Ready).library.all.single { it.title == "Tide Bell" }.sizeBytes)
     }
 

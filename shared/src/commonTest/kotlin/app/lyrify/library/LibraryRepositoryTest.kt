@@ -19,10 +19,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** The library kept current: read once, again only when MediaStore says its songs changed, regrouped when the filters change. */
+/** The library kept current: read once, again only when MediaStore says its songs changed or a look finds they did, regrouped when the filters change. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryRepositoryTest {
     private val lantern = song("Music/Harbour Glass/01 Paper Lantern.mp3", album = "Harbour Glass")
@@ -206,6 +207,10 @@ class LibraryRepositoryTest {
         advanceTimeBy(1.minutes)
         assertEquals(listOf(bell), repository.library().songs)
         assertEquals(3, source.reads)
+        // The first, one for each change, and the one that finds nothing.
+        assertEquals(4, source.stamps)
+        advanceTimeBy(1.hours)
+        assertEquals(4, source.stamps)
 
         // One look more after this change, and it can't read.
         source.stampNow = "v1:4"
@@ -213,8 +218,9 @@ class LibraryRepositoryTest {
         runCurrent()
         source.result = SongsRead.Unavailable("IOException")
         source.stampNow = null
-        advanceTimeBy(1.minutes)
+        advanceTimeBy(1.hours)
         assertEquals(5, source.reads)
+        assertEquals(6, source.stamps)
     }
 
     @Test

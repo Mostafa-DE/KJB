@@ -131,7 +131,7 @@ class LibraryRepository(
 
     /**
      * Looks again [pause] after each change of the library, until a look changes nothing: a song may still be on its way from a
-     * computer. One that comes to a halt for longer than [pause] is found at the next look.
+     * computer. After a halt longer than [pause] the rest is found once the source tells of a change or someone asks for a [look].
      */
     suspend fun keepLooking(pause: Duration): Unit = state.collectLatest {
         delay(pause)

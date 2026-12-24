@@ -292,11 +292,12 @@ class FolderSourceTest {
                 override fun stamp(): String? = source.stamp().also { looks++ }
             }
             val library = LibraryRepository(counted, flowOf(Settings()), backgroundScope, io = dispatcher, compute = dispatcher)
-            backgroundScope.launch { library.keepLooking(3.seconds) }
+            val following = backgroundScope.launch { library.keepLooking(3.seconds) }
             advanceTimeBy(1.minutes)
             val inAMinute = looks
             advanceTimeBy(1.hours)
             assertEquals(inAMinute, looks)
+            following.cancel()
             return looks
         }
 
