@@ -52,14 +52,30 @@ object EmbeddedLyrics {
     internal fun readOrThrow(name: String, open: () -> PayloadFile): TagLyrics? = try {
         open().use { handle ->
             val reader = Reader(handle)
-            val found = when (name.substringAfterLast('.', "").lowercase()) {
-                "mp3" -> id3(reader, 0, ::lyricsFrame)
-                "flac" -> id3(reader, 0, ::lyricsFrame) + flac(reader, ::lyricsField)
-                "m4a" -> m4a(reader)
-                "ogg", "opus" -> ogg(reader, ::lyricsField)
-                else -> emptyList()
+            var synced: TagLyrics? = null
+            var plain: TagLyrics? = null
+            /** Keeps the first lyrics of each kind only, as a small file can hold gigabytes of them, compressed. */
+            fun keep(read: () -> TagLyrics?): Nothing? {
+                if (synced != null) return null
+                val lyrics = read()
+                if (lyrics is TagLyrics.Synced) synced = lyrics else plain = plain ?: lyrics
+                return null
             }
-            found.firstOrNull { it is TagLyrics.Synced } ?: found.firstOrNull()
+            var left = MAX_COMMENT_BYTES
+            /** Lyrics past the first 4 MB of them aren't unpacked, as that alone would take minutes. */
+            fun frame(id: String, data: () -> ByteArray?): Nothing? = keep { if (left <= 0) null else lyricsFrame(id) { data()?.also { left -= it.size } } }
+            fun field(name: String, value: String): Nothing? = keep { lyricsField(name, value) }
+            // Walked to the end even so: a file broken further on has no lyrics.
+            when (name.substringAfterLast('.', "").lowercase()) {
+                "mp3" -> id3(reader, 0, ::frame)
+                "flac" -> {
+                    id3(reader, 0, ::frame)
+                    flac(reader, ::field)
+                }
+                "m4a" -> keep { m4a(reader) }
+                "ogg", "opus" -> ogg(reader, ::field)
+            }
+            synced ?: plain
         }
     } catch (_: Malformed) {
         null
@@ -100,9 +116,12 @@ object EmbeddedLyrics {
     /** [text] as lyrics: synced when it has timed lines with words, plain otherwise; null when blank. */
     internal fun fromText(text: String): TagLyrics? {
         val tidy = text.replace("\r\n", "\n").replace('\r', '\n').trim { it.isWhitespace() || it == '\u0000' }
+        val lines = LrcFormat.parseLrclib(tidy)
         return when {
             tidy.isEmpty() -> null
-            LrcFormat.timed(tidy) -> TagLyrics.Synced(tidy)
+            // A line's words count once for each of its times: thousands on one long line are gigabytes.
+            lines.sumOf { it.text.length.toLong() } > MAX_COMMENT_BYTES -> null
+            lines.any { it.text.isNotBlank() } -> TagLyrics.Synced(tidy)
             else -> TagLyrics.Plain(tidy)
         }
     }
@@ -392,20 +411,20 @@ object EmbeddedLyrics {
     }
 
     /** The `©lyr` item of an M4A. */
-    private fun m4a(file: Reader): List<TagLyrics> {
-        val ilst = ilst(file) ?: return emptyList()
-        val lyrics = child(file, ilst.bodyStart, ilst.end, LYRICS_ITEM) ?: return emptyList()
-        val data = child(file, lyrics.bodyStart, lyrics.end, "data") ?: return emptyList()
+    private fun m4a(file: Reader): TagLyrics? {
+        val ilst = ilst(file) ?: return null
+        val lyrics = child(file, ilst.bodyStart, ilst.end, LYRICS_ITEM) ?: return null
+        val data = child(file, lyrics.bodyStart, lyrics.end, "data") ?: return null
         val length = data.end - data.bodyStart - 8
-        if (length <= 0 || length > MAX_FRAME_BYTES) return emptyList()
+        if (length <= 0 || length > MAX_FRAME_BYTES) return null
         val type = int32(file.read(data.bodyStart, 4), 0) and 0xFFFFFFL
         val bytes = file.read(data.bodyStart + 8, length.toInt())
         val text = when (type) {
             MP4_UTF8 -> bytes.decodeToString()
             MP4_UTF16 -> utf16(bytes, littleEndian = false)
-            else -> return emptyList()
+            else -> return null
         }
-        return listOfNotNull(fromText(text))
+        return fromText(text)
     }
 
     /** iTunes' freeform items: a `mean` (the domain), a `name` and a `data`, the last of each as Media3 takes them. */
