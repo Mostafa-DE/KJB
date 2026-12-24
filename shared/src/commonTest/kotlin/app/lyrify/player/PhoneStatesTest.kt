@@ -47,13 +47,17 @@ class PhoneStatesTest {
         }
     }
 
-    /** Its silent sound, started and stopped, joins [asked]. */
+    /**
+     * Its silent sound, started and stopped, joins [asked]. It runs on the graph and dies with it, and as [CampHold.start] may,
+     * the Camp takes one it was not told to stop for already on.
+     */
     private inner class FakeCamp : CampHold {
         override var holds = false
         override var spareMs = PhoneStates.TASK_SPARE_MS
         var front = true
         var starts = true
-        private var sounds = false
+        private var on = false
+        val sounds: Boolean get() = on && newGraph.running
 
         /** A host's last jobs take this long; null with no Camp. */
         var jobsMs: Long? = null
@@ -63,14 +67,16 @@ class PhoneStatesTest {
         }
 
         override fun start(): Boolean {
-            if (!sounds) asked += "silence starts $starts"
-            sounds = starts
-            return sounds
+            if (on) return true
+            asked += "silence starts $starts"
+            on = starts
+            if (on) newGraph.running = true
+            return on
         }
 
         override fun stop() {
-            if (sounds) asked += "silence stops"
-            sounds = false
+            if (on) asked += "silence stops"
+            on = false
         }
 
         override suspend fun callOutlived() {
@@ -1556,6 +1562,7 @@ class PhoneStatesTest {
         configurationChanges()
         after(PhoneStates.SETTLE_MS)
         assertEquals(listOf("silence stops", "task begins", "activate true", "silence starts true", "task ends"), asked)
+        assertTrue(camp.sounds)
         assertPaused(PausedBy.CAMP)
         // The fourth in a row that hardly ran: KJB leaves.
         repeat(3) {
@@ -1597,7 +1604,9 @@ class PhoneStatesTest {
         held()
         repeat(PhoneStates.MAX_RETRIES + 2) {
             configurationChanges()
+            assertFalse(camp.sounds)
             after(PhoneStates.SETTLE_MS + PhoneStates.PLAYED_MS)
+            assertTrue(camp.sounds)
         }
         assertEquals(PhoneStates.MAX_RETRIES + 2, asked.count { it == "silence starts true" })
         assertEquals(0, asked.count { it.startsWith("deactivate") })
