@@ -1,6 +1,8 @@
 package app.lyrify.library
 
 import app.lyrify.books.inAudiobooksFolder
+import app.lyrify.lyrics.LrcFormat
+import app.lyrify.lyrics.readSidecar
 import kotlinx.coroutines.flow.Flow
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileMetadata
@@ -81,6 +83,16 @@ class FolderSource(
         } catch (e: IOException) {
             null
         }
+    }
+
+    /**
+     * The `.lrc` beside [ref]'s song, read as UTF-8 as on Android; null without one KJB reads ([fileOf], [readSidecar]), and
+     * while it cannot be read (the phone is locked), so never keep a null as "no lyrics". Blocking.
+     */
+    fun readLrc(ref: SongRef): String? = try {
+        LrcFormat.sidecarPath(ref.path)?.let { fileOf(SongRef(it)) }?.let { readSidecar(files, it) }?.decodeToString()
+    } catch (_: IOException) {
+        null
     }
 
     private fun Path.isUnder(folder: Path): Boolean = toString().startsWith(folder.toString() + Path.DIRECTORY_SEPARATOR)
