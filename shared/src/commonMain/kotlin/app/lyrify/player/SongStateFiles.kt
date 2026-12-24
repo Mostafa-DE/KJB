@@ -1,5 +1,14 @@
 package app.lyrify.player
 
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.core.okio.OkioSerializer
+import androidx.datastore.core.okio.OkioStorage
+import app.lyrify.data.SyncedMoves
+import app.lyrify.data.keepAside
+import app.lyrify.data.writeWithRetries
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -11,6 +20,10 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import okio.BufferedSink
+import okio.BufferedSource
+import okio.FileSystem
+import okio.Path
 
 /**
  * The stored form of [SongState] (`song-state.json`): a schema version, the usual speed, the next bookmark id, the part
@@ -159,4 +172,46 @@ object SongStateJson {
     private const val ADDED_AT_KEY: String = "addedAt"
     private const val START_KEY: String = "startMs"
     private const val END_KEY: String = "endMs"
+}
+
+/**
+ * [SongStateStorage] over Okio, Android's SongStateFiles on the iPhone: `song-state.json` at [file] in a DataStore holding the JSON Android writes; one
+ * that is not song state at all first copied to [backupDir] ([keepAside]), then started over; a failed write tried again a few
+ * times, then false. One per file and process. `syncFile` syncs by path, so [fileSystem]'s paths are FileSystem.SYSTEM's.
+ */
+internal class OkioSongStateFiles(
+    private val fileSystem: FileSystem,
+    file: Path,
+    private val backupDir: Path,
+    scope: CoroutineScope,
+    private val clock: () -> Long,
+    sync: (Path) -> Unit,
+    private val log: (String) -> Unit,
+) : SongStateStorage {
+    private val store = DataStoreFactory.create(
+        storage = OkioStorage(SyncedMoves(fileSystem, sync), JsonFile()) { file },
+        corruptionHandler = ReplaceFileCorruptionHandler { SongState() },
+        scope = scope,
+    )
+
+    /** Throws when `song-state.json` cannot be read: its owner then writes nothing over it. */
+    override suspend fun load(): SongState = store.data.first()
+
+    override suspend fun save(state: SongState): Boolean =
+        writeWithRetries(onFailure = { log("song state not written: ${it::class.simpleName}") }) { store.updateData { state } }
+
+    /** The JSON in the file, as SongStateSerializer reads and writes it on Android. */
+    private inner class JsonFile : OkioSerializer<SongState> {
+        override val defaultValue: SongState = SongState()
+
+        override suspend fun readFrom(source: BufferedSource): SongState {
+            val bytes = source.readByteArray()
+            return SongStateJson.decode(bytes.decodeToString()) { log("song state: $it entries this version cannot read left out") }
+                ?: throw CorruptionException("Unreadable song state, kept as ${keepAside(fileSystem, backupDir, "song-state", bytes, clock, log)}")
+        }
+
+        override suspend fun writeTo(t: SongState, sink: BufferedSink) {
+            sink.write(SongStateJson.encode(t).encodeToByteArray())
+        }
+    }
 }

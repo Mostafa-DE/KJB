@@ -1,6 +1,16 @@
 package app.lyrify.books
 
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.core.okio.OkioSerializer
+import androidx.datastore.core.okio.OkioStorage
+import app.lyrify.data.SyncedMoves
+import app.lyrify.data.keepAside
+import app.lyrify.data.writeWithRetries
 import app.lyrify.player.Speed
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -11,6 +21,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import okio.BufferedSink
+import okio.BufferedSource
+import okio.FileSystem
+import okio.IOException
+import okio.Path
 
 /**
  * The stored form of [BookState]: a schema version, the books, and the marks. Read leniently, as `song-state.json` is:
@@ -171,4 +186,49 @@ object BooksJson {
     private const val CHAPTERS_STAMP_KEY: String = "chaptersStamp"
     private const val START_KEY: String = "startMs"
     private const val END_KEY: String = "endMs"
+}
+
+/**
+ * [BookStorage] over Okio, Android's BookFiles on the iPhone: `books.json` at [file] in a DataStore holding the JSON Android writes; one
+ * that is not books at all first copied to [backupDir] ([keepAside]), then started over; a failed write tried again a few
+ * times, then false. One per file and process. `syncFile` syncs by path, so [fileSystem]'s paths are FileSystem.SYSTEM's.
+ */
+internal class OkioBookFiles(
+    private val fileSystem: FileSystem,
+    file: Path,
+    private val backupDir: Path,
+    scope: CoroutineScope,
+    private val clock: () -> Long,
+    sync: (Path) -> Unit,
+    private val log: (String) -> Unit,
+) : BookStorage {
+    private val store = DataStoreFactory.create(
+        storage = OkioStorage(SyncedMoves(fileSystem, sync), JsonFile()) { file },
+        corruptionHandler = ReplaceFileCorruptionHandler { BookState() },
+        scope = scope,
+    )
+
+    /** Throws when `books.json` cannot be read: its owner then writes nothing over it. */
+    override suspend fun load(): BookState = store.data.first()
+
+    override suspend fun save(state: BookState): Boolean =
+        writeWithRetries(onFailure = { log("books not written: ${it::class.simpleName}") }) { store.updateData { state } }
+
+    /** The JSON in the file, as BookStateSerializer reads and writes it on Android. */
+    private inner class JsonFile : OkioSerializer<BookState> {
+        override val defaultValue: BookState = BookState()
+
+        override suspend fun readFrom(source: BufferedSource): BookState {
+            val bytes = source.readByteArray()
+            val text = bytes.decodeToString()
+            // Not corrupt: left as it is for the newer KJB, never started over (an IOException, not a CorruptionException).
+            if (BooksJson.fromNewer(text)) throw IOException("books from a newer schema")
+            return BooksJson.decode(text) { log("books: $it entries this version cannot read left out") }
+                ?: throw CorruptionException("Unreadable books, kept as ${keepAside(fileSystem, backupDir, "books", bytes, clock, log)}")
+        }
+
+        override suspend fun writeTo(t: BookState, sink: BufferedSink) {
+            sink.write(BooksJson.encode(t).encodeToByteArray())
+        }
+    }
 }

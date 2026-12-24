@@ -3,6 +3,7 @@ package app.lyrify.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
@@ -70,6 +71,20 @@ class QueueScreensIosTest {
         val time = clockTime(album.startedAt)
         assertEquals(mapOf("q1" to "Album · Harbour Glass · $time", "q2" to "Picked · 3 songs · $time", "q3" to "Night Ferry"), labels)
         assertEquals("Song 2 of 12 · 1:42", at)
+    }
+
+    @Test
+    fun aQueueReadsTheSameOutsideTheScreensWhateverItCameFrom() = runComposeUiTest {
+        val queues = SourceKind.entries.map { queue(it.name, it, songs = 3) } + queue("one", SourceKind.PICKED, songs = 1)
+        var labels = emptyMap<String, String>()
+        var words: QueueWords? = null
+        show {
+            labels = queueLabels(QueueBook(queues))
+            LaunchedEffect(Unit) { words = queueWords() }
+        }
+        waitUntil { words != null }
+        assertEquals(queues.size, labels.size)
+        assertEquals(labels, words?.names(QueueBook(queues)))
     }
 
     @Test

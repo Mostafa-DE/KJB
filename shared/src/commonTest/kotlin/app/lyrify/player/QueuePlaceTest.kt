@@ -1,8 +1,11 @@
 package app.lyrify.player
 
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -241,6 +244,24 @@ class QueuePlaceTest {
         assertEquals(null, core.takeMove(41))
         core.moved(42, Move.BACK)
         assertEquals(Move.BACK, core.takeMove(42))
+    }
+
+    @Test
+    fun eachLibraryReadGivesMovedSongsTheirNewPathAndTakesSongsGoneOutOfTheSavedQueues() = runTest {
+        val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
+        val read = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        backgroundScope.launch { core.followLibrary(read) }
+        runCurrent()
+        val kept = (1L..3L).map { song("Music/Night Ferry/Low Water $it.mp3", id = it) }
+        core.edit { book -> book.newQueue("Car", kept.map { it.ref }, picked, currentTime)!!.book to Unit }
+        val moved = song("Music/Archive/Low Water 1.mp3", id = 1)
+        read.value = LibraryState.Ready(Library.of(listOf(moved, kept[2]), Settings()))
+        core.book.first { it.queues.single().items.first().song.path == moved.path }
+        assertEquals(listOf(moved.path, kept[2].path), core.book.value.queues.single().items.map { it.song.path })
+        // A library that could not be read takes nothing away.
+        read.value = LibraryState.Unreadable
+        runCurrent()
+        assertEquals(2, core.book.value.queues.single().items.size)
     }
 
     @Test

@@ -3,9 +3,12 @@
 package app.lyrify.library
 
 import app.lyrify.NormalForm
+import app.lyrify.books.BookMarks
+import app.lyrify.books.IosBooks
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.normalize
 import app.lyrify.player.fixture
+import app.lyrify.player.mainUntil
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.tags.TagFixtures
@@ -106,20 +109,34 @@ class LibraryGraphIosTest {
         assertTrue(IosLibraryGraph.documents().toString().endsWith("/Documents"), IosLibraryGraph.documents().toString())
     }
 
+    private fun closeBooks() {
+        val work = IosBooks.close() ?: return
+        assertTrue(mainUntil { work.isCompleted }, "books not closed")
+    }
+
     @Test
     fun `KJB has one library over the folder it was first given until it is let go`() = runBlocking {
         IosSettings.close()
         IosSettings.store { folder / "KJB" }
+        closeBooks()
+        val books = IosBooks.store { folder / "KJB" }
         try {
             write("Tide Bell.mp3")
             val made = IosLibraryGraph.graph { folder }
             assertSame(made, IosLibraryGraph.graph { folder / "another" })
-            val state = withTimeout(10.seconds) { made.repository.state.first { it is LibraryState.Ready } } as LibraryState.Ready
-            assertEquals(listOf("Tide Bell"), state.library.all.map(Song::title))
+            // The books are read on the main queue, so it runs meanwhile.
+            fun library() = (made.repository.state.value as? LibraryState.Ready)?.library
+            assertTrue(mainUntil { library() != null }, "not read")
+            val song = library()!!.all.single()
+            assertEquals("Tide Bell", song.title)
+            assertNull(library()!!.bookOf(song.path))
+            books.change { it.copy(marks = BookMarks(songs = setOf(song.path))) }
+            assertTrue(mainUntil { library()?.bookOf(song.path) != null }, "marked a book, still a song")
             IosLibraryGraph.close()
             assertNotSame(made, IosLibraryGraph.graph { folder })
         } finally {
             IosLibraryGraph.close()
+            closeBooks()
             IosSettings.close()
         }
     }
