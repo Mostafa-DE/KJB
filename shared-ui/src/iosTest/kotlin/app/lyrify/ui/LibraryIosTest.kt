@@ -1,0 +1,64 @@
+package app.lyrify.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.data.LedgerState
+import app.lyrify.settings.DockTab
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** The Library's shared screens on the iPhone (U4b). */
+@OptIn(ExperimentalTestApi::class)
+class LibraryIosTest {
+    private val own = OwnSettings()
+
+    @BeforeTest
+    fun open() = own.start()
+
+    @AfterTest
+    fun close() = own.close()
+
+    @Test
+    fun splitArtistsShowsItsSeparatorsAndRemovesOne() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(
+                LocalToasts provides rememberToastState(null),
+                LocalUiGraph provides IosUiGraph,
+                LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
+                LocalLedger provides remember { mutableStateOf(LedgerState()) },
+            ) {
+                LyrifyTheme { SplitArtistsPage() }
+            }
+        }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Remove feat.").fetchSemanticsNodes().size == 1 }
+        onNodeWithText("On each artist's page").assertExists()
+        onNodeWithContentDescription("Remove feat.").performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Remove feat.").fetchSemanticsNodes().isEmpty() }
+        onNodeWithContentDescription("Remove ft.").assertExists()
+    }
+
+    @Test
+    fun aSongOfTwoArtistsAsksWhichPageToOpen() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        setContent {
+            LyrifyTheme { ArtistLink(listOf("Wren", "Kit"), { opened += it }) { go -> Text("Wren feat. Kit", Modifier.clickable { go?.invoke() }) } }
+        }
+        onNodeWithText("Wren feat. Kit").performClick()
+        waitForIdle()
+        onNodeWithText("Kit").performClick()
+        waitForIdle()
+        assertEquals(listOf("Kit"), opened)
+    }
+}
