@@ -169,9 +169,8 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
         },
     ) { padding ->
         if (state != null && friend == null && past == null) {
-            // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage). While
-            // huddle.json can't be read the page waits, as their sheet does (HuddleSheetsHost).
-            if (!state.standIn) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage).
+            if (state.gone(friendId)) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_gone_title), text = stringResource(Res.string.huddle_gone))
             }
         } else {
@@ -260,8 +259,8 @@ private fun CardsPage(onBack: () -> Unit) {
     val player = { nav.show(FullScreen.Player) }
     // Friends here and past friends, whose cards stay: each card under the name you saw them by.
     val names = state?.friends.orEmpty().associate { it.id to it.shownName } + state?.past.orEmpty().associate { it.id to it.name }
-    // A sender's list is a list of its own, from its top.
-    val sent = rememberSentToYou(names.takeIf { state != null }, matcher)
+    // A sender's list is a list of its own, from its top. While huddle.json can't be read nobody is gone, so the sender stays.
+    val sent = rememberSentToYou(names.takeIf { state?.standIn == false }, matcher)
     val filter = sent.filter
     val list = key(filter) { rememberLazyListState() }
     val pages = key(filter) { rememberPages(list, written, { it.id }, sent.retry) { from, limit -> if (filter != null) huddle.received(filter, from, limit) else huddle.received(from, limit) } }
@@ -370,9 +369,8 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val zone = TimeZone.currentSystemDefault()
     PageFrame(topBar = { under, backdrop -> BackTopBar(if (friend == null && past == null) "" else stringResource(Res.string.huddle_played_title, name), under, backdrop, onBack = onBack) }) { padding ->
         if (state != null && friend == null && past == null) {
-            // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage). While
-            // huddle.json can't be read the page waits, as their sheet does (HuddleSheetsHost).
-            if (!state.standIn) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage).
+            if (state.gone(friendId)) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_gone_title), text = stringResource(Res.string.huddle_gone))
             }
         } else {
@@ -498,7 +496,7 @@ private fun PastPage(onBack: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
         ) {
-            if (state?.past?.isEmpty() == true) {
+            if (state?.past?.isEmpty() == true && !state.standIn) {
                 item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_past_empty)) }
             }
             items(state?.past.orEmpty().sortedByDescending { it.leftAt }, key = { it.id }, contentType = { "friend" }) { past ->

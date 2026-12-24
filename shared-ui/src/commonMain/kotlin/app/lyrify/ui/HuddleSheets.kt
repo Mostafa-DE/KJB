@@ -380,7 +380,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     LaunchedEffect(id) { if (!mine) huddle.opened(id) }
     if (kept == null || (friend == null && past == null)) {
         // Gone meanwhile: Delete history let it go with the rest of theirs.
-        LaunchedEffect(id) { onDismiss() }
+        if (kept == null || state.gone(kept.friend)) LaunchedEffect(id) { onDismiss() }
         return
     }
     val card = kept.card
@@ -745,9 +745,8 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
         HuddleSheet.Ticket, HuddleSheet.Privately, null -> null
     }?.let { id ->
         state.friends.firstOrNull { it.id == id } ?: run {
-            // Gone meanwhile: they removed you, or you removed them, or Huddle started over. While huddle.json can't be
-            // read the sheet waits, not drawn, till the friend is read: on Android when the screen starts again.
-            if (!state.standIn) LaunchedEffect(id) { close() }
+            // Gone meanwhile: they removed you, or you removed them, or Huddle started over.
+            if (state.gone(id, past = false)) LaunchedEffect(id) { close() }
             return
         }
     }
