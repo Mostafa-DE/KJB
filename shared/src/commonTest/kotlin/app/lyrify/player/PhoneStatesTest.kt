@@ -707,6 +707,29 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a Camp left in the background while its song cannot be read gives the session back as the task ends`() {
+        playing()
+        following = true
+        camp.holds = true
+        states.inFront(false)
+        states.campPause()
+        after(1_000)
+        graph.formats.clear()
+        engine.seek(1, 0)
+        assertTrue(states.campPlay())
+        forget()
+        camp.holds = false
+        states.holdEnded()
+        after(10_000)
+        assertEquals(listOf("silence stops", "task begins"), asked)
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+        after(1_000)
+        assertFalse(engine.playWhenReady)
+        assertEquals(PausedBy.PHONE, states.pausedFor)
+        assertEquals(listOf("silence stops", "task begins", "deactivate, engine running false", "task ends"), asked)
+    }
+
+    @Test
     fun `a wait at a song's end with no silent sound to hold it keeps the session till it is over or the task is`() {
         camp.starts = false
         engine.setPauseAtEndOfItems(true)
