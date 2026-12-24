@@ -100,6 +100,21 @@ class LevellingTagsTest {
     }
 
     @Test
+    fun `UTF-16 without a byte order mark is big-endian, each string by itself`() {
+        fun gain(description: ByteArray, value: ByteArray): Float? {
+            val body = byteArrayOf(UTF_16.toByte()) + description + byteArrayOf(0, 0) + value
+            val frame = "TXXX".toByteArray(Charsets.ISO_8859_1) + bigEndian(body.size) + byteArrayOf(0, 0) + body
+            val tag = "ID3".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(3, 0, 0) + synchsafe(frame.size) + frame
+            return ReplayGainTags.from(checkNotNull(Id3Decoder().decode(tag, tag.size))).trackGainDb
+        }
+        val name = "REPLAYGAIN_TRACK_GAIN".toByteArray(Charsets.UTF_16BE)
+        val value = "-6.00 dB".toByteArray(Charsets.UTF_16BE)
+        assertEquals(-6f, gain(name, value))
+        assertEquals(-6f, gain(byteArrayOf(-1, -2) + "REPLAYGAIN_TRACK_GAIN".toByteArray(Charsets.UTF_16LE), value))
+        assertNull(gain(name, "-6.00 dB".toByteArray(Charsets.UTF_16LE)))
+    }
+
+    @Test
     fun `other ID3 text frames are not ReplayGain tags`() {
         val read = ReplayGainTags.from(Metadata(TextInformationFrame("TIT2", null, listOf("-6.00 dB")), TextInformationFrame("TCOM", "REPLAYGAIN_TRACK_GAIN", listOf("-6.00 dB"))))
         assertEquals(ReplayGainTags.NONE, read)
@@ -305,6 +320,12 @@ class LevellingTagsTest {
         assertEquals(1f / 0.9f, levellingGain(ReplayGainTags(albumGainDb = 4f, albumPeak = 0.9f), Levelling.ALBUM, albumInOrder = true, boostDb = 0), 1e-6f)
         // A peak over full scale (lossy decoding) cuts below the tag's gain.
         assertEquals(1f / 1.5f, levellingGain(ReplayGainTags(trackGainDb = -1f, trackPeak = 1.5f), Levelling.SONG, albumInOrder = false, boostDb = 0), 1e-6f)
+    }
+
+    @Test
+    fun `a tiny peak with a huge gain is still a gain that can be played`() {
+        val tags = ReplayGainTags.from(Metadata(VorbisComment("REPLAYGAIN_TRACK_GAIN", "99999 dB"), VorbisComment("REPLAYGAIN_TRACK_PEAK", "0." + "0".repeat(39) + "1")))
+        assertTrue(levellingGain(tags, Levelling.SONG, albumInOrder = false, boostDb = 6).isFinite())
     }
 
     @Test

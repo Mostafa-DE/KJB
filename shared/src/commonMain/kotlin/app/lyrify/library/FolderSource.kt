@@ -3,16 +3,34 @@ package app.lyrify.library
 import app.lyrify.books.inAudiobooksFolder
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.readSidecar
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.runBlocking
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileMetadata
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import kotlin.concurrent.Volatile
 
-/** Reads a song file's tags into [song], the song as its file alone gives it; returns [song] as it is when it can't. Blocking. */
+/** What a [TagReader] made of a song file. */
+sealed interface TagsRead {
+    data class Read(val song: Song) : TagsRead
+
+    /** The file is no song that can be read. */
+    data object Unreadable : TagsRead
+
+    /** No answer within the time it had. */
+    data object Hung : TagsRead
+}
+
 fun interface TagReader {
-    fun read(path: Path, song: Song): Song
+    /** Reads a song file's tags into [song], the song as its file alone gives it, in [limitMs] at most. Blocking, on several threads at once. */
+    fun read(path: Path, song: Song, limitMs: Long): TagsRead
 }
 
 /**
@@ -20,16 +38,29 @@ fun interface TagReader {
  * is relative to [root], as MediaStore's RELATIVE_PATH is to its volume, and its [SongRef.path] is [DOCUMENTS] and its path
  * relative to [root], because iOS moves the app's container on reinstall and on updates; [fileOf] finds the file again.
  * [stamp] moves when a file is added, removed or rewritten. Dot files and folders are skipped, and so is an Application
- * Support folder at the top; the walk never enters them.
+ * Support folder at the top; the walk never enters them. A song's tags are read once, and again when its path, size or date
+ * changes. Tags that can't be read are tried [TRIES] times while KJB runs, and [stamp] is null until then. A song has
+ * [SONG_MS], or [SHORT_MS] once [MANY_HUNG] have hung in the same scan, so many files that hang don't hold the library back
+ * for minutes; one that only had the short time isn't given up, as it may be slow and no more.
  */
 class FolderSource(
     private val files: FileSystem,
     private val root: Path,
     private val tags: TagReader,
     override val changes: Flow<Unit>,
+    /** Where [tags] reads, [TAGS_AT_ONCE] songs at a time. */
+    private val reads: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(TAGS_AT_ONCE),
 ) : LibrarySource {
+    /** What [tags] made of each song in this run, by the song its file alone gives. */
+    @Volatile private var tagged: Map<Song, Tagged> = emptyMap()
+
+    /** The files that hung in this scan. */
+    private val hung = atomic(0)
+
     override fun read(): SongsRead = try {
-        SongsRead.Songs(
+        val before = tagged
+        hung.value = 0
+        tagged = runBlocking {
             scan().mapNotNull { (path, file) ->
                 val mimeType = PLAYABLE[path.type] ?: return@mapNotNull null
                 val relative = path.relativeTo(root).segments
@@ -52,34 +83,40 @@ class FolderSource(
                     mimeType = mimeType,
                     isAudiobook = path.type == "m4b" || inAudiobooksFolder(folder),
                 )
-                tags.read(path, song).let { if (it.title.isBlank()) it.copy(title = song.title) else it }
-            },
-        )
+                val last = before[song]
+                song to async(reads) { if (last != null && (last.song != null || last.tries == TRIES)) last else readTags(path, song, last?.tries ?: 0) }
+            }.associate { (song, read) -> song to read.await() }
+        }
+        SongsRead.Songs(tagged.map { (file, read) -> (read.song ?: file).let { if (it.title.isBlank()) it.copy(title = file.title) else it } })
     } catch (e: IOException) {
         SongsRead.Unavailable("unreadable: ${e::class.simpleName}")
     }
 
     override fun stamp(): String? = try {
         scan().joinToString("\n") { (path, file) -> "$path\t${file.size}\t${file.lastModifiedAtMillis}" }.encodeUtf8().sha256().hex()
+            .takeIf { tagged.values.none { it.song == null && it.tries < TRIES } }
     } catch (e: IOException) {
         null
     }
 
-    /** The files listed with S-7 instead of being dropped: KJB can't play them here (A-12). Blocking. */
+    /** The files listed with S-7 instead of being dropped, relative to [root]: KJB can't play them here (A-12). Blocking. */
     fun notPlayable(): List<String> = try {
-        scan().map { it.first }.filter { it.type in NOT_PLAYABLE }.map { it.toString() }
+        scan().map { it.first }.filter { it.type in NOT_PLAYABLE }.map { it.relativeTo(root).toString() }
     } catch (e: IOException) {
         emptyList()
     }
 
     /**
-     * The file [ref] names in today's [root]; null for a ref this source did not make (an Android path in a backup), one
-     * that leads out of [root] (refs come from backups and Huddle too, and delete uses this), or a file that isn't there.
+     * The file [ref] names in today's [root], by its real path; null for a ref this source did not make (an Android path in
+     * a backup), one that leads out of [root] (refs come from backups and Huddle too, and delete uses this), a folder, or a
+     * file that isn't there.
      */
     fun fileOf(ref: SongRef): Path? {
-        val file = root / (ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return null)
+        val path = ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return null
         return try {
-            file.takeIf { files.canonicalize(it).isUnder(files.canonicalize(root)) }
+            files.canonicalize(root / path).takeIf {
+                it.toString().startsWith("${files.canonicalize(root)}${Path.DIRECTORY_SEPARATOR}") && files.metadata(it).isRegularFile
+            }
         } catch (e: IOException) {
             null
         }
@@ -91,8 +128,6 @@ class FolderSource(
     } catch (_: IOException) {
         null
     }
-
-    private fun Path.isUnder(folder: Path): Boolean = toString().startsWith(folder.toString() + Path.DIRECTORY_SEPARATOR)
 
     /** Every song file and not-playable file under [root] with its metadata, by path. Throws when a folder it enters can't be listed. */
     private fun scan(): List<Pair<Path, FileMetadata>> {
@@ -110,9 +145,27 @@ class FolderSource(
         return walk(root).sortedBy { it.first }
     }
 
+    private fun readTags(path: Path, song: Song, tries: Int): Tagged {
+        val limitMs = if (hung.value < MANY_HUNG) SONG_MS else SHORT_MS
+        return when (val read = tags.read(path, song, limitMs)) {
+            is TagsRead.Read -> Tagged(read.song, tries + 1)
+            TagsRead.Unreadable -> Tagged(null, tries + 1)
+            TagsRead.Hung -> {
+                hung.incrementAndGet()
+                Tagged(null, if (limitMs == SONG_MS) tries + 1 else tries)
+            }
+        }
+    }
+
+    /** A song with its tags, null when they couldn't be read, after [tries]. */
+    private class Tagged(val song: Song?, val tries: Int)
+
     private val Path.type: String get() = name.substringAfterLast('.', "").lowercase()
 
     internal companion object {
+        /** The time a song has to give its tags: on CI's simulator the first of a run took 302 ms, the others 1 to 13 ms. */
+        const val SONG_MS: Long = 2_000
+
         /** What AVAudioFile plays (A-12), by extension, with its MIME type as dupes/DuplicateGrouping.kt lists it. */
         private val PLAYABLE: Map<String, String> = mapOf(
             "mp3" to "audio/mpeg",
@@ -126,6 +179,12 @@ class FolderSource(
         )
 
         private val NOT_PLAYABLE: Set<String> = setOf("ogg", "opus")
+
+        private const val TAGS_AT_ONCE: Int = 4
+
+        private const val TRIES: Int = 2
+        private const val SHORT_MS: Long = 250
+        private const val MANY_HUNG: Int = 8
 
         private const val APP_DATA: String = "Application Support"
 

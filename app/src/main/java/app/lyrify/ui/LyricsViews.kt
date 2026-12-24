@@ -103,6 +103,7 @@ import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.LrcLine
 import app.lyrify.lyrics.LyricsPipeline
 import app.lyrify.lyrics.PlainLyrics
+import app.lyrify.lyrics.read
 import app.lyrify.lyrics.readSidecar
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
