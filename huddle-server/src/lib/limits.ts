@@ -36,7 +36,7 @@ export const LIMITS = {
   // on top of 140). Each song that plays 5 s sends its cover in a now of its own, 10,269 bytes: a song every 2.5
   // minutes on each phone is 2,160 covers an hour, 21 MiB, so 49 MiB in a busy hour and 369 MiB in a heavy day; 64 and
   // 640 MiB leave about 30 % and 70 % over that. A song skipped within 5 s sends no cover. Pages count apart from API
-  // calls; /health and assetlinks.json are never limited (src/server.ts).
+  // calls; /health and the two link files are never limited (src/server.ts).
   // Held reads also count in a window of their own.
   rate: {
     ip: { limit: 6000, windowMs: 10 * MINUTE_MS },

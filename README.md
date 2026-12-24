@@ -136,11 +136,11 @@ gets covers from the Cover Art Archive and archive.org.
   your friends' KJB it is you (so a friend's new invite never makes them a friend twice), and any song you invite with.
 - A song file you send is locked on your phone with a key only your friends get, kept on KJB's storage for 3 days at
   most, and deleted once your friends have it. The storage sees its size, never the song.
-- KJB uses Google's Firebase to wake your phone when a friend sends you something. Google delivers an empty wake-up and
-  sees that one came, never from whom or what: KJB then fetches the message from its own server, locked. Your
-  friends' KJB knows your phone's Firebase address, locked, and gets a new one when a friend leaves. Without Google
-  Play services there are no wake-ups; KJB gets what came when you open it. On iPhone, Apple's push service delivers the
-  wake-up. It sees that one came, never from whom or what.
+- KJB uses Google's Firebase to wake your phone when a friend sends you something. Google delivers an empty wake-up,
+  on iPhone one that always says the same, and sees that one came, never from whom or what: KJB then fetches the
+  message from its own server, locked. Your friends' KJB knows your phone's Firebase address, locked, and gets a new
+  one when a friend leaves. Without Google Play services there are no wake-ups; KJB gets what came when you open it.
+  On iPhone, Apple's push service delivers the wake-up. It sees that one came, never from whom or what.
 - When a friend taps Get your copy on a song, your phone sends them its copy at once, the same way. Turn on Settings >
   Huddle > Ask me before sending to choose each time.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from
