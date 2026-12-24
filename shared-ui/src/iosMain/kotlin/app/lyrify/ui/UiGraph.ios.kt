@@ -52,7 +52,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = false, photos = false, suggestions = false,
+        insights = false, huddle = false, photos = false, suggestions = false, lyricsLookup = false,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -143,9 +143,9 @@ internal object IosUiGraph : UiGraph {
     override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? =
         error("No player on the iPhone's screens yet: IosUiGraph reads a song's lyrics from its files at U3h (u-plan.md D4).")
 
-    /** Never asked: the iPhone looks no lyrics up (u-plan.md 8.1). */
+    /** Never asked: the iPhone looks no lyrics up (UiFeatures.lyricsLookup off). */
     @Composable
-    override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("No Search myself on the iPhone.")
+    override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("No Search myself on the iPhone: ask only while UiFeatures.lyricsLookup is on.")
 
     /** None till U3f's f-4 lets the lyrics' words be selected: nothing is quoted before. */
     @Composable

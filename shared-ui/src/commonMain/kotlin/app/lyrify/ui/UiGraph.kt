@@ -146,8 +146,8 @@ interface UiGraph {
     fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics?
 
     /**
-     * "Search myself" for [track], a song without lyrics. A slot (u-plan.md 8.1's Slots rule): Android's is LyricsViews.kt's,
-     * which stays in :app with LRCLIB; the iPhone has none.
+     * "Search myself" for [track], a song without lyrics; asked only while [UiFeatures.lyricsLookup] is on. A slot
+     * (u-plan.md 8.1's Slots rule): Android's is LyricsViews.kt's, which stays in :app with LRCLIB.
      */
     @Composable
     fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit)
@@ -232,6 +232,8 @@ data class UiFeatures(
     val huddle: Boolean,
     val photos: Boolean,
     val suggestions: Boolean,
+    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing. */
+    val lyricsLookup: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {

@@ -86,8 +86,9 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * Full lyrics, over the player: the song, "Aa", and "⋯" with Edit timing (synced lyrics) or Make synced (plain ones);
- * the lines large, a tap on one goes there; "No lyrics yet" with Search; the position and Play/Pause at the bottom. It
- * closes itself when nothing is loaded.
+ * the lines large, a tap on one goes there; "No lyrics yet" with Search; the position and Play/Pause at the bottom.
+ * Neither the "⋯" nor Search where lyrics are not looked up ([UiFeatures.lyricsLookup]). It closes itself when nothing
+ * is loaded.
  */
 @Composable
 @HiddenFromObjC
@@ -120,7 +121,7 @@ fun FullLyricsView() {
                     ui.named?.artist?.takeIf(String::isNotBlank)?.let { Text(it, style = type.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 if (book == false) AaButton { sheet = PlayerRoute.LYRICS_TEXT }
-                syncAction(lyrics)?.takeIf { ui.song != null }?.let { action -> SyncMenu(action) { nav.show(FullScreen.SyncEditor(ui.item.song)) } }
+                if (graph.features.lyricsLookup) syncAction(lyrics)?.takeIf { ui.song != null }?.let { action -> SyncMenu(action) { nav.show(FullScreen.SyncEditor(ui.item.song)) } }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val padding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 120.dp)
@@ -142,7 +143,7 @@ fun FullLyricsView() {
                         EmptyArt.Glyph,
                         stringResource(Res.string.player_no_lyrics),
                         Modifier.align(Alignment.Center),
-                        action = stringResource(Res.string.player_search_lyrics).takeIf { ui.song != null },
+                        action = stringResource(Res.string.player_search_lyrics).takeIf { ui.song != null && graph.features.lyricsLookup },
                     ) { sheet = PlayerRoute.SEARCH_LYRICS }
                     PanelLyrics.Book -> EmptyState(EmptyArt.Glyph, stringResource(Res.string.book_no_lyrics), Modifier.align(Alignment.Center))
                     null -> Unit
