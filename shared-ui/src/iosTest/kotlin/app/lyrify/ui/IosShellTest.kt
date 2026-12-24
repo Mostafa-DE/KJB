@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -34,11 +35,16 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Messages
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -131,6 +137,34 @@ class IosShellTest {
             onNode(hasContentDescription(tab) and isSelectable()).assertIsSelected()
         }
         onNodeWithContentDescription("Downloads").assertDoesNotExist()
+    }
+
+    @Test
+    fun libraryAndPlaylistsOpenOnTheirPagesEmptyWhileTheSongsAreReadThenWithThem() = runComposeUiTest {
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val graph = object : UiGraph by offline {
+            override val library = songs
+        }
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        waitForIdle()
+        // While the songs are read, as on Android: Library's tabs under its header, no row and no words that there is none.
+        onNodeWithText("Albums").assertExists()
+        onNodeWithText("No songs yet").assertDoesNotExist()
+        songs.value = LibraryState.Ready(
+            Library.of(listOf("Tide", "Glass", "Lamp").map { Song(SongRef("Music/$it.mp3"), "Made-up $it", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg") }, Settings()),
+        )
+        for (title in listOf("Tide", "Glass", "Lamp")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Made-up $title, Wren, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty() }
+        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test

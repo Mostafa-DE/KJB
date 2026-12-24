@@ -55,8 +55,8 @@ fun MainViewController(): UIViewController {
 
 /**
  * Onboarding, then the shell: the bottom bar holding the tabs [dock] switches on that the graph's features offer, over
- * their pages as Android's shell draws them. Huddle has its screens (U2h-a); every other tab shows its header until its
- * screens come (u-plan.md U2b), Huddle at its end.
+ * their pages as Android's shell draws them. Library and Playlists (U4b) and Huddle (U2h-a) have their screens; every
+ * other tab shows its header until its screens come (u-plan.md U2b), Huddle at its end.
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
@@ -95,10 +95,15 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
                                 holder.SaveableStateProvider(shown.key) {
                                     when (val page = shown.stack.lastOrNull()) {
-                                        null -> if (shown.tab == DockTab.HUDDLE) HuddlePage(onBack = null) else MainTopBar(shown.tab, under = false, backdrop = null)
+                                        null -> when (shown.tab) {
+                                            DockTab.LIBRARY -> LibraryPage()
+                                            DockTab.PLAYLISTS -> PlaylistsPage()
+                                            DockTab.HUDDLE -> HuddlePage(onBack = null)
+                                            else -> MainTopBar(shown.tab, under = false, backdrop = null)
+                                        }
                                         is Page.Huddle -> HuddlePage { nav.back() }
                                         is Page.HuddlePages -> HuddleHistoryPage(page)
-                                        // Nothing on the iPhone opens another page yet.
+                                        // Empty until U4c and U3e bring the pages Library's and Playlists' rows open; Back leaves them.
                                         else -> Unit
                                     }
                                 }
