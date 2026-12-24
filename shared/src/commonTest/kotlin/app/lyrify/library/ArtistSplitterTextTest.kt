@@ -38,5 +38,6 @@ class ArtistSplitterTextTest {
         val tag = "Wren\uD840\uDC00Auk\uD840"
         assertEquals(listOf(true, true, true, true), listOf(4..4, 5..5, 3..4, 5..6).map { halvesPair(tag, it) })
         assertEquals(listOf(false, false, false, false, false), listOf(0..0, 4..5, 3..6, 6..7, 9..9).map { halvesPair(tag, it) })
+        assertEquals(listOf(true, true, false, false), listOf(0..0, 1..1, 0..1, 2..2).map { halvesPair("\uD840\uDC00Auk", it) })
     }
 }

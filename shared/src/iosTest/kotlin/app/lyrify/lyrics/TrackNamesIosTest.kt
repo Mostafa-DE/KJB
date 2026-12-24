@@ -6,6 +6,7 @@ import app.lyrify.regexText
 import app.lyrify.settings.ArtistSplit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TrackNamesIosTest {
@@ -20,6 +21,16 @@ class TrackNamesIosTest {
     fun aRareKanjiBeforeAMarkIsALetter() {
         assertEquals("\uD840\uDC0B@home", TrackNames.cleanTitle("\uD840\uDC0B@home"))
         assertEquals(listOf("\uD840\uDC0Bfeat. Auk"), ArtistSplitter(ArtistSplit()).names("\uD840\uDC0Bfeat. Auk"))
+    }
+
+    /** Not in TrackNamesTextTest: the host's `\b` takes no kanji for a letter, the iPhone's and Android's do. */
+    @Test
+    fun aWordWithARareKanjiAfterItNamesNoVersion() {
+        assertEquals("Paper Lantern - Live\uD840\uDC0B", TrackNames.withoutVersionTags("Paper Lantern - Live\uD840\uDC0B"))
+        assertEquals("Paper Lantern", TrackNames.withoutVersionTags("Paper Lantern (Instrumental\uD840\uDC0B)"))
+        assertEquals("Paper Lantern", TrackNames.withoutVersionTags("Paper Lantern - Live Karaoke\uD840\uDC0B"))
+        assertFalse(TrackNames.isInstrumental("Paper Lantern (Instrumental\uD840\uDC0B)"))
+        assertTrue(TrackNames.isInstrumental("\uD840\uDC0B (Instrumental)"))
     }
 
     @Test
