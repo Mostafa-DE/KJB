@@ -188,6 +188,8 @@ class OwnPlayerPortTest {
         other.resume(kept.currentId!!)
         assertEquals(ShuffleStep.SHUFFLE, other.book.value.current?.shuffleStep)
         assertEquals(kept.currentId, other.book.value.currentId)
+        assertEquals(kept.current!!.items.map { it.song } - ember.ref, other.songs())
+        assertEquals(listOf("play"), other.asked)
         assertEquals(ShuffleStep.SMART, port(kept, suggests = true).book.value.current?.shuffleStep)
     }
 

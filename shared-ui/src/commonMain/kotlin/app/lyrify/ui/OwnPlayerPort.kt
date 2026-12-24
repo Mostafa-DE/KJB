@@ -53,9 +53,9 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
 /**
- * KJB's own player as the screens use it, but for what plays the sound (Android's PlayerConnection, the iPhone's
- * IosPlayerPort): queue changes straight into the model ([PlayerCore]), which the player applies; a book's file started
- * from a list or a queue plays its book ([asBook], by the library [read] and [bookStore], `books.json`). Main thread only.
+ * KJB's own player as the screens use it, but for what plays the sound (on Android, PlayerConnection): queue changes
+ * straight into the model ([PlayerCore]), which the player applies; a book's file started from a list or a queue plays
+ * its book ([asBook], by the library [read] and [bookStore], `books.json`). Main thread only.
  */
 @HiddenFromObjC
 abstract class OwnPlayerPort(
@@ -73,7 +73,7 @@ abstract class OwnPlayerPort(
     names: suspend (QueueBook) -> Map<String, String>,
     /** The clock [Transport.at] is read on. */
     private val ticks: () -> Long,
-    /** Whether this phone suggests songs: without, Shuffle has no Smart shuffle, and a queue kept with it on is plain Shuffle. */
+    /** Whether this phone suggests songs: without, Shuffle has no Smart shuffle, and a queue kept with it on turns to plain Shuffle once it is the one playing. */
     private val suggests: Boolean,
 ) : PlayerUiPort {
     /** What the player says, while the screens are connected to it. */

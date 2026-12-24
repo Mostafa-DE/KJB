@@ -385,7 +385,7 @@ class SongActionsTest {
         assertTrue(more.contains("if (playNext == PlayNextTo.CAMP) {"))
     }
 
-    /** The player's queue commands on a real [QueueBook], as player/PlayerConnection.kt runs them on the core. */
+    /** The player's queue commands on a real [QueueBook], as OwnPlayerPort runs them on the core. */
     private class BookPlayback(var book: QueueBook) : PlaybackCommands {
         private val picked = QueueSource(SourceKind.PICKED, "picked:9", "")
         override val queues: StateFlow<List<QueueTarget>> = MutableStateFlow(emptyList())

@@ -86,6 +86,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 
 /**
@@ -548,6 +549,18 @@ class PlayerExtrasRowTest {
         compose.onNodeWithContentDescription(sharedWords("player_shuffle_smart")).assertExists()
         compose.runOnUiThread { toasts.current?.dismiss(acted = true) }
         compose.waitUntil(10_000) { PlayerGraph.core(compose.activity).book.value.current?.shuffleStep == ShuffleStep.SHUFFLE }
+    }
+
+    @Test
+    fun theRealPlayersPlaceIsReadOnTheClockThatRunsOnWhileThePhoneSleeps() {
+        player(Suggested.AUTOPLAY)
+        ShadowSystemClock.simulateDeepSleep(Duration.ofHours(1))
+        val slept = SystemClock.elapsedRealtime()
+        val connection = PlayerGraph.connection(compose.activity)
+        compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.at(it.current!!.items.first().uid, now = 3) } }
+        compose.waitUntil(10_000) { connection.ui.value?.song?.path == seed.path }
+        val at = connection.ui.value!!.at
+        assertTrue("$at is not in $slept..${SystemClock.elapsedRealtime()}", at in slept..SystemClock.elapsedRealtime())
     }
 
     @Test
