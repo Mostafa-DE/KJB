@@ -207,6 +207,7 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.REPLAY_15 -> R.drawable.ic_replay_15
     Glyph.REPLAY_30 -> R.drawable.ic_replay_30
     Glyph.SKIP_PREVIOUS_FILL -> R.drawable.ic_skip_previous_fill
+    Glyph.MERGE -> R.drawable.ic_merge
 }
 
 @Composable

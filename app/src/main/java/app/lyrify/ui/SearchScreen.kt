@@ -101,7 +101,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.ZoneId
+import kotlinx.datetime.TimeZone
 
 // Search's pages: the field with recent searches or results, and "View all" of one group.
 
@@ -399,10 +399,10 @@ private suspend fun listRows(library: Library, playlists: PlaylistsState, names:
     withContext(Dispatchers.Default) {
         val counts = mapOf(
             BuiltInList.FAVOURITES to library.listed(playlists.favouriteSongs).size,
-            BuiltInList.MOST_PLAYED to mostPlayed(plays, library, sinceOf(settings.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size,
-            BuiltInList.RECENTLY_PLAYED to recentlyPlayed(plays, library, sinceOf(settings.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size,
-            BuiltInList.RECENTLY_ADDED to recentlyAdded(library, sinceOf(settings.periodOf(SongList.RECENTLY_ADDED), System.currentTimeMillis(), ZoneId.systemDefault())).size,
-            BuiltInList.NOT_PLAYED to notPlayed(plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size,
+            BuiltInList.MOST_PLAYED to mostPlayed(plays, library, sinceOf(settings.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size,
+            BuiltInList.RECENTLY_PLAYED to recentlyPlayed(plays, library, sinceOf(settings.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size,
+            BuiltInList.RECENTLY_ADDED to recentlyAdded(library, sinceOf(settings.periodOf(SongList.RECENTLY_ADDED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size,
+            BuiltInList.NOT_PLAYED to notPlayed(plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size,
         )
         val icons = mapOf(
             BuiltInList.FAVOURITES to R.drawable.ic_queue_music,

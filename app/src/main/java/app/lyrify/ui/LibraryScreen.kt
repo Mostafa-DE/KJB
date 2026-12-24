@@ -91,6 +91,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
 import java.text.Collator
 import java.time.ZoneId
 import java.time.YearMonth
@@ -343,7 +344,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
             value = withContext(Dispatchers.Default) {
                 val songs = songsTab(library.songs, { ledger?.entries?.get(it.path)?.status }, settings, known, sorted = all)
                 if (onlyLedger && songs == before?.first) return@withContext before
-                val sections = sectionsOf(songs, settings, now, ZoneId.systemDefault(), known)
+                val sections = sectionsOf(songs, settings, now, TimeZone.currentSystemDefault(), known)
                 val heads = sections.filter { it.first != ListSection.None }.mapTo(HashSet()) { it.second }
                 Triple(songs, sections, listIndex(songs, headed = { it in heads }) { songIndexKey(it, settings.songSort, settings) })
             }
@@ -426,7 +427,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
 }
 
 /** The Songs tab's rows by heading: each heading, where its songs start in [songs], and its songs. */
-private fun sectionsOf(songs: List<Song>, settings: LibrarySettings, now: Long, zone: ZoneId, plays: Map<String, SongPlays>): List<Triple<ListSection, Int, List<Song>>> {
+private fun sectionsOf(songs: List<Song>, settings: LibrarySettings, now: Long, zone: TimeZone, plays: Map<String, SongPlays>): List<Triple<ListSection, Int, List<Song>>> {
     val out = ArrayList<Triple<ListSection, Int, List<Song>>>()
     var start = 0
     while (start < songs.size) {
@@ -741,17 +742,17 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     val today = rememberToday()
     // Null until read, so no row reads 0 first.
     val most by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = mostPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size
+        value = mostPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size
     }
     val played by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = recentlyPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size
+        value = recentlyPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size
     }
     // Off the main thread: over all time each may be the whole library.
     val added by produceState<Int?>(null, library, ui.settings.library, today) {
-        value = withContext(Dispatchers.Default) { recentlyAdded(library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_ADDED), System.currentTimeMillis(), ZoneId.systemDefault())).size }
+        value = withContext(Dispatchers.Default) { recentlyAdded(library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_ADDED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size }
     }
     val unplayed by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = withContext(Dispatchers.Default) { notPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).size }
+        value = withContext(Dispatchers.Default) { notPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).size }
     }
     val weekly = rememberWeekly(library, ui.settings.suggestions)
     val repeat = rememberOnRepeat(library)

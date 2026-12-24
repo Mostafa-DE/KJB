@@ -12,6 +12,7 @@ import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
 import app.lyrify.stats.sinceOf
+import kotlinx.datetime.toKotlinTimeZone
 import java.text.Normalizer
 import java.time.ZoneId
 import java.util.Locale
@@ -239,7 +240,7 @@ object LibraryTree {
             id == FAVOURITES -> library.listed(data.favourites)
             id == MOST_PLAYED -> data.mostPlayed
             id == RECENTLY_PLAYED -> data.recentlyPlayed
-            id == RECENTLY_ADDED -> recentlyAdded(library, sinceOf(data.settings.periodOf(SongList.RECENTLY_ADDED), data.now, data.zone))
+            id == RECENTLY_ADDED -> recentlyAdded(library, sinceOf(data.settings.periodOf(SongList.RECENTLY_ADDED), data.now, data.zone.toKotlinTimeZone()))
             id == NOT_PLAYED -> data.notPlayed
             id.startsWith(QUEUE) -> data.book.queue(id.removePrefix(QUEUE))?.items?.map { library.resolver.find(it.song) }
             id.startsWith(PLAYLIST) -> data.playlists.firstOrNull { it.id == id.removePrefix(PLAYLIST) }?.let { library.listed(it.songs) }

@@ -7,12 +7,12 @@ import app.lyrify.settings.SortArtists
 import app.lyrify.settings.SortSongs
 import app.lyrify.stats.SongPlays
 import app.lyrify.ui.listSection
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.text.CollationKey
 import java.text.Collator
-import java.time.ZoneOffset
 import kotlin.math.sign
 import kotlin.random.Random
 
@@ -265,7 +265,7 @@ class LibrarySortTest {
         median("nameOrder") { shuffled.sortedWith(nameOrder(Collator.getInstance())) }
         median("Songs by title") { sortSongs(songs.shuffled(Random(2)), SortSongs.TITLE, settings) }
         val sorted = sortSongs(songs, SortSongs.TITLE, settings)
-        median("Songs headings") { sorted.forEach { listSection(it, SortSongs.TITLE, settings, 0L, ZoneOffset.UTC) } }
+        median("Songs headings") { sorted.forEach { listSection(it, SortSongs.TITLE, settings, 0L, TimeZone.UTC) } }
         median("Library.of") { Library.of(songs, Settings()) }
         System.out.println("pw1 name sort (ms, laptop JVM, median of 5): $times")
 
