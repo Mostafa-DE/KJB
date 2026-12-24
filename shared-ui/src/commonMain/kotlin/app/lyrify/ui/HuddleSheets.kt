@@ -460,11 +460,11 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                             kind = ButtonKind.SECONDARY,
                         )
                     }
-                    offer is PeekOffer.Play -> {
+                    offer is PeekOffer.Play && graph.features.player -> {
                         LyrifyButton(stringResource(Res.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
                         if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
                     }
-                    offer is PeekOffer.Ask -> {
+                    offer is PeekOffer.Ask && graph.features.player -> {
                         LyrifyButton(
                             stringResource(Res.string.huddle_maybe_yes),
                             onClick = {
@@ -479,7 +479,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                     // Not here, from a friend still here (fx13): its own file's step, else Get <name>'s copy, as their song's sheet.
                     answerable -> FriendSongButton(checkNotNull(friend), song, offer, copy, Modifier.fillMaxWidth()) { found -> play(listOf(found)) }
                     // A past friend's card, or one you sent: nothing to play until it is here.
-                    else -> LyrifyButton(stringResource(Res.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
+                    graph.features.player -> LyrifyButton(stringResource(Res.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
                 }
             },
         ) {
@@ -538,7 +538,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         onDismiss = onDismiss,
         spacing = 12.dp,
         footer = {
-            if (have.isNotEmpty()) {
+            if (have.isNotEmpty() && graph.features.player) {
                 LyrifyButton(pluralStringResource(Res.plurals.huddle_play_found, have.size, plainNumber(have.size.toLong())), onClick = { play(have) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
             }
             if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
@@ -907,7 +907,7 @@ fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlaye
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
             // Their open Camp, or the one they are in (cj1): Join or Ask to join, as the Library card's Join does; with its
             // host on a KJB before 4.4, "Needs KJB 4.4" (ss1).
-            campJoinable(campView, friend, state.live[friend.id]?.openCamp, now)?.let { invite ->
+            campJoinable(campView, friend, state.live[friend.id]?.openCamp, now)?.takeIf { graph.features.camp }?.let { invite ->
                 val joins = campJoins(invite, state)
                 CampCardRow(stringResource(Res.string.camp_queue, invite.hostName), invite.song, stringResource(if (!joins) Res.string.camp_host_old else if (invite.join == CampJoin.ASK) Res.string.camp_join_ask else Res.string.camp_join), Modifier) {
                     if (!joins) {
@@ -924,7 +924,7 @@ fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlaye
             when {
                 // Nothing shared yet: a song of yours for them.
                 play == null -> if (graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_song_to, name), onClick = { onSheet(HuddleSheet.SendTo(friend.id)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.SEND))
-                offer is PeekOffer.Ask -> {
+                offer is PeekOffer.Ask -> if (graph.features.player) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),

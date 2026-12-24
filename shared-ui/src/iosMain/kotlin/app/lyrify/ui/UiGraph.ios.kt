@@ -34,7 +34,9 @@ import kotlinx.coroutines.flow.flowOf
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIPasteboard
+import platform.UIKit.UIViewController
 import platform.UIKit.UIWindowScene
+import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
 import kotlin.coroutines.resume
@@ -46,7 +48,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = false, camp = false, sendSongs = false,
+        insights = false, huddle = true, photos = false, camp = false, sendSongs = false, player = false,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -78,7 +80,7 @@ internal object IosUiGraph : UiGraph {
     /** iOS's own answer: an iPhone restored from an iCloud backup brings KJB's asked mark without having been asked. */
     override suspend fun noticesUndecided(): Boolean = suspendCoroutine { done ->
         UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings ->
-            done.resume(settings?.authorizationStatus == UNAuthorizationStatusNotDetermined)
+            done.resume(undecided(settings?.authorizationStatus))
         }
     }
 
@@ -124,13 +126,8 @@ internal object IosUiGraph : UiGraph {
 
     /** UIActivityViewController over the key window's top screen; false without a window, and Share link says so. */
     override val shareSheet: ShareSheet = object : ShareSheet {
-        override fun shareText(text: String): Boolean {
-            val window = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow } ?: return false
-            var top = window.rootViewController ?: return false
-            while (true) top = top.presentedViewController ?: break
-            top.presentViewController(UIActivityViewController(listOf(text), null), animated = true, completion = null)
-            return true
-        }
+        override fun shareText(text: String): Boolean =
+            shareFrom(UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController, text)
     }
 
     /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
@@ -138,6 +135,21 @@ internal object IosUiGraph : UiGraph {
         UIPasteboard.generalPasteboard.string = text
         return false
     }
+}
+
+/** Whether iOS has not asked yet ([status] from its notification settings; null when it gave none). */
+internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusNotDetermined
+
+/**
+ * iOS's share sheet for [text] over the top controller from [root]; false where iOS would show nothing: no window, a
+ * controller out of one, one on its way in or out, or a share sheet already up.
+ */
+internal fun shareFrom(root: UIViewController?, text: String): Boolean {
+    var top = root ?: return false
+    while (true) top = top.presentedViewController ?: break
+    if (top.viewIfLoaded?.window == null || top.beingPresented || top.beingDismissed || top is UIActivityViewController) return false
+    top.presentViewController(UIActivityViewController(listOf(text), null), animated = true, completion = null)
+    return true
 }
 
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */

@@ -283,6 +283,16 @@ class AndroidChromeTest {
     }
 
     @Test
+    fun `the iPhone's bar leaves the keyboard to the screen, by the shared bottomSlot as Android's does`() {
+        // U2h-a council r1 C: on the name step the bar rode up on the keyboard over Save. The simulator's LaunchTest checks
+        // Save stays hittable with the keyboard up; iOS has no isImeVisible, so the keyboard's inset says it.
+        val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
+        assertTrue("val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime, fullScreen = state.views.isNotEmpty())" in java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
+        assertTrue(shell, "slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0)," in shell)
+        assertFalse(shell, "BottomSlot.BAR_AND_DOCK" in shell)
+    }
+
+    @Test
     fun `the header's Huddle opens the page Tools' Huddle row opens, from every bar root, so it asks for a name there first`() {
         // Back from it comes back to the header's page (NavTest); Tools' row keeps going back to Tools.
         assertTrue(mainHeader(), "HuddleButton(word) { nav.open(Page.Huddle(), keepOrigin = true) }" in mainHeader())

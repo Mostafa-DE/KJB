@@ -256,6 +256,7 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
     var asked by rememberSaveable { mutableStateOf(false) }
+    var noticeAsked by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(invite) {
         if (invite != null) {
             link = invite
@@ -267,8 +268,10 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null) { sheet = it }
     val state = rememberHuddleState() ?: return
     LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
-        if (state.friends.isEmpty() || notificationsAsked && !graph.noticesUndecided()) return@LaunchedEffect
-        // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns.
+        if (noticeAsked || state.friends.isEmpty() || notificationsAsked && !graph.noticesUndecided()) return@LaunchedEffect
+        // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns. Once a
+        // run: iOS says "not determined" until its question is answered.
+        noticeAsked = true
         askNotifications()
         settings.update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
     }

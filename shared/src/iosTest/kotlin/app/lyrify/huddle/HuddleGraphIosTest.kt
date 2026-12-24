@@ -132,7 +132,7 @@ class HuddleGraphIosTest {
         assertNotNull(made.huddle.parse(link("kjb-huddle.test")), "the host")
         assertNotNull(made.huddle.parse(link("kjb.test")), "the domain")
         assertNull(made.huddle.parse(link("huddle.kjb.mostafade.com")), "Info.plist's, not Android's default")
-        assertTrue(mainUntil { made.socket.wanted }, "KJB started: Huddle syncs")
+        assertTrue(mainUntil { checkNotNull(made.socket).wanted }, "KJB started: Huddle syncs")
         assertSame(made, IosHuddleGraph.graph({ folder }, plist::get, { offline }) {
             startedAsked++
             true
@@ -151,14 +151,14 @@ class HuddleGraphIosTest {
     fun `Huddle syncs from the foreground to the background as Android's start and stop`() = runBlocking {
         val made = launch(started = false)
         assertTrue(mainUntil { startedAsked == 1 }, "the front rule is installed")
-        assertFalse(made.socket.wanted)
+        assertFalse(checkNotNull(made.socket).wanted)
 
         post(UIApplicationWillEnterForegroundNotification)
-        assertTrue(mainUntil { made.socket.wanted }, "in the foreground")
+        assertTrue(mainUntil { checkNotNull(made.socket).wanted }, "in the foreground")
         post(UIApplicationWillResignActiveNotification)
-        assertFalse(mainUntil(500.milliseconds) { !made.socket.wanted }, "Control Center or a call banner keeps the sync")
+        assertFalse(mainUntil(500.milliseconds) { !checkNotNull(made.socket).wanted }, "Control Center or a call banner keeps the sync")
         post(UIApplicationDidEnterBackgroundNotification)
-        assertTrue(mainUntil { !made.socket.wanted }, "in the background")
+        assertTrue(mainUntil { !checkNotNull(made.socket).wanted }, "in the background")
     }
 
     @Test
@@ -299,6 +299,30 @@ class HuddleGraphIosTest {
     }) { port ->
         assertEquals(1.8e12, launch(http = local(port)).huddle.serverClock()?.serverMs)
         assertEquals(listOf("/api/v1/clock KJB/4.6.0 ( https://github.com/Mostafa-DE/KJB )"), asked)
+    }
+
+    @Test
+    fun `a debug build launched for the UI tests asks nothing over a new empty folder and a release build ignores it`() = runBlocking {
+        // U2h-a council r1 A: LaunchTest runs the real app on every CI push, so no request may reach Huddle's server.
+        val before = graph()
+        assertTrue(before.huddle.setName("Rook"))
+        before.close()
+        val arguments = { listOf("KJB", IosHuddleGraph.OFFLINE) }
+        val tested = IosHuddleGraph.graph({ folder }, plist::get, { offline }, arguments, debug = true) { false }
+        assertTrue(tested.folder != folder && tested.folder.toString().startsWith(FileSystem.SYSTEM_TEMPORARY_DIRECTORY.toString()), tested.folder.toString())
+        assertNull(tested.huddle.state.first().name, "a new empty folder: no name from a launch before")
+        assertNull(tested.socket)
+        assertNull(tested.huddle.serverClock())
+        assertEquals(emptyList(), asked, "nothing reached the graph's network")
+        IosHuddleGraph.close()
+        FileSystem.SYSTEM.deleteRecursively(tested.folder)
+
+        val release = IosHuddleGraph.graph({ folder }, plist::get, { offline }, arguments, debug = false) { false }
+        assertEquals(folder, release.folder)
+        assertEquals("Rook", release.huddle.state.first().name)
+        assertNotNull(release.socket)
+        assertNull(release.huddle.serverClock())
+        assertEquals(listOf("https://kjb-huddle.test/api/v1/clock"), asked)
     }
 
     @Test

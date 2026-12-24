@@ -9,7 +9,11 @@ import android.os.Looper
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -29,11 +33,16 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.core.app.ActivityOptionsCompat
 import app.lyrify.BuildConfig
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SecureRandom
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.CampInvite
+import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
@@ -441,6 +450,31 @@ class HuddleHostTest {
     }
 
     @Test
+    fun huddleAsksToNotifyOnceARunWhileThePhoneItselfHasNotAnswered() {
+        // U2h-a council r1 D: the stored mark restarts the ask, and iOS still says "not determined" while its question is up.
+        val activity = compose.activity
+        runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val asked = mutableListOf<Any?>()
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                    asked += input
+                }
+            }
+        }
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override suspend fun noticesUndecided() = true } }) {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                    HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState())
+                }
+            }
+        }
+        runCatching { compose.waitUntil(5_000) { runBlocking { Lyrify.settings(activity).settings.first().nav.huddleNotificationsAsked } } }
+        compose.waitForIdle()
+        assertEquals(listOf<Any?>(Manifest.permission.POST_NOTIFICATIONS), asked)
+    }
+
+    @Test
     fun aPhoneWithoutTheCampOffersNoCampToStart() = startEntries(camp = false)
 
     @Test
@@ -462,6 +496,31 @@ class HuddleHostTest {
         // The menu is open once its Send row shows.
         showing(sharedWords("huddle_send_song_to", "Wren"))
         assertEquals(camp, compose.onAllNodes(says(sharedWords("camp_start_with", "Wren"))).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun aPhoneWithoutTheCampShowsNoJoinOnTheHostsFace() = joinEntry(camp = false)
+
+    @Test
+    fun aPhoneWithTheCampShowsJoinOnTheHostsFace() = joinEntry(camp = true)
+
+    /** T1's Join (council r1 E): Wren's open Camp on their sheet, there only with [camp]; the idle Camp never has an invite. */
+    private fun joinEntry(camp: Boolean) {
+        val camps = HuddleGraph.camp(compose.activity)
+        try {
+            compose.setContent {
+                Shell(graph = { app -> object : UiGraph by app { override val features = app.features.copy(camp = camp) } }) {
+                    PeekSheet(wren, HuddleState(name = "Kit", friends = listOf(wren)), cardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {})
+                }
+            }
+            showing(sharedWords("huddle_send_song_to", "Wren"))
+            // Wren's open Camp, once the sheet is up: its row, Join or what the host's KJB needs first.
+            camps.putView(CampView(CampPhase.INVITED, invites = listOf(CampInvite("Y2FtcC1vbmUtMTIzNDU2Nw", wren.id, "Wren", tideCard, System.currentTimeMillis() - 60_000, CampJoin.FREE))))
+            compose.waitForIdle()
+            assertEquals(camp, shown(sharedWords("camp_queue", "Wren")))
+        } finally {
+            camps.putView(CampView())
+        }
     }
 
     @Test
@@ -536,6 +595,59 @@ class HuddleHostTest {
         at = "from"
         showing(sharedWords("huddle_play"))
         assertEquals("the card in Library's friends", sendSongs, shown(back))
+    }
+
+    @Test
+    fun aPhoneWithoutThePlayerOffersNoPlayAnywhere() = playEntries(player = false)
+
+    @Test
+    fun aPhoneWithThePlayerOffersPlayOnEachOfItsPlaces() = playEntries(player = true)
+
+    /**
+     * Each place a friend's song or card offers Play, there only with [player] (U2h-a council r1 I; the iPhone's player
+     * comes at U3h): a friend's song's sheet, a card's sheet, and the greyed Play of a past friend's card.
+     */
+    private fun playEntries(player: Boolean) {
+        val activity = compose.activity
+        val card = Received("c-tide", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(tideCard)))
+        val past = Received("c-past", "f-gone", System.currentTimeMillis(), Card(CardKind.SONG, listOf(tideCard.copy(title = "Made-up Shore"))))
+        // Its words alone: "Playing now" says Play too.
+        fun plays(words: String) = compose.onAllNodes(hasText(words) or hasContentDescription(words)).fetchSemanticsNodes().isNotEmpty()
+        val play = sharedWords("huddle_play")
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren), past = listOf(PastFriend("f-gone", "Rook", 1))) }
+            assertTrue(history().keep(listOf(card, past), playsFrom = 0))
+        }
+        var at by mutableStateOf("peek")
+        compose.setContent {
+            Shell(
+                graph = { app ->
+                    object : UiGraph by app {
+                        override val features = app.features.copy(player = player)
+                        override val cardMatcher = MutableStateFlow(cardMatcher(listOf(tide)))
+                    }
+                },
+            ) {
+                when (at) {
+                    "peek" -> PeekSheet(wren, HuddleState(name = "Kit", friends = listOf(wren), live = mapOf(wren.id to Message.Now("n-1", System.currentTimeMillis() - 10_000, tideCard, NowState.PLAYING, 120_000))), cardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {})
+                    "sheet" -> ReceivedHost(card.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "past" -> ReceivedHost(past.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    // Sent to you's postcards, on the Huddle page, a thread and every card's list.
+                    "postcard" -> KeptPostcard(card, "Wren", friendColor(wren.id), cardMatcher(listOf(tide)), tilt = 0f, onOpen = {}, onPlay = {})
+                }
+            }
+        }
+        showing(tideCard.title)
+        assertEquals("Wren's song's sheet", player, plays(play))
+        at = "sheet"
+        showing(tideCard.title)
+        assertEquals("the card's sheet", player, plays(play))
+        at = "past"
+        showing("Made-up Shore")
+        assertEquals("a past friend's card", player, plays(play))
+        at = "postcard"
+        showing("From Wren")
+        assertEquals("a postcard", player, plays(sharedWords("huddle_play_card", "${tideCard.title} · ${tideCard.artist}")))
     }
 
     private fun shown(words: String) = compose.onAllNodes(says(words)).fetchSemanticsNodes().isNotEmpty()

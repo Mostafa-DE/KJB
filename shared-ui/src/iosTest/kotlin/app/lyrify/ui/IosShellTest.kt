@@ -3,27 +3,35 @@ package app.lyrify.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HttpAnswer
 import app.lyrify.huddle.HttpPort
 import app.lyrify.huddle.HttpRequest
+import app.lyrify.huddle.HuddleJson
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
+import app.lyrify.huddle.Messages
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
@@ -31,16 +39,25 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okio.FileSystem
+import platform.UIKit.UIViewController
+import platform.UserNotifications.UNAuthorizationStatusAuthorized
+import platform.UserNotifications.UNAuthorizationStatusDenied
+import platform.UserNotifications.UNAuthorizationStatusEphemeral
+import platform.UserNotifications.UNAuthorizationStatusNotDetermined
+import platform.UserNotifications.UNAuthorizationStatusProvisional
 import kotlin.random.Random
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.test.BeforeTest
+import kotlin.test.Test
 
 /** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b), and Huddle (U2h-a). */
 @OptIn(ExperimentalTestApi::class)
@@ -74,14 +91,21 @@ class IosShellTest {
 
     @Test
     fun theIphoneTakesHuddleAndItsIdleCampFromItsGraphAndPlaysNothing() {
-        // The process's graph as KJB's launch makes it, here over a folder of its own and offline: the first made stays.
+        // The process's graph as KJB's launch makes it, here over a folder of its own and offline, let go and deleted after.
         val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
-        val made = IosHuddleGraph.graph({ FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-process-${Random.nextLong().toULong()}" }, plist::get, { Offline }) { false }
-        assertSame(made.huddle, IosUiGraph.huddle)
-        assertSame(made.camp, IosUiGraph.camp)
-        assertSame(made.history, IosUiGraph.campLog)
-        assertNull(IosUiGraph.player.ui.value)
-        assertNull(IosUiGraph.player.campPick.value)
+        val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-process-${Random.nextLong().toULong()}"
+        runBlocking { IosHuddleGraph.close() }
+        try {
+            val made = IosHuddleGraph.graph({ folder }, plist::get, { Offline }) { false }
+            assertSame(made.huddle, IosUiGraph.huddle)
+            assertSame(made.camp, IosUiGraph.camp)
+            assertSame(made.history, IosUiGraph.campLog)
+            assertNull(IosUiGraph.player.ui.value)
+            assertNull(IosUiGraph.player.campPick.value)
+        } finally {
+            runBlocking { IosHuddleGraph.close() }
+            FileSystem.SYSTEM.deleteRecursively(folder)
+        }
     }
 
     @Test
@@ -232,6 +256,89 @@ class IosShellTest {
         runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
         assertEquals("No invite on your clipboard. Copy the link your friend sent, then try again.", toasts.current?.toast?.text)
     }
+
+    @Test
+    fun shareLinkHandsTheShareSheetTheInviteTheServerGot() = runComposeUiTest {
+        // U2h-a council r1 B: stand-ins for Huddle's server and iOS's share sheet; no test reaches the real server.
+        val created = mutableListOf<String>()
+        val server = HttpPort { request ->
+            if (request.url == "https://kjb-huddle.test/api/v1/invites/create") {
+                created += Json.parseToJsonElement(checkNotNull(request.body).decodeToString()).jsonObject.getValue("invite").jsonPrimitive.content
+                HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
+            } else {
+                HttpAnswer.Unsent
+            }
+        }
+        val shared = mutableListOf<String>()
+        val graph = OfflineGraph(server, shareSheet = object : ShareSheet {
+            override fun shareText(text: String) = shared.add(text)
+        })
+        try {
+            assertTrue(runBlocking { graph.huddle.setName("Auk") })
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            waitForIdle()
+            onNodeWithText("Get started").performClick()
+            waitForIdle()
+            onNodeWithText("Skip tour").performClick()
+            waitForIdle()
+            onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
+            runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Invite a friend").fetchSemanticsNodes().isNotEmpty() } }
+            onNodeWithText("Invite a friend").performClick()
+            runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Share link").fetchSemanticsNodes().isNotEmpty() } }
+            onNodeWithText("Share link").performClick()
+            runCatching { waitUntil(timeoutMillis = 5_000) { shared.isNotEmpty() } }
+            val link = checkNotNull(Regex("""https://\S+$""").find(shared.single()), { shared.single() }).value
+            val invite = checkNotNull(graph.huddle.parse(link), { link })
+            assertEquals(listOf(Invites.joinId(invite.token, invite.publicKey)), created)
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test
+    fun aFriendsMenuAndSheetOfferNoCampNoSongToSendNoJoinAndNoPlay() = runComposeUiTest {
+        // U2h-a council r1 J: the iPhone has no Camp, song files or player yet, so neither of a friend's sheets offers them.
+        val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = Messages.LEVEL)
+        val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
+        val graph = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, 1_700_000_000_000, tide))))
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+        val offered = listOf("Start a Camp with Wren", "Send Wren a song", "Join", "Play")
+        try {
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                    LyrifyTheme { HuddleSheetsHost(sheet, rememberUpdatedState(LedgerState()), onPlayer = {}, onPage = {}) { sheet = it } }
+                }
+            }
+            runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Remove from Huddle").fetchSemanticsNodes().isNotEmpty() } }
+            onNodeWithText("Remove from Huddle").assertExists()
+            offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
+
+            sheet = HuddleSheet.Peek(wren.id)
+            runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Tide Line").fetchSemanticsNodes().isNotEmpty() } }
+            onNodeWithText("Tide Line").assertExists()
+            offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test
+    fun theIphoneAsksToNotifyOnlyWhileIosHasNotAsked() {
+        // U2h-a council r1 G: each of iOS's answers, and none at all.
+        val answers = listOf(UNAuthorizationStatusNotDetermined, UNAuthorizationStatusDenied, UNAuthorizationStatusAuthorized, UNAuthorizationStatusProvisional, UNAuthorizationStatusEphemeral, null)
+        assertEquals(listOf(true, false, false, false, false, false), answers.map(::undecided))
+    }
+
+    @Test
+    fun shareLinkSaysNoWhereIosWouldShowNothing() {
+        // U2h-a council r1 K: the test binary has no window, so only the refusals can be shown here.
+        assertFalse(shareFrom(null, "https://kjb-huddle.test/i#code"), "no window")
+        assertFalse(shareFrom(UIViewController(), "https://kjb-huddle.test/i#code"), "a controller in no window")
+    }
 }
 
 /** No network: every request goes nowhere. */
@@ -243,9 +350,16 @@ internal object Offline : HttpPort {
  * The iPhone's graph over a Huddle graph of its own in a new folder, offline: the process's graph reads Info.plist's
  * host, which a test binary has none of, and lives as long as the process.
  */
-internal class OfflineGraph : UiGraph by IosUiGraph {
+internal class OfflineGraph(http: HttpPort = Offline, state: HuddleState? = null, override val shareSheet: ShareSheet = IosUiGraph.shareSheet) : UiGraph by IosUiGraph {
     private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-ui-${Random.nextLong().toULong()}"
-    private val made = IosHuddleGraph(folder, "kjb-huddle.test", "kjb.test", "4.6.0", Offline)
+    private val made = run {
+        // A Huddle with [state] already kept, as a launch reads huddle.json.
+        state?.let { kept ->
+            FileSystem.SYSTEM.createDirectories(folder / "huddle")
+            FileSystem.SYSTEM.write(folder / "huddle" / "huddle.json") { writeUtf8(HuddleJson.encode(kept)) }
+        }
+        IosHuddleGraph(folder, "kjb-huddle.test", "kjb.test", "4.6.0", http)
+    }
 
     override val huddle get() = made.huddle
 

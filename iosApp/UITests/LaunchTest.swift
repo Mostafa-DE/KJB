@@ -3,11 +3,14 @@ import XCTest
 // T-I1-1 (lyrify-bench handoff/ios/design.md 13): the app starts and shows onboarding's Welcome from :shared-ui's
 // framework, Get started reaches You're ready, and Skip tour the shell, whose bar's tabs each open (U2b), and whose
 // header opens Huddle on its name step (U2h-a). Compose Multiplatform gives a testTag to iOS as the accessibility
-// identifier, and a contentDescription as its label. One test, as the settings (setup done) and Huddle's name stay in
-// the app's files from one test to the next.
+// identifier, and a contentDescription as its label. Launched with -KJBHuddleOffline, which a debug build honours:
+// Huddle sends nothing and keeps its files in a new empty folder at each launch, so a second launch, here or in a run
+// after, starts unnamed again. Setup done is not kept yet (IosApp's setUp is saved state only), so each launch opens
+// on Welcome.
 final class LaunchTest: XCTestCase {
     func testTheAppOpensOnWelcomeAndGetStartedReachesReady() {
         let app = XCUIApplication()
+        app.launchArguments = ["-KJBHuddleOffline"]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         let welcome = app.descendants(matching: .any)["setup welcome"]
@@ -56,7 +59,17 @@ final class LaunchTest: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 30))
         field.tap()
         field.typeText("Rook")
-        app.buttons["Save"].tap()
+        // U2h-a council r1 C: the keyboard takes the bar's place, and Save stays above it.
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 30), "the keyboard is up")
+        let gone = NSPredicate(format: "exists == false")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: app.buttons["Library"])], timeout: 30), .completed, "no bar over the keyboard")
+        let save = app.buttons["Save"]
+        XCTAssertTrue(save.isHittable)
+        let atName = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        atName.name = "U2h-a name step, keyboard up"
+        atName.lifetime = .keepAlways
+        add(atName)
+        save.tap()
         XCTAssertTrue(app.descendants(matching: .any)["Your Huddle has room for friends"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.descendants(matching: .any)["Invite a friend"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["Start a Camp"].exists)
@@ -64,5 +77,13 @@ final class LaunchTest: XCTestCase {
         atHuddle.name = "U2h-a empty Huddle"
         atHuddle.lifetime = .keepAlways
         add(atHuddle)
+        // The next launch: Welcome again, and a Huddle with no name, as its folder is new.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["setup welcome"].waitForExistence(timeout: 60))
+        app.buttons["Get started"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["setup ready"].waitForExistence(timeout: 60))
+        app.buttons["Skip tour"].tap()
+        XCTAssertTrue(app.buttons["Huddle, not joined yet"].waitForExistence(timeout: 60), "the second launch's Huddle has no name")
     }
 }

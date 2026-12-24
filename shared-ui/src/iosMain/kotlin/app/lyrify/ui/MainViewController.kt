@@ -4,7 +4,9 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -105,7 +107,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                         BottomChrome(
                             modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { bottom = with(density) { it.height.toDp() } },
                             barTop = remember { Kept(Float.NaN) },
-                            slot = BottomSlot.BAR_AND_DOCK,
+                            slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0),
                             still = false,
                             hidden = false,
                             selection = null,

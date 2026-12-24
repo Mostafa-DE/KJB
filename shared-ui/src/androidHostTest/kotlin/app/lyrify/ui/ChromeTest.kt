@@ -622,7 +622,7 @@ class ChromeTest {
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false,
+            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, player = false,
         )
 
         override suspend fun addFavourite(target: FavouriteTarget) = Unit
