@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.Looper
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
@@ -66,6 +68,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,20 +111,26 @@ class HuddleHostTest {
         compose.mainClock.autoAdvance = true
         compose.runOnUiThread { activity.setContent { } }
         compose.waitForIdle()
+        nows().value = emptyMap()
         inTime("forget()'s clean-up") {
             HuddleFiles.of(activity).change { HuddleState() }
             Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false), huddle = it.huddle.copy(wifiOnly = false)) }
             history.forget(wren.id)
         }
-        nows().value = emptyMap()
     }
 
     /** [block] off the main thread for at most 10 s, the main thread pumped meanwhile: a screen's save runs its change there. */
     private fun <T> inTime(what: String, block: suspend () -> T): T {
         val done = CoroutineScope(Dispatchers.Default).async { block() }
-        runCatching { compose.waitUntil(10_000) { done.isCompleted } }
-        if (!done.isCompleted) {
+        fun ended(ms: Long) = compose.waitUntil(ms) {
+            shadowOf(Looper.getMainLooper()).idle()
+            done.isCompleted
+        }
+        try {
+            ended(10_000)
+        } catch (_: ComposeTimeoutException) {
             done.cancel()
+            runCatching { ended(2_000) }
             throw AssertionError("$what did not finish in 10 s")
         }
         return runBlocking { done.await() }
@@ -373,12 +382,20 @@ class HuddleHostTest {
             Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false)) }
         }
         assertNull(shadowOf(activity).lastRequestedPermission)
+        var holdCancelled = false
         compose.setContent {
             Shell(graph = { app ->
                 object : UiGraph by app {
                     override val settings = object : SettingsStore by app.settings {
                         // Stored, then held until the screen has the stored mark: that restarts the ask's effect, which cancels this call.
-                        override suspend fun update(change: (Settings) -> Settings) = app.settings.update(change).also { withTimeoutOrNull(10_000) { awaitCancellation() } }
+                        override suspend fun update(change: (Settings) -> Settings) = app.settings.update(change).also {
+                            try {
+                                withTimeoutOrNull(10_000) { awaitCancellation() }
+                            } catch (e: CancellationException) {
+                                holdCancelled = true
+                                throw e
+                            }
+                        }
                     }
                 }
             }) { HuddleHost(invite = null, onInviteTaken = {}, onPlayer = {}, ledger = LedgerState()) }
@@ -386,6 +403,8 @@ class HuddleHostTest {
         runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
         inTime("the stored asked mark") { Lyrify.settings(activity).settings.first { it.nav.huddleNotificationsAsked } }
+        runCatching { compose.waitUntil(5_000) { holdCancelled } }
+        assertTrue("the hold ends as the stored mark restarts the ask's effect, not by its 10 s", holdCancelled)
     }
 
     @Test
