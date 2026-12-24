@@ -81,7 +81,6 @@
     <string name="player_position">Position</string>
     <string name="player_shuffle_on">Shuffle, on</string>
     <string name="player_shuffle_off">Shuffle, off</string>
-    <string name="player_queue">Queue</string>
     <string name="player_repeat_off">Repeat off</string>
     <string name="player_repeat_all">Repeat all</string>
     <string name="player_repeat_one">Repeat one</string>
@@ -214,23 +213,10 @@
         <item quantity="other">songs</item>
     </plurals>
     <string name="sleep_start">Start timer</string>
-    <plurals name="sleep_chip_minutes">
-        <item quantity="one">Sleep timer, %d minute left</item>
-        <item quantity="other">Sleep timer, %d minutes left</item>
-    </plurals>
-    <plurals name="sleep_chip_songs">
-        <item quantity="one">Sleep timer, %d song left</item>
-        <item quantity="other">Sleep timer, %d songs left</item>
-    </plurals>
-    <string name="sleep_chip_end">Sleep timer, at the end of this song</string>
-    <!-- A folder book's End of chapter (sleepToChapter). -->
-    <string name="sleep_chip_end_chapter">Sleep timer, at the end of this chapter</string>
-    <string name="sleep_chip_fading">%1$s, fading out</string>
 
     <!-- Speed and pitch -->
     <string name="speed_title">Speed</string>
     <string name="speed_value">%1$s×</string>
-    <string name="speed_value_pitch">%1$s× · %2$s</string>
     <string name="speed_pitch_kept">pitch kept</string>
     <string name="speed_pitch_follows">pitch follows speed</string>
     <string name="speed_pitch_moved">pitch %1$s</string>
@@ -250,14 +236,9 @@
 
     <!-- Repeat a part (A-B) -->
     <string name="part_stop">Stop the part</string>
-    <string name="part_chip">A-B</string>
     <string name="part_started">Drag A and B to pick the part</string>
     <string name="part_stopped">Repeat a part off</string>
     <string name="part_too_short">This song is too short to repeat a part.</string>
-    <string name="part_start">Part start, A</string>
-    <string name="part_end">Part end, B</string>
-    <string name="part_earlier">Earlier</string>
-    <string name="part_later">Later</string>
 
     <!-- Bookmarks -->
     <string name="bookmark_at">Bookmark at %1$s</string>

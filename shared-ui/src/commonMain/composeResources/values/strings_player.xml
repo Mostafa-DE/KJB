@@ -23,6 +23,42 @@
     <string name="player_repeat_off">Repeat off</string>
     <string name="player_repeat_all">Repeat all</string>
     <string name="player_repeat_one">Repeat one</string>
+    <!-- The sleep timer's chip. -->
+    <string name="sleep_title">Sleep timer</string>
+    <string name="sleep_minutes_chip">%1$s min</string>
+    <string name="sleep_end_of_song">End of song</string>
+    <string name="sleep_end_of_chapter">End of chapter</string>
+    <plurals name="sleep_songs_chip">
+        <item quantity="one">%1$s song</item>
+        <item quantity="other">%1$s songs</item>
+    </plurals>
+    <plurals name="sleep_chip_minutes">
+        <item quantity="one">Sleep timer, %1$s minute left</item>
+        <item quantity="other">Sleep timer, %1$s minutes left</item>
+    </plurals>
+    <plurals name="sleep_chip_songs">
+        <item quantity="one">Sleep timer, %1$s song left</item>
+        <item quantity="other">Sleep timer, %1$s songs left</item>
+    </plurals>
+    <string name="sleep_chip_end">Sleep timer, at the end of this song</string>
+    <string name="sleep_chip_end_chapter">Sleep timer, at the end of this chapter</string>
+    <string name="sleep_chip_fading">%1$s, fading out</string>
+    <!-- The speed's chip, and the part repeating (A-B). -->
+    <string name="speed_value">%1$s×</string>
+    <string name="speed_value_pitch">%1$s× · %2$s</string>
+    <string name="part_chip">A-B</string>
+    <string name="part_start">Part start, A</string>
+    <string name="part_end">Part end, B</string>
+    <string name="part_earlier">Earlier</string>
+    <string name="part_later">Later</string>
+    <!-- A suggestion's pill and Keep this mood's chip. -->
+    <string name="suggest_pill">%1$s · Why this?</string>
+    <string name="suggest_by_autoplay">Suggested by Autoplay</string>
+    <string name="suggest_by_smart">Suggested by Smart shuffle</string>
+    <string name="suggest_mark">Suggested</string>
+    <string name="suggest_keep_mood">Keep this mood</string>
+    <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
+    <string name="suggest_mood_lost">Not feeling it?</string>
     <!-- Books: the player's chapter buttons. -->
     <string name="books_chapters">Chapters</string>
     <string name="book_previous_chapter">Previous chapter</string>

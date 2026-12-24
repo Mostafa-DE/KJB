@@ -206,7 +206,7 @@ class PlayerViewTest {
         compose.mainClock.autoAdvance = false
         val title = compose.activity.getString(R.string.queue_title)
         val panel = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_queue)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("player_queue")).performClick()
         var frames = 0
         while (panel.isNotDisplayedYet() && frames++ < 10) compose.mainClock.advanceTimeByFrame()
         panel.assertExists()
