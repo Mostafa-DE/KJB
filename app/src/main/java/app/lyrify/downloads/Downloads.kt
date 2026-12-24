@@ -14,6 +14,7 @@ import app.lyrify.dl.api.isWebLink
 import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.Confidence
 import app.lyrify.dupes.DuplicateGrouping
+import app.lyrify.huddle.CardAnswer
 import app.lyrify.huddle.CardSong
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -203,13 +204,6 @@ data class DownloadSettings(
     /** "Check clipboard": Downloads offers a link copied there. */
     val checkClipboard: Boolean = true,
 )
-
-/**
- * The user's answer to "Is this the song?" (Huddle, item 142) for a friend's [song] and the copy of it at [path] here:
- * [yes], their cards play that copy from then on; no, that copy is never offered for it again.
- */
-@Serializable
-data class CardAnswer(val song: CardSong, val path: String, val yes: Boolean)
 
 /**
  * What `downloads.json` holds: the settings and the downloads, newest first, and the answers to "Is this the song?" kept

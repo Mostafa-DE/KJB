@@ -15,12 +15,12 @@ import app.lyrify.backup.BackupFixtures.newLibrary
 import app.lyrify.backup.BackupFixtures.snapshot
 import app.lyrify.backup.BackupFixtures.zip
 import app.lyrify.backup.BackupFixtures.zipOf
-import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadFailure
 import app.lyrify.downloads.DownloadSettings
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsJson
 import app.lyrify.downloads.DownloadsMemory
+import app.lyrify.huddle.CardAnswer
 import app.lyrify.huddle.CardSong
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

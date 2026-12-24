@@ -1274,6 +1274,13 @@ sealed interface Match {
 }
 
 /**
+ * The user's answer to "Is this the song?" (Huddle, item 142) for a friend's [song] and the copy of it at [path] here:
+ * [yes], their cards play that copy from then on; no, that copy is never offered for it again.
+ */
+@Serializable
+data class CardAnswer(val song: CardSong, val path: String, val yes: Boolean)
+
+/**
  * Friends' songs in this phone's library ([songs]), made off the main thread once per library read and once per change
  * to what KJB keeps beside it: the file saved for each friend's song ([saved], its path) and the copies a No to "Is
  * this the song?" said each one is not ([notIt]); `cardMatcher` in `:app` builds both. Several composables each hold one.

@@ -4,7 +4,6 @@ import app.lyrify.backup.ImportSong
 import app.lyrify.backup.SongMatcher
 import app.lyrify.dl.api.AudioQuality
 import app.lyrify.dl.api.DlKind
-import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadFailure
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState

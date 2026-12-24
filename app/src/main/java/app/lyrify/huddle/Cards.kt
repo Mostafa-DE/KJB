@@ -1,6 +1,5 @@
 package app.lyrify.huddle
 
-import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.DownloadItem
 import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsUi
