@@ -420,7 +420,7 @@ class LibrarySmoothnessTest {
         ).forEach { (shown, chip, sort) ->
             compose.runOnIdle { tab = shown }
             compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(chip).fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodesWithContentDescription(chip).onFirst().performClick()
+            compose.onNode(hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Z to A").fetchSemanticsNodes().isNotEmpty() }
             compose.onAllNodesWithText("Z to A").onFirst().performClick()
             val first: Any = if (shown == LibraryTab.SONGS) SortSongs.TITLE else if (shown == LibraryTab.ALBUMS) SortAlbums.TITLE else SortArtists.NAME
