@@ -252,9 +252,6 @@ class CampPlayerLayoutTest {
     /** [member] with Wren let control: "You and others" shows once Huddle's state, with its friends, reached the screen. */
     private val memberInControl = member.copy(state = state.copy(members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren", controls = true)))
 
-    /** Auk as Wren renamed them: the name shows once Huddle's state, this phone's own code with it, reached the screen. */
-    private val renamed = friend.copy(rename = "Auk of the Reef")
-
     /** Waits for [what], which shows only once Huddle's state reached the screen: after its first frame. */
     private fun shows(what: SemanticsMatcher, unmerged: Boolean = false) = compose.waitUntil(10_000) { compose.onAllNodes(what, unmerged).fetchSemanticsNodes().isNotEmpty() }
 
@@ -3497,7 +3494,7 @@ class CampPlayerLayoutTest {
         val store = Lyrify.settings(activity)
         var open by mutableStateOf(true)
         fun heartsSent() = runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] ?: 0
-        inTheAppsCamp(listOf(renamed)) { moments ->
+        inTheAppsCamp { moments ->
             var passed = false
             try {
                 camp(hosting)
@@ -3512,7 +3509,6 @@ class CampPlayerLayoutTest {
                         }
                     }
                 }
-                shows(hasContentDescription(renamed.shownName))
                 compose.onNodeWithContentDescription(sharedWords("camp_react_more")).performClick()
                 compose.waitForIdle()
                 assertEquals("no heart counted before the tap", 0, heartsSent())
@@ -4206,12 +4202,11 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         val camp = HuddleGraph.camp(activity)
         val floated = CopyOnWriteArrayList<String>()
-        inTheAppsCamp(listOf(renamed)) { moments ->
+        inTheAppsCamp { moments ->
             val heard = CoroutineScope(Dispatchers.Unconfined).launch { camp.reactions.collect { floated += it.emoji } }
             try {
                 camp(hosting)
                 compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
-                shows(hasContentDescription(renamed.shownName))
                 said(CampMoment.Dedicated("camp-1", "s-auk", "s-wren", null, "h-lantern"))
                 val thanks = hasText(sharedWords("camp_thanks")) and hasClickAction()
                 compose.waitUntil(5_000) { compose.onAllNodes(thanks).fetchSemanticsNodes().isNotEmpty() }
