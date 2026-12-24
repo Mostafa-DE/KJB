@@ -14,7 +14,10 @@ import kotlin.native.HiddenFromObjC
 /** The iPhone's audio session, its output and the time iOS gives KJB in the background, as [PhoneStates] uses them. */
 @HiddenFromObjC
 interface Phone {
-    /** The session made KJB's before every start; false while something else (a call) holds the sound. */
+    /**
+     * The session made KJB's, only for a start: other apps' sound stops, and iOS may allow it in a call. False when iOS
+     * refuses. The category is set each time, as a media services reset forgets it.
+     */
     fun activate(): Boolean
 
     /** The session given back: other apps may go on. */
@@ -88,12 +91,19 @@ class PhoneStates(
         start()
     }
 
+    /**
+     * The person's Pause. The player's owner also tells here each pause the player made itself (the queue's end, no song
+     * readable, the bridge's stop): the session goes back in the background, and no call's end undoes it.
+     */
     fun pause() {
         held = false
         pause(PausedBy.USER)
     }
 
-    /** A call or Siri began, or, [outputLost], iOS tells headphones out this way too (from iOS 17). */
+    /**
+     * A call or Siri began, or, [outputLost], iOS tells headphones out this way too (from iOS 17). Not for the late notice of
+     * a session iOS took as it suspended KJB (AppWasSuspended): it may come after a Play, and no end follows.
+     */
     fun interruptionBegan(outputLost: Boolean) {
         if (outputLost) return outputChanged(lost = true)
         if (!engine.playWhenReady) return
@@ -130,16 +140,20 @@ class PhoneStates(
     }
 
     private fun settled() {
-        if (engine.running) return
+        // A seek or another song started it.
+        if (engine.running) return endTask()
         // Fallen back to the speaker, and no notice told why.
         if (output.kind != OutputKind.SPEAKER && phone.output.kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
         starts = starts.filter { nowMs() - it < STARTS_IN_MS }
         if (starts.size < MAX_STARTS && phone.activate()) {
             starts += nowMs()
-            start()
-            if (engine.running) return
+            return start()
         }
-        log("the player did not go on after its output changed, paused at its place")
+        giveUp()
+    }
+
+    private fun giveUp() {
+        log("the player did not start, paused at its place")
         pause(PausedBy.PHONE)
     }
 
@@ -154,13 +168,18 @@ class PhoneStates(
     /** KJB came to the front or left it. */
     fun inFront(front: Boolean) {
         this.front = front
-        if (!front) return if (suppressed) holdInBackground() else if (!engine.playWhenReady) leave() else Unit
         leaving?.cancel()
-        // iOS promises no end to an app it suspended: the sound free again is one, with no leave to resume.
-        if (held && phone.activate()) {
-            held = false
-            pause(PausedBy.PHONE)
+        if (!front) {
+            return when {
+                suppressed -> holdInBackground()
+                !engine.playWhenReady -> leave()
+                // Suspended in the wait, KJB would start by itself when next opened.
+                settling?.isActive == true -> beginTask()
+                else -> Unit
+            }
         }
+        // iOS promises no end to an app it suspended; one told later still plays on.
+        if (suppressed && !phone.othersSound) pause(PausedBy.PHONE)
         endTask()
     }
 
@@ -170,7 +189,9 @@ class PhoneStates(
         held = false
         output = phone.output
         player(true)
-        endTask()
+        if (engine.stalled) return giveUp()
+        // Paused again in there (the queue's end), the task lasts till the session is back.
+        if (leaving?.isActive != true) endTask()
     }
 
     private fun pause(by: PausedBy) {
