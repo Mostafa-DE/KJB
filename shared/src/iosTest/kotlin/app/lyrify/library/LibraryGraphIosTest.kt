@@ -26,8 +26,14 @@ import platform.AVFoundation.AVAssetResourceLoader
 import platform.AVFoundation.AVAssetResourceLoaderDelegateProtocol
 import platform.AVFoundation.AVAssetResourceLoadingRequest
 import platform.AVFoundation.AVKeyValueStatusCancelled
+import platform.AVFoundation.AVMetadataCommonKeyAlbumName
+import platform.AVFoundation.AVMetadataCommonKeyArtist
+import platform.AVFoundation.AVMetadataCommonKeyTitle
 import platform.AVFoundation.AVMetadataItem
+import platform.AVFoundation.AVMetadataKeySpaceQuickTimeUserData
+import platform.AVFoundation.AVMetadataKeySpaceiTunes
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.commonKey
 import platform.AVFoundation.key
 import platform.AVFoundation.keySpace
 import platform.AVFoundation.metadata
@@ -35,8 +41,12 @@ import platform.AVFoundation.resourceLoader
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.NSEC_PER_MSEC
 import platform.darwin.NSObject
+import platform.darwin.dispatch_after
 import platform.darwin.dispatch_get_global_queue
+import platform.darwin.dispatch_time
 import platform.posix.QOS_CLASS_UTILITY
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -155,8 +165,22 @@ class LibraryGraphIosTest {
         }
         assertTags("Paper Lantern, Kit, Tides, Wren, 3, 1, 1999, Folk", flac("small.flac", "title" to "Paper Lantern", "artist" to "Kit", "album" to "Tides", "album artist" to "Wren", "tracknumber" to "3", "discnumber" to "1", "date" to "2004-05-06", "year" to "1999", "genre" to "Folk"))
         assertTags("twice, Kit, null, null, null, null, 2004, Folk", flac("twice.flac", "ARTIST" to "Rook", "ARTIST" to "Kit", "DATE" to "05/2004", "GENRE" to "Rock", "GENRE" to "Folk"))
-        assertTags("capitals, Kit, null, Wren, null, null, null, null", flac("capitals.flac", "ALBUMARTIST" to "Wren", "ARTIST" to "Kit"))
+        // The song's own names win over any near them, which come last here, as the last counts.
+        assertTags("Paper Lantern, Kit, Tides, Wren, null, null, null, null", flac("capitals.flac", "TITLE" to "Paper Lantern", "ARTIST" to "Kit", "ALBUM" to "Tides", "ALBUMARTIST" to "Wren", "PERFORMER" to "Rook", "SUBTITLE" to "Tide Bell", "DISCSUBTITLE" to "Tin Roof"))
         assertTags("group, Wren, null, Wren, null, null, null, null", flac("group.flac", "ALBUM ARTIST" to "Wren"))
+
+        // iOS gives the common keys to these three alone, not to ALBUMARTIST, so a name and its common key are one item.
+        val common = AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "salt-clock.flac").toString()), options = null).metadata.map { it as AVMetadataItem }
+            .filter { it.commonKey() in setOf(AVMetadataCommonKeyTitle, AVMetadataCommonKeyArtist, AVMetadataCommonKeyAlbumName) }
+        assertEquals(listOf("vorb/TITLE", "vorb/ARTIST", "vorb/ALBUM"), common.map { it.identifier })
+    }
+
+    @Test
+    fun `an item without an identifier has a name only among the ID3 frames`() {
+        val reader = AvTagReader()
+        assertEquals("ID3/TP2", reader.name(null, "org.id3", "TP2"))
+        assertEquals(listOf(null, null, null), listOf(AVMetadataKeySpaceQuickTimeUserData, AVMetadataKeySpaceiTunes, null).map { reader.name(null, it, "TP2") })
+        assertEquals("itsk/aART", reader.name("itsk/aART", AVMetadataKeySpaceiTunes, "aART"))
     }
 
     @Test
@@ -228,11 +252,14 @@ class LibraryGraphIosTest {
     fun `an answer that came in while its time ran out counts`() {
         write("paper-comet.mp3", bytes(tagged / "paper-comet-v23.mp3"))
         val file = songs({ _, song, _ -> TagsRead.Read(song) }).single()
-        val asset = AVURLAsset(uRL = NSURL.fileURLWithPath((folder / "paper-comet.mp3").toString()), options = null)
+        // It starts loading after a while and tells nobody, so only a reader that waits its time out finds it loaded.
+        val late = AvTagReader(load = { asset, _ ->
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC.toLong()), dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
+                asset.loadValuesAsynchronouslyForKeys(listOf("metadata", "duration")) {}
+            }
+        })
 
-        // The second is told nothing, though the first has loaded the asset.
-        val read = listOf(AvTagReader { asset }.read(folder / "paper-comet.mp3", file, 10_000), AvTagReader(load = { _, _ -> }) { asset }.read(folder / "paper-comet.mp3", file, 100))
-        assertEquals(listOf("Paper Comet", "Paper Comet"), read.map { (it as? TagsRead.Read)?.song?.title })
+        assertEquals("Paper Comet", (late.read(folder / "paper-comet.mp3", file, 5_000) as? TagsRead.Read)?.song?.title)
     }
 
     @Test

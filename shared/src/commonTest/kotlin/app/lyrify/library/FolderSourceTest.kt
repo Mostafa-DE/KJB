@@ -7,6 +7,7 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileMetadata
 import okio.FileSystem
@@ -286,10 +288,10 @@ class FolderSourceTest {
         var most = 0
         val tags = TagReader { _, song, _ ->
             synchronized(lock) { most = maxOf(most, ++reading) }
-            // Until three more are being read beside it, then a moment in which a fifth would show.
+            // Until three more are being read beside it; then work handed to the same threads after a fifth would have been.
             runBlocking {
                 withTimeoutOrNull(20.seconds) { while (synchronized(lock) { most } < 4) delay(5.milliseconds) }
-                withTimeoutOrNull(30.milliseconds) { while (synchronized(lock) { most } < 5) delay(5.milliseconds) }
+                repeat(20) { withContext(Dispatchers.IO) {} }
             }
             synchronized(lock) { reading-- }
             TagsRead.Read(song.copy(artist = "Wren"))
