@@ -166,8 +166,14 @@ enum class FileStep { DONE, RETRY, FAILED }
 interface FileTurn {
     fun leave()
 
-    /** In line for a place again; nothing for a run that has one. */
+    /**
+     * In line for a place again; nothing for a run that has one. Cancelled once a Camp needs the song: the run goes on
+     * without a place then.
+     */
     suspend fun take()
+
+    /** [work], one part of an upload with its later tries, as it may begin. */
+    suspend fun <T> part(work: suspend () -> T): T = work()
 }
 
 /** A song file as the player reads it. */
@@ -702,7 +708,7 @@ class SongFiles(
      * waiting. Retry when the network or the server did not answer; failed when the song changed or the server let it go. [turn]
      * is given back while it waits for its friends' answers.
      */
-    suspend fun upload(fileId: String, turn: FileTurn? = null, progress: suspend (done: Int, parts: Int) -> Unit = { _, _ -> }): FileStep {
+    suspend fun upload(fileId: String, turn: FileTurn?, progress: suspend (done: Int, parts: Int) -> Unit = { _, _ -> }): FileStep {
         // A book that cannot be read now: tried again, never failed for good (Grok review).
         val sent = (book() ?: return FileStep.RETRY).sent.firstOrNull { it.fileId == fileId && it.owner != null } ?: return FileStep.FAILED
         val owner = sent.owner ?: return FileStep.FAILED
@@ -771,7 +777,7 @@ class SongFiles(
                                 when (first) {
                                     // Not kept: not sent this run.
                                     null -> null
-                                    digest -> putPart(url, body).also {
+                                    digest -> (if (turn == null) putPart(url, body) else turn.part { putPart(url, body) }).also {
                                         if (it == OK) {
                                             uploadedAt[fileId] = clock()
                                             progress(uploaded.incrementAndFetch(), sent.parts)
@@ -1026,7 +1032,7 @@ class SongFiles(
      * The download of [fileId] (its background job): the records not here, then the hash, the save and the ack. Retry
      * when the network did not answer; failed for good when it expired, was tampered with, or is not the song its card says.
      */
-    suspend fun receive(fileId: String, turn: FileTurn? = null, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep {
+    suspend fun receive(fileId: String, turn: FileTurn?, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep {
         // A book that cannot be read now: tried again, never failed for good (Grok review).
         val entry = (book() ?: return FileStep.RETRY).incoming.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
         when (entry.stage) {
@@ -1273,7 +1279,7 @@ class SongFiles(
      * not done, by the links it has, [turn] given back meanwhile; an expired link brings new ones. [got] hears how many
      * records are here after each run.
      */
-    private suspend fun pull(file: SongFile, arrival: SongArrival, turn: FileTurn? = null, got: suspend (Int) -> Unit): Pulled {
+    private suspend fun pull(file: SongFile, arrival: SongArrival, turn: FileTurn?, got: suspend (Int) -> Unit): Pulled {
         // All here already (a save that did not go before): nothing to ask, even once the server let it go.
         if (arrival.keep && arrival.complete) return Pulled.DONE
         val key = file.key?.let(HuddleCrypto::decode) ?: return Pulled.BROKEN
@@ -1629,7 +1635,7 @@ class SongFiles(
             }
             scope.launch {
                 // A network gone a while: tried again till the Camp lets the song go.
-                while (pull(file, arrival) {} == Pulled.RETRY && !arrival.failed) delay(retryMs.last())
+                while (pull(file, arrival, null) {} == Pulled.RETRY && !arrival.failed) delay(retryMs.last())
                 arrival.failed = true
             }
             return
@@ -1676,7 +1682,7 @@ class SongFiles(
                 giveBack(listOfNotNull(dropped))
                 if (before.stage == FileStage.OTHER_COPY && before.file.onRequest) before.friendId?.let { tell(it, before.song, file.fileId, have = false) }
             }
-            receive(file.fileId)
+            receive(file.fileId, null)
         }.invokeOnCompletion { wanted.update { it - file.fileId } }
     }
 
@@ -1937,7 +1943,7 @@ class SongFiles(
         streams[fileId]?.let { return it.second }
         arrivals[fileId]?.let { arrival ->
             // One whose run stopped (a stalled upload, c5) goes on as the Camp reads it, not at its job's backoff (council).
-            if (!arrival.complete && pulling[fileId]?.isLocked != true) scope.launch { receive(fileId) }
+            if (!arrival.complete && pulling[fileId]?.isLocked != true) scope.launch { receive(fileId, null) }
             return arrival
         }
         val entry = _incoming.value[fileId] ?: return null
@@ -1945,7 +1951,7 @@ class SongFiles(
             // Theirs kept for the Camp beside this phone's copy of it (council P1): read at their offsets, never this phone's file,
             // also once the Camp is over (Grok review).
             FileStage.SAVED -> ((temporaryDir / "$fileId.${entry.file.ext}").toString().takeIf(phone::isFile) ?: entry.saved?.takeUnless { entry.had })?.let { phone.arrival(it, entry.file.size, keep = true, waitMs = waitMs, whole = true) }
-            FileStage.WAITING, FileStage.RECEIVING -> arrival(entry).also { scope.launch { receive(fileId) } }
+            FileStage.WAITING, FileStage.RECEIVING -> arrival(entry).also { scope.launch { receive(fileId, null) } }
             else -> null
         }
     }

@@ -28,7 +28,7 @@ internal enum class FileNetwork { NONE, METERED, WIFI }
  * way is finished, and the run goes on from there. A run to be tried again waits a minute, then twice as long each time, up
  * to an hour. [AT_ONCE] move bytes at a time, uploads and downloads together, nearly in the order they were asked for, as each
  * runner gets in line on its own. One that only waits, for an answer or for a part not uploaded yet, gives its place back and
- * gets in line again ([Turn]). A Camp's song is not among them, as [SongFiles.fetch] runs its own download.
+ * gets in line again ([Turn]). A Camp's download is not among them, as [SongFiles.fetch] runs it.
  */
 internal class SongFileJobs(
     private val scope: CoroutineScope,
