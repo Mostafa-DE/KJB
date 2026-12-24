@@ -12,7 +12,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,7 +69,7 @@ import org.jetbrains.compose.resources.stringResource
  * Your photo and name (4.3, av1), from the Huddle page's header or its "⋯": a large face, Change photo (the phone's photo
  * picker, no storage permission, then the circle's crop, [PhotoCrop]) and Remove photo, your name under the name rules
  * ([Invites.cleanName]), and Save, which hands both to [onSave] once something changed. While a picked photo is read
- * ([photoPicker], the phone's) it says so, with Save off.
+ * ([photoPicker]: the phone's, or a test's own) it says so, with Save off and a Cancel that lets the photo go.
  */
 @Composable
 fun ProfileSheet(
@@ -90,15 +92,19 @@ fun ProfileSheet(
     // The picked photo, read until its circle is cut from it.
     var cropping by remember { mutableStateOf<ImageBitmap?>(null) }
     var reading by remember { mutableStateOf(false) }
-    val pick = photoPicker(
-        CROP_PX,
-        {
-            reading = true
-            cropping = null
-        },
-    ) { picture ->
-        reading = false
-        if (picture != null) cropping = picture else toasts.say(Res.string.edit_photo_failed)
+    var cancels by remember { mutableIntStateOf(0) }
+    // A picker lets go what it reads when it leaves the screen, so Cancel puts a new one in its place.
+    val pick = key(cancels) {
+        photoPicker(
+            CROP_PX,
+            {
+                reading = true
+                cropping = null
+            },
+        ) { picture ->
+            reading = false
+            if (picture != null) cropping = picture else toasts.say(Res.string.edit_photo_failed)
+        }
     }
     val clean = Invites.cleanName(typed)
     LyrifySheet(
@@ -146,7 +152,13 @@ fun ProfileSheet(
                 }
                 if (reading) {
                     Text(stringResource(Res.string.huddle_photo_getting), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    SungBar(null, Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        SungBar(null, Modifier.weight(1f))
+                        LyrifyButton(stringResource(Res.string.remove_cancel), onClick = {
+                            cancels++
+                            reading = false
+                        }, kind = ButtonKind.GHOST, compact = true)
+                    }
                 } else {
                     Text(stringResource(Res.string.huddle_photo_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

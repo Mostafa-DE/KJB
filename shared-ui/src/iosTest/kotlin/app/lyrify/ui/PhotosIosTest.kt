@@ -2,8 +2,16 @@
 
 package app.lyrify.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import kotlinx.cinterop.ByteVar
@@ -96,6 +104,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /** A friend's cover or photo on the iPhone: decoded within Android's size, once, whatever its header claims (U2h-c). */
+@OptIn(ExperimentalTestApi::class)
 class PhotosIosTest {
     @BeforeTest
     @AfterTest
@@ -182,6 +191,48 @@ class PhotosIosTest {
         val file = newFile("jpeg")
         file.write(claiming(jpegOf(16, 16), 15_000, 14_000))
         assertNull(photoAt(file, 1024))
+        // Up to the limit it is read: 14142 x 14142 is just under it.
+        assertEquals(listOf(1024, null), listOf(14_142, 14_143).map { pickedSide(it, it, 1024) })
+    }
+
+    @Test
+    fun theProfileSheetSaysAPickIsReadAndCancelStopsItWithTheTypedNameKept() = runComposeUiTest {
+        // The iPhone's own reads under the real sheet; only the picker is left out, as a test binary has no window for it.
+        val photos = List(2) { SlowPhoto() }
+        var picks = 0
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+                LyrifyTheme {
+                    ProfileSheet("Auk", null, onDismiss = {}, photoPicker = { px, onReading, onPicked ->
+                        val reads = rememberPhotoReads(px, onReading, onPicked)
+                        val pick = { reads.read(photos[picks++].provider) }
+                        pick
+                    }, onSave = { _, _ -> })
+                }
+            }
+        }
+        fun shows(text: String) = onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+        val getting = "Getting your photo…"
+        onNode(hasSetTextAction()).performTextReplacement("Auk Vale")
+        onNodeWithText("Add a photo").performClick()
+        waitForIdle()
+        assertTrue(shows(getting), "it says the photo is read")
+        assertTrue(mainUntil { photos[0].asked }, "the first is read")
+
+        onNodeWithText("Cancel").performClick()
+        waitForIdle()
+        assertFalse(shows(getting))
+        assertTrue(mainUntil { photos[0].progress.isCancelled() }, "the load is stopped")
+        photos[0].arrives(imageFile("public.jpeg", 300, 200))
+        mainUntil(500.milliseconds) { shows("Use this photo") }
+        assertFalse(shows("Use this photo"), "a photo let go opens no crop")
+        assertTrue(shows("Auk Vale"), "the name is kept")
+
+        onNodeWithText("Add a photo").performClick()
+        waitForIdle()
+        assertTrue(mainUntil { photos[1].asked }, "the second is read")
+        photos[1].arrives(imageFile("public.jpeg", 300, 200))
+        assertTrue(mainUntil { shows("Use this photo") }, "the second opens the crop")
     }
 
     @Test

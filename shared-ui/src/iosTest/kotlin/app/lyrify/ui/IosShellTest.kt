@@ -325,7 +325,8 @@ class IosShellTest {
 
     @Test
     fun yourPhotoIsOnYourProfileThroughTheIphonesRoot() = runComposeUiTest {
-        // U2h-c council r1: every face, yours and a friend's, draws its photo from what the root provides.
+        // U2h-c council r1: the root provides the photos, shown here by your own (Change, Remove); a friend's face reads the
+        // same LocalPhotos (HuddleProfileTest).
         assertTrue(runBlocking { offline.huddle.setName("Auk") && offline.huddle.setPhoto(NowCover(jpegOf(96, 96))) })
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {

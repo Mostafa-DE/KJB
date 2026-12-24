@@ -144,11 +144,13 @@ internal fun photoAt(url: NSURL, px: Int): ImageBitmap? {
     val source = CGImageSourceCreateWithURL(file.reinterpret(), null)
     CFRelease(file)
     return source?.let {
-        picture(it, turned = true) { shorter, longer ->
-            if (shorter.toLong() * longer > PICKED_PIXELS_MAX) null else min(if (shorter <= px) longer else ((longer.toLong() * px + shorter - 1) / shorter).toInt(), LONGEST_PX)
-        }
+        picture(it, turned = true) { shorter, longer -> pickedSide(shorter, longer, px) }
     }
 }
+
+/** The longer side [photoAt] reads a photo of [shorter] by [longer] at; null over [PICKED_PIXELS_MAX]. */
+internal fun pickedSide(shorter: Int, longer: Int, px: Int): Int? =
+    if (shorter.toLong() * longer > PICKED_PIXELS_MAX) null else min(if (shorter <= px) longer else ((longer.toLong() * px + shorter - 1) / shorter).toInt(), LONGEST_PX)
 
 /** A panorama's longest side: 4096 x 1024 x 4 bytes is 16 MB at most. */
 internal const val LONGEST_PX = 4096
@@ -163,11 +165,7 @@ internal const val PICKED_PIXELS_MAX = 200_000_000L
  */
 @Composable
 internal actual fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
-    val scope = rememberCoroutineScope()
-    val reading by rememberUpdatedState(onReading)
-    val picked by rememberUpdatedState(onPicked)
-    val reads = remember(px, scope) { PhotoReads(px, { reading() }) { picture -> scope.launch { picked(picture) } } }
-    DisposableEffect(reads) { onDispose(reads::cancel) }
+    val reads = rememberPhotoReads(px, onReading, onPicked)
     return remember(reads) {
         {
             topController(keyRoot())?.takeIf { it !is PHPickerViewController }?.let { top ->
@@ -185,6 +183,17 @@ internal actual fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked
             }
         }
     }
+}
+
+/** [rememberPhotoPicker]'s reads, let go with the screen; apart from the picker, which a test binary has no window for. */
+@Composable
+internal fun rememberPhotoReads(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): PhotoReads {
+    val scope = rememberCoroutineScope()
+    val reading by rememberUpdatedState(onReading)
+    val picked by rememberUpdatedState(onPicked)
+    val reads = remember(px, scope) { PhotoReads(px, { reading() }) { picture -> scope.launch { picked(picture) } } }
+    DisposableEffect(reads) { onDispose(reads::cancel) }
+    return reads
 }
 
 /** The photos picked on one screen, read one at a time: a newer one lets the older go. All of it on the main thread but the read. */
