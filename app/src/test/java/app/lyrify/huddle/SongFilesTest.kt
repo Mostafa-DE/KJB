@@ -2923,7 +2923,8 @@ class SongFilesTest {
             val server = FakeFiles { 1_000L }
             val wren = Side("wren", server, listOf(juniper))
             val book = File(wren.root, "huddle-files.json").apply { writeText("{}") }
-            val files = wren.files(backgroundScope)
+            val unread = CompletableDeferred<Unit>()
+            val files = wren.files(backgroundScope, log = { if ("unreadable" in it) unread.complete(Unit) })
             wrenPhone.plug(files)
             val camp = Camp(campLink(wrenPhone), files, live, ticks = System::nanoTime, bootMs = ::boot).also(wrenPhone::plug)
             val (fileId, card) = sent(server, Random(223).nextBytes(200_000), backgroundScope)
@@ -2947,8 +2948,7 @@ class SongFilesTest {
             assertNotNull(juniperPhone.send(juniperPhone.state.first().friends.single().id, card.copy(file = checkNotNull(card.file).copy(campId = campId))))
             advanceTimeBy(Huddle.UNDO_MS + 1)
             assertTrue(wrenPhone.sync())
-            // Long enough for a fetch that does not wait to have ended.
-            withContext(Dispatchers.IO) { withTimeoutOrNull(500) { while (wren.phone.receives.isEmpty()) delay(5) } }
+            assertNotNull("the fetch asked for the book", withContext(Dispatchers.IO) { withTimeoutOrNull(10_000) { unread.await() } })
             assertTrue("nothing here yet", files.incoming.value.isEmpty())
             assertTrue(book.setReadable(true))
             withContext(Dispatchers.IO) { withTimeoutOrNull(10_000) { while (files.incoming.value[fileId]?.stage != FileStage.SAVED) delay(5) } }
@@ -8093,7 +8093,7 @@ class SongFilesTest {
         val dir = File(root, "received")
         val friends = FakeFriends(friends)
 
-        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000, lookMs: Long = 2_000, onDisk: (File) -> Boolean = File::isFile) = SongFiles(
+        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000, lookMs: Long = 2_000, log: (String) -> Unit = {}, onDisk: (File) -> Boolean = File::isFile) = SongFiles(
             this.friends,
             server,
             server,
@@ -8112,6 +8112,7 @@ class SongFilesTest {
             askMs = askMs,
             lookMs = lookMs,
             isFile = { onDisk(File(it)) },
+            log = log,
         )
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */
