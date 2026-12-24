@@ -53,7 +53,7 @@
     <string name="lib_move_down">Move down</string>
 
     <!-- A song's row -->
-    <string name="lib_after_dot">" · %1$s"</string>
+    <string name="lib_after_dot">\u0020· %1$s</string>
     <string name="lib_mark_synced">Synced lyrics</string>
     <string name="lib_mark_plain">Lyrics</string>
     <string name="lib_playing">Playing</string>
