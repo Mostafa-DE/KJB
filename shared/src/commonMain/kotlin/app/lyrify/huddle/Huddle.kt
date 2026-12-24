@@ -158,8 +158,12 @@ class Huddle(
      */
     private val nowSends = ConcurrentMap<String, Mutex>()
 
-    /** The newest now told ([listening]): a stop takes it back when there is none of yours to share. Under [nowLock]. */
+    /** The newest now made ([listening]), sent or not: when this playing began and last stopped. Under [nowLock]. */
     private var shown: Message.Now? = null
+
+    /** The newest now handed to the server for a friend: a stop takes it back when there is none of yours to share. */
+    @Volatile
+    private var sent: Message.Now? = null
 
     /**
      * The song your nows play and its cover's read, started once the song kept playing [COVER_AFTER_MS] ([listening]): a
@@ -446,7 +450,7 @@ class Huddle(
     suspend fun played(song: CardSong, at: Long, favourite: Boolean = false) {
         val now = clock()
         val state = now()
-        if (state.privateUntil?.let { now < it } == true) return
+        if (state.listensPrivately()) return
         val outs = state.friends.filter { it.sharePlays }.mapNotNull { outgoing(it, Message.Play(newId(MESSAGE_ID_BYTES), at, song, favourite), Kind.PLAY, notBefore = now) }
         // From the player, KJB in front or not (music mostly plays with the screen off): one without an answer is tried
         // again as a card is.
@@ -477,7 +481,7 @@ class Huddle(
             if (nows.load() != told) return@launch
             val now = clock()
             // Read outside the lock: a song read late (the library still being read) never holds up a newer now.
-            val yours = if (now().privateUntil?.let { now < it } == true) null else songOf()
+            val yours = if (now().listensPrivately()) null else songOf()
             // The song's cover, once read for it ([songCover]), waited for outside the lock.
             val read = yours?.takeIf { state == NowState.PLAYING }?.let { (song) -> nowLock.withLock { songCover?.takeIf { it.first == song } }?.second }
             val found = read?.let { withTimeoutOrNull(COVER_WAIT_MS) { it.await() } }
@@ -493,8 +497,12 @@ class Huddle(
                         lastPlayed = if (state == NowState.PLAYING) null else if (played) at else shown?.lastPlayed,
                         openCamp = openCamp(),
                     )
-                } ?: shown?.takeIf { it.state != NowState.STOPPED }?.copy(id = newId(MESSAGE_ID_BYTES), at = at, state = NowState.STOPPED, cover = null, playingSince = null, lastPlayed = null, openCamp = null)
-                    ?: return@launch
+                } ?: sent?.takeIf { it.state != NowState.STOPPED }?.copy(id = newId(MESSAGE_ID_BYTES), at = at, state = NowState.STOPPED, cover = null, playingSince = null, lastPlayed = null, openCamp = null)
+                if (next == null) {
+                    // A song made but never sent: the next one's playing did not begin with it.
+                    if (shown?.state != NowState.STOPPED) shown = null
+                    return@launch
+                }
                 shown = next
                 when {
                     next.state == NowState.STOPPED -> songCover = null
@@ -531,14 +539,26 @@ class Huddle(
                 delay(wait)
                 // A newer one replaces it.
                 if (nows.load() != told) return@launch
-                val unreached = now().friends.filter { it.sharePlays && it.id !in reached }
+                // The friends and whether you listen privately from one read: the one before could have been of a huddle.json
+                // that could not be read.
+                val kept = now()
+                if (yours != null && kept.listensPrivately()) {
+                    nowLock.withLock { if (shown?.id == message.id) shown = null }
+                    return@launch
+                }
+                val unreached = kept.friends.filter { it.sharePlays && it.id !in reached }
                 val answers = coroutineScope {
                     unreached.map { friend ->
                         async {
                             // Checked again once this friend's last send is through: they never get an older now after a newer one.
                             nowSends.getOrPutAtomic(friend.id) { Mutex() }.withLock {
+                                // Still shared with them once their last send is through.
+                                val shared = yours == null || now().sharesWith(friend.outBox)
                                 // The open Camp only to a friend whose KJB can join it (ss1): a KJB before 4.4 shows no Join it cannot use.
-                                if (nows.load() == told) outgoing(friend, if (friend.level >= Messages.CAMP_LEVEL) message else message.copy(openCamp = null), Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } else null
+                                if (shared && nows.load() == told) outgoing(friend, if (friend.level >= Messages.CAMP_LEVEL) message else message.copy(openCamp = null), Kind.NOW, notBefore = clock())?.let {
+                                    sent = message
+                                    sendTo(it.box, Kind.NOW, it.data, wake = null)
+                                } else null
                             }
                         }
                     }.awaitAll()
@@ -965,6 +985,11 @@ class Huddle(
         return answer
     }
 
+    private fun HuddleState.listensPrivately(): Boolean = privateUntil?.let { clock() < it } == true
+
+    /** Whether what you play goes to the friend at [box]. */
+    private fun HuddleState.sharesWith(box: String): Boolean = !listensPrivately() && friends.any { it.sharePlays && it.outBox == box }
+
     /** [message] sealed for [friend]'s mailbox, bound to it; null when the friend's key is not readable. */
     private fun outgoing(friend: Friend, message: Message, kind: Kind, notBefore: Long): Outgoing? {
         val key = HuddleCrypto.decode(friend.outKey) ?: return null
@@ -1134,12 +1159,15 @@ class Huddle(
         val state = now()
         val outbox = state.outbox
         // A play still waiting goes only while you share with that friend and do not listen privately.
-        val private = state.privateUntil?.let { now < it } == true
-        val sharing = state.friends.filter { it.sharePlays }.mapTo(HashSet()) { it.outBox }
-        val gone = outbox.filter { now - it.at > keptMs(it.kind) || (it.kind == Kind.PLAY && (private || it.box !in sharing)) }.mapTo(HashSet()) { it.id }
+        val gone = outbox.filter { now - it.at > keptMs(it.kind) || (it.kind == Kind.PLAY && !state.sharesWith(it.box)) }.mapTo(HashSet()) { it.id }
         var answered = true
         val posted = HashSet<String>()
         for (out in outbox.filter { it.id !in gone && it.notBefore <= now }) {
+            // Asked again as each goes: the sends before it can take a while.
+            if (out.kind == Kind.PLAY && !now().sharesWith(out.box)) {
+                gone += out.id
+                continue
+            }
             // A card wakes the friend's phone (spec 4); a play, a profile or a goodbye never does.
             val wake = if (out.kind == Kind.CARD) state.friends.firstOrNull { it.outBox == out.box }?.push else null
             when (sendTo(out.box, out.kind, out.data, wake)) {
