@@ -191,12 +191,12 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     }.value
 }
 
-/** Whether Library shows [tab] now: the Books tab only while the library holds a book. */
-fun libraryTabShows(tab: LibraryTab, library: Library?): Boolean = tab != LibraryTab.BOOKS || library?.books?.isNotEmpty() == true
+/** Whether Library shows [tab] now: the Books tab only on a phone with [books], while the library holds one. */
+fun libraryTabShows(tab: LibraryTab, library: Library?, books: Boolean): Boolean = tab != LibraryTab.BOOKS || books && library?.books?.isNotEmpty() == true
 
 /** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books only with a book, on a phone with [books]); Songs at least. */
 fun shownLibraryTabs(settings: LibrarySettings, library: Library?, books: Boolean): List<LibraryTab> =
-    settings.tabs.filter { it.shown && (books || it.tab != LibraryTab.BOOKS) && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
+    settings.tabs.filter { it.shown && libraryTabShows(it.tab, library, books) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
 
 /**
  * Playlists, the second tab, at its root: the same list as Library's Playlists tab ([PlaylistsTab]) and the same "⋯",
