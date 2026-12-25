@@ -416,7 +416,7 @@ class HuddleHostTest {
         runCatching { compose.waitUntil(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
         inTime("the stored asked mark") { Lyrify.settings(activity).settings.first { it.nav.huddleNotificationsAsked } }
-        runCatching { compose.waitUntil(5_000) { holdCancelled } }
+        runCatching { compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); holdCancelled } }
         assertTrue("the hold ends as the stored mark restarts the ask's effect, not by its 10 s", holdCancelled)
     }
 
