@@ -89,6 +89,8 @@ class SlotEngineTest {
         override fun play(slot: Int, atNodeFrame: Long?): Long {
             calls += "play $slot ${atNodeFrame?.let { "at node $it" } ?: "now"}"
             running = !refuses
+            // As AvNodeGraph.lastRender: none till the next one runs. The one before, stamped ahead, would read as this play's.
+            if (stampAheadMs > 0) renders -= slot
             on += slot
             return (atNodeFrame ?: (nodeNow + startFrames)).also { starts[slot] = it }
         }
