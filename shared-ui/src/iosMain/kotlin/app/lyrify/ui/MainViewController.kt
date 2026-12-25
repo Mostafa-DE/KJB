@@ -56,7 +56,14 @@ import platform.UIKit.UIViewController
  * KJB's one Compose root on the iPhone: [content] under a live LocalToasts ([KjbRoot]), as setKjbContent on Android.
  * AndroidChromeTest's root rule keeps the raw root APIs to this file and Android's.
  */
-internal fun kjbViewController(content: @Composable () -> Unit): UIViewController = ComposeUIViewController { KjbRoot(content) }
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+internal fun kjbViewController(content: @Composable () -> Unit): UIViewController {
+    if ("-KJBDragFlags" in platform.Foundation.NSProcessInfo.processInfo.arguments) {
+        androidx.compose.foundation.ComposeFoundationFlags.isDraggableVelocityTrackerFixEnabled = false
+        androidx.compose.foundation.ComposeFoundationFlags.isDragNodeOffsetDoubleCountingFixEnabled = false
+    }
+    return ComposeUIViewController { KjbRoot(content) }
+}
 
 /** What [kjbViewController] shows; PlatformUiIosTest composes it alone, as an iPhone test cannot draw a controller. */
 @Composable

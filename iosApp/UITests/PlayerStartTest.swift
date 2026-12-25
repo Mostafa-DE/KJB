@@ -85,10 +85,64 @@ final class PlayerStartTest: XCTestCase {
         shoot("U3h a book's speed")
     }
 
+    func testPullsA() throws { try pulls("old", ["-KJBOldSpeed"]) }
+    func testPullsB() throws { try pulls("new", []) }
+    func testPullsC() throws { try pulls("new, Compose's two drag flags off", ["-KJBDragFlags"]) }
+
+    private func pulls(_ name: String, _ words: [String]) throws {
+        let app = try launched(with: [:], words)
+        openPlayer(app)
+        let close = app.buttons["Close the player"]
+        XCTAssertTrue(close.waitForExistence(timeout: 30))
+        sleep(1)
+        let chevron = close.frame
+        let screen = app.frame
+        let playOn = app.buttons["Play on"]
+        var lines: [String] = []
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        func note(_ line: String) {
+            lines.append(line)
+            print("PULLS \(name) | \(line)")
+        }
+        func menu(_ what: String, _ pull: (CGPoint, CGPoint) -> Void) {
+            at(screen.maxX - chevron.midX, chevron.midY).tap()
+            guard playOn.waitForExistence(timeout: 20) else { return note("\(what): NO MENU") }
+            sleep(1)
+            let tile = speed("Speed", app).frame
+            let share = speed("Share", app).frame
+            // The handle, by the tiles under it: 98 points over Share.
+            pull(CGPoint(x: tile.midX, y: tile.midY), CGPoint(x: screen.midX, y: share.minY - 98))
+            sleep(2)
+            let there = playOn.exists
+            note("\(what): \(there ? "STILL OPEN, Speed at \(Int(speed("Speed", app).frame.midY)), was \(Int(tile.midY))" : "closed")")
+            shoot("PROBE \(name) \(what)")
+            if there {
+                app.buttons["Close sheet"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+                if !playOn.waitForNonExistence(timeout: 10) { note("\(what): a tap over the sheet did NOT close it") }
+            }
+            sleep(1)
+        }
+        func drag(_ from: CGPoint, _ by: CGFloat, _ velocity: CGFloat, hold: TimeInterval = 0) {
+            at(from.x, from.y).press(forDuration: 0.1, thenDragTo: at(from.x, from.y + by), withVelocity: XCUIGestureVelocity(velocity), thenHoldForDuration: hold)
+        }
+        menu("Speed, as the launch test") { tile, _ in at(tile.x, tile.y).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))) }
+        menu("Speed, 120 points at 1500") { tile, _ in drag(tile, 120, 1500) }
+        menu("Speed, 120 points at 500, held 0.5 s") { tile, _ in drag(tile, 120, 500, hold: 0.5) }
+        menu("handle, 190 points at 500") { _, handle in drag(handle, 190, 500) }
+        menu("handle, 120 points at 1500") { _, handle in drag(handle, 120, 1500) }
+        menu("handle, 350 points at 500, held 0.5 s") { _, handle in drag(handle, 350, 500, hold: 0.5) }
+        menu("a tap on Close sheet") { _, _ in app.buttons["Close sheet"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap() }
+        drag(CGPoint(x: screen.midX, y: screen.height * 0.3), 150, 1500)
+        sleep(2)
+        note("the player, 150 points at 1500: \(close.exists && close.isHittable ? "STILL OPEN" : "closed")")
+        shoot("PROBE \(name) player")
+        XCTFail("PULLS \(name)\n" + lines.joined(separator: "\n"))
+    }
+
     /// KJB launched past Welcome over one song in its folder, with one queue of it played from [source] (none without), and [stored] in its datastore folder.
-    private func launched(with stored: [String: String], from source: String? = #"{"kind":"SONGS","key":"songs","name":""}"#) throws -> XCUIApplication {
+    private func launched(with stored: [String: String], from source: String? = #"{"kind":"SONGS","key":"songs","name":""}"#, _ words: [String] = []) throws -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-KJBHuddleOffline", folder]
+        app.launchArguments = ["-KJBHuddleOffline", folder] + words
         let kept = try container()
         addTeardownBlock {
             app.terminate()
