@@ -852,7 +852,7 @@ class HuddleHostTest {
 
     @Test
     fun aFriendsSongNotHereIsOfferedOnEachOfItsPlacesExactlyWhereThePhoneHasSongFiles() {
-        // The iPhone has none till U2h-b (U3h): no ask, no fetch and no words of one, nor room or a tap for it.
+        // A phone without them: no ask, no fetch and no words of one, nor room or a tap for it.
         val near = wren.copy(level = Messages.FILE_LEVEL)
         val now = System.currentTimeMillis()
         val card = Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard)))

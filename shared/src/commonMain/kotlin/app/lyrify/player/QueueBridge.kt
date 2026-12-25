@@ -473,6 +473,9 @@ class PlayTracker(private val events: PlayEvents, private val wall: () -> Long) 
     private var play: Play? = null
     private var lastId: Long = 0
 
+    /** No play is under way: the last one ended, or none began. */
+    val idle: Boolean get() = play == null
+
     /**
      * [song] starts at [positionMs], begun as [start] says; the play before ends as [ended] says ([end]), left at
      * [leftAtMs] when given: where its crossfade began.

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.Received
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -110,8 +111,11 @@ class ComponentsIosTest {
         assertEquals(FriendColors[5], friendColor("f1"))
         assertEquals(FriendColors[4], friendColor("out-f1"))
         val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        val graph = object : UiGraph by IosUiGraph {
+            override val songFiles = NoSongFiles
+        }
         setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
                 LyrifyTheme { KeptPostcard(Received("m1", "f1", 5, Card(CardKind.SONG, listOf(lantern))), "Wren", friendColor("f1"), matcher = null, tilt = 0f, onOpen = {}, onPlay = {}) }
             }
         }

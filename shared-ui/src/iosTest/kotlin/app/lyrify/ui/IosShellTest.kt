@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +90,6 @@ import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
-import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.SocketEvents
 import app.lyrify.huddle.SocketLink
@@ -220,7 +220,8 @@ class IosShellTest {
         // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on. Changed on purpose (U4c):
         // Play on has Apple's picker.
         // Changed on purpose (U4c): a song's sheets and New playlist are on. Changed on purpose (U4e): Tools has its rows.
-        assertEquals(listOf("huddle", "photos", "player", "songSheets", "books", "newPlaylists", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // Changed on purpose (U2h-b): friends' song files are on.
+        assertEquals(listOf("huddle", "photos", "songFiles", "player", "songSheets", "books", "newPlaylists", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -234,11 +235,6 @@ class IosShellTest {
         }
         waitFor(hasText("Add a photo"))
     }
-
-    /** The day the iPhone's song files are real, so is the flag its Settings' rows for them go by (SettingsPageTest). */
-    @Test
-    fun theFlagForSongFilesIsOnExactlyWhereTheIphoneHasSongFiles() =
-        assertEquals(IosUiGraph.songFiles !== NoSongFiles, IosUiGraph.features.songFiles)
 
     @Test
     fun theIphoneTakesHuddleAndItsCampFromItsGraph() {
@@ -254,6 +250,8 @@ class IosShellTest {
             assertSame(made.history, IosUiGraph.campLog)
             assertSame(made.unmetered, IosUiGraph.unmetered)
             assertSame(made.matcher, IosUiGraph.cardMatcher)
+            assertSame(made.files, IosUiGraph.songFiles)
+            assertFalse(IosUiGraph.songFiles.playsArriving, "the screens say an iPhone plays a song still coming")
         } finally {
             runBlocking { IosHuddleGraph.close() }
             FileSystem.SYSTEM.deleteRecursively(folder)
@@ -1111,32 +1109,36 @@ class IosShellTest {
     }
 
     @Test
-    fun theIphoneHasNoSongFilesYetSoAFriendsSongNotHereOffersNothingAndTheirSwitchBringsTheButton() = runComposeUiTest {
-        // u-plan.md D4: the iPhone's song files go nowhere until U2h-b, whose switch is all the button waits for. Changed on
-        // purpose (U2h-a): its Huddle and Camp are read now, so no longer fail; (U3h) its matcher is made, so a song is known
-        // not to be here, and nothing is offered for it, where a tap said Huddle can't be reached.
+    fun aFriendsSongNotHereIsAskedForFromTheirPhoneAndATapHuddleCantSendSaysSo() = runComposeUiTest {
+        // Changed on purpose (U2h-b): the iPhone's song files are real, so the button is there with no switch turned by the test.
+        val reached = MutableStateFlow(false)
+        val graph = OfflineGraph(
+            { request -> if (reached.value && request.url.endsWith("/messages/send")) HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray()) else HttpAnswer.Unsent },
+            HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"),
+        )
         val toasts = ToastState()
-        val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = 2)
-        var graph by mutableStateOf<UiGraph>(offline)
-        setContent {
-            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
-                LyrifyTheme {
-                    FriendSongButton(wren, CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000), PeekOffer.Missing, CopyState.Offer, onPlay = {})
+        try {
+            setContent {
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
+                    val wants by graph.songFiles.wants.collectAsState()
+                    LyrifyTheme { FriendSongButton(wren, tide, PeekOffer.Missing, copyState(wren, tide, wants, emptyList()), onPlay = {}) }
                 }
             }
+            waitFor(hasText("Get Wren's copy"))
+            onNodeWithText("Get Wren's copy").performClick()
+            // The wait ends in an assertion.
+            runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
+            assertEquals("Couldn't reach Huddle. Check your connection and try again.", toasts.current?.toast?.text)
+            // No ToastSlot here takes it off, and the button takes no tap while it stands.
+            runOnUiThread { toasts.current?.dismiss() }
+            waitUntil(timeoutMillis = 5_000) { toasts.current == null }
+            waitForIdle()
+            reached.value = true
+            onNodeWithText("Get Wren's copy").performClick()
+            waitFor(hasText("Asked Wren"))
+        } finally {
+            graph.close()
         }
-        waitForIdle()
-        onNodeWithText("Get Wren's copy").assertDoesNotExist()
-        runOnUiThread {
-            graph = object : UiGraph by offline {
-                override val features = offline.features.copy(songFiles = true)
-            }
-        }
-        waitForIdle()
-        onNodeWithText("Get Wren's copy").performClick()
-        // The wait ends in an assertion.
-        runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
-        assertEquals("Couldn't reach Huddle. Check your connection and try again.", toasts.current?.toast?.text)
     }
 
     @Test
@@ -1390,7 +1392,7 @@ class IosShellTest {
 
     @Test
     fun aFriendsMenuAndSheetOfferNoCampNoSongToSendAndNoJoinAndTheirSongPlays() = runComposeUiTest {
-        // U2h-a council r1 J: the iPhone has no Camp or song files yet, so neither of a friend's sheets offers them.
+        // U2h-a council r1 J: the iPhone has no Camp or song picker yet, so neither of a friend's sheets offers them.
         // Changed on purpose (U2h-b): Wren's Camp is open to join, so its row and Join would show but for the Camp's switch.
         // Changed on purpose (U3h): Tide Line is here and the iPhone has its player, so it plays.
         val here = Song(SongRef("/music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "music/", null, null, 4_000_000, "audio/mpeg")
@@ -1711,6 +1713,8 @@ internal class OfflineGraph(
     override val camp get() = made.camp
 
     override val campLog get() = made.history
+
+    override val songFiles get() = made.files
 
     override val unmetered get() = made.unmetered
 

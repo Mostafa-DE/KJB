@@ -33,8 +33,10 @@ import app.lyrify.player.Speed
 import app.lyrify.player.fixture
 import app.lyrify.player.longSong
 import app.lyrify.player.mainUntil
+import app.lyrify.player.wav
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.IosSettings
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
@@ -268,9 +270,9 @@ class HuddleGraphIosTest {
     /** iOS ending the time it gave last. */
     private var expire: () -> Unit = {}
 
-    private fun library(home: Path = folder): IosLibraryGraph {
+    private fun library(home: Path = folder, settings: Settings = Settings()): IosLibraryGraph {
         FileSystem.SYSTEM.createDirectories(home / "Documents")
-        return IosLibraryGraph(home / "Documents", { _, song, _ -> TagsRead.Read(song) }, flowOf(Settings())).also { libraries += it }
+        return IosLibraryGraph(home / "Documents", { _, song, _ -> TagsRead.Read(song) }, flowOf(settings)).also { libraries += it }
     }
 
     private fun graph(
@@ -1769,9 +1771,9 @@ class HuddleGraphIosTest {
     }
 
     /** A library of [file] alone, by default no song's bytes, called [name], and its song. */
-    private suspend fun lantern(file: ByteArray = audio(100), name: String = "Paper Lantern.mp3"): Pair<IosLibraryGraph, SongRef> {
+    private suspend fun lantern(file: ByteArray = audio(100), name: String = "Paper Lantern.mp3", settings: Settings = Settings()): Pair<IosLibraryGraph, SongRef> {
         befriend()
-        val library = library()
+        val library = library(settings = settings)
         FileSystem.SYSTEM.write(folder / "Documents" / name) { write(file) }
         library.repository.refresh()
         return library to song(library).ref
@@ -1809,6 +1811,107 @@ class HuddleGraphIosTest {
         plays(3, song, began + 120_000, 0)
         plays(3, song, began + 120_000, SharedPlays.SHARE_AFTER_MS)
         assertFalse(mainUntil(2.seconds) { told.value != before }, "told though you stopped sharing: ${told.value}")
+    }
+
+    /**
+     * Wren in Kit's Camp on [song], of the audio [hash], heard from [path] once [bring] did its part; then Wren listens on
+     * their own and the Camp goes on to another song. [then] has the player: nothing is rendered from there on.
+     */
+    private suspend fun onTheirOwn(
+        library: IosLibraryGraph,
+        song: CardSong,
+        hash: String,
+        path: String,
+        http: HttpPort = kits(),
+        bring: suspend (made: IosHuddleGraph, host: Friend, campId: String) -> Unit = { _, _, _ -> },
+        then: (IosPlayerGraph) -> Unit,
+    ) {
+        val host = kit.copy(level = Messages.LEVEL)
+        befriend(friends = listOf(host))
+        val made = launch(started = true, http = clocked(http), library = library)
+        val output = OfflineOutput()
+        val player = player(made, emptyList(), output)
+        try {
+            // Off the main thread, as Huddle's own: the Camp asks the player there.
+            suspend fun said(what: String, work: suspend (at: Long) -> Unit) {
+                val done = CoroutineScope(Dispatchers.Default).async { work(Clock.System.now().toEpochMilliseconds()) }
+                assertTrue(mainUntil(20.seconds, each = { output.render() }) { done.isCompleted }, "no answer to $what")
+                done.await()
+            }
+            val campId = "k".repeat(22)
+            fun state(at: Long, seq: Long, song: CardSong, hash: String) = Message.CampState(
+                "state-$seq", at, campId, seq, serverMs = at, positionMs = 0, playing = true, song = song, hash = hash, membersKeep = false,
+                members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren")), join = CampJoin.FREE,
+            )
+            said("the invite") { made.camp.received(host, Message.CampSignal("invite", it, campId, CampSignalType.INVITE, song = song, startedAt = it, join = CampJoin.FREE)) }
+            said("the join") { assertTrue(made.camp.join(campId), "${made.camp.view.value}") }
+            said("its song") { made.camp.received(host, state(it, 1, song, hash)) }
+            said("its song's file") { bring(made, host, campId) }
+            assertTrue(mainUntil(30.seconds, each = { output.render() }) { player.playing.value && !player.engine.campHolding }, "not heard: ${made.camp.view.value}, ${made.files.incoming.value}")
+            assertEquals(path, player.core.book.value.current?.current?.song?.path)
+            assertTrue(path in made.files.arriving.value, "its tags are kept")
+            assertTrue(mainUntil(each = { output.render() }) { nows.lastOrNull()?.song?.title == song.title }, "Kit is not told of the Camp's song: ${told.value}")
+
+            said("Listen on my own") { assertTrue(made.camp.stepOut(StepOut.OWN)) }
+            player.core.ownCopy()
+            said("the Camp's next song") { made.camp.received(host, state(it, 2, CardSong("Copper Ferry", "Rook", null, 200_000), "h-ferry")) }
+            assertEquals("h-ferry" to null, made.camp.view.value.state?.hash to made.camp.playingSong(path), "the Camp itself names it no more")
+            assertTrue(player.engine.playWhenReady, "it plays on")
+            then(player)
+        } finally {
+            // Closed after the test, also a failed one.
+            this.output = output
+            this.player = player
+        }
+    }
+
+    /** A tone of a minute at [at]. */
+    private fun minute(at: Path) = wav(at, 8_000, List(60 * 8_000) { if (it % 20 < 10) 0.2 else -0.2 })
+
+    // Changed on purpose (council, units 4 and 5): only a song's arriving address is told by the tags kept of it; a saved one is the library's.
+    @Test
+    fun `Kit is told nothing of a song hidden here that a Camp played once you listen on your own and the Camp moved on`() = runBlocking {
+        val saved = SongRef("kjb-docs:/Tide Line.wav")
+        val library = library(settings = Settings(library = LibrarySettings(hiddenSongs = listOf(saved))))
+        minute(folder / "Documents" / "Tide Line.wav")
+        library.repository.refresh()
+        val read = withTimeout(10.seconds) { library.repository.state.first { (it as? LibraryState.Ready)?.library?.resolver?.find(saved) != null } as LibraryState.Ready }.library
+        assertNull(read.song(saved.path), "hidden")
+        val tide = CardSong("Tide Line", "Rook", null, 60_000)
+        val row = IncomingFile(FILE, kit.id, tide, SongFile("h-tide", "wav", FILE, "kjb-huddle.test", 4, 1, 4_000_000_000_000), FileStage.SAVED, at = Clock.System.now().toEpochMilliseconds(), saved = saved.path)
+        FileSystem.SYSTEM.createDirectories(folder / "huddle")
+        FileSystem.SYSTEM.write(folder / "huddle" / "huddle-files.json") { writeUtf8("""{"incoming":[${Json.encodeToString(IncomingFile.serializer(), row)}]}""") }
+        onTheirOwn(library, tide, "h-tide", saved.path) { player ->
+            player.seekTo(1_000)
+            assertEquals(1_000L, player.engine.positionMs)
+            // Kit saw the Camp's song: it stops there, and nothing more comes of it.
+            assertTrue(mainUntil { nows.last().state == NowState.STOPPED }, "Kit heard ${told.value}")
+            assertFalse(mainUntil(2.seconds) { nows.last().state != NowState.STOPPED }, "Kit heard ${told.value}")
+        }
+    }
+
+    @Test
+    fun `Kit is told of a song only the Camp brought also once you listen on your own and the Camp moved on`() = runBlocking {
+        val library = library()
+        minute(folder / "lantern.wav")
+        val (file, sealed) = friendsFile(FileSystem.SYSTEM.read(folder / "lantern.wav") { readByteArray() }, "wav")
+        val songs = SongServer(file.size, listOf(sealed))
+        val mail = kits()
+        val lantern = CardSong("Paper Lantern", "Rook", null, 60_000)
+        onTheirOwn(
+            library, lantern, file.hash, "kjbfile://$FILE",
+            http = { request -> if (request.url.endsWith("/messages/send")) mail.exchange(request) else songs.exchange(request) },
+            bring = { made, host, campId ->
+                val card = Message.Share("card", Clock.System.now().toEpochMilliseconds(), Card(CardKind.SONG, listOf(lantern), file = file.copy(campId = campId)))
+                made.files.received(host, card)
+                made.camp.received(host, card)
+            },
+        ) { player ->
+            player.seekTo(1_000)
+            assertEquals(1_000L, player.engine.positionMs)
+            assertTrue(mainUntil { nows.last().positionMs == 1_000L }, "Kit heard ${told.value}")
+            assertEquals("Paper Lantern" to NowState.PLAYING, nows.last().let { it.song.title to it.state })
+        }
     }
 
     @Test

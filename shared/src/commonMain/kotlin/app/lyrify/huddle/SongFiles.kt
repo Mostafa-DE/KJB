@@ -156,7 +156,7 @@ interface FileServer {
 }
 
 /**
- * A friend's song file as the screens ask for it: [SongFiles], or [NoSongFiles] on the iPhone until U2h plugs its own in.
+ * A friend's song file as the screens ask for it: [SongFiles], or [NoSongFiles] in a test.
  * It grows with the screens that read it (U2c part 2).
  */
 interface SongFilesPort {

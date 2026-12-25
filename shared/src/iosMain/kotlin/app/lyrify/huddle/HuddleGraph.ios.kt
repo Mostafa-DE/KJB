@@ -301,7 +301,8 @@ class IosHuddleGraph(
         // that tells the pause, its last sound out ([playing]) or not.
         val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
         val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
-            huddle.sharedSong(path, library.repository.state, favourites, inCamp = { camp.playingSong(path) })
+            // As Android's ReceivedFiles.song: never a saved song's tags, as the library may hide it.
+            huddle.sharedSong(path, library.repository.state, favourites, arriving = { if (path.startsWith("$SONG_FILE_SCHEME://")) received(path) else null }, inCamp = { camp.playingSong(path) })
         }
         if (share != null) {
             finishParts()

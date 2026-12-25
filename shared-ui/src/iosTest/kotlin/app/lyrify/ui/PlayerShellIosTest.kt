@@ -590,20 +590,19 @@ class PlayerShellIosTest {
     }
 
     @Test
-    fun aFriendsSongThatIsNotHereOffersNothingInTheShellTillTheIphoneHasSongFiles() = runComposeUiTest {
+    fun aFriendsSongThatIsNotHereOffersTheirCopyInTheShellAndNothingWithoutSongFiles() = runComposeUiTest {
         val wren = IosShellTest.wren
         val reef = FriendPlay(wren.id, Clock.System.now().toEpochMilliseconds(), IosShellTest.tide.copy(title = "Made-up Reef"))
         // With them first: the song is known not to be here by then.
-        features = { it.copy(songFiles = true) }
         show(graph(HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(reef))))
         tap(hasContentDescription("Wren, played", substring = true) and hasClickAction() and onScreen)
         waitFor(hasText("Get Wren's copy") and onScreen)
-        runOnUiThread { features = { it } }
+        runOnUiThread { features = { it.copy(songFiles = false) } }
         settle()
         assertTrue(words().any { "Made-up Reef" in it })
         onNode(hasText("Get Wren's copy")).assertDoesNotExist()
         runOnUiThread {
-            features = { it.copy(songFiles = true) }
+            features = { it }
             launch++
         }
         waitForIdle()
@@ -611,7 +610,7 @@ class PlayerShellIosTest {
         runOnUiThread { nav().open(Page.HuddlePlays(wren.id)) }
         val row = hasContentDescription("Made-up Reef", substring = true) and onScreen
         waitFor(row and hasContentDescription("Get Wren's copy", substring = true) and hasClickAction())
-        runOnUiThread { features = { it } }
+        runOnUiThread { features = { it.copy(songFiles = false) } }
         settle()
         onNode(row and !hasClickAction() and !hasContentDescription("Get Wren's copy", substring = true)).assertExists()
     }
