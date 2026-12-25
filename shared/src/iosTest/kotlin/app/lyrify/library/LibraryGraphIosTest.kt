@@ -5,6 +5,7 @@ package app.lyrify.library
 import app.lyrify.NormalForm
 import app.lyrify.books.BookMarks
 import app.lyrify.books.IosBooks
+import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.normalize
 import app.lyrify.player.fixture
@@ -61,6 +62,7 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
 
@@ -68,12 +70,21 @@ import kotlin.time.measureTimedValue
 class LibraryGraphIosTest {
     private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-library-${Random.nextLong().toULong()}").also { FileSystem.SYSTEM.createDirectories(it) }
     private val read = mutableListOf<String>()
-    private val graph = IosLibraryGraph(folder, { path, song, _ -> TagsRead.Read(song).also { read += path.name } }, flowOf(Settings()))
+    private val lock = SynchronizedObject()
+    private var nextLook = IosLibraryGraph.NEXT_LOOK
+    private var asRead: (Song) -> Unit = {}
+    private val lazyGraph = lazy {
+        IosLibraryGraph(folder, { path, song, _ ->
+            asRead(song)
+            TagsRead.Read(song).also { synchronized(lock) { read += path.name } }
+        }, flowOf(Settings()), nextLook = nextLook)
+    }
+    private val graph by lazyGraph
     private val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags"
 
     @AfterTest
     fun close() = runBlocking {
-        graph.close()
+        if (lazyGraph.isInitialized()) graph.close()
         FileSystem.SYSTEM.deleteRecursively(folder)
     }
 
@@ -109,6 +120,8 @@ class LibraryGraphIosTest {
 
     @Test
     fun `a song added in the Files app is listed when KJB comes back to the front and only its tags are read`() = runBlocking {
+        // Without the graph's own looks, so only the front can find each song.
+        nextLook = Duration.INFINITE
         titles(0)
         write("Tide Bell.mp3")
         assertEquals(listOf("Tide Bell"), titlesInFront(1))
@@ -119,8 +132,37 @@ class LibraryGraphIosTest {
     }
 
     @Test
+    fun `a song still being copied and the next one are listed whole while KJB stays in front`() = runBlocking {
+        // The rest comes while the first part is being read, and is told to nobody: only the graph's own next look can find it.
+        asRead = { song ->
+            if (song.sizeBytes == 10L) {
+                write("Tide Bell.mp3", ByteArray(20))
+                write("Paper Lantern.mp3")
+            }
+        }
+        write("Tide Bell.mp3", ByteArray(10))
+        assertEquals(listOf("Paper Lantern", "Tide Bell"), titles(2))
+        assertEquals(listOf("Paper Lantern.mp3", "Tide Bell.mp3", "Tide Bell.mp3"), read.sorted())
+        assertEquals(20L, (graph.repository.state.value as LibraryState.Ready).library.all.single { it.title == "Tide Bell" }.sizeBytes)
+    }
+
+    @Test
+    fun `a song nothing tells of is listed once a look is asked for`() = runBlocking {
+        nextLook = Duration.INFINITE
+        titles(0)
+        write("Tide Bell.mp3")
+        assertNull(withTimeoutOrNull(1.seconds) { titles(1) })
+
+        graph.repository.look()
+        assertEquals(listOf("Tide Bell"), titles(1))
+    }
+
+    @Test
     fun `KJB's songs are in the app's Documents folder`() {
-        assertTrue(IosLibraryGraph.documents().toString().endsWith("/Documents"), IosLibraryGraph.documents().toString())
+        val phones = IosLibraryGraph.documents(IosHuddleGraph.kjbFolder())
+        assertTrue(phones.toString().endsWith("/Documents") && !phones.toString().startsWith(IosHuddleGraph.kjbFolder().toString()), phones.toString())
+        assertEquals(phones, IosLibraryGraph.documents())
+        assertEquals(folder / "Documents", IosLibraryGraph.documents(folder), "a test's own")
     }
 
     private fun closeBooks() {
@@ -225,16 +267,16 @@ class LibraryGraphIosTest {
     }
 
     @Test
-    fun `a broken file is not read and lists by its name`() {
+    fun `a broken file is not read and lists by its name and an empty one is left out`() {
+        // No song till it has bytes (FolderSource): never asked for its tags.
         write("empty.mp3", ByteArray(0))
         write("cut.m4a", bytes(tagged / "northbound-tide.m4a").copyOf(2_000))
         write("noise.flac", Random(2).nextBytes(20_000))
         val read = mutableListOf<TagsRead>()
-        val lock = SynchronizedObject()
         val listed = songs { path, song, limitMs -> AvTagReader().read(path, song, limitMs).also { synchronized(lock) { read += it } } }
 
-        assertEquals(listOf("cut", "empty", "noise"), listed.map { it.title })
-        assertEquals(List<TagsRead>(3) { TagsRead.Unreadable }, read)
+        assertEquals(listOf("cut", "noise"), listed.map { it.title })
+        assertEquals(List<TagsRead>(2) { TagsRead.Unreadable }, read)
     }
 
     @Test
@@ -308,7 +350,6 @@ class LibraryGraphIosTest {
     @Test
     fun `forty files that hang hold the songs back for seconds and are let go`() {
         val never = Never()
-        val lock = SynchronizedObject()
         val asked = mutableListOf<AVURLAsset>()
         repeat(40) { write("hangs-$it.mp3") }
         // Read first, with the two seconds a run's first file may need.

@@ -25,8 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -424,15 +422,6 @@ fun DuplicatesScreen(contentPadding: PaddingValues, toasts: ToastState) {
             },
         )
     }
-}
-
-/** A state in the middle of a page, scrolling when the phone's text is large. */
-@Composable
-internal fun CenteredState(contentPadding: PaddingValues, content: @Composable () -> Unit) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()),
-    ) { content() }
 }
 
 /** The AI's ring, filling as files are looked at, "Scanning 412/1,358" and Cancel. */

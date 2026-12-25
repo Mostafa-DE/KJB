@@ -101,7 +101,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 // The top of the player: the cover with its swipe and its Lyrics chip, the title and links under it, and the cover's glow
-// behind them. PlayerView (PlayerScreen.kt in :app) lays them out; the swipe's rules are PlayerRules.kt's.
+// behind them. PlayerView (PlayerScreen.kt) lays them out; the swipe's rules are PlayerRules.kt's.
 
 /**
  * Behind the top of the player: the cover blurred into a glow that fades into the page by 60% of the height, one

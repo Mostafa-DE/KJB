@@ -45,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -89,15 +88,6 @@ import kotlinx.coroutines.withContext
 // lyrics (the words as Share's "As text" has them). The text is a platform TextView: Compose's text menu (foundation
 // 1.12) has no Share, and an item of KJB's own there is not handed the words selected. KJB translates nothing itself
 // and nothing goes online. Lyrics text is never logged.
-
-/**
- * A synced line held to select its words ([SyncedLyrics]): its index, how far from the top its words showed (px), and
- * where the finger held (px in the lines' frame), null for TalkBack's hold, which has no finger.
- */
-internal data class HeldLine(val line: Int, val top: Int, val finger: Offset?)
-
-/** Quote's [words] with the song they are from: its file ([path], the cover), [title] and [artist]. */
-data class Quote(val words: String, val path: String, val title: String, val artist: String?)
 
 /**
  * [lines] of the song [ui] plays as one selectable text in a scroll of its own, drawn with [style] and [align] and [gap]
@@ -152,7 +142,7 @@ internal fun SelectableLyrics(
             withContext(NonCancellable) {
                 val all = lyricsTextOf(context, path, title, artist, entry)
                 if (all == null) {
-                    toasts.say(resources, Shared.NoLyrics)
+                    toasts.say(Shared.NoLyrics)
                 } else {
                     copy(context.applicationContext, resources.getString(R.string.lyrics_copy_all), all)
                     // Android 13 and later show their own note when something is copied.
@@ -296,7 +286,6 @@ private const val KJB_ITEMS_ORDER = 50
 @Composable
 internal fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val layer = rememberGraphicsLayer()
@@ -304,10 +293,11 @@ internal fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) {
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
+        room = false,
         footer = {
             LyrifyButton(
                 stringResource(R.string.insights_share),
-                onClick = { scope.launch { toasts.say(resources, sharePicture(context, layer, "quote", quote.title)) } },
+                onClick = { scope.launch { toasts.say(sharePicture(context, layer, "quote", quote.title)) } },
                 Modifier.fillMaxWidth(),
                 icon = R.drawable.ic_share,
             )

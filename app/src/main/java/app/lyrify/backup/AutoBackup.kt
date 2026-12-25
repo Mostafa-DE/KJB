@@ -45,7 +45,7 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsSerializer
 import app.lyrify.library.PlaylistsState
-import app.lyrify.library.search.RecentSearchesStore
+import app.lyrify.library.search.RecentSearchesFile
 import app.lyrify.library.search.SearchGraph
 import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlayerExtras
@@ -237,14 +237,14 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun updateSettings(change: (Settings) -> Settings): Boolean = Lyrify.settings(app).update(change)
 
-    /** Null while the queues could not be read, Repeat read with them, as [queues]. */
+    /** Null while the queues are unread, Repeat read with them, or not written after a late read, as [queues]. */
     override suspend fun repeat(): Repeat? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
         core.repeat.value.takeIf { core.stored }
     }
 
-    /** False while the queues could not be read, as [updateQueues]. */
+    /** False while the queues are unread, or not written after a late read, as [updateQueues]. */
     override suspend fun replaceRepeat(repeat: Repeat): Boolean = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
@@ -294,7 +294,7 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun addKeptApart(pairs: Set<NamePair>): Boolean = TagsGraph.keptApart(app).addAll(pairs)
 
-    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable && !startedOver(RecentSearchesStore.NOTE) } }
+    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable && !startedOver(RecentSearchesFile.NOTE) } }
 
     override suspend fun addSearches(searches: List<String>): Boolean = SearchGraph.recent(app).addAll(searches)
 
@@ -374,7 +374,7 @@ class AppBackupStores(context: Context) : BackupStores {
         Section.DUPLICATES -> DuplicatesStore.NOTE
         Section.COVERS -> CoversTagsStore.NOTE
         Section.NAMES -> KeptApart.NOTE
-        Section.SEARCHES -> RecentSearchesStore.NOTE
+        Section.SEARCHES -> RecentSearchesFile.NOTE
         Section.DOWNLOADS -> DownloadsStore.NOTE
     }
 

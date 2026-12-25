@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -114,6 +115,7 @@ import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.huddle_nobody_playing
 import app.lyrify.sharedui.huddle_nobody_playing_text
 import app.lyrify.sharedui.huddle_not_playing
+import app.lyrify.sharedui.huddle_not_read
 import app.lyrify.sharedui.huddle_nothing_yet
 import app.lyrify.sharedui.huddle_passphrase_again
 import app.lyrify.sharedui.huddle_passphrase_differ
@@ -214,9 +216,9 @@ fun nameGate(state: HuddleState): NameGate? = when {
     else -> null
 }
 
-/** [HuddleLive] for [state] at [now] ([friendsNow]). */
+/** [HuddleLive] for [state] at [now] ([friendsNow]); one that can't be read says nothing of a name. */
 internal fun huddleLive(state: HuddleState, now: Long): HuddleLive =
-    HuddleLive(joined = state.name != null, playing = friendsNow(state, now).filter { it.playing }.map { it.friend.shownName })
+    HuddleLive(joined = state.standIn || state.name != null, playing = friendsNow(state, now).filter { it.playing }.map { it.friend.shownName })
 
 
 // In the composition
@@ -233,7 +235,8 @@ fun rememberHuddleInbox(): List<Received>? = rememberHuddle().inbox.collectAsSta
  * joined your invite is greeted once ([JoinedDialog]), with Send a song (the song picker reads [ledger]); a friend who
  * says your name is taken in their list asks for another, once a run of KJB (the Huddle page keeps asking until it is
  * done). Android 13 and later asks once for notifications when the first friend is here (or KJB 4.2 first opens with
- * friends), so their songs and Camps reach the phone while KJB is closed.
+ * friends), so their songs and Camps reach the phone while KJB is closed; the iPhone asks again while iOS itself has not
+ * ([UiGraph.noticesUndecided]).
  */
 @Composable
 fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit, ledger: LedgerState) {
@@ -250,24 +253,29 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     }
     val settings = rememberSettingsStore()
     val notificationsAsked by remember(settings) { settings.settings.map { it.nav.huddleNotificationsAsked } }.collectAsStateWithLifecycle(initialValue = true)
-    val askNotifications = rememberNoticeAsk()
+    val askNotifications = graph.rememberNoticeAsk()
     var link by rememberSaveable { mutableStateOf<String?>(null) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
     var asked by rememberSaveable { mutableStateOf(false) }
+    var noticeAsked by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(invite) {
         if (invite != null) {
             link = invite
             onInviteTaken()
         }
     }
-    link?.let { AcceptInviteSheet(it, onDismiss = { link = null }) { received -> opened = received } }
+    // Each invite its own sheet: another one's answer isn't this one's, nor does its join, still on its way, close this.
+    link?.let { shown -> key(shown) { AcceptInviteSheet(shown, onDismiss = { if (link == shown) link = null }) { received -> opened = received } } }
     ReceivedHost(opened, onPlayer, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = true) { opened = null }
     HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null) { sheet = it }
     val state = rememberHuddleState() ?: return
     LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
-        if (state.friends.isEmpty() || notificationsAsked) return@LaunchedEffect
-        // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns.
+        // noticeAsked last: iOS's answer comes back even to an effect cancelled meanwhile, which must not ask again.
+        if (state.friends.isEmpty() || notificationsAsked && !graph.noticesUndecided() || noticeAsked) return@LaunchedEffect
+        // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns. Once a
+        // run: iOS says "not determined" until its question is answered.
+        noticeAsked = true
         askNotifications()
         settings.update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = true)) }
     }
@@ -324,7 +332,9 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     val incoming by files.cards.collectAsStateWithLifecycle()
     // A friend's ask asks again whether its song is here once the library can be read (fx16).
     val library by graph.library.collectAsStateWithLifecycle()
-    val state = rememberHuddleState()
+    // While huddle.json can't be read the page waits and says so: nobody is asked their name again.
+    val read = rememberHuddleState()
+    val state = read?.takeUnless { it.standIn }
     val cards = rememberHuddleInbox()
     val now by rememberNow()
     val matcher = rememberCardMatcher()
@@ -400,6 +410,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             }
         },
     ) { padding ->
+        if (read?.standIn == true) EmptyState(EmptyArt.Icon(glyph(Glyph.ERROR)), stringResource(Res.string.huddle_not_read), Modifier.padding(padding))
         val shown = state ?: return@PageFrame
         if (gate == NameGate.NAME) {
             NameGatePage(Modifier.padding(padding))

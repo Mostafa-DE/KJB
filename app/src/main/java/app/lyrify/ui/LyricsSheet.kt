@@ -34,7 +34,6 @@ import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.lyrics.Removal
-import app.lyrify.lyrics.TrackNames
 import app.lyrify.lyrics.canRemove
 import app.lyrify.media.Player
 import kotlinx.coroutines.Dispatchers
@@ -126,10 +125,6 @@ fun RemoveLyricsDialog(removal: RemovalState) {
     )
 }
 
-/** The song's artist, or "No artist" when its tags name none. */
-@Composable
-fun artistOf(entry: LedgerEntry): String = entry.artist?.takeIf { TrackNames.cleanArtist(it) != null } ?: stringResource(R.string.check_no_artist)
-
 /**
  * A song's lyrics: the head, the status pill and its sentence, three facts, and the actions that fit pinned under them:
  * Make synced (plain lyrics) or Edit timing (synced lyrics), Remove lyrics, Pick lyrics, Retry now, and Search myself
@@ -164,6 +159,7 @@ fun LyricsSheet(entry: LedgerEntry?, song: Song?, onPickLyrics: () -> Unit, onDi
     val now = remember(entry) { System.currentTimeMillis() }
     LyrifySheet(
         onDismiss = onDismiss,
+        room = false,
         footer = if (sync == null && !removable && !pick && !retry && !search) {
             null
         } else {

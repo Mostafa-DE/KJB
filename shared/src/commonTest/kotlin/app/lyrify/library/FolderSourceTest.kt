@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -32,7 +33,10 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** The iPhone's library: the songs in KJB's folder, as LibraryReader lists MediaStore's on Android. */
@@ -142,6 +146,19 @@ class FolderSourceTest {
     }
 
     @Test
+    fun `a file with nothing in it is no song till it has bytes`() {
+        write("Tide Bell.mp3")
+        val before = assertNotNull(source.stamp())
+        write("Paper Lantern.mp3", bytes = 0)
+        assertEquals(listOf("Tide Bell"), songs().map { it.title })
+        assertEquals(before, source.stamp())
+
+        write("Paper Lantern.mp3")
+        assertNotEquals(before, source.stamp())
+        assertEquals(listOf("Paper Lantern", "Tide Bell"), songs().map { it.title })
+    }
+
+    @Test
     fun `an m4b and a song in an Audiobooks folder are books`() {
         write("Rips/Lantern Keeper.m4b")
         write("Audiobooks/Night Ferry/01.mp3")
@@ -155,13 +172,34 @@ class FolderSourceTest {
     }
 
     @Test
-    fun `an ogg file is listed as not playable`() {
+    fun `a song in a format it cannot play is listed as not playable and no other file is`() {
         write("Music/Tide Bell.ogg")
         write("Music/Kit Tin Roof.opus")
+        write("Music/Night Ferry.mka")
+        write("Music/Harbour Glass.OGA")
         write("Music/Paper Lantern.m4a")
+        write("Music/Paper Lantern.lrc")
+        write("Music/cover.jpg")
+        write("Music/Lowtide")
 
-        assertEquals(listOf("Music/Kit Tin Roof.opus", "Music/Tide Bell.ogg"), source.notPlayable())
+        assertEquals(listOf("Music/Harbour Glass.OGA", "Music/Kit Tin Roof.opus", "Music/Night Ferry.mka", "Music/Tide Bell.ogg"), source.notPlayable())
         assertEquals(listOf("Paper Lantern"), songs().map { it.title })
+    }
+
+    @Test
+    fun `a friend's song saved here plays only with an ending the library lists`() {
+        val played = listOf("mp3", "m4a", "m4b", "aac", "flac", "wav", "aif", "aiff")
+        for (ending in played) {
+            write("Ending $ending/Paper Lantern.$ending")
+            assertFalse(FolderSource.notPlayable("kjb-docs:/Paper Lantern.$ending"), ending)
+        }
+        assertEquals(played.size, songs().size)
+        assertFalse(FolderSource.notPlayable("kjb-docs:/Paper Lantern.MP3"))
+        // Two nobody listed: an ending no phone has yet, and none at all.
+        for (name in listOf("Tide Bell.ogg", "Kit Tin Roof.OPUS", "Tide Bell.oga", "Tide Bell.mka", "Tide Bell.webm", "Tide Bell.lowtide", "Tide Bell")) {
+            assertTrue(FolderSource.notPlayable("kjb-docs:/$name"), name)
+        }
+        assertFalse(FolderSource.notPlayable("/storage/emulated/0/Music/Tide Bell.ogg"), "Android's")
     }
 
     @Test
@@ -276,6 +314,34 @@ class FolderSourceTest {
 
         FolderSource(files, root, tags, emptyFlow(), Dispatchers.Unconfined).read()
         assertEquals(5, tried.count { it == "Kit - Tin Roof.flac" })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `looks that follow a change end though a file is never read`() = runTest {
+        fun looks(tags: TagReader): Int {
+            var looks = 0
+            val source = FolderSource(files, root, tags, emptyFlow(), Dispatchers.Unconfined)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val counted = object : LibrarySource by source {
+                override fun stamp(): String? = source.stamp().also { looks++ }
+            }
+            val library = LibraryRepository(counted, flowOf(Settings()), backgroundScope, io = dispatcher, compute = dispatcher)
+            val following = backgroundScope.launch { library.keepLooking(3.seconds) }
+            advanceTimeBy(1.minutes)
+            val inAMinute = looks
+            advanceTimeBy(1.hours)
+            assertEquals(inAMinute, looks)
+            following.cancel()
+            return looks
+        }
+
+        // Two tries, one more read as the stamp counts again, and a look that finds nothing new.
+        write("Kit - Tin Roof.flac")
+        assertEquals(4, looks(lanternTags))
+        // Eight of them have their two tries in two scans, so twenty need six.
+        repeat(19) { write("Hangs ${it + 10}.mp3") }
+        assertEquals(8, looks { _, _, _ -> TagsRead.Hung })
     }
 
     @Test

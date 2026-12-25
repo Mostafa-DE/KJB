@@ -26,9 +26,11 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -40,6 +42,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -47,7 +50,9 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
@@ -623,6 +628,88 @@ class ReorderHandleTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun aLongCampQueuesLastButtonsStandClearOfAMessage() {
+        lastButtonsClearOfAMessage(count = 30)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun aLongCampQueuesLastButtonsStandClearOfAMessageInLargeWords() {
+        assertTrue(lastButtonsClearOfAMessage(count = 30) > TOAST_HEIGHT)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aShortCampQueuesLastButtonsStandClearOfAMessage() {
+        lastButtonsClearOfAMessage(count = 2)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun aShortCampQueuesLastButtonsStandClearOfAMessageInLargeWords() {
+        assertTrue(lastButtonsClearOfAMessage(count = 2) > TOAST_HEIGHT)
+    }
+
+    /**
+     * The host's Camp queue of [count] songs: its last row under a message, and its list short of Add a song by the 12 dp
+     * every sheet's content ends with and the button's own 8. Gives the message's height.
+     */
+    private fun lastButtonsClearOfAMessage(count: Int): Dp {
+        campQueue(host = true, count = count)
+        val takeOut = sharedWords("camp_take_out", "Lantern Moss $count")
+        // Its title and who controls it, then the songs.
+        val message = messageOverTheEnd(count + 1, takeOut)
+        val list = compose.onNode(hasScrollToIndexAction()).getUnclippedBoundsInRoot()
+        val add = compose.onNodeWithText(compose.activity.getString(R.string.camp_add_song)).getUnclippedBoundsInRoot()
+        assertEquals("the list to ${list.bottom}, Add a song from ${add.top}", 20f, (add.top - list.bottom).value, 0.5f)
+        compose.onNodeWithContentDescription(takeOut).performTouchInput { click() }
+        settle()
+        assertEquals((1L until count).toList(), ids())
+        return message.height
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theQueueSheetsLastButtonsStandClearOfAMessage() {
+        queueSheetsLastButtonsClearOfAMessage()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun theQueueSheetsLastButtonsStandClearOfAMessageInLargeWords() {
+        assertTrue(queueSheetsLastButtonsClearOfAMessage() > TOAST_HEIGHT)
+    }
+
+    /** The player's Queue sheet of 30 songs: its last row under a message. Gives the message's height. */
+    private fun queueSheetsLastButtonsClearOfAMessage(): Dp {
+        queue(30, page = false)
+        val more = sharedWords("queue_song_more", "Lantern Moss 30.mp3")
+        // Its head, then the songs.
+        val message = messageOverTheEnd(30, more)
+        compose.onNodeWithContentDescription(more).performTouchInput { click() }
+        settle()
+        compose.onNodeWithText(sharedWords("queue_remove")).assertExists()
+        return message.height
+    }
+
+    /**
+     * The open list scrolled to its [last] row, then a message over it: that row, whose [button] names it, stays where it was
+     * and ends above the message, so a tap meant for it never lands on Undo. Gives where the message is.
+     */
+    private fun messageOverTheEnd(last: Int, button: String): DpRect {
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(last)
+        settle()
+        fun row() = compose.onNodeWithContentDescription(button).onParent().getUnclippedBoundsInRoot()
+        val before = row()
+        assertTrue("the row's height ${before.height}", before.height in 60.dp..100.dp)
+        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
+        compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
+        settle()
+        val message = compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot()
+        assertEquals("the last row as the message comes", before, row())
+        assertTrue("$button: its row to ${before.bottom}, the message from ${message.top}", before.bottom <= message.top)
+        return message
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun everyWayTheHostEditsOrPlaysFromItsCampQueueGoesToTheCampOrAsksFirstNeverToItsOwnCopy() {
         // camp-timeline/host-edit-paths.md (u3 fix 2 and 3), a row each: the host's player plays its copy of the Camp queue (the
         // song playing and one next), with Old songs in Recent at its second song.
@@ -756,8 +843,8 @@ class ReorderHandleTest {
             },
             "D8 a bookmark's jump asks first, and Just for me plays its song alone from the mark" to {
                 state(null, null)
-                asks(listOf(old[1])) { jumpTo(activity, old[1], 30_000) }
-                compose.runOnUiThread { jumpTo(activity, old[1], 30_000) }
+                asks(listOf(old[1])) { connection.jumpTo(old[1], 30_000) }
+                compose.runOnUiThread { connection.jumpTo(old[1], 30_000) }
                 settle()
                 compose.runOnUiThread { connection.picked(play = true) }
                 settle()
@@ -852,12 +939,13 @@ class ReorderHandleTest {
         }
         val cards = listOf(ReadCard("c-moss", "f-wren", opened = true, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))))
         val source = cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle")
-        compose.runOnIdle {
+        compose.runOnUiThread {
             playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = false)
             playCards(graph, activity.lifecycleScope, toasts, cards, source, shuffle = true)
         }
         val refs = songsOf(cards).map { it.ref }
-        compose.runOnIdle { assertEquals(listOf(refs to false, refs to true), played) }
+        compose.waitForIdleAnyTime()
+        assertEquals(listOf(refs to false, refs to true), played)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -874,7 +962,7 @@ class ReorderHandleTest {
         val cards = (1..2).map { ReadCard("c-ember-$it", "f-auk", opened = false, songs = listOf(song("Music/Made up/Ember $it.mp3"))) }
         runBlocking { assertTrue(history.keep(cards.mapIndexed { at, card -> Received(card.id, card.friend, 1_000L - at, Card(CardKind.SONG, listOf(CardSong("Ember ${at + 1}", "Made-up Band", null, 600_000)))) }, playsFrom = 0)) }
         try {
-            compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+            compose.runOnUiThread { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
             val opened = { runBlocking { history.received("f-auk", 0, 20) }.orEmpty().filter { it.opened }.map { it.id } }
             // Bounded, so cards left New fail by the set below.
             runCatching {
@@ -904,7 +992,7 @@ class ReorderHandleTest {
             }
         }
         val cards = listOf(ReadCard("c-ember", "f-auk", opened = true, songs = listOf(song("Music/Made up/Birch Moss.mp3")), missing = listOf(ember)))
-        compose.runOnIdle { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
+        compose.runOnUiThread { playCards(graph, activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-auk" to "Auk"), "Huddle"), shuffle = false) }
         runCatching { compose.waitUntil(5_000) { toasts.current != null } }
         assertEquals(sharedPlural("huddle_cards_coming", 1), toasts.current?.toast?.text)
     }
@@ -1165,7 +1253,7 @@ class ReorderHandleTest {
             },
             "a bookmark's jump asks first" to {
                 state(listening, null)
-                jumpTo(activity, old[1], 30_000)
+                connection.jumpTo(old[1], 30_000)
                 settle()
                 val pick = checkNotNull(connection.campPick.value) { "no Camp sheet" }
                 connection.picked(play = false)
@@ -1284,7 +1372,7 @@ class ReorderHandleTest {
     @Suppress("UNCHECKED_CAST")
     private fun camp(view: CampView) {
         (Camp::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableStateFlow<CampView>).value = view
-        compose.waitForIdle()
+        compose.waitForIdleAnyTime()
     }
 
     /** The Camp lives on past the test: each one ends out of it, its Timeline gone. */
@@ -1392,9 +1480,9 @@ class ReorderHandleTest {
         val moves = mutableListOf<List<SongRef>>()
         compose.setContent { Shell { Rows(listOf(lantern, bell, water), moves) } }
 
-        row("Tide Bell").performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_move_down))
+        row("Tide Bell").performCustomAccessibilityActionWithLabel(sharedWords("lib_move_down"))
         compose.waitForIdle()
-        row("Tide Bell").performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_move_up))
+        row("Tide Bell").performCustomAccessibilityActionWithLabel(sharedWords("lib_move_up"))
         compose.waitForIdle()
 
         assertEquals(listOf(listOf(lantern, water, bell), listOf(lantern, bell, water)).map { list -> list.map { it.ref } }, moves)

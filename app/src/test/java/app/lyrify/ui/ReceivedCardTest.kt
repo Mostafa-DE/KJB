@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -9,12 +10,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.lyrify.Lyrify
@@ -72,7 +79,7 @@ class ReceivedCardTest {
     fun theChipSaysWhereTheSongFileIsAtEachStageAndNotInYourLibraryOnlyForACardAlone() {
         var arriving by mutableStateOf<IncomingFile?>(null)
         var wifiOnly by mutableStateOf(false)
-        compose.setContent { Shell { HaveChip(Match.Missing, file = arriving?.let { it.stage to copyWords(CopyState.File(it), "Wren", wifiOnly) }) } }
+        compose.setContent { Shell { HaveChip(Match.Missing, file = arriving?.let { it.shown to copyWords(CopyState.File(it), "Wren", wifiOnly) }) } }
         val activity = compose.activity
         val notHere = activity.getString(R.string.huddle_not_found)
         // A card alone: Not in your library (the card opened adds Get Wren's copy).
@@ -105,7 +112,7 @@ class ReceivedCardTest {
         compose.setContent {
             Shell {
                 Column {
-                    HaveChip(Match.Missing, file = held.stage to copyWords(CopyState.File(held), "Wren", wifiOnly = false))
+                    HaveChip(Match.Missing, file = held.shown to copyWords(CopyState.File(held), "Wren", wifiOnly = false))
                     FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(held), onPlay = {})
                 }
             }
@@ -135,7 +142,7 @@ class ReceivedCardTest {
                     // The library not read yet: still In your library (Grok review).
                     HaveChip(null, had = true)
                     // The library no longer lists it (deleted since): as any card, Not in your library (council).
-                    HaveChip(Match.Missing, file = had.stage to copyWords(CopyState.File(had), "Wren", wifiOnly = false), had = true)
+                    HaveChip(Match.Missing, file = had.shown to copyWords(CopyState.File(had), "Wren", wifiOnly = false), had = true)
                     FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(had), onPlay = {})
                 }
             }
@@ -145,6 +152,56 @@ class ReceivedCardTest {
         assertEquals(0, compose.onAllNodes(hasText(sharedWords("huddle_file_had"))).fetchSemanticsNodes().size)
         // Its copy gone (the library no longer lists it): Get Wren's copy, never a Play that does nothing (council).
         compose.onNodeWithText("Get Wren's copy").assertIsEnabled()
+    }
+
+    @Test
+    fun aSavedSongTheIphoneCannotPlaySaysSoNeverThatItIsBeingAddedAndAndroidsIsAddedAsBefore() {
+        // The iPhone's library lists only what it plays, so "adding to your library" would stay for ever, and with the same
+        // audio here already (had) so would Get Wren's copy.
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        var saved by mutableStateOf(IncomingFile(file.fileId, "f-wren", lantern, file, FileStage.SAVED))
+        var lost = 0
+        var coming = 0
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    override val songFiles = object : SongFilesPort by app.songFiles {
+                        override suspend fun onDisk(path: String) = true
+                    }
+                }
+            }) {
+                lost = LocalBrandColors.current.highlightContainer.toArgb()
+                coming = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
+                Column {
+                    HaveChip(Match.Missing, Modifier.testTag("chip"), file = saved.shown to copyWords(CopyState.File(saved), "Wren", wifiOnly = false), had = saved.hadHere)
+                    FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(saved), onPlay = {})
+                }
+            }
+        }
+        val adding = "Saved, adding to your library"
+        val cannotPlay = "Saved, but it can't play on this phone"
+        val notHere = compose.activity.getString(R.string.huddle_not_found)
+        val getCopy = "Get Wren's copy"
+        for (had in listOf(false, true)) for ((path, plays) in listOf(
+            "kjb-docs:/Paper Lantern.opus" to false,
+            "kjb-docs:/Paper Lantern.OGG" to false,
+            "kjb-docs:/Paper Lantern.oga" to false,
+            "kjb-docs:/Paper Lantern.mka" to false,
+            "kjb-docs:/Paper Lantern.webm" to false,
+            "kjb-docs:/Paper Lantern.lowtide" to false,
+            "kjb-docs:/Paper Lantern.mp3" to true,
+            "/storage/emulated/0/Music/kjb/Paper Lantern.opus" to true,
+        )) {
+            saved = saved.copy(saved = path, had = had)
+            compose.waitForIdle()
+            // The chip's words, then the button's. Here already and not listed, it was deleted since: Not in your library.
+            val words = if (!plays) listOf(cannotPlay, cannotPlay) else if (had) listOf(notHere, getCopy) else listOf(adding, adding)
+            assertEquals("$path, had: $had", words, listOf(cannotPlay, adding, notHere, getCopy).flatMap { text -> compose.onAllNodes(hasText(text)).fetchSemanticsNodes().map { text } })
+            // On the coral of a song not to be had, not on the ground of one on its way.
+            val pixels = compose.onNodeWithTag("chip").captureToImage().toPixelMap()
+            val drawn = (0 until pixels.width).flatMap { x -> (0 until pixels.height).map { y -> pixels[x, y].toArgb() } }.toSet()
+            assertEquals("$path, had: $had: drawn as lost, as coming", (words[0] != adding) to (words[0] == adding), (lost in drawn) to (coming in drawn))
+        }
     }
 
     @Test
@@ -322,6 +379,9 @@ class ReceivedCardTest {
             // The chip and the friend's song button both say it.
             runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().isNotEmpty() } }
             assertEquals(2, compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().size)
+            // Nothing over the button takes a tap, so the sheet keeps no room there for a message.
+            val (chip, button) = compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).let { said -> List(2) { said[it].getUnclippedBoundsInRoot() } }.sortedBy { it.top }
+            assertTrue("the chip to ${chip.bottom}, the button from ${button.top}", button.top - chip.bottom < TOAST_HEIGHT)
             onWiFi.value = true
             compose.waitForIdle()
             assertEquals(0, compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().size)

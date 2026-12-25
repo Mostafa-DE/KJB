@@ -90,8 +90,10 @@ class PhoneStatesTest {
     private val items = (1..2).map { Projected(it.toLong(), song("Music/Harbour Glass/0$it Paper Lantern $it.flac", album = "Harbour Glass", track = it, durationMs = 180_000)) }
     private val graph = SlotEngineTest.FakeNodeGraph().apply { items.forEach { formats[it.song.path] = SongFormat(48_000, 180 * 48_000L) } }
     private val engine: SlotEngine = SlotEngine(graph, object : SlotListener {
-        /** Each pause the player makes itself is told. IosPlayerGraph's listener does so once it has a PhoneStates (I3f). */
-        override fun onEnded() = states.pause()
+        /** Each pause the player makes itself is told, and an emptied queue is none. As IosPlayerGraph's listener does. */
+        override fun onEnded() {
+            if (engine.loaded.isNotEmpty()) states.pause()
+        }
 
         override fun onError(error: SlotError, next: Int) {
             if (!engine.playWhenReady) states.pause()
@@ -105,6 +107,9 @@ class PhoneStatesTest {
     private var keptMs = 0L
     private val logged = mutableListOf<String>()
     private var refusals = 0
+
+    /** Whether a call was told as the reason of the last one. */
+    private var refusedInCall = false
 
     /** A live Camp's follower drives the player. */
     private var following = false
@@ -126,7 +131,10 @@ class PhoneStatesTest {
             newGraph = SlotEngineTest.FakeNodeGraph().apply { formats += graph.formats }
             engine.replace(newGraph)
         },
-        refused = { refusals++ },
+        refused = { inCall ->
+            refusals++
+            refusedInCall = inCall
+        },
         nowMs = { time.testScheduler.currentTime + keptMs },
         log = { logged += it },
         camp = camp,
@@ -274,6 +282,145 @@ class PhoneStatesTest {
         after(100)
         assertFalse(engine.playWhenReady)
         assertEquals(1, refusals)
+    }
+
+    @Test
+    fun `a Play that waits for its songs plays them with KJB left and one pressed in the background too`() {
+        states.play()
+        after(1_000)
+        states.inFront(false)
+        after(2_000)
+        assertEquals(listOf("task begins", "deactivate, engine running false"), asked)
+        engine.load(items, 0, 0)
+        after(100)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(listOf("activate true", "task ends"), asked.drop(2))
+
+        // The last song's sound still goes out: the session goes, the task stays for the wait.
+        states.pause()
+        engine.load(emptyList(), -1, 0)
+        forget()
+        states.play()
+        after(5_000)
+        assertEquals(listOf("deactivate, engine running false"), asked)
+        engine.load(items, 0, 0)
+        after(100)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(listOf("activate true", "task ends"), asked.drop(1))
+
+        states.pause()
+        after(5_000)
+        engine.load(emptyList(), -1, 0)
+        forget()
+        states.play()
+        assertEquals(listOf("task begins"), asked)
+        after(1_000)
+        states.play()
+        after(PhoneStates.LOAD_MS - 1_000)
+        engine.load(items, 0, 0)
+        after(100)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(listOf("task begins", "activate true", "task ends"), asked)
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a Play whose songs come once KJB is left and to whom iOS then refuses the sound ends as not playing with nothing held`() {
+        states.play()
+        after(1_000)
+        states.inFront(false)
+        after(2_000)
+        // No call: iOS may let no app begin its sound in the background.
+        phone.free = false
+        engine.load(items, 0, 0)
+        after(1_000)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "activate false", "task ends"), asked)
+        assertFalse(engine.playWhenReady || engine.running || states.suppressed)
+        assertEquals(1 to false, refusals to refusedInCall)
+
+        phone.free = true
+        states.inFront(true)
+        after(60_000)
+        assertFalse(engine.playWhenReady, "started by itself")
+        states.play()
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(1, refusals)
+    }
+
+    @Test
+    fun `each end of a Play's wait in the background ends its task and back in front the wait goes on without one`() {
+        val ends = listOf(
+            "its time" to { after(PhoneStates.LOAD_MS) },
+            "a Pause" to states::pause,
+            "headphones out" to { states.outputChanged(lost = true) },
+            "a services reset" to states::servicesReset,
+            "iOS" to states::taskExpired,
+            "a call" to { call() },
+            "songs that come in a call iOS told nothing of" to {
+                phone.free = false
+                engine.load(items, 0, 0)
+            },
+        )
+        states.inFront(false)
+        after(1_000)
+        for ((what, end) in ends) {
+            phone.free = true
+            engine.load(emptyList(), -1, 0)
+            forget()
+            states.play()
+            after(1_000)
+            assertEquals(listOf("task begins"), asked, what)
+            end()
+            after(1_000)
+            assertEquals("task ends", asked.last(), what)
+            assertEquals(1, asked.count { it.startsWith("task ends") }, what)
+            phone.free = true
+            engine.load(items, 0, 0)
+            after(1_000)
+            assertFalse(engine.playWhenReady, "$what, and its songs come after")
+        }
+
+        phone.free = true
+        phone.othersSound = false
+        engine.load(emptyList(), -1, 0)
+        states.play()
+        forget()
+        states.inFront(true)
+        assertEquals(listOf("task ends"), asked)
+        engine.load(items, 0, 0)
+        after(100)
+        assertTrue(engine.playWhenReady && engine.running)
+
+        // The last sound still goes out: the task stays till the session is back.
+        states.inFront(false)
+        states.pause()
+        engine.load(emptyList(), -1, 0)
+        forget()
+        states.play()
+        states.outputChanged(lost = true)
+        assertEquals(emptyList(), asked)
+        after(5_000)
+        assertEquals(listOf("deactivate, engine running false", "task ends"), asked)
+    }
+
+    @Test
+    fun `a call that begins in a Play's wait for its songs refuses it and nothing plays under the call or after it`() {
+        states.play()
+        after(1_000)
+        call()
+        assertEquals(1, refusals)
+        // iOS would let KJB take the sound from this one.
+        phone.free = true
+        engine.load(items, 0, 0)
+        after(60_000)
+        assertFalse(engine.playWhenReady, "started in the call")
+        callEnds()
+        after(60_000)
+        assertFalse(engine.playWhenReady, "started by itself")
+        assertEquals(emptyList(), asked)
+        assertEquals(1 to true, refusals to refusedInCall)
+        states.play()
+        assertTrue(engine.playWhenReady)
     }
 
     @Test
@@ -523,6 +670,7 @@ class PhoneStatesTest {
         }
     }
 
+    /** The engine as the phone stopped it; one that a seek started again before the pause is the next test's. */
     @Test
     fun `a wait that ends starts no player paused in it and gives the session back in the background`() {
         playing()
@@ -685,6 +833,134 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a player already waiting for the Camp's next song waits on through new outputs whether the Camp holds it or not`() {
+        val formats = graph.formats.toMap()
+        for (hold in listOf(false, true)) {
+            graph.formats += formats
+            following = false
+            camp.holds = false
+            playing()
+            states.campPause()
+            following = true
+            graph.formats.clear()
+            assertTrue(states.campPlay())
+            camp.holds = hold
+            repeat(PhoneStates.MAX_RETRIES + 2) {
+                configurationChanges()
+                assertFalse(engine.stalled, "a song is open")
+                after(PhoneStates.SETTLE_MS)
+            }
+            assertTrue(engine.playWhenReady, "hold $hold")
+            assertEquals(emptyList(), logged)
+            assertEquals(emptyList(), asked.filter { it.startsWith("silence") }, "in front")
+        }
+    }
+
+    @Test
+    fun `new outputs in front while the Camp holds are none of the four stops in the background that end its silence`() {
+        val formats = graph.formats.toMap()
+        for (waiting in listOf(true, false)) {
+            graph.formats += formats
+            following = false
+            camp.holds = false
+            states.inFront(true)
+            playing()
+            states.campPause()
+            if (waiting) {
+                following = true
+                graph.formats.clear()
+                assertTrue(states.campPlay())
+            }
+            camp.holds = true
+            // Three in the background: a count the front ends.
+            states.inFront(false)
+            repeat(PhoneStates.MAX_RETRIES) {
+                configurationChanges()
+                after(PhoneStates.SETTLE_MS)
+                assertTrue(camp.sounds, "waiting $waiting, first time in the background, after stop ${it + 1}")
+            }
+            states.inFront(true)
+            repeat(PhoneStates.MAX_RETRIES + 1) {
+                configurationChanges()
+                after(PhoneStates.SETTLE_MS)
+            }
+            assertEquals(emptyList(), asked.filter { it.startsWith("deactivate") })
+            forget()
+            states.inFront(false)
+            repeat(PhoneStates.MAX_RETRIES) {
+                assertTrue(camp.sounds, "waiting $waiting, after $it stops")
+                configurationChanges()
+                after(PhoneStates.SETTLE_MS)
+            }
+            assertTrue(camp.sounds, "waiting $waiting, after the third stop")
+            assertEquals(emptyList(), asked.filter { it.startsWith("deactivate") })
+            // The fourth in a row that hardly ran: KJB leaves.
+            configurationChanges()
+            after(1_000)
+            assertFalse(camp.sounds, "waiting $waiting, after the fourth stop")
+            assertEquals(1, asked.count { it.startsWith("deactivate") })
+        }
+    }
+
+    @Test
+    fun `KJB opened starts the count of stops again for the Camp's silence with no new output in front`() {
+        val formats = graph.formats.toMap()
+        for (waiting in listOf(true, false)) {
+            graph.formats += formats
+            following = false
+            camp.holds = false
+            states.inFront(true)
+            playing()
+            states.campPause()
+            if (waiting) {
+                following = true
+                graph.formats.clear()
+                assertTrue(states.campPlay())
+            }
+            camp.holds = true
+            states.inFront(false)
+            repeat(PhoneStates.MAX_RETRIES) {
+                configurationChanges()
+                after(PhoneStates.SETTLE_MS)
+                assertTrue(camp.sounds, "waiting $waiting, first time in the background, after stop ${it + 1}")
+            }
+            states.inFront(true)
+            states.inFront(false)
+            repeat(PhoneStates.MAX_RETRIES) {
+                configurationChanges()
+                after(PhoneStates.SETTLE_MS)
+                assertTrue(camp.sounds, "waiting $waiting, back in the background, after stop ${it + 1}")
+            }
+            assertEquals(emptyList(), asked.filter { it.startsWith("deactivate") })
+            configurationChanges()
+            after(1_000)
+            assertFalse(camp.sounds, "waiting $waiting, after the fourth stop")
+            assertEquals(1, asked.count { it.startsWith("deactivate") })
+        }
+    }
+
+    @Test
+    fun `KJB opened starts the count of stops again for the player while it is still in front`() {
+        // A Camp's follower drives the player, or no Camp is there.
+        for (inCamp in listOf(false, true)) {
+            following = inCamp
+            states.inFront(true)
+            playing()
+            states.inFront(false)
+            repeat(PhoneStates.MAX_RETRIES) {
+                configurationChanges()
+                after(1_000)
+                assertTrue(engine.playWhenReady, "in a Camp $inCamp, in the background, after stop ${it + 1}")
+            }
+            states.inFront(true)
+            configurationChanges()
+            after(1_000)
+            assertTrue(engine.playWhenReady && graph.running, "in a Camp $inCamp, opened")
+            assertEquals(emptyList(), logged)
+        }
+    }
+
+    @Test
     fun `a pause the player made itself and told gives the session back and no call's end undoes it`() {
         playing()
         states.inFront(false)
@@ -723,7 +999,7 @@ class PhoneStatesTest {
         playing()
         call()
         states.play()
-        assertEquals(1, refusals)
+        assertEquals(1 to true, refusals to refusedInCall)
         assertTrue(states.suppressed)
         assertEquals(emptyList(), starts)
 
@@ -1415,6 +1691,31 @@ class PhoneStatesTest {
         configurationChanges()
         after(1_000)
         assertPaused(PausedBy.PHONE)
+    }
+
+    @Test
+    fun `the stops before a Camp's Play stay counted through a new output in its hold till KJB is opened`() {
+        for (opened in listOf(false, true)) {
+            playing()
+            repeat(PhoneStates.MAX_RETRIES) {
+                configurationChanges()
+                after(1_000)
+            }
+            states.campPause()
+            camp.holds = true
+            configurationChanges()
+            after(1_000)
+            if (opened) {
+                states.inFront(false)
+                states.inFront(true)
+            }
+            camp.holds = false
+            assertTrue(states.campPlay())
+            configurationChanges()
+            after(1_000)
+            assertEquals(opened, engine.playWhenReady, "opened $opened")
+        }
+        assertEquals(listOf("iOS stopped the player 4 times in a row, paused at its place"), logged)
     }
 
     @Test

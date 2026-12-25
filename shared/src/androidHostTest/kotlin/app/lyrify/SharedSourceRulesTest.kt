@@ -7,7 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.w3c.dom.Element
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * The rules for the source sets of :shared the iPhone runs too, common and Apple's (lyrify-bench handoff/ios/design.md 3.1,
@@ -20,8 +22,10 @@ import java.io.File
  * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
  * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite), Lifecycle and
  * repeatOnLifecycle (the player's clock) and navigationevent (the iPhone's back swipe), multiplatform too. Only the
- * library graph names Documents, which the Files app shows: KJB's own data stays out of it. The sets are listed from the
- * folders on disk, so a new one is read too.
+ * library graph names Documents, which the Files app shows: KJB's own data stays out of it. The iPhone's share sheet is
+ * made in one place, and in no test. The sets are listed from the folders on disk, so a new one is read too. And what the
+ * iPhone app tells Apple of itself: its privacy manifest names exactly the uses written down here, and its two purpose
+ * strings aren't empty.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -165,6 +169,38 @@ class SharedSourceRulesTest {
     }
 
     @Test
+    fun `the iPhone's share sheet is made in one place, for shareSheetOn, and in no test`() {
+        val found = (iosSources(File("src")) + iosSources(File("../shared-ui/src"))).flatMap { source -> shareSheets(source.readText()).map { "${source.name}: $it" } }
+        assertEquals(listOf("UiGraph.ios.kt: for shareSheetOn"), found)
+
+        assertEquals(listOf("for shareSheetOn"), shareSheets("top.presentViewController(shareSheetOn(top, UIActivityViewController(items, null)), animated = true, completion = null)"))
+        assertEquals(listOf("alone"), shareSheets("top.presentViewController(UIActivityViewController(items, null), animated = true, completion = null)"))
+        assertEquals(listOf("alone", "alone"), shareSheets("val sheet = UIActivityViewController(items, null)\nval made = ::UIActivityViewController"))
+        assertEquals(emptyList<String>(), shareSheets("import platform.UIKit.UIActivityViewController\n// UIActivityViewController(items, null)\nval up = top is UIActivityViewController"))
+    }
+
+    @Test
+    fun `the iPhone's privacy manifest names these uses and no others and its two purpose strings say something`() {
+        // Without the DTD its first lines name, which is on Apple's server.
+        val factory = DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+        val manifest = plist(factory.newDocumentBuilder().parse(File("../iosApp/Sources/PrivacyInfo.xcprivacy")).documentElement.parts().single())
+        // Whole, so a list of tracking domains would show too.
+        val uses = mapOf("FileTimestamp" to listOf("C617.1", "3B52.1", "DDA9.1"), "DiskSpace" to listOf("E174.1"), "UserDefaults" to listOf("CA92.1"))
+        assertEquals(
+            mapOf(
+                "NSPrivacyTracking" to false,
+                "NSPrivacyAccessedAPITypes" to uses.map { (category, reasons) -> mapOf("NSPrivacyAccessedAPIType" to "NSPrivacyAccessedAPICategory$category", "NSPrivacyAccessedAPITypeReasons" to reasons) },
+            ),
+            manifest,
+        )
+
+        val project = File("../iosApp/project.yml").readLines()
+        listOf("NSCameraUsageDescription", "NSMicrophoneUsageDescription").forEach { key ->
+            assertTrue(key, project.single { it.trim().startsWith("$key:") }.substringAfter(':').substringBefore(" #").trim(' ', '"', '\'').isNotEmpty())
+        }
+    }
+
+    @Test
     fun `a pattern that names a kind of character or a word's edge is asked through regexText in the file that writes it`() {
         val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main")).flatMap { source -> askedAsItIs(source.readText()).map { "${source.name}: $it" } } - OWN_WORDS
         assertEquals("ask these through regexText or String.cutMatches (Platform.kt)", emptyList<String>(), found)
@@ -202,12 +238,28 @@ class SharedSourceRulesTest {
         assertThrows(AssertionError::class.java) { iosSources(folder.root.resolve("missing")) }
     }
 
+    /** A property list's [value]: a map, a list, a string or a Boolean. */
+    private fun plist(value: Element): Any = when (value.tagName) {
+        "dict" -> value.parts().chunked(2).associate { (key, of) -> key.textContent to plist(of) }
+        "array" -> value.parts().map(::plist)
+        "true", "false" -> value.tagName == "true"
+        else -> value.textContent
+    }
+
+    private fun Element.parts(): List<Element> = (0 until childNodes.length).map(childNodes::item).filterIsInstance<Element>()
+
     /** The Kotlin files of [src]'s source sets the iPhone compiles, main and test ones, or those whose names end in [kind]. */
     private fun iosSources(src: File, kind: String = ""): List<File> {
         val sets = src.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("android") && it.name.endsWith(kind) }.sorted()
         assertTrue("run from the shared module: no source set in ${src.absolutePath}", sets.isNotEmpty())
         return sets.flatMap { set -> set.walkTopDown().filter { it.isFile && it.extension == "kt" } }
     }
+
+    /**
+     * Each UIActivityViewController [text] makes, and whether it is shareSheetOn's argument: on an iPad iOS stops an app
+     * that shows one with no place to stand, and in a test binary, no app, making one stops the process.
+     */
+    private fun shareSheets(text: String): List<String> = SHARE_SHEET.findAll(codeOf(text)).map { if (it.groupValues[1].isEmpty()) "alone" else "for shareSheetOn" }.toList()
 
     /**
      * Where [text] asks a pattern that names a kind of character ([KIND]) anything but a regexText, or cutMatches, which
@@ -302,6 +354,7 @@ class SharedSourceRulesTest {
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")
         val DOCUMENTS = Regex("""NSDocumentDirectory|\.documentDirectory\b|\bdocumentsDirectory\b|"[^"\n]*\bDocuments\b""")
+        val SHARE_SHEET = Regex("""(\bshareSheetOn\(\s*\w+,\s*)?(?:\bUIActivityViewController\(|::UIActivityViewController\b)""")
         val COMMON_VOLATILE = Regex("""(?m)^\s*import\s+kotlin\.concurrent\.Volatile\b""")
 
         /** What the iPhone's Regex reads wrong above U+FFFF; not `\p{Cc}`, `\p{Z}`, `\s` and `\d`, which half a character never is. */

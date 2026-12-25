@@ -81,10 +81,14 @@ tasks.withType<Test>().configureEach {
     // SharedSourceRulesTest reads this module's and :shared-ui's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir("src").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources")
     inputs.dir("../shared-ui/src").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("uiSources")
+    // And the iPhone app's Swift, privacy manifest and purpose strings.
+    inputs.files(fileTree("../iosApp/Sources"), "../iosApp/project.yml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosApp")
     // WorkflowRulesTest reads the repo's workflows, and a Codemagic fallback's file if one is ever added.
     inputs.files(fileTree("../.github/workflows"), "../codemagic.yaml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("workflows")
     // LyricsIndexStatementsTest reads the app's lyrics index statements.
     inputs.file("../app/src/main/java/app/lyrify/library/search/LyricsIndex.kt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("lyricsIndex")
+    // The chapter tests read the device tests' books.
+    inputs.dir("../app/src/androidTest/assets/books").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("bookFixtures")
 }
 
 // What the first iOS runs print about Apple's providers (HuddleCryptoIosTest, HuddleCryptoTest) reaches CI's log only so.
@@ -105,4 +109,8 @@ tasks.withType<KotlinNativeTest>().configureEach {
     val player = layout.projectDirectory.dir("src/iosTest/resources/player")
     inputs.dir(player).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("playerFixtures")
     environment("SIMCTL_CHILD_KJB_PLAYER_FIXTURES", player.asFile.path)
+    // The device tests' books (BookFixtures.ios.kt).
+    val books = layout.projectDirectory.dir("../app/src/androidTest/assets/books")
+    inputs.dir(books).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("bookFixtures")
+    environment("SIMCTL_CHILD_KJB_BOOK_FIXTURES", books.asFile.path)
 }

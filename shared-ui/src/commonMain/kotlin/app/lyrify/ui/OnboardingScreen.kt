@@ -109,6 +109,7 @@ import app.lyrify.sharedui.ob_line_past
 import app.lyrify.sharedui.ob_open_settings
 import app.lyrify.sharedui.ob_ready_more
 import app.lyrify.sharedui.ob_ready_text
+import app.lyrify.sharedui.ob_ready_text_iphone
 import app.lyrify.sharedui.ob_ready_title
 import app.lyrify.sharedui.ob_skip_tour
 import app.lyrify.sharedui.ob_take_tour
@@ -120,6 +121,11 @@ import app.lyrify.sharedui.setup_files_detail
 import app.lyrify.sharedui.setup_intro
 import app.lyrify.sharedui.setup_not_now
 import app.lyrify.sharedui.setup_privacy
+import app.lyrify.sharedui.setup_privacy_covers
+import app.lyrify.sharedui.setup_privacy_huddle
+import app.lyrify.sharedui.setup_privacy_lyrics
+import app.lyrify.sharedui.setup_privacy_similar
+import app.lyrify.sharedui.setup_privacy_updates
 import app.lyrify.sharedui.setup_restricted_detail
 import app.lyrify.sharedui.setup_restricted_title
 import app.lyrify.sharedui.step_count
@@ -219,7 +225,7 @@ fun OnboardingScreen(
                             onLink = { help = true },
                             title = title,
                         )
-                        SetupScreen.READY -> Ready(title)
+                        SetupScreen.READY -> Ready(title, grants)
                     }
                 }
                 // Where a message shows during setup: Settings that would not open.
@@ -322,7 +328,7 @@ private fun SetupBottom(bar: SetupBar, edge: Boolean, onPrimary: () -> Unit, onS
 /** A screen's title: a heading that takes the focus ([focus]) when the screen is reached by a move. */
 private fun Modifier.screenTitle(focus: FocusRequester): Modifier = focusRequester(focus).focusable().semantics { heading() }
 
-/** The hero (the mark and a sung line), KJB, what it does, and what leaves the phone. */
+/** The hero (the mark and a sung line), KJB, what it does, and what leaves the phone by the features that are on. */
 @Composable
 private fun Welcome(title: FocusRequester, appName: String) {
     val colors = MaterialTheme.colorScheme
@@ -335,7 +341,16 @@ private fun Welcome(title: FocusRequester, appName: String) {
     Text(appName, style = NameText.copy(fontSize = name, lineHeight = name * 1.05f), modifier = Modifier.screenTitle(title).testTag(SETUP_WELCOME_TAG).padding(top = 4.dp))
     Text(stringResource(Res.string.setup_intro), style = SubText, color = colors.onSurfaceVariant, modifier = Modifier.offset(y = (-8).dp))
     Text(stringResource(Res.string.ob_welcome_text), style = BodyText)
-    SmallFact(glyph(Glyph.LOCK), stringResource(Res.string.setup_privacy))
+    val features = LocalUiGraph.current.features
+    val leaves = listOfNotNull(
+        Res.string.setup_privacy,
+        Res.string.setup_privacy_lyrics.takeIf { features.lyricsLookup },
+        Res.string.setup_privacy_covers.takeIf { features.coversTags },
+        Res.string.setup_privacy_similar.takeIf { features.suggestions },
+        Res.string.setup_privacy_huddle.takeIf { features.huddle },
+        Res.string.setup_privacy_updates.takeIf { features.updates },
+    )
+    SmallFact(glyph(Glyph.LOCK), leaves.map { stringResource(it) }.joinToString(" "))
 }
 
 /** The hero card: a warm glow, the app's mark, and three lines with the middle one sung once. Decorative. */
@@ -494,14 +509,25 @@ private fun OnChip() {
     }
 }
 
-/** A fan of covers filling in while the library is read, the title, and where the rest lives. */
+/**
+ * A fan of covers filling in while the library is read, the title, and where the rest lives. Without [grants], the iPhone:
+ * its folder and how music gets there, as nothing is read yet and Settings has none of the rest.
+ */
 @Composable
-private fun Ready(title: FocusRequester) {
+private fun Ready(title: FocusRequester, grants: Boolean) {
     val large = LocalDensity.current.fontScale > LARGE_TEXT
-    CoverFan(if (large) LARGE_HERO else 1f)
+    if (grants) {
+        CoverFan(if (large) LARGE_HERO else 1f)
+    } else {
+        // In the brand's colours: a grant's grey tile says that something is still off.
+        val brand = LocalBrandColors.current
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(brand.highlightContainer)) {
+            Icon(painterOf(glyph(Glyph.FOLDER_OPEN)), contentDescription = null, tint = brand.onHighlightContainer, modifier = Modifier.size(28.dp))
+        }
+    }
     Text(stringResource(Res.string.ob_ready_title), style = TitleText, modifier = Modifier.screenTitle(title).testTag(SETUP_READY_TAG))
-    Text(stringResource(Res.string.ob_ready_text), style = BodyText)
-    SmallFact(glyph(Glyph.INFO), stringResource(Res.string.ob_ready_more))
+    Text(stringResource(if (grants) Res.string.ob_ready_text else Res.string.ob_ready_text_iphone), style = BodyText)
+    if (grants) SmallFact(glyph(Glyph.INFO), stringResource(Res.string.ob_ready_more))
 }
 
 /** Five covers popping in one after another and a sixth still shimmering, with a check: the scan has started. Decorative. */

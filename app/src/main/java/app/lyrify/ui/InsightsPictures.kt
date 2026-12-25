@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -104,7 +103,6 @@ internal fun PictureSheet(first: Picture, page: InsightsPage, settings: Settings
 @Composable
 internal fun SharePicture(picture: Picture, page: InsightsPage, settings: Settings, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val layer = rememberGraphicsLayer()
@@ -221,7 +219,7 @@ internal fun SharePicture(picture: Picture, page: InsightsPage, settings: Settin
         DarkGround {
             LyrifyButton(
                 stringResource(R.string.insights_share),
-                onClick = { scope.launch { toasts.say(resources, sharePicture(context, layer, "${period.kind.name.lowercase(Locale.ROOT)}-${period.firstDay}-${picture.name.lowercase(Locale.ROOT)}", title)) } },
+                onClick = { scope.launch { toasts.say(sharePicture(context, layer, "${period.kind.name.lowercase(Locale.ROOT)}-${period.firstDay}-${picture.name.lowercase(Locale.ROOT)}", title)) } },
                 icon = R.drawable.ic_share,
             )
         }

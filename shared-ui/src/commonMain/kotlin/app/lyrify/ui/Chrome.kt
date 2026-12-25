@@ -110,6 +110,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -690,8 +691,22 @@ fun toastMillis(toast: Toast, a11y: AccessibilityManager?): Long {
 /** Which way a message floats from its [ToastSlot]: up from it (above a dock or buttons), or down from it (under a top bar). */
 enum class ToastFloat { UP, DOWN }
 
-/** A message's pill: one line, this high (the phone test of 2026-11-11 found the old two-line card too big). */
+/** A message's pill: one line, at least this high (the phone test of 2026-11-11 found the old two-line card too big). */
 val TOAST_HEIGHT = 40.dp
+
+/** How far a sheet's message floats above the sheet's buttons, or its end. */
+internal val SHEET_TOAST_GAP = 8.dp
+
+/** Above and under the words of a message's action. */
+private val TOAST_ACTION_PADDING = 8.dp
+
+/** What a message over a sheet takes of the sheet's end, its gap too: the room a sheet leaves under its last row. */
+@Composable
+fun toastRoom(): Dp {
+    // Measured, as Android lets small words grow by a larger share than a line height given in sp.
+    val line = rememberTextMeasurer().measure(" ", MaterialTheme.typography.labelLarge).size.height
+    return maxOf(TOAST_HEIGHT, with(LocalDensity.current) { line.toDp() } + TOAST_ACTION_PADDING * 2) + SHEET_TOAST_GAP
+}
 
 /** How far the shell's message floats above the Now bar, or above the dock when nothing plays: clear of them, close to them. */
 val TOAST_GAP = 10.dp
@@ -809,14 +824,14 @@ private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) 
         ) {
             toast.icon?.let { ToneCircle(it, toast.tone ?: Tone.NONE, size = 24.dp) }
             Text(toast.text, style = MaterialTheme.typography.bodyMedium, color = chrome.onToast, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            // The action keeps to the pill's height; Compose still widens its touch to 48 dp.
+            // The action keeps to the pill's height; Compose widens its touch to 48 dp, but never takes a touch from a control under it.
             toast.action?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.labelLarge,
                     color = chrome.toastAction,
                     maxLines = 1,
-                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { message.dismiss(acted = true) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { message.dismiss(acted = true) }.padding(horizontal = 12.dp, vertical = TOAST_ACTION_PADDING),
                 )
             }
         }
@@ -866,7 +881,7 @@ enum class CoverAt {
     /** Anywhere else: starting on whatever size of the song's cover is already in memory. */
     ELSEWHERE,
 
-    /** Blurred behind a card or the player: a small one under its own key (`backdropRequest` in :app). */
+    /** Blurred behind a card, the player or a collection's head: a small one under its own key (`backdropRequest` in :app). */
     BACKDROP,
 }
 
@@ -883,6 +898,13 @@ interface CoverPort {
     /** Whether [art]'s small cover ([CoverAt.BACKDROP]) is in memory now, so the player's glow shows it at once ([Backdrop]). */
     @Composable
     fun backdropReady(art: SongArt): Boolean
+
+    /**
+     * Reads [covers] into memory one at a time, in their order, as the player ([playerPx]), the Now bar ([barPx]) and the
+     * glow will ask for them, so a skip draws its cover in its first frame ([rememberOwnNow]).
+     */
+    @Composable
+    fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int)
 }
 
 /**
