@@ -389,8 +389,11 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     var played = false
     var loaded: String? = null
 
-    /** The library as read last ([followLibrary]), for a state read only later. */
-    private var library: LibraryState? = null
+    /** The library as it is now ([followLibrary]). */
+    private var library: StateFlow<LibraryState>? = null
+
+    /** The library read the state followed last: once each, as a file only opened is in none and would lose what it keeps. */
+    private var followed: LibraryState? = null
 
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
@@ -428,6 +431,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             if (!refused) return@launch
             val stored = ReadAgain().read(storage::load)
             // The library may know songs by new paths already, as the player may since: a song started or loaded goes by both.
+            val library = library?.value
             val follow = library?.let(stored::followLibrary) ?: stored
             val gone = played || loaded != null && loaded != stored.part?.path && loaded != follow.part?.path
             readable = true
@@ -445,12 +449,17 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      * Each library read of [libraries], once the state is read or could not be: a moved song's state follows it, and songs
      * gone leave (never on an empty read).
      */
-    suspend fun followLibrary(libraries: Flow<LibraryState>) {
+    suspend fun followLibrary(libraries: StateFlow<LibraryState>) {
+        library = libraries
         _ready.first { it }
-        libraries.collect { read ->
-            library = read
-            change { it.followLibrary(read) }
-        }
+        libraries.collect { followNow() }
+    }
+
+    /** The state after the library as it is now: a song can start by its new path before [followLibrary] hears of that library. */
+    fun followNow() {
+        val read = library?.value?.takeIf { it !== followed } ?: return
+        followed = read
+        change { it.followLibrary(read) }
     }
 
     /** The song at [path] starts from its start: while song state could not be read, maybe for want of its place. */

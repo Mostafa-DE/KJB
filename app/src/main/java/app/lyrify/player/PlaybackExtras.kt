@@ -120,6 +120,7 @@ class ExtrasDriver(
             // Played to its end (or round again for Repeat one): its place goes.
             if (left.uid != uid || lap) keep(left, if (natural) left.durationMs else lastMs)
         }
+        extras.followNow()
         val song = songOf(uid)
         current = song
         lastMs = port.positionMs
@@ -159,7 +160,7 @@ class ExtrasDriver(
         waits = false
         val was = current?.takeIf { !inCamp && extras.goesBack(it.path) && port.loaded.getOrNull(port.index) == it.uid } ?: return
         extras.chose(was.path)
-        // Named again: its length may be known only since the library was read.
+        // Named again: its length and its new path may be known only since the library was read, and a later pause keeps its place by that path.
         val song = songOf(was.uid) ?: was
         current = song
         extras.chose(song.path)
