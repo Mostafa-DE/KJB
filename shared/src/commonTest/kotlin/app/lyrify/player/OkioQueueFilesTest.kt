@@ -290,19 +290,20 @@ class OkioQueueFilesTest {
         assertEquals(book().queues.size + 1, core.book.value.queues.size, "not shown")
         assertFalse(core.stored)
 
-        // Bounded: one try for each place said, none by itself.
-        val once = 1 + Retry.LEDGER_RETRIES
-        advanceTimeBy(3_600_000)
-        assertEquals(once, tries, "tried with nothing said")
+        // Bounded by [PlayerCore]'s waits; a place said makes no try.
+        val before = tries
         core.savePlace(playing.uid, 10_000)
-        // Not an hour: each try is a real write.
-        advanceTimeBy(60_000)
-        assertEquals(2 * once, tries, "not tried once as the place was said")
+        advanceTimeBy(1_000)
+        assertEquals(before, tries, "tried as the place was said")
+        core.flush()
+        advanceTimeBy(1_000)
+        assertEquals(before + 1 + Retry.LEDGER_RETRIES, tries, "not tried once at the pause")
         assertEquals(ANDROID_QUEUES, read(queuesFile))
         assertFalse(files.exists(placeFile))
 
         room = true
         core.savePlace(playing.uid, 55_000)
+        core.flush()
         advanceTimeBy(1_000)
         assertTrue(core.stored, "never written")
         // Killed.
