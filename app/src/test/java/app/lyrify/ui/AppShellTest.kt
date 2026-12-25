@@ -1287,6 +1287,44 @@ class AppShellTest {
     fun aRecapFromInsightsSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.CampRecap("c-1", fromInsights = true))
 
     @Test
+    fun aMessageThatHoldsItsPlaceEndsUnderAViewWithNoPlaceOfItsOwnAndTheNextOneHasItsTurn() {
+        val toasts = ToastState()
+        showShell(Tour(), track = null, toasts = toasts, change = { app ->
+            object : UiGraph by app {
+                override val player = object : PlayerUiPort by app.player {
+                    // The queues are never read: the player stays bare, with no place for messages.
+                    override val ui = MutableStateFlow<PlayerUi?>(null)
+
+                    override suspend fun awaitNothingLoaded() = awaitCancellation()
+                }
+            }
+        })
+        val tab = hasContentDescription("Library") and isSelectable()
+        compose.waitUntil("the shell shows", 10_000) { said(tab) }
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Settings()) }
+        compose.waitForIdle()
+        val scope = MainScope()
+        scope.launch { toasts.show(Toast("Can't play now.", holds = true)) }
+        compose.waitForIdle()
+        assertTrue("the refusal is said on Settings", said(hasText("Can't play now.")))
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        scope.launch { toasts.show("Wren joined the Camp") }
+        compose.waitForIdle()
+        assertFalse("the page under the player", said(hasText("Can't play now.")))
+        assertEquals("Can't play now.", toasts.current?.toast?.text)
+        compose.waitUntil("the refusal stays up under the player", 30_000) {
+            // The one who shows it hears of its end on the main thread.
+            compose.waitForIdle()
+            toasts.current?.toast?.text == "Wren joined the Camp"
+        }
+        compose.waitUntil("the next message stays up under the player", 30_000) {
+            compose.waitForIdle()
+            toasts.current == null
+        }
+        scope.cancel()
+    }
+
+    @Test
     fun aRecapRestoredOverThePlayerSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.Player, FullScreen.CampRecap("c-1"), restored = true)
 
     @Test
