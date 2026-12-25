@@ -246,8 +246,8 @@ One time only, All files access for KJB dev (already granted on your phone; inst
 
 Then (tools/run-book-device-tests.sh runs these and counts passes, skips and failures):
 
-  adb shell am instrument -w -e class app.lyrify.books.BookChaptersDeviceTest app.lyrify.debug.test/androidx.test.runner.AndroidJUnitRunner
-  adb shell am instrument -w -e class app.lyrify.books.LibriVoxBooksDeviceTest app.lyrify.debug.test/androidx.test.runner.AndroidJUnitRunner
+  adb shell am instrument -w -e class app.lyrify.books.BookChaptersDeviceTest app.lyrify.debug.test/app.lyrify.TestRunner
+  adb shell am instrument -w -e class app.lyrify.books.LibriVoxBooksDeviceTest app.lyrify.debug.test/app.lyrify.TestRunner
 
 To take the books off the phone again: $(basename "$0") --remove
 EOF

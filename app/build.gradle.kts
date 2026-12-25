@@ -49,9 +49,14 @@ val dlAddonBytes = findProperty("dlAddonBytes")?.toString() ?: "55932694" // the
  * Huddle's server (huddle-server/, plan Q3.2): its Railway address (live since 2026-11-22, serving assetlinks.json for
  * the release key), and the user's own domain, added later. KJB talks to the first and opens its invite links (App
  * Links); a pasted invite may name either. The domain joins the manifest later, once it is live: on Android 11 a host
- * that fails the check takes App Links from every host. -PhuddleHost points a test build at another server.
+ * that fails the check takes App Links from every host.
+ *
+ * Only the release build names it. Every other build's Huddle reaches no server, KJB dev's on a real phone too, unless
+ * -PhuddleHost=<host> gives it one; no test or workflow may, and no test runs on such a build.
  */
-val huddleHost = findProperty("huddleHost")?.toString() ?: "kjb-huddle.up.railway.app"
+val liveHuddleHost = "kjb-huddle.up.railway.app"
+val noHuddleHost = "huddle.invalid"
+val huddleHost = findProperty("huddleHost")?.toString() ?: noHuddleHost
 
 /**
  * Where the sound analysis's models are (sound/Sound.kt, KJB 4.2): the folder of a GitHub release that has Essentia's four
@@ -110,7 +115,7 @@ android {
         manifestPlaceholders["huddleHost"] = huddleHost
 
         // Device tests (app/src/androidTest) run on the debug build, beside the release app.
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "app.lyrify.TestRunner"
     }
 
     packaging {
@@ -162,6 +167,8 @@ android {
             // The one build that may change the user's own files anywhere (data/SharedWrites.kt). Every other build type
             // sets this true, and the check under androidComponents fails the build when one does not.
             buildConfigField("boolean", "TEST_FOLDER_ONLY", "false")
+            buildConfigField("String", "HUDDLE_HOST", "\"$liveHuddleHost\"")
+            manifestPlaceholders["huddleHost"] = liveHuddleHost
             // The AI add-on, app.lyrify.ai, signed with KJB's release key (the bench builds below keep these: they bind
             // nothing, being signed with the debug key).
             buildConfigField("String", "AI_ADDON_PACKAGE", "\"app.lyrify.ai\"")
@@ -185,12 +192,16 @@ android {
             applicationIdSuffix = ".bench"
             signingConfig = signingConfigs.getByName("debug")
             buildConfigField("boolean", "TEST_FOLDER_ONLY", "true")
+            buildConfigField("String", "HUDDLE_HOST", "\"$huddleHost\"")
+            manifestPlaceholders["huddleHost"] = huddleHost
         }
         create("benchmarkRelease") {
             initWith(getByName("release"))
             applicationIdSuffix = ".bench"
             signingConfig = signingConfigs.getByName("debug")
             buildConfigField("boolean", "TEST_FOLDER_ONLY", "true")
+            buildConfigField("String", "HUDDLE_HOST", "\"$huddleHost\"")
+            manifestPlaceholders["huddleHost"] = huddleHost
             // Keeps BuildConfig.TEST_FOLDER_ONLY through R8 for the tests' fence check.
             proguardFiles("benchmark-rules.pro")
         }
@@ -342,6 +353,24 @@ abstract class CheckWriteFence : DefaultTask() {
     }
 }
 
+/** Fails unless a variant's BuildConfig.HUDDLE_HOST is [expected]: the live server in release, never by itself in another. */
+abstract class CheckHuddleHost : DefaultTask() {
+    @get:Input
+    abstract val host: Property<String>
+
+    @get:Input
+    abstract val expected: Property<String>
+
+    @get:OutputFile
+    abstract val report: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        if (host.get() != "\"${expected.get()}\"") throw GradleException("huddle host: BuildConfig.HUDDLE_HOST is ${host.get()} for $name, must be ${expected.get()}")
+        report.get().asFile.writeText("HUDDLE_HOST=${host.get()}\n")
+    }
+}
+
 /**
  * Fails unless every widget button's callback in a release APK keeps its no-argument constructor. Glance makes a
  * callback (an androidx.glance ActionCallback, widget/Widgets.kt) by its name, with getDeclaredConstructor().newInstance(),
@@ -449,7 +478,12 @@ androidComponents {
             release.set(variant.buildType == "release")
             report.set(layout.buildDirectory.file("reports/write-fence-${variant.name}.txt"))
         }
-        tasks.matching { it.name == "generate${name}BuildConfig" }.configureEach { dependsOn(check) }
+        val huddle = tasks.register<CheckHuddleHost>("check${name}HuddleHost") {
+            host.set(variant.buildConfigFields?.getting("HUDDLE_HOST")?.map { it.value.toString() }?.orElse("missing") ?: provider { "missing" })
+            expected.set(if (variant.buildType == "release") liveHuddleHost else huddleHost)
+            report.set(layout.buildDirectory.file("reports/huddle-host-${variant.name}.txt"))
+        }
+        tasks.matching { it.name == "generate${name}BuildConfig" }.configureEach { dependsOn(check, huddle) }
     }
     // The release asset: KJB-<version>.apk.
     onVariants(selector().withBuildType("release")) { variant ->
@@ -506,6 +540,10 @@ tasks.withType<Test>().configureEach {
     // Not Gradle's default 512 MB: the UI tests leave 260 to 350 MB in a JVM, and LongHistoryBackupTest
     // needs as much again when it runs after them. -PtestHeap sets another size.
     maxHeapSize = (findProperty("testHeap") ?: "1g").toString()
+    // Stopped before the first one: a test on a build with a server would ask it.
+    val named = huddleHost
+    val none = noHuddleHost
+    doFirst { check(named == none) { "no test runs on a build with a Huddle server (-PhuddleHost=$named)" } }
     // ProfileKeysTest reads :baselineprofile's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir(rootProject.file("baselineprofile/src/main")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profileJourneys")
     // The tests that walk the source folders (LogPrivacyTest and more) read :shared's and :shared-ui's too: a change there runs them again.
@@ -516,7 +554,7 @@ tasks.withType<Test>().configureEach {
     // LicencesTest reads the libraries the iPhone app is linked with, the static ones in its klibs, and its packages; AccessTest reads project.yml too.
     dependsOn(":shared-ui:iosLibraries")
     inputs.files(rootProject.file("shared-ui/build/ios-libraries.txt"), rootProject.file("shared-ui/build/ios-static-libraries.txt")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosLibraries")
-    inputs.files(rootProject.file("iosApp/project.yml"), rootProject.file("iosApp/Package.resolved")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosProject")
+    inputs.files(rootProject.file("iosApp/project.yml"), rootProject.file("iosApp/Package.resolved"), rootProject.file(".github/workflows/ios.yml")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosProject")
     // ComposeStabilityTest reads it.
     inputs.file(rootProject.file("compose-stability.conf")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("composeStability")
 }

@@ -283,6 +283,9 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME is not s
 
 - The debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is `app.lyrify.debug`, named "KJB dev". It installs
   beside the release app with its own data, and changes shared storage only in `Music/KJB test/`.
+- KJB dev has no Huddle: every build but the release one names a server that does not exist (`huddle.invalid`), so no
+  test reaches the real one. To try Huddle in KJB dev, on a phone too, build it with
+  `./gradlew assembleDebug -PhuddleHost=<your server>`. Tests refuse to run with a server named.
 - The release APK is `app/build/outputs/apk/release/KJB-<version>.apk`, arm64-v8a only, about 25 MB. The add-ons
   build beside it, to `ai-addon/build/outputs/apk/release/KJB-AI-<version>.apk` and
   `dl-addon/build/outputs/apk/release/KJB-Downloads-<version>.apk`. All three are signed when

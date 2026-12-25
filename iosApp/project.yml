@@ -24,6 +24,14 @@ targets:
       - package: Firebase
         product: FirebaseMessaging
     preBuildScripts:
+      - name: Huddle's server
+        basedOnDependencyAnalysis: false
+        script: |
+          # The live server in Release, the build that ships, and in no other: a launch test would ask it.
+          case "$CONFIGURATION $KJB_HUDDLE_HOST" in
+            "Release kjb-huddle.up.railway.app") ;;
+            Release*|*" kjb-huddle.up.railway.app"|*" ") echo "error: $CONFIGURATION names the Huddle server '$KJB_HUDDLE_HOST'"; exit 1 ;;
+          esac
       - name: Kotlin framework
         basedOnDependencyAnalysis: false
         script: |
@@ -38,7 +46,7 @@ targets:
         # The build day, for the 90-day banner (F-18), never later than the upload; set by the workflow (T-I1-3).
         KJBBuildDay: $(KJB_BUILD_DAY)
         # Huddle's server and the domain of its invite links, Android's two (app/build.gradle.kts), read by IosHuddleGraph.
-        KJBHuddleHost: kjb-huddle.up.railway.app
+        KJBHuddleHost: $(KJB_HUDDLE_HOST)
         KJBHuddleDomain: huddle.kjb.mostafade.com
         # No wake-up address made by itself: KJB asks for one with a friend, as on Android (AndroidManifest.xml).
         FirebaseMessagingAutoInitEnabled: false
@@ -74,6 +82,11 @@ targets:
         CODE_SIGN_ENTITLEMENTS: KJB.entitlements
         FRAMEWORK_SEARCH_PATHS: $(SRCROOT)/../shared-ui/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
         OTHER_LDFLAGS: [$(inherited), -framework, Shared]
+        # No server, as Android's debug build: the launch tests run on Debug. Only Release, which ios.yml archives, has one.
+        KJB_HUDDLE_HOST: huddle.invalid
+      configs:
+        Release:
+          KJB_HUDDLE_HOST: kjb-huddle.up.railway.app
   KJBUITests:
     type: bundle.ui-testing
     platform: iOS
