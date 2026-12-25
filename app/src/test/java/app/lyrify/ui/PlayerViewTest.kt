@@ -969,7 +969,9 @@ class PlayerViewTest {
         lyrics = true
         openedThenNext()
         compose.onNodeWithText(sharedWords("share")).performScrollTo().performClick()
-        compose.onNodeWithText(sharedWords("share_pick_lyrics")).performClick()
+        // By what a screen reader says: the player behind has a "Lyrics" of its own.
+        compose.onNodeWithContentDescription(sharedWords("share_lyrics")).performClick()
+        compose.waitUntil("Share lyrics is open", 10_000) { compose.onAllNodesWithText(sharedWords("share_as_text")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(sharedWords("share_as_text")).performClick()
         compose.waitUntil("its lyrics are shared", 5_000) { done.size == 4 }
         assertEquals(listOf("trash [Amber Lantern]", "delete [Amber Lantern]", "share [Amber Lantern]", "lyrics of Amber Lantern"), done)
