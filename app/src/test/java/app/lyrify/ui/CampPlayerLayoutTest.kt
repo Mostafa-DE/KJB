@@ -34,7 +34,6 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
 import app.lyrify.huddle.HuddleGraph
@@ -5423,8 +5422,9 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun aHostWhoTakesTheLastSongOutOfTheirQueueIsOnTheirOwnThePlayerClosesAndRejoinIsThere() {
-        // The Camp plays on from its own timeline: no host with nothing loaded, but one who stepped out.
+    fun aHostWhoseOnlySongIsDeletedFromThePhoneIsOnTheirOwnThePlayerClosesAndRejoinIsThere() {
+        // The Camp plays on from its own timeline, and its queue's page takes songs out of that: only a song gone from the
+        // phone empties the host's own, and that takes them out of the Camp.
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         val part = object : CampPlayer by NotedPlayer() {
             override suspend fun playing(): CampNow {
@@ -5438,29 +5438,26 @@ class CampPlayerLayoutTest {
             val turns = turns(camp)
             // As the follower puts the Camp's song on.
             queues(QueueBook().play(songs.take(1), 0, QueueSource(SourceKind.CAMP, camp.view.value.campId!!, "Wren"), now = 1).book)
-            compose.runOnUiThread { nav.open(Page.Queue(core.book.value.currentId!!)) }
+            compose.runOnUiThread { nav.show(FullScreen.Player) }
             compose.setContent {
                 Shell(1f) {
                     CompositionLocalProvider(LocalNavigator provides nav) {
-                        val page = nav.state.pages.lastOrNull()
-                        if (page is Page.QueuePages) QueuePage(page) else CampBars()
-                        if (FullScreen.Player in nav.state.views) PlayerView(Settings())
+                        if (FullScreen.Player in nav.state.views) PlayerView(Settings()) else CampBars()
                     }
                 }
             }
             follows(camp, turns)
             assertNull(camp.view.value.away)
-            shows(hasText(TITLE))
-            compose.onNodeWithText(TITLE).performTouchInput { swipeLeft() }
+            shows(hasText(TITLE) and inPlayer)
+            // As a song moved to the phone's trash leaves the queues (SongTrash).
+            compose.runOnUiThread { core.trashed(setOf(songs[0].path)) }
             compose.waitUntil("the queue is gone with its only song", 10_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 core.book.value.current == null
             }
-            compose.runOnUiThread { nav.show(FullScreen.Player) }
             follows(camp, turns)
             assertEquals(StepOut.OWN, camp.view.value.away)
             closes(nav, "nothing loaded, on their own")
-            compose.runOnUiThread { nav.back() }
             shows(hasText(sharedWords("camp_rejoin_yours")), unmerged = true)
             compose.onNodeWithText(sharedWords("camp_rejoin"), useUnmergedTree = true).performClick()
             compose.waitUntil("the host is back in the Camp", 10_000) {
