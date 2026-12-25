@@ -124,8 +124,6 @@ internal fun AddMusicSheet(
     var listing by remember { mutableStateOf(false) }
     val shown by rememberUpdatedState(open || details)
     val seen by rememberUpdatedState(onSeen)
-    // Material's sheet keeps the first onDismiss it got for a drag, so [close] can't go by its own [adding].
-    val now by rememberUpdatedState(adding)
     val toasts = LocalToasts.current
     // An end that comes while the sheet slides away isn't read: its message tells it.
     var read by remember { mutableStateOf(false) }
@@ -160,7 +158,7 @@ internal fun AddMusicSheet(
         }
     }
     fun close(endRead: Boolean = read) {
-        if (now is Adding.Ended) if (endRead) seen() else unread++
+        if (adding is Adding.Ended) if (endRead) seen() else unread++
         details = false
         listing = false
         onDismiss()

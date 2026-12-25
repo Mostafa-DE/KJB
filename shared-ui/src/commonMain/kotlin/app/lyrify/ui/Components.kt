@@ -326,17 +326,17 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
 }
 
 /**
- * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
- * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
- * ModalBottomSheet's, but for a drag down on the content, on the iPhone on the handle too ([dragDownCloses]); not
- * [dismissible], none of them puts it away (a newer KJB's update sheet, a sheet at work), only its buttons do. Out of
- * sight for a second and still asked for, it comes back. [padding] is the content's side margin; [scroll] where the
- * content starts (the run log: its end). Content that is a lazy [list] scrolls itself, in the room the card has. Inside a
- * [SheetFlow] it is only that flow's current step, in the flow's own window; with no [window], only its card's content,
- * where it is put (the Camp queue in a page or the Queue panel). With no [toasts], its messages go to the page's slot. The
- * content ends with [room] for a message ([toastRoom]), always there, so the last row's buttons never lie under its Undo; a
- * [list] ends with [SHEET_END] only and keeps the rest as its own end padding, and a sheet with nothing to tap in its
- * content needs none.
+ * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content], the
+ * toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
+ * ModalBottomSheet's, but for a drag down on the content, on the iPhone on the strip around the handle too
+ * ([dragDownCloses]); not [dismissible], none of them puts it away (a newer KJB's update sheet, a sheet at work), only
+ * its buttons do; nor does any of them before its window has been in sight once. Out of sight for a second and still
+ * asked for, it comes back. [padding] is the content's side margin; [scroll] where the content starts (the run log: its
+ * end). Content that is a lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that
+ * flow's current step, in the flow's own window; with no [window], only its card's content, where it is put (the Camp
+ * queue in a page or the Queue panel). With no [toasts], its messages go to the page's slot. The content ends with [room]
+ * for a message ([toastRoom]), always there, so the last row's buttons never lie under its Undo; a [list] ends with
+ * [SHEET_END] only and keeps the rest as its own end padding, and a sheet with nothing to tap in its content needs none.
  */
 @Composable
 fun LyrifySheet(
@@ -391,7 +391,8 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
  * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing. Out of sight and still
  * asked for, it comes back ([SHEET_BACK_MS]); for that second its unseen window swallows every tap and Back, answering
- * nothing, unless work that began as it slid away is over by then.
+ * nothing, unless work that began as it slid away is over by then. Nothing puts it away before its window has been in sight
+ * once; a [SheetFlow]'s later step comes in that same window, so one that comes back with it can be answered as it rises.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -403,7 +404,9 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     val canHide by rememberUpdatedState(dismissible)
     // Material keeps the first one it got for a drag.
     val dismiss by rememberUpdatedState(onDismiss)
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden })
+    // Once in sight, for good: a second tap on the window before it doesn't answer an ask nobody saw.
+    var shown by remember { mutableStateOf(false) }
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide && shown || it != SheetValue.Hidden })
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Set by its dismissal, cleared by the watcher below: a second tap meanwhile answers nothing.
@@ -418,7 +421,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                 delay(SHEET_BACK_MS)
                 // A screen being left (Save to KJB) is drawn on for a while: no sheet comes back on it.
                 lifecycle.withResumed {}
-                // Before it shows: put away as it rises, it is answered.
+                // Before it shows: put away as it rises again, it is answered.
                 away = false
                 // In a job of its own, as coming in sight ends this one; again if a second finger's lift stopped it unseen.
                 if (!seen) scope.launch { state.show() }
@@ -427,7 +430,8 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     }
     ModalBottomSheet(
         onDismissRequest = request@{
-            if (away) return@request
+            // The iPhone's Back without a swipe (Escape, VoiceOver's scrub) comes here whatever the state above says.
+            if (away || !shown) return@request
             away = true
             if (canHide) dismiss()
         },
@@ -444,7 +448,10 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         SheetWindowExit()
         Column(
             Modifier
-                .onGloballyPositioned { inSight = it.positionInRoot().y < it.findRootCoordinates().size.height }
+                .onGloballyPositioned {
+                    inSight = it.positionInRoot().y < it.findRootCoordinates().size.height
+                    if (inSight) shown = true
+                }
                 .layout { measurable, constraints ->
                     val gap = top + SHEET_GAP.roundToPx()
                     val max = if (constraints.hasBoundedHeight) (constraints.maxHeight - gap).coerceAtLeast(constraints.minHeight) else constraints.maxHeight
