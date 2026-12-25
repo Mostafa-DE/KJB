@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,8 +99,12 @@ import androidx.compose.ui.unit.Velocity
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -381,8 +386,8 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
 
 /**
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
- * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing. Put away and still asked
- * for, it comes back ([SHEET_BACK_MS]); for that second its unseen window swallows every tap and Back, answering nothing.
+ * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing. Out of sight and still
+ * asked for, it comes back ([SHEET_BACK_MS]); for that second its unseen window swallows every tap and Back, answering nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -399,22 +404,28 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // From its dismissal till it starts to come back: what it asks meanwhile, nobody has seen.
     var away by remember { mutableStateOf(false) }
-    // Work that begins while the sheet slides away: Material would let it slide on, and may never say so.
-    LaunchedEffect(dismissible) { if (!dismissible && state.currentValue != SheetValue.Hidden) state.show() }
+    // By its place: Material counts one it wouldn't let go as shown, wherever that one slid.
+    var inSight by remember { mutableStateOf(false) }
+    // Material can leave a sheet still asked for under the screen for good, its window taking every tap: one put away, one
+    // whose work began as it slid away, one flicked down as it rose.
+    LaunchedEffect(state) {
+        snapshotFlow { inSight to away }.collectLatest { (seen) ->
+            do {
+                delay(SHEET_BACK_MS)
+                // A screen being left (Save to KJB) is drawn on for a while: no sheet comes back on it.
+                lifecycle.withResumed {}
+                // Before it shows: put away as it rises, it is answered.
+                away = false
+                // In a job of its own, as coming in sight ends this one; again if a finger on the sheet refused it.
+                if (!seen) scope.launch { state.show() }
+            } while (!seen)
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = request@{
             if (away) return@request
             away = true
             if (canHide) dismiss()
-            // Material leaves a sheet put away unseen for good, its window taking every tap. A screen being left (Save to
-            // KJB) is drawn on for a while: no sheet comes back on it.
-            scope.launch {
-                delay(SHEET_BACK_MS)
-                lifecycle.withResumed {}
-                // Before it shows: put away as it rises, it is answered.
-                away = false
-                if (!state.isVisible) state.show()
-            }
         },
         sheetState = state,
         shape = RectangleShape,
@@ -429,6 +440,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         SheetWindowExit()
         Column(
             Modifier
+                .onGloballyPositioned { inSight = it.positionInRoot().y < it.findRootCoordinates().size.height }
                 .layout { measurable, constraints ->
                     val gap = top + SHEET_GAP.roundToPx()
                     val max = if (constraints.hasBoundedHeight) (constraints.maxHeight - gap).coerceAtLeast(constraints.minHeight) else constraints.maxHeight
