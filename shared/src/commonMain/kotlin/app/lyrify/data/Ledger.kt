@@ -132,8 +132,9 @@ object Retry {
 
 /**
  * Runs [write] until it works, at most [Retry.LEDGER_RETRIES] more times after an
- * IOException, waiting a little longer each time. False when every try failed; [onFailure]
- * hears each failure.
+ * IOException, okio's or DataStore's ([asIOException]), waiting a little longer each time.
+ * False when every try failed; [onFailure] hears each failure. Anything else, a cancellation
+ * too, is thrown on at once.
  */
 suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend () -> Unit): Boolean {
     var retry = 0

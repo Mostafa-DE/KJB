@@ -229,6 +229,26 @@ class OkioSettingsFilesTest {
     }
 
     @Test
+    fun `a screen open while an unreadable settings_json cannot be started over shows the defaults and then the store once it can`() = runTest {
+        write(file, "not settings")
+        var full = true
+        val shown = mutableListOf<Settings>()
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        backgroundScope.launch { store.settings.toList(shown) }
+        advanceTimeBy(2_000)
+        assertEquals(listOf(Settings()), shown)
+        assertEquals("not settings", read(file))
+
+        full = false
+        advanceTimeBy(2_000)
+        assertEquals(listOf(Settings(), Settings()), shown)
+        assertEquals(SettingsJson.encode(Settings()), read(file))
+        assertTrue(store.update(::asked))
+        runCurrent()
+        assertEquals(listOf(Settings(), Settings(), asked(Settings())), shown)
+    }
+
+    @Test
     fun `a change while an unreadable settings_json cannot be started over gives false and never throws`() = runTest {
         write(file, "not settings")
         var full = true
