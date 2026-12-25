@@ -140,18 +140,15 @@ fun dockSwitched(setting: List<DockItemSetting>, tab: DockTab, on: Boolean, offe
  * the nearest of them that way, and the items not offered now (not listed) keep their places.
  */
 @HiddenFromObjC
-fun dockMoved(setting: List<DockItemSetting>, tab: DockTab, up: Boolean, offered: (DockTab) -> Boolean): List<DockItemSetting> =
-    setting.moved(setting.indexOfFirst { it.tab == tab }, up) { offered(it.tab) }
-
-/** This list with its item [at] swapped with the nearest one [listed] above it ([up]) or below; the others keep their places. No such item, no change. */
-internal fun <T> List<T>.moved(at: Int, up: Boolean, listed: (T) -> Boolean): List<T> {
-    if (at < 0) return this
-    val way = if (up) (at - 1 downTo 0) else (at + 1..lastIndex)
-    val other = way.firstOrNull { listed(this[it]) } ?: return this
-    return mapIndexed { index, item ->
+fun dockMoved(setting: List<DockItemSetting>, tab: DockTab, up: Boolean, offered: (DockTab) -> Boolean): List<DockItemSetting> {
+    val at = setting.indexOfFirst { it.tab == tab }
+    if (at < 0) return setting
+    val way = if (up) (at - 1 downTo 0) else (at + 1..setting.lastIndex)
+    val other = way.firstOrNull { offered(setting[it].tab) } ?: return setting
+    return setting.mapIndexed { index, item ->
         when (index) {
-            at -> this[other]
-            other -> this[at]
+            at -> setting[other]
+            other -> setting[at]
             else -> item
         }
     }

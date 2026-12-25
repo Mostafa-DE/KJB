@@ -37,7 +37,6 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Messages
-import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -100,11 +99,6 @@ class IosShellTest {
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b), song picker (U4b) and photos (U2h-c) are not yet.
         assertEquals(listOf("huddle"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
-
-    /** The day the iPhone's song files are real, its Settings has their rows. */
-    @Test
-    fun settingsHasTheRowsForSongFilesExactlyWhereTheIphoneHasSongFiles() =
-        assertEquals(IosUiGraph.songFiles !== NoSongFiles, IosUiGraph.features.songFiles)
 
     @Test
     fun theIphoneTakesHuddleAndItsIdleCampFromItsGraphAndPlaysNothing() {
@@ -172,7 +166,8 @@ class IosShellTest {
         )
         for (title in listOf("Tide", "Glass", "Lamp")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Made-up $title, Wren, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty() }
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
+        // Playlists' own page: Library's pager also places that list, off the screen, before the tap.
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("2 playlists") and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -339,6 +334,8 @@ class IosShellTest {
         val shared = mutableListOf<String>()
         val graph = OfflineGraph(server, shareSheet = object : ShareSheet {
             override fun shareText(text: String) = shared.add(text)
+
+            override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) = error("Share link shares no song")
         })
         try {
             assertTrue(runBlocking { graph.huddle.setName("Auk") })
@@ -413,8 +410,8 @@ class IosShellTest {
     @Test
     fun shareLinkSaysNoWhereIosWouldShowNothing() {
         // U2h-a council r1 K: the test binary has no window, so only the refusals can be shown here.
-        assertFalse(shareFrom(null, "https://kjb-huddle.test/i#code"), "no window")
-        assertFalse(shareFrom(UIViewController(), "https://kjb-huddle.test/i#code"), "a controller in no window")
+        assertFalse(shareFrom(null, listOf("https://kjb-huddle.test/i#code")), "no window")
+        assertFalse(shareFrom(UIViewController(), listOf("https://kjb-huddle.test/i#code")), "a controller in no window")
     }
 }
 

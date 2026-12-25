@@ -55,7 +55,7 @@ class SuggestionScreensTest {
         assertTrue(pill.contains("background(LocalBrandColors.current.suggestionContainer)"))
         assertEquals(2, Regex("LocalBrandColors.current.suggestion\\b").findAll(mark).count())
         // A suggestion's sheet: Not now, Never suggest this and Why this? in the teal too.
-        assertEquals(3, Regex("iconTint = LocalBrandColors.current.suggestion\\)").findAll(File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()).count())
+        assertEquals(3, Regex("iconTint = LocalBrandColors.current.suggestion\\)").findAll(File("$shared/SongSheets.kt").readText()).count())
     }
 
     @Test

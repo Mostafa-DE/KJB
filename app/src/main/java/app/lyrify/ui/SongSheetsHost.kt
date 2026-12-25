@@ -40,6 +40,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.books.BooksGraph
+import app.lyrify.books.Media3Chapters
 import app.lyrify.cut.CutFormats
 import app.lyrify.dupes.Confirmation
 import app.lyrify.dupes.trashFile
@@ -164,6 +166,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                     onDismiss = sheets::close,
                     ui = ui,
                     bookmarks = SongSheetSlots.bookmarks?.let { slot -> { slot(song.ref, sheets::close) } },
+                    hasChapters = { Media3Chapters(context).read(it.path, it.durationMs)?.isNotEmpty() == true },
                 ) { row ->
                     when (row) {
                         SheetRow.PLAY_NEXT -> playNext(listOf(song.ref), ui.title(song))
@@ -177,7 +180,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         SheetRow.CUT -> sheets.show(OpenSheet.Cut(song.ref))
                         SheetRow.SHARE -> {
                             sheets.close()
-                            scope.launch { toasts.say(resources, shareSongs(context, listOf(song), ui::title)) }
+                            scope.launch { toasts.say(shareSongs(context, listOf(song), ui::title)) }
                         }
                         SheetRow.SEND -> sheets.show(OpenSheet.SendTo(listOf(song.ref), CardKind.SONG))
                         SheetRow.SONG_INFO -> {
@@ -208,7 +211,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         SheetRow.BOOK -> {
                             sheets.close()
                             val book = library.bookOf(song.path)
-                            scope.launch { toasts.markBooks(context, resources, marked = book == null) { it.toggled(song, book) } }
+                            scope.launch { toasts.markBooks(BooksGraph.store(context), marked = book == null) { it.toggled(song, book) } }
                         }
                         SheetRow.NOT_NOW, SheetRow.NEVER -> hold(song.ref, never = row == SheetRow.NEVER, step.place)
                         SheetRow.MORE_LIKE -> {
@@ -271,7 +274,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             is OpenSheet.Info -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 // The tag editor over where Song info was opened (the player too); Back comes back there.
-                SongInfoSheet(song, ui, onEditTags = {
+                SongInfoSheet(song, ui, songPlaysInfo(song.ref), onEditTags = {
                     sheets.close()
                     nav.show(FullScreen.EditTags(listOf(song.ref)))
                 }, onDismiss = sheets::close)
@@ -301,7 +304,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                 val title = ui.title(song)
                 fun share(how: suspend () -> Shared) {
                     sheets.close()
-                    scope.launch { toasts.say(resources, how()) }
+                    scope.launch { toasts.say(how()) }
                 }
                 ShareLyricsSheet(
                     title = title,
@@ -417,7 +420,7 @@ fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, u
                 scope.launch {
                     val shared = shareSongs(context, picked, ui::title)
                     if (shared == Shared.Opened) onChange(SongSelection())
-                    toasts.say(resources, shared)
+                    toasts.say(shared)
                 }
             },
             onMore = { sheets.show(OpenSheet.More(refs)) },

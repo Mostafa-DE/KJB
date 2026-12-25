@@ -1,27 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Share: a song's file, or its lyrics as text or as the .lrc, through your phone's share sheet (ui/Share.kt). -->
+<!-- Share's button; what it says when songs or lyrics can't go, its menu and Share lyrics are :shared-ui's. -->
 <resources>
     <string name="share">Share</string>
-    <string name="share_lyrics">Share lyrics</string>
-    <!-- What one Share offers for a song with lyrics: its file, or its lyrics; TalkBack hears share_song and share_lyrics. -->
-    <string name="share_pick_song">Song</string>
-    <string name="share_pick_lyrics">Lyrics</string>
-    <string name="share_song">Share song</string>
-    <string name="share_as_text">As text</string>
-    <string name="share_as_text_line">The words, without times</string>
-    <string name="share_lyrics_file">Lyrics file</string>
-    <string name="share_lyrics_file_line">The synced .lrc, as it is</string>
-    <plurals name="share_too_many">
-        <item quantity="one">Share up to %d song at once</item>
-        <item quantity="other">Share up to %d songs at once</item>
-    </plurals>
-    <plurals name="share_not_found">
-        <item quantity="one">%d song isn\'t on your phone now</item>
-        <item quantity="other">%d songs aren\'t on your phone now</item>
-    </plurals>
-    <string name="share_no_lyrics">Couldn\'t read the lyrics. Try again.</string>
-    <plurals name="share_failed">
-        <item quantity="one">Couldn\'t share that song</item>
-        <item quantity="other">Couldn\'t share those songs</item>
-    </plurals>
 </resources>

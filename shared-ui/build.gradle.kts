@@ -1,5 +1,3 @@
-import org.gradle.api.artifacts.component.ModuleComponentIdentifier
-
 // The screens KJB on Android and on iPhone share (lyrify-bench handoff/ios/u-plan.md): Compose Multiplatform, in the
 // packages they had in :app, on top of :shared. The plugins are :shared's, with Compose's two.
 plugins {
@@ -92,23 +90,11 @@ composeCompiler {
     stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
 }
 
-// What a failed iPhone test prints and says reaches CI's log only so: the streams as :shared's, and the whole failure
-// (its message too), which :shared doesn't ask for.
+// What a failed iPhone test prints and says reaches CI's log only so: the streams and the whole failure
+// (its message too), as :shared's.
 tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach {
     testLogging.showStandardStreams = true
     testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-}
-
-// The libraries the iPhone app is linked with, "group:name:version" a line, for LicencesTest (:app). The simulator's: the
-// phone's are the same, and a gate has those already.
-tasks.register("iosLibraries") {
-    val modules = configurations.named("iosSimulatorArm64CompileKlibraries").flatMap { linked ->
-        linked.incoming.artifactView { componentFilter { it is ModuleComponentIdentifier } }.artifacts.resolvedArtifacts
-    }.map { found -> found.map { it.id.componentIdentifier.displayName }.distinct().sorted() }
-    val list = layout.buildDirectory.file("ios-libraries.txt")
-    inputs.property("modules", modules)
-    outputs.file(list)
-    doLast { list.get().asFile.writeText(modules.get().joinToString("\n")) }
 }
 
 // As :app: test classes spread over a quarter of the cores.

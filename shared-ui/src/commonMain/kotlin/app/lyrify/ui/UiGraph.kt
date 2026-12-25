@@ -2,7 +2,6 @@
 
 package app.lyrify.ui
 
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
@@ -10,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -23,8 +23,6 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
-import app.lyrify.library.search.LyricsSearch
-import app.lyrify.library.search.RecentSearches
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
@@ -33,7 +31,6 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
-import app.lyrify.stats.InteractionsPort
 import app.lyrify.stats.PlaysQuery
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -61,14 +58,6 @@ interface UiGraph {
     val plays: PlaysQuery
     val playsWritten: StateFlow<Int>
 
-    /** Search: what it searched before, the songs it finds by their lyrics, and that it looks at their lyrics again soon. */
-    val recentSearches: RecentSearches
-    val lyricsSearch: LyricsSearch
-    fun refreshLyrics()
-
-    /** What the user does besides playing, noted for Insights and Suggestions. */
-    val interactions: InteractionsPort
-
     /** Favourites, for a song's heart ([rememberHeart]). */
     val favourites: FavouritesPort
 
@@ -93,8 +82,11 @@ interface UiGraph {
     /** The player's extras: speeds, the part repeating, bookmarks and the sleep timer (PlayerChips.kt). */
     val extras: PlayerExtras
 
-    /** The books, for the speed of the one playing ([rememberBookSpeed]). */
+    /** The books: the Books tab, and the speed and the chapter of the one playing ([rememberBookSpeed], [rememberBookNow]). */
     val books: BookStore
+
+    /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab. */
+    fun readChapters(book: Book)
 
     /** The output music plays on, for its own "My speaker is late" (Camp settings). */
     val output: StateFlow<OutputKey>
@@ -108,8 +100,8 @@ interface UiGraph {
     fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
 
     /**
-     * The sheets and dialogs a page of songs opens ([SongSheets]), placed once on it; [onActed] once one did something. A
-     * slot till U4c moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
+     * The sheets and dialogs a page of songs or the player opens ([SongSheets]), placed once on it; [onActed] once one did
+     * something. A slot till U4c moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
      */
     @Composable
     fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
@@ -170,10 +162,6 @@ interface UiGraph {
     @Composable
     fun rememberOnRepeatLine(library: Library): String
 
-    /** Library's Books tab: asked only while [UiFeatures.books] is on; a slot till U3d. */
-    @Composable
-    fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?)
-
     /**
      * Export all and Import, the rows of Playlists' "⋯", each closing the menu: placed on the page, not in the menu, so the
      * phone's dialogs find it once the menu has closed. Asked only while [UiFeatures.backupFiles] is on; a slot till U4k.
@@ -184,6 +172,12 @@ interface UiGraph {
     /** While the songs are read, nothing; when they cannot be, why, and what this phone's user can do about it. */
     @Composable
     fun LibraryUnavailable(state: LibraryState, modifier: Modifier)
+
+    /** Song info of the song at [path] opened from the player, for what the user looks at. */
+    fun songOpened(path: String)
+
+    /** "Play on": the phone's own output picker (the phone, Bluetooth speakers and headphones); false when none opened. */
+    fun playOn(): Boolean
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
@@ -222,6 +216,12 @@ data class RecapDue(val month: YearMonth?)
 interface ShareSheet {
     /** Opens the sheet with [text] for any chat app; false when it could not open. */
     fun shareText(text: String): Boolean
+
+    /**
+     * Opens the sheet with [songs]' files, each found again now; [title]: a song's name, where the phone's sheet shows one
+     * beside the file's. How it went is the caller's to say ([say]).
+     */
+    suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared
 }
 
 /** The trash sheets [UiGraph.rememberTrashSheets] placed: [open] while one shows; [show] asks to move [songs] to the trash. */
@@ -232,7 +232,7 @@ interface TrashSheets {
     fun show(songs: List<SongRef>)
 }
 
-/** The sheet [UiGraph.rememberWhyThis] placed: [open] shows it once the song is known; [lost], "Not feeling it?" after early skips. */
+/** The sheet [UiGraph.rememberWhyThis] placed: [open] opens it, only while the song is known; [lost]: "Not feeling it?", after early skips. */
 @HiddenFromObjC
 interface WhyThis {
     val lost: Boolean
@@ -263,44 +263,30 @@ data class UiFeatures(
     val photos: Boolean,
     /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
     val camp: Boolean,
-    /** Send a friend a song picked from the library: off on the iPhone until its picker (U4b) and transfer (I2d). */
+    /** Send a friend a song picked from the library: off on the iPhone until its song picker (U4b). */
     val sendSongs: Boolean,
-    /** Shows Settings' Wi-Fi only, Download songs and Song requests, nothing else: on exactly where [UiGraph.songFiles] is not `NoSongFiles`, so both change in one commit. */
-    val songFiles: Boolean,
-    /** Play a friend's song or card, and the player it opens: off on the iPhone until its player (U3h). */
+    /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
     val player: Boolean,
-    /** KJB keeps each song's plays: the sorts by Play count and Last played. */
+    /** KJB keeps each song's plays: the sorts by Play count and Last played, and Playlists' Most played, Recently played and Not played. */
     val playCounts: Boolean,
-    /** Search finds songs by their lyrics: off on the iPhone till its lyrics index (I4f). */
-    val lyricsSearch: Boolean,
     /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till U4c brings them. */
     val songSheets: Boolean,
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
-    /** The Books tab: off on the iPhone till U3d. */
+    /** The Books tab: off on the iPhone till U3h, whose player plays them. */
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,
-    /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
-    val mediaService: Boolean,
-    /** What Android asks the user to turn on in the phone's settings: notification access, All files access, no battery limits. */
-    val phoneAccess: Boolean,
-    /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
-    val crashReports: Boolean,
 ) {
-    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
+    /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
         DockTab.DOWNLOADS -> downloads
         DockTab.INSIGHTS -> insights
-        DockTab.BOOKS -> books
         else -> true
     }
-
-    /** Whether Library may have [tab] at all: Books only where its feature is. */
-    fun offers(tab: LibraryTab): Boolean = tab != LibraryTab.BOOKS || books
 }
 
 /**

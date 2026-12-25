@@ -200,7 +200,7 @@ class AndroidChromeTest {
         // 3.2 (changed on purpose, IN1). Changed on purpose (U2h-a): the iPhone's roots show their header until their screens come.
         assertEquals(
             mapOf(
-                "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueueScreens.kt" to 1, "CollectionScreens.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
+                "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueuesPage.kt" to 1, "CollectionScreens.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
                 "ListeningScreen.kt" to 1, "HuddleScreen.kt" to 1, "MainViewController.kt" to 1,
             ),
             uses,
@@ -208,7 +208,7 @@ class AndroidChromeTest {
         // Each from its root: Library, Playlists, Search and Tools, then the new ones.
         listOf(
             "LibraryScreen.kt" to "DockTab.LIBRARY", "LibraryScreen.kt" to "DockTab.PLAYLISTS", "SearchScreen.kt" to "DockTab.SEARCH", "ToolsScreen.kt" to "DockTab.TOOLS",
-            "QueueScreens.kt" to "DockTab.QUEUES", "DownloadsScreen.kt" to "DockTab.DOWNLOADS", "BooksScreen.kt" to "DockTab.BOOKS", "ListeningScreen.kt" to "DockTab.INSIGHTS",
+            "QueuesPage.kt" to "DockTab.QUEUES", "DownloadsScreen.kt" to "DockTab.DOWNLOADS", "BooksScreen.kt" to "DockTab.BOOKS", "ListeningScreen.kt" to "DockTab.INSIGHTS",
             "HuddleScreen.kt" to "DockTab.HUDDLE",
         ).forEach { (file, tab) -> assertTrue("$file $tab", "MainTopBar($tab" in ui.getValue(file)) }
         // The inner pages' bars keep their Back.
@@ -334,7 +334,7 @@ class AndroidChromeTest {
         assertEquals(2, Regex("fun ChromeIconButton\\(").findAll(chrome).count())
         val story = java.io.File("src/main/java/app/lyrify/ui/ListeningScreen.kt").readText().substringAfter("private fun StoryButton(").substringBefore("\n}\n")
         assertTrue(story, "ChromeIconButton(stringResource(R.string.insights_story_play_yours), onClick) {" in story)
-        val glyph = java.io.File("../shared-ui/src/androidMain/res/drawable/ic_huddle.xml").readText()
+        val glyph = java.io.File("src/main/res/drawable/ic_huddle.xml").readText()
         assertTrue(glyph, """android:viewportWidth="24"""" in glyph && """android:name="friends"""" in glyph && """android:name="note"""" in glyph)
         // The note, the bars and the plus are cut out of the pill's own colour, a chip's at rest.
         assertTrue(button, "val ground = colors.surfaceContainerHigh" in button && "!selected -> colors.surfaceContainerHigh" in chip)
@@ -391,7 +391,7 @@ class AndroidChromeTest {
     @Test
     fun `every device test that draws a bar root's page gives it the navigator its header's Huddle opens with`() {
         // AppShell provides it to every real page; a device test drawing a root without it would crash in its header.
-        val roots = Regex("""\b(LibraryPage|PlaylistsPage|SearchPage|BooksPage|AndroidToolsScreen)\(|\b(QueuePage|CollectionPage|ListeningPage)\([^\n]*root = true|\b(DownloadsPage|HuddlePage)\(onBack = null""")
+        val roots = Regex("""\b(LibraryPage|PlaylistsPage|SearchPage|BooksPage|ToolsScreen)\(|\b(QueuePage|CollectionPage|ListeningPage)\([^\n]*root = true|\b(DownloadsPage|HuddlePage)\(onBack = null""")
         val tests = java.io.File("src/androidTest/java/app/lyrify").walk().filter { it.extension == "kt" }.associate { it.name to it.readText() }.filterValues { roots.containsMatchIn(it) }
         assertTrue(tests.keys.toString(), "ToolsScreenDeviceTest.kt" in tests && "M3uScreensDeviceTest.kt" in tests)
         tests.forEach { (name, text) -> assertTrue(name, "LocalNavigator provides" in text) }

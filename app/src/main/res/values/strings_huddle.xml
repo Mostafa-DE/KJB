@@ -3,6 +3,15 @@
     <!-- Huddle (huddle/, ui/HuddleScreen.kt, ui/HuddleSheets.kt): friends send each other songs, albums and playlists;
          only song details travel, sealed on the phone. Labels are 3 words or fewer; sentences only in sheets and
          dialogs. Never the words key, encrypt or relay in the main flow. -->
+    <string name="huddle_title">Huddle</string>
+
+    <!-- Tools row -->
+    <string name="huddle_tool_none">Send songs to friends</string>
+    <string name="huddle_tool_waiting">Waiting for a friend</string>
+    <plurals name="huddle_friends">
+        <item quantity="one">%d friend</item>
+        <item quantity="other">%d friends</item>
+    </plurals>
 
     <!-- The Huddle page -->
     <string name="huddle_invite">Invite a friend</string>
@@ -49,6 +58,13 @@
     <string name="huddle_file_sending">Sending a song</string>
     <string name="huddle_file_receiving_note">Getting a song from a friend</string>
     <string name="huddle_file_percent">%1$d%%</string>
+    <string name="set_huddle">Huddle</string>
+    <string name="set_huddle_wifi">Download received songs on Wi-Fi only</string>
+    <string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi. A Camp plays on any network</string>
+    <string name="set_huddle_wifi_off">Songs friends send come on any network</string>
+    <string name="set_huddle_download">Download songs friends send me</string>
+    <string name="set_huddle_download_on">Songs friends send come to your phone at once</string>
+    <string name="set_huddle_download_off">Songs friends send wait 3 days for you to download them</string>
     <!-- Camp (lane A4, KJB 4.2): the Campfire header and the Camp's row in the player, its sheets, the Library card, the Rejoin and Getting bars (handoff/camp/preview-camp-v1.html, header A, button B). -->
     <string name="camp_start">Start a Camp</string>
     <!-- fx12: a full phone plays the Camp's song as it comes, and keeps none of it. -->
@@ -84,5 +100,14 @@
     <!-- Android 11 only, while a wake-up's sync runs. -->
     <string name="huddle_push_checking">Checking for songs from friends</string>
     <!-- Song requests from friends (fx13): Ask me, or Send automatically. -->
+    <string name="set_huddle_ask">Song requests from friends</string>
     <!-- cm1: a notification when a friend opens a Camp anyone can join; off, it shows in KJB only. -->
+    <string name="set_huddle_open_camps">Friends\' open Camps</string>
+    <string name="set_huddle_open_camps_on">A notification when a friend opens a Camp</string>
+    <string name="set_huddle_open_camps_off">They show in KJB only</string>
+    <string name="set_huddle_ask_me">Ask me</string>
+    <string name="set_huddle_ask_auto">Send automatically</string>
+    <string name="set_huddle_ask_on">You choose Send or Not now, in a notification or on the Huddle page</string>
+    <string name="set_huddle_ask_off">Songs friends ask for go from your phone at once</string>
+    <string name="set_huddle_ask_sheet">When a friend asks for your copy of a song</string>
 </resources>

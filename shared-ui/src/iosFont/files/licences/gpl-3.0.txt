@@ -1,1 +1,0 @@
-../../../../../app/src/main/assets/licences/gpl-3.0.txt

@@ -312,7 +312,7 @@ class LibraryListsTest {
     fun `Add to works out whether a playlist holds every song once per change, not on each draw`() {
         // Each playlist's songs made a set of paths on every draw of the sheet, a ledger write included (area council
         // u4, P3-7).
-        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
         listOf(
             "val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }",
             "val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }",
@@ -326,7 +326,7 @@ class LibraryListsTest {
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()
         assertFalse(parts.substringAfter("class LibraryUi(").substringBefore(")").contains("queues"))
         assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
-        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
         val tab = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
         assertTrue(sheet.contains("val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()"))
         assertTrue(tab.contains("val queues by remember(playback) { playback.queues }.collectAsStateWithLifecycle()"))
@@ -473,7 +473,7 @@ class LibraryListsTest {
         val handle = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText().substringAfter("fun QueueHandle(").substringBefore("\n}\n")
         assertTrue(handle.substringBefore("contentDescription = label").substringAfterLast("Box(").contains(".size(48.dp)"))
         // Books keep where they stand, and no length.
-        val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
+        val books = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/BooksScreen.kt").readText()
         assertTrue(books.contains("StatusLines(status)"))
         assertFalse(books.contains("SongLength("))
     }
@@ -556,7 +556,7 @@ class LibraryListsTest {
         assertTrue(body("ListeningScreen.kt", "internal fun TopRow(").contains("lengthMs = item.durationMs"))
         // A song's bookmarks, Downloads' rows, and the videos a YouTube search found (Grok review: the length was
         // inside the channel's line, where it could wrap and was read as digits).
-        ends(body("BookmarksScreen.kt", "fun BookmarksPage("), "line?.let { Text(it, ", "group.song?.let { SongLength(it.durationMs) }")
+        ends(uiSources().single { it.name == "BookmarksScreen.kt" }.readText().substringAfter("fun BookmarksPage(").substringBefore("\n}\n"), "line?.let { Text(it, ", "group.song?.let { SongLength(it.durationMs) }")
         ends(body("DownloadsScreen.kt", "private fun DownloadRow("), "Text(rowLine(context, item, progress), ", "SongLength(item.durationSec * 1_000L, Modifier.padding(start = 8.dp))")
         ends(body("DownloadsScreen.kt", "private fun ChoiceLine("), "if (detail.isNotBlank()) Text(detail, ", "SongLength(lengthMs)")
         val found = body("DownloadsScreen.kt", "private fun SearchFound(")
@@ -572,11 +572,11 @@ class LibraryListsTest {
     @Test
     fun `the song sheet's head and Song info say the length in words to TalkBack, as the rows do (read from the source)`() {
         // Grok review: they showed "5:07" and TalkBack read the digits.
-        val sheets = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongSheets.kt").readText()
         val head = sheets.substringAfter("internal fun SongSheetHeader(").substringBefore("\n}\n")
         assertTrue(head.contains("val words = lengthWords(song.durationMs)"))
-        assertTrue(head.substringAfter("stringResource(R.string.lib_after_dot, length),").contains("modifier = Modifier.semantics { contentDescription = words },"))
-        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(R.drawable.ic_schedule, R.string.lib_info_length, it, words = lengthWords(song.durationMs)) }"))
+        assertTrue(head.substringAfter("stringResource(Res.string.lib_after_dot, length),").contains("modifier = Modifier.semantics { contentDescription = words },"))
+        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(glyph(Glyph.SCHEDULE), Res.string.lib_info_length, it, words = lengthWords(song.durationMs)) }"))
         val info = sheets.substringAfter("private fun InfoRow(").substringBefore("\n}\n")
         assertTrue(info.contains("words: String? = null"))
         assertTrue(info.contains("modifier = Modifier.semantics { words?.let { contentDescription = it } },"))
@@ -593,7 +593,7 @@ class LibraryListsTest {
         // The song sheet's head and Song info show nothing for a length unknown, as the rows do.
         val sheets = ui.getValue("SongSheets.kt")
         assertTrue(sheets.contains("rowLength(song.durationMs)?.let { length ->"))
-        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(R.drawable.ic_schedule, R.string.lib_info_length, it, "))
+        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(glyph(Glyph.SCHEDULE), Res.string.lib_info_length, it, "))
         // A length inside a sentence keeps its place there, in the same format.
         assertTrue(ui.getValue("LyricsSheet.kt").contains("val length = clock(song?.durationMs ?: entry?.durationMs ?: 0)"))
         assertTrue(ui.getValue("CheckScreen.kt").contains("R.string.check_artist_length, artistOf(entry), clock(entry.durationMs)"))
@@ -667,8 +667,8 @@ class LibraryListsTest {
         val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.indexOf("BuiltInRow(BuiltInList.RECENTLY_ADDED, added)") < library.indexOf("BuiltInRow(BuiltInList.NOT_PLAYED, unplayed)"))
         assertTrue(library.contains("notPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED)"))
-        val search = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SearchScreen.kt").readText()
-        assertTrue(search.contains("BuiltInList.NOT_PLAYED to notPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED)"))
+        val search = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
+        assertTrue(search.contains("BuiltInList.NOT_PLAYED to notPlayed(plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED)"))
         // An imported playlist never takes its name.
         assertTrue(File("src/main/java/app/lyrify/ui/ImportScreens.kt").readText().contains("R.string.lib_recently_added, R.string.lib_not_played)"))
         val strings = File("src/main/res/values/strings_library.xml").readText()

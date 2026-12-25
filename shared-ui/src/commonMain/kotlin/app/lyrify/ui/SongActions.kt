@@ -330,19 +330,25 @@ class SongActions(
     fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Outcome? =
         playback.newQueue(name, songs, source)?.let { Outcome(Said.AddedTo(name, songs.distinctBy { song -> song.path }.size), it.asUndo()) }
 
-    /** The heart for [songs]: all of them favourites already, they all stop being one; else the others become one. */
+    /**
+     * The heart for [songs]: all of them favourites already in [now], they all stop being one; else the others become
+     * one. [now] has none after a failed read, so Undo takes back only what the stored ones say was changed: no read, no Undo.
+     */
     suspend fun favourite(songs: List<SongRef>, now: List<SongRef>): Outcome {
         val known = now.mapTo(HashSet()) { it.path }
         val adding = songs.any { it.path !in known }
         val change = (if (adding) songs.filterNot { it.path in known } else songs).distinctBy { it.path }
+        val stored = playlists.stored()?.favouriteSongs?.mapTo(HashSet()) { it.path }
         if (!favourites.setSongs(change, adding)) return Outcome(Said.NotSaved)
-        return Outcome(Said.Favourites(adding)) { favourites.setSongs(change, !adding) }
+        val changed = if (stored == null) emptyList() else change.filter { (it.path in stored) != adding }
+        return Outcome(Said.Favourites(adding), suspend { favourites.setSongs(changed, !adding) }.takeIf { changed.isNotEmpty() })
     }
 
     /** The heart on a collection page. */
     suspend fun favourite(collection: FavouriteCollection, on: Boolean): Outcome {
+        val was = playlists.stored()?.favouriteCollections?.contains(collection)
         if (!favourites.setCollection(collection, on)) return Outcome(Said.NotSaved)
-        return Outcome(Said.Favourites(on)) { favourites.setCollection(collection, !on) }
+        return Outcome(Said.Favourites(on), suspend { favourites.setCollection(collection, !on) }.takeIf { was == !on })
     }
 
     /**

@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
@@ -27,6 +26,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -39,10 +39,9 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
-import app.lyrify.library.search.NoLyricsSearch
-import app.lyrify.library.search.RecentSearches
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
@@ -54,16 +53,19 @@ import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
-import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
 import java.io.File
+import java.lang.reflect.Proxy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -532,6 +534,31 @@ class ChromeTest {
     }
 
     @Test
+    fun `a heart that shows off after a failed read offers no Undo on a song that is a favourite already`() {
+        val kit = SongRef("/music/Kit.mp3")
+        listOf(true, false).forEach { readAtTheTap ->
+            val kept = FakeGraph(readable = readAtTheTap).also { it.hearts.value = listOf(kit) }
+            var reads = 0
+            val graph = object : UiGraph by kept {
+                override val favourites = object : FavouritesPort by kept.favourites {
+                    // The player's own read failed and waits for its next try.
+                    override val songs: Flow<List<SongRef>> = flow { if (reads++ == 0 || !readAtTheTap) emit(emptyList()).also { awaitCancellation() } else emitAll(kept.hearts) }
+                }
+            }
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(kit) } } }
+            compose.runOnIdle {
+                assertEquals("$readAtTheTap", false, heart?.first)
+                heart?.second?.invoke()
+            }
+            compose.waitUntil("the heart is said", 5_000) { toasts.current != null }
+            assertEquals("$readAtTheTap", Toast("Added to Favourites", glyph(Glyph.FAVORITE)), toasts.current?.toast)
+            assertTrue("$readAtTheTap", kit in kept.hearts.value)
+        }
+    }
+
+    @Test
     fun `a selection's bar says how many are selected and what a Camp takes, and All selects all`() {
         var all = 0
         compose.runOnUiThread {
@@ -628,15 +655,15 @@ class ChromeTest {
         assertEquals(0.92f, pressScale(0.92f, reduced = false))
     }
 
-    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither. */
-    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false) : UiGraph {
+    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither; with [readable] false playlists.json can't be read. */
+    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false, readable: Boolean = true) : UiGraph {
         val now = MutableStateFlow(Settings(nav = NavSettings(setupDone = true)))
         val hearts = MutableStateFlow(emptyList<SongRef>())
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
-            books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, otherPlayers = false, songSheets = false, suggestions = false,
+            books = false, newPlaylists = false, backupFiles = false,
         )
 
         override val settings = object : SettingsStore {
@@ -645,13 +672,11 @@ class ChromeTest {
             override suspend fun update(change: (Settings) -> Settings): Boolean = stores.also { if (it) now.value = change(now.value) }
         }
         override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
-        override val playlists: PlaylistStore get() = error("ChromeTest shows no playlists")
+        override val playlists = Proxy.newProxyInstance(PlaylistStore::class.java.classLoader, arrayOf(PlaylistStore::class.java)) { _, method, _ ->
+            if (method.name == "stored") PlaylistsState(favouriteSongs = hearts.value).takeIf { readable } else error("ChromeTest shows no playlists")
+        } as PlaylistStore
         override val plays = NoPlays
         override val playsWritten = MutableStateFlow(0)
-        override val recentSearches: RecentSearches get() = error("ChromeTest searches nothing")
-        override val lyricsSearch = NoLyricsSearch
-        override fun refreshLyrics() = error("ChromeTest searches nothing")
-        override val interactions = NoInteractions
         override val favourites = object : FavouritesPort by NoFavourites {
             override val songs: Flow<List<SongRef>> = hearts
 
@@ -711,8 +736,7 @@ class ChromeTest {
         @Composable
         override fun rememberOnRepeatLine(library: Library): String = error("ChromeTest shows no Library")
 
-        @Composable
-        override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = error("ChromeTest shows no Library")
+        override fun readChapters(book: Book) = error("ChromeTest shows no Library")
 
         @Composable
         override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
@@ -721,6 +745,10 @@ class ChromeTest {
         override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) = error("ChromeTest shows no Library")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
+
+        override fun songOpened(path: String) = error("ChromeTest opens no song")
+
+        override fun playOn(): Boolean = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {
@@ -731,6 +759,9 @@ class ChromeTest {
         override fun Cover(model: Any, at: CoverAt, modifier: Modifier) {
             drawn += model to at
         }
+
+        @Composable
+        override fun backdropReady(art: SongArt): Boolean = false
     }
 
     /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */

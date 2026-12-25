@@ -9,28 +9,13 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.content.res.Resources
 import android.net.Uri
 import android.os.Bundle
 import android.os.TransactionTooLargeException
 import android.provider.MediaStore
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
@@ -49,12 +34,6 @@ import java.util.concurrent.TimeUnit
 // volume, and the app picked gets the file's real name, size and type. No song is copied. A `.lrc` is not a MediaStore
 // audio row, so it goes as a byte copy in KJB's cache, served by a FileProvider limited to that one folder
 // (res/xml/share_paths.xml).
-
-/**
- * The most songs one share carries: each costs about 0.3 KB in the intent and its ClipData, so 500 stay well inside the
- * 1 MB Binder buffer the share passes through. A larger selection is refused with the limit in a toast, never cut short.
- */
-const val SHARE_SONGS_MAX: Int = 500
 
 /**
  * The type a `.lrc` goes as, KJB's own in the intent and from its FileProvider ([ShareProvider]), never your phone's
@@ -89,9 +68,6 @@ data class ShareRequest(
     val flags: Int get() = if (streams.isEmpty()) 0 else Intent.FLAG_GRANT_READ_URI_PERMISSION
 }
 
-/** Whether [count] songs go in one share: one to [SHARE_SONGS_MAX]. */
-fun fitsOneShare(count: Int): Boolean = count in 1..SHARE_SONGS_MAX
-
 /**
  * [songs]' files: one as ACTION_SEND, several as ACTION_SEND_MULTIPLE, with their one type, or any audio ([ANY_AUDIO])
  * for a mix or a song without a type. The subject is the song's title, or for several what [several] says ("3 songs"). Takes one to
@@ -108,52 +84,6 @@ fun songsShare(songs: List<SharedSong>, several: (Int) -> String): ShareRequest 
 }
 
 // Lyrics
-
-/** What a song's lyrics can be shared as: plain ones as text, synced ones as text or as their `.lrc`. */
-enum class LyricsShare { PLAIN, SYNCED }
-
-/**
- * What the song with the `.lrc` text [lrc] (null without one) and the ledger [entry] can share: SYNCED for timed lines
- * with words, PLAIN for untimed words or the plain lyrics the player shows without a file (LRCLIB's, [plainRecord], or
- * the song's own, [plainInTags]); null without words.
- */
-fun lyricsShare(lrc: String?, entry: LedgerEntry?): LyricsShare? = when {
-    lrc != null && LrcFormat.timed(lrc) -> LyricsShare.SYNCED
-    lrc != null && words(lrc).isNotEmpty() -> LyricsShare.PLAIN
-    plainRecord(entry) != null || plainInTags(entry) -> LyricsShare.PLAIN
-    else -> null
-}
-
-/**
- * "As text": "Title · Artist", a blank line, then [lyrics]' words line by line, without times, header tags or the word
- * times of enhanced LRC; a line sung twice shows twice, in time order; one blank line between verses. Null without words.
- */
-fun lyricsText(title: String, artist: String?, lyrics: String): String? {
-    val lines = words(lyrics).takeIf { it.isNotEmpty() } ?: return null
-    val head = listOfNotNull(title.trim(), artist?.trim()?.takeIf(String::isNotEmpty)).joinToString(" · ")
-    return (listOf(head, "") + lines).joinToString("\n")
-}
-
-/** The words of [lyrics] as lines, "" between verses and none at the ends: synced lyrics in time order, plain ones as written. */
-private fun words(lyrics: String): List<String> {
-    val raw = if (LrcFormat.timed(lyrics)) {
-        LrcFormat.parseLrclib(lyrics).map { it.text }
-    } else {
-        lyrics.removePrefix("\uFEFF").lines().filterNot { HEADER_TAG.matches(it.trim()) }.map { it.replace(LINE_TIMES, "") }
-    }
-    return verses(raw.map { it.replace(WORD_TIME, "").replace(SPACES, " ").trim() })
-}
-
-/** Trimmed [lines] with one blank line at most between verses and none at the ends: "As text", Copy all lyrics and Quote. */
-internal fun verses(lines: List<String>): List<String> = lines.fold(ArrayList<String>()) { kept, line ->
-    if (line.isNotEmpty() || kept.lastOrNull()?.isNotEmpty() == true) kept += line
-    kept
-}.dropLastWhile(String::isEmpty)
-
-private val HEADER_TAG = Regex("""^\[[a-zA-Z#]+:.*]$""")
-private val LINE_TIMES = Regex("""^\s*(?:\[\d{1,4}:\d{1,2}(?:[.:]\d{1,3})?]\s*)+""")
-private val WORD_TIME = Regex("""<\d{1,4}:\d{1,2}(?:[.:]\d{1,3})?>""")
-private val SPACES = Regex("""\s+""")
 
 /** "As text" as a share: ACTION_SEND text/plain with the words, the title as the subject and the preview's title. */
 fun lyricsTextShare(title: String, text: String): ShareRequest =
@@ -224,38 +154,6 @@ internal val OWN_SHARE_TARGETS: List<String> = listOf(MainActivity::class.java.n
 fun shareSheet(request: ShareRequest, ownPackage: String): Intent =
     Intent.createChooser(request.toIntent(), null)
         .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, OWN_SHARE_TARGETS.map { ComponentName(ownPackage, it) }.toTypedArray())
-
-/** How a share went; all but [Opened] say so in a toast. */
-sealed interface Shared {
-    data object Opened : Shared
-
-    /** More than [SHARE_SONGS_MAX] songs, or more than one share can carry. */
-    data object TooMany : Shared
-
-    /** [songs] of them are no longer in MediaStore: nothing was shared. */
-    data class NotFound(val songs: Int) : Shared
-
-    /** The lyrics could not be read (the `.lrc` changed, or LRCLIB could not be asked). */
-    data object NoLyrics : Shared
-
-    /** The share of [songs] songs (1 for lyrics) could not start: MediaStore gave no answer, or nothing opens a share sheet. */
-    data class Failed(val songs: Int) : Shared
-
-    /** A recap's picture could not be made or kept for the share (Insights, KJB 3.2). */
-    data object NoPicture : Shared
-}
-
-suspend fun ToastState.say(resources: Resources, shared: Shared) {
-    val text = when (shared) {
-        Shared.Opened -> return
-        Shared.TooMany -> resources.getQuantityString(R.plurals.share_too_many, SHARE_SONGS_MAX, SHARE_SONGS_MAX)
-        is Shared.NotFound -> resources.getQuantityString(R.plurals.share_not_found, shared.songs, shared.songs)
-        Shared.NoLyrics -> resources.getString(R.string.share_no_lyrics)
-        is Shared.Failed -> resources.getQuantityString(R.plurals.share_failed, shared.songs, shared.songs)
-        Shared.NoPicture -> resources.getString(R.string.insights_share_failed)
-    }
-    show(Toast(text, R.drawable.ic_error, Tone.ERROR))
-}
 
 /**
  * Opens the share sheet with [songs]' files, each found again in MediaStore by its path now, so an id that changed
@@ -396,51 +294,4 @@ fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? {
         value = withContext(Dispatchers.IO) { lyricsShare(readLrc(path), entry) }
     }
     return share
-}
-
-/**
- * A song's one Share ([content], given what a tap does): with lyrics to share ([lyrics], [lyricsShare]) a tap asks which
- * first, in a small menu under it ([ShareMenu]), as a tag of several artists asks which one ([ArtistLink]); without, it
- * shares the song at once ([onSong]).
- */
-@Composable
-fun ShareChoice(lyrics: Boolean, onSong: () -> Unit, onLyrics: () -> Unit, modifier: Modifier = Modifier, content: @Composable (onClick: () -> Unit) -> Unit) {
-    var choosing by remember { mutableStateOf(false) }
-    Box(modifier) {
-        content { if (lyrics) choosing = true else onSong() }
-        ShareMenu(choosing, onDismiss = { choosing = false }, onSong = onSong, onLyrics = onLyrics)
-    }
-}
-
-/**
- * The small menu a song's Share opens while [expanded] (3.1, one row for both): "Song" shares its file ([onSong]),
- * "Lyrics" opens Share lyrics ([onLyrics], [ShareLyricsSheet]); TalkBack hears "Share song" and "Share lyrics".
- */
-@Composable
-fun ShareMenu(expanded: Boolean, onDismiss: () -> Unit, onSong: () -> Unit, onLyrics: () -> Unit) {
-    LyrifyMenu(expanded = expanded, onDismiss = onDismiss) {
-        MenuRow(stringResource(R.string.share_pick_song), R.drawable.ic_music_note, onClick = {
-            onDismiss()
-            onSong()
-        }, description = stringResource(R.string.share_song))
-        MenuRow(stringResource(R.string.share_pick_lyrics), R.drawable.ic_lyrics, onClick = {
-            onDismiss()
-            onLyrics()
-        }, description = stringResource(R.string.share_lyrics))
-    }
-}
-
-/** Share lyrics for the song [title]: "As text" always, "Lyrics file" for [synced] lyrics only, each with what goes. */
-@Composable
-internal fun ShareLyricsSheet(title: String, synced: Boolean, onText: () -> Unit, onFile: () -> Unit, onDismiss: () -> Unit) {
-    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
-        Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
-            Text(stringResource(R.string.share_lyrics), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        NavRow(title = stringResource(R.string.share_as_text), sub = stringResource(R.string.share_as_text_line), lead = { Tile(R.drawable.ic_notes) }, trailing = null, onClick = onText)
-        if (synced) {
-            NavRow(title = stringResource(R.string.share_lyrics_file), sub = stringResource(R.string.share_lyrics_file_line), lead = { Tile(R.drawable.ic_description) }, trailing = null, onClick = onFile)
-        }
-    }
 }

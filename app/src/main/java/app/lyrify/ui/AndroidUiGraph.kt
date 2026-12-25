@@ -1,9 +1,12 @@
 package app.lyrify.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.res.Resources
+import android.media.MediaRouter2
 import android.os.Build
-import androidx.compose.foundation.layout.PaddingValues
+import android.provider.Settings as SystemSettings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
@@ -13,6 +16,7 @@ import androidx.compose.ui.unit.Dp
 import app.lyrify.Lyrify
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
 import app.lyrify.downloads.Downloads
@@ -30,9 +34,6 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
-import app.lyrify.library.search.LyricsSearch
-import app.lyrify.library.search.RecentSearches
-import app.lyrify.library.search.SearchGraph
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -41,9 +42,10 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
-import app.lyrify.stats.InteractionsPort
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.StatsGraph
+import app.lyrify.stats.Target
+import app.lyrify.stats.TargetKind
 import app.lyrify.suggestions.SuggestionsGraph
 import app.lyrify.tags.NameKind
 import kotlinx.coroutines.Job
@@ -61,8 +63,8 @@ class AndroidUiGraph(
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
-        books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
+        huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, otherPlayers = true, songSheets = true, suggestions = true,
+        books = true, newPlaylists = true, backupFiles = true,
     )
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
@@ -75,14 +77,6 @@ class AndroidUiGraph(
     override val plays: PlaysQuery get() = Lyrify.plays(context)
 
     override val playsWritten: StateFlow<Int> get() = StatsGraph.counter(context).written
-
-    override val recentSearches: RecentSearches get() = SearchGraph.recent(context)
-
-    override val lyricsSearch: LyricsSearch get() = SearchGraph.lyrics(context)
-
-    override fun refreshLyrics() = SearchGraph.refreshLyrics()
-
-    override val interactions: InteractionsPort get() = StatsGraph.interactions(context)
 
     override val favourites: FavouritesPort get() = LibraryGraph.favourites(context)
 
@@ -107,6 +101,8 @@ class AndroidUiGraph(
     override val extras: PlayerExtras get() = PlayerGraph.extras(context)
 
     override val books: BookStore get() = BooksGraph.store(context)
+
+    override fun readChapters(book: Book) = BooksGraph.chapters(context).ensure(book)
 
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
 
@@ -145,6 +141,22 @@ class AndroidUiGraph(
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 
+    override fun songOpened(path: String) = StatsGraph.interactions(context).opened(Target(TargetKind.SONG, path))
+
+    /** On Android 14 and later the system's switcher; before, the settings panel for media output, else Bluetooth settings. No Cast library. */
+    override fun playOn(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && MediaRouter2.getInstance(context).showSystemOutputSwitcher()) return true
+        val panel = Intent(MEDIA_OUTPUT_PANEL).putExtra(MEDIA_OUTPUT_PACKAGE, context.packageName)
+        return listOf(panel, Intent(SystemSettings.ACTION_BLUETOOTH_SETTINGS)).any { intent ->
+            try {
+                context.startActivity(intent)
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            }
+        }
+    }
+
     @Composable
     override fun rememberRecapDue(settings: Settings): State<RecapDue?> = app.lyrify.ui.rememberRecapDue(settings)
 
@@ -156,9 +168,6 @@ class AndroidUiGraph(
 
     @Composable
     override fun rememberOnRepeatLine(library: Library): String = onRepeatLine(rememberOnRepeat(library))
-
-    @Composable
-    override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = app.lyrify.ui.BooksTab(library, padding, reselect, inLibrary = true, head)
 
     @Composable
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit {
@@ -173,6 +182,8 @@ class AndroidUiGraph(
 
     override val shareSheet: ShareSheet = object : ShareSheet {
         override fun shareText(text: String): Boolean = shareMessage(context, text) == Shared.Opened
+
+        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = shareSongs(context, songs, title)
     }
 
     override fun copyText(label: String, text: String): Boolean {
@@ -181,3 +192,7 @@ class AndroidUiGraph(
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     }
 }
+
+/** The settings panel for media output on Android 11 to 13 (what AndroidX's output switcher opens there). */
+private const val MEDIA_OUTPUT_PANEL: String = "com.android.settings.panel.action.MEDIA_OUTPUT"
+private const val MEDIA_OUTPUT_PACKAGE: String = "com.android.settings.panel.extra.PACKAGE_NAME"

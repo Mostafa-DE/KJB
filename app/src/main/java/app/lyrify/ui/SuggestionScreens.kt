@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -107,7 +108,6 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toJavaDayOfWeek
 import kotlinx.datetime.toJavaLocalDate
 import kotlinx.datetime.toKotlinDayOfWeek
-import org.jetbrains.compose.resources.stringResource
 
 // Suggestions' pages (SG1, the approved mockup suggest/preview-suggestions-v2.html): For you (the Library card, its page
 // and the Insights section), More like this, Settings > Suggestions, Never suggest and Suggestions health. The mark, the
@@ -804,9 +804,10 @@ internal fun MoreLikeButton(onClick: () -> Unit) {
  * mix (on or off, its day and its notification, KJB 4.2), the sound analysis's progress with its Pause switch (KJB
  * 4.2), the never list and Suggestions health.
  */
-@Composable
-internal fun SuggestionsSection(sections: SettingsSections, onOpen: (Page) -> Unit) {
-    SettingsSectionCard(SettingsSection.SUGGESTIONS, sections) { SuggestionSettingsRows(onOpen) }
+internal fun LazyListScope.suggestionSettings(sections: SettingsSections, onOpen: (Page) -> Unit) {
+    item(key = SettingsSection.SUGGESTIONS.name, contentType = "section") {
+        SettingsSectionCard(SettingsSection.SUGGESTIONS, sections) { SuggestionSettingsRows(onOpen) }
+    }
 }
 
 @Composable
