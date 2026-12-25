@@ -1590,7 +1590,7 @@ class PlayerGraphIosTest {
 
     private fun shownNumber(key: String): Double? = (shown?.get(key) as? NSNumber)?.doubleValue
 
-    private fun shownSeconds(): Double = checkNotNull(shownNumber(MPNowPlayingInfoPropertyElapsedPlaybackTime)) { "$shown" }
+    private fun shownSeconds(): Double = assertNotNull(shownNumber(MPNowPlayingInfoPropertyElapsedPlaybackTime), "$shown")
 
     private fun shownRate(): Double? = shownNumber(MPNowPlayingInfoPropertyPlaybackRate)
 
@@ -1739,7 +1739,7 @@ class PlayerGraphIosTest {
         val player = paused(QueueSource(SourceKind.BOOK, "book", "Quiet Orchard"))
         val both = buttons.run { listOf(skipForwardCommand, skipBackwardCommand) }
         assertEquals(listOf(true, true), both.map { it.enabled })
-        assertEquals(listOf(30.0, 30.0), both.map { (it.preferredIntervals.single() as NSNumber).doubleValue })
+        assertEquals(listOf(listOf(30.0), listOf(30.0)), both.map { it.preferredIntervals.map { seconds -> (seconds as NSNumber).doubleValue } })
         val places = buttons.run { listOf(skipForwardCommand, nextTrackCommand, skipBackwardCommand, previousTrackCommand, previousTrackCommand) }.map { button ->
             press(button)
             player.engine.index to player.engine.positionMs
@@ -1787,7 +1787,7 @@ class PlayerGraphIosTest {
         refuses = true
         for (button in listOf(buttons.playCommand, buttons.togglePlayPauseCommand)) {
             // As iOS may show it from the tap on.
-            MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = checkNotNull(shown) + (MPNowPlayingInfoPropertyPlaybackRate to NSNumber(double = 1.0))
+            MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = assertNotNull(shown) + (MPNowPlayingInfoPropertyPlaybackRate to NSNumber(double = 1.0))
             assertEquals(MPRemoteCommandHandlerStatusCommandFailed, press(button))
             assertEquals(false to 0.0, player.engine.playWhenReady to shownRate())
         }
