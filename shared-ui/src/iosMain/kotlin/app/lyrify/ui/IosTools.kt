@@ -14,6 +14,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.lyrify.data.IosStartedOver
@@ -60,11 +61,11 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
             if (lost || refused) {
                 GroupedRows(Modifier.padding(bottom = 16.dp)) {
                     if (lost) {
-                        ToldRow(Glyph.ERROR, stringResource(Res.string.backup_lost_title), stringResource(Res.string.started_over_line), stringResource(Res.string.backup_start_fresh), first = true) {
+                        ToldRow(Glyph.ERROR, MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer, stringResource(Res.string.backup_lost_title), stringResource(Res.string.started_over_line), stringResource(Res.string.backup_start_fresh), first = true) {
                             scope.launch { lost = IosStartedOver.startFresh() }
                         }
                     }
-                    if (refused) ToldRow(Glyph.NOTIFICATIONS, stringResource(Res.string.notices_off_title), stringResource(Res.string.notices_off_line), stringResource(Res.string.notices_turn_on), first = !lost, onTurnOn)
+                    if (refused) ToldRow(Glyph.NOTIFICATIONS, neutralTile(), stringResource(Res.string.notices_off_title), stringResource(Res.string.notices_off_line), stringResource(Res.string.notices_turn_on), first = !lost, onTurnOn)
                 }
             }
         },
@@ -82,14 +83,14 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
     )
 }
 
-/** What Settings has to say over its sections: [title], its [line] and one button, [action]. */
+/** What Settings has to say over its sections: [title], its [line] and one button, [action]; [colors] are its tile's and its icon's. */
 @Composable
-private fun ToldRow(icon: Glyph, title: String, line: String, action: String, first: Boolean, onAction: () -> Unit) {
+private fun ToldRow(icon: Glyph, colors: Pair<Color, Color>, title: String, line: String, action: String, first: Boolean, onAction: () -> Unit) {
     GroupedRow(
         glyph(icon),
         title,
-        tile = MaterialTheme.colorScheme.errorContainer,
-        onTile = MaterialTheme.colorScheme.onErrorContainer,
+        tile = colors.first,
+        onTile = colors.second,
         first = first,
         supporting = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
