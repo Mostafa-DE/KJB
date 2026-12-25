@@ -123,10 +123,19 @@ fun QueueBook.asBook(switched: Switched, library: Library?, state: BookState, no
 /**
  * A list's tap, a queue's song or Play from start, in the app or the car ([change]), or the book's own queue when the song
  * it starts is a book's file ([asBook], by the [library] as it is then and [books]): a book always plays as a book. The
- * user's [move] is noted as [PlayerCore.switch] notes it. False when refused (the host's copy of its Camp queue).
+ * user's [move] is noted as [PlayerCore.switch] notes it, and the part it plays told to [books] ([BookStore.tapped]).
+ * False when refused (the host's copy of its Camp queue).
  */
 fun PlayerCore.switchAsBook(library: () -> Library?, books: BookStore, move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean =
-    switch(move) { it.asBook(change(it), library(), books.state.value, now()) }
+    switch(move) { queues ->
+        val known = library()
+        val made = change(queues)
+        queues.asBook(made, known, books.state.value, now()).also { started ->
+            val part = playingBook(started.book.current, known)?.takeIf { started.book !== queues } ?: return@also
+            // "Play from start" on the book's own queue means its start, also when the kept place is in that part.
+            if (move == Move.START && started === made) books.chose(part.book) else books.tapped(part)
+        }
+    }
 
 /**
  * The "Opened file" queue playing, left on a book's file, as that book's own queue ([playBook]): the library's file, or the

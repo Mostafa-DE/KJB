@@ -158,7 +158,8 @@ class BookDriver(
         current = now
         lastMs = port.positionMs
         if (now != null) {
-            if (left?.book?.id == now.book.id && left.partIndex != now.partIndex && !natural && !failed) store.chose(now.book) else store.heard(now.book)
+            if (left?.book?.id == now.book.id && left.partIndex != now.partIndex && !natural && !failed) store.tapped(now)
+            store.heard(now.book)
         }
         failed = false
         if (left != null && left.book.id != now?.book?.id) {
