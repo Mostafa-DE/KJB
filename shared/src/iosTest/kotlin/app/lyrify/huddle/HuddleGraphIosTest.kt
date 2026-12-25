@@ -1196,7 +1196,8 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil { tasks == listOf("asked") && answer.subscriptionCount.value > 0 }, "$tasks")
         expire()
         player.setPlayWhenReady(true)
-        assertTrue(mainUntil { IosHuddleGraph.sounding.value }, "no sound")
+        // Both: the engine runs before the song is heard, and Kit is told of a play that was.
+        assertTrue(mainUntil { IosHuddleGraph.sounding.value && player.playing.value }, "not heard")
         assertEquals(listOf("asked", "given back"), tasks, "asked for while it plays")
 
         player.setPlayWhenReady(false)
