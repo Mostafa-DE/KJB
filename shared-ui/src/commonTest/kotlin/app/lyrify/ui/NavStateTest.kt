@@ -68,7 +68,7 @@ class NavStateTest {
 
     @Test
     fun aPageTheShellLacksLeavesThePersonWhereTheyWere() {
-        val nav = Navigator(NavState.start(DockTab.PLAYLISTS)) { it !is Page.Settings }
+        val nav = Navigator(NavState.start(DockTab.PLAYLISTS), has = { it !is Page.Settings })
         nav.open(album)
         nav.show(FullScreen.Player)
         val (state, opened) = nav.state to nav.opened
