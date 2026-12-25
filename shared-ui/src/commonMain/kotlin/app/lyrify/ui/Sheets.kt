@@ -111,7 +111,7 @@ fun ActionRow(
  * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words.
  */
 @Composable
-fun RowScope.MenuTile(icon: Int, text: String, onClick: (() -> Unit)?, supporting: String? = null, description: String? = null, trailing: (@Composable () -> Unit)? = null) {
+fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null) {
     ActionRow(
         icon,
         text,
@@ -121,7 +121,6 @@ fun RowScope.MenuTile(icon: Int, text: String, onClick: (() -> Unit)?, supportin
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp))
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
         supporting = supporting,
-        trailing = trailing,
         onClick = onClick,
     )
 }

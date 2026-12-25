@@ -228,7 +228,7 @@ class AndroidUiGraph(
         }
     }
 
-    override val outputButton: (@Composable () -> Unit)? = null
+    override val outputButton: (@Composable (Modifier) -> Unit)? = null
 
     @Composable
     override fun rememberRecapDue(settings: Settings): State<RecapDue?> = app.lyrify.ui.rememberRecapDue(settings)

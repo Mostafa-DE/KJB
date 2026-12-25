@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -18,12 +17,10 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import app.lyrify.audio.OutputKey
@@ -72,6 +69,7 @@ import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.lib_unreadable_title
+import app.lyrify.sharedui.player_menu_play_on
 import app.lyrify.stats.InteractionsPort
 import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
@@ -92,12 +90,16 @@ import org.jetbrains.compose.resources.stringResource
 import platform.AVKit.AVRoutePickerView
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSURL
+import platform.UIKit.UIAccessibilityTraitButton
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIColor
 import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindowScene
+import platform.UIKit.accessibilityLabel
+import platform.UIKit.accessibilityTraits
+import platform.UIKit.isAccessibilityElement
 import platform.UIKit.popoverPresentationController
 import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
@@ -343,22 +345,20 @@ internal object IosUiGraph : UiGraph {
     /** Never asked: [outputButton] opens the picker. */
     override fun playOn(): Boolean = false
 
-    /** Apple's AirPlay button, which alone opens iOS's picker. On the tile's colour, as Compose cuts a hole for a UIView. */
-    override val outputButton: @Composable () -> Unit = {
-        val colors = MaterialTheme.colorScheme
+    /** [routeButton] on the tile's colour, as Compose cuts a hole for a UIView and draws the tile's words over it. */
+    override val outputButton: @Composable (Modifier) -> Unit = { modifier ->
+        val tile = MaterialTheme.colorScheme.surfaceContainerHigh
+        val name = stringResource(Res.string.player_menu_play_on)
         UIKitView(
-            factory = { AVRoutePickerView() },
-            modifier = Modifier.size(44.dp),
+            factory = ::routeButton,
+            modifier = modifier,
             update = {
-                it.backgroundColor = colors.surfaceContainerHigh.uiColor()
-                it.tintColor = colors.onSurfaceVariant.uiColor()
-                it.activeTintColor = colors.primary.uiColor()
+                it.backgroundColor = UIColor(red = tile.red.toDouble(), green = tile.green.toDouble(), blue = tile.blue.toDouble(), alpha = tile.alpha.toDouble())
+                it.accessibilityLabel = name
             },
             properties = UIKitInteropProperties(isInteractive = true, isNativeAccessibilityEnabled = true),
         )
     }
-
-    private fun Color.uiColor() = UIColor(red = red.toDouble(), green = green.toDouble(), blue = blue.toDouble(), alpha = alpha.toDouble())
 
     /** Never asked till U4i: Insights is off on the iPhone. */
     @Composable
@@ -410,6 +410,17 @@ internal object IosUiGraph : UiGraph {
         UIPasteboard.generalPasteboard.string = text
         return false
     }
+}
+
+/**
+ * Apple's AirPlay button, which alone opens iOS's picker: as large as it is laid out, its own icon clear, as KJB draws its
+ * own, and one button to VoiceOver.
+ */
+internal fun routeButton(): AVRoutePickerView = AVRoutePickerView().apply {
+    tintColor = UIColor.clearColor
+    activeTintColor = UIColor.clearColor
+    isAccessibilityElement = true
+    accessibilityTraits = UIAccessibilityTraitButton
 }
 
 /** Whether iOS has not asked yet ([status] from its notification settings; null when it gave none). */

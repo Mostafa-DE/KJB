@@ -4,9 +4,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,10 +20,17 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
+import platform.CoreGraphics.CGPointMake
+import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSURL
+import platform.UIKit.UIAccessibilityTraitButton
+import platform.UIKit.UIColor
 import platform.UIKit.UIViewController
+import platform.UIKit.accessibilityTraits
+import platform.UIKit.isAccessibilityElement
 import platform.UIKit.popoverPresentationController
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -102,17 +109,33 @@ class SongSheetsIosTest {
     }
 
     @Test
-    fun playOnHoldsTheSystemsOwnButtonAndIsNoneItself() = runComposeUiTest {
+    fun playOnIsTheSystemsOwnButtonAndNothingBesideIt() = runComposeUiTest {
         // Compose's tests have no place for a UIView, so words stand for Apple's button in the menu.
-        assertNotNull(IosUiGraph.outputButton)
         val graph = object : UiGraph by IosUiGraph {
-            override val outputButton: @Composable () -> Unit = { Text("AirPlay") }
+            override val outputButton: @Composable (Modifier) -> Unit = { Text("AirPlay", it) }
         }
         show(graph) {
             SongMenuSheet(lantern, "Paper Lantern", emptyList(), listOf(SheetRow.PLAY_ON).filter(graph.features::offers), onArtist = {}, onAlbum = null, onShareLyrics = null, onDismiss = {}) {}
         }
         onNodeWithText("AirPlay").assertExists()
-        onNodeWithText("Play on").assertHasNoClickAction()
+        onNodeWithText("Play on").assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun applesButtonIsOneButtonAndEveryPlaceOnTheTileIsIt() {
+        val button = routeButton()
+        button.setFrame(CGRectMake(0.0, 0.0, 180.0, 52.0))
+        button.layoutIfNeeded()
+        assertTrue(button.isAccessibilityElement)
+        assertEquals(UIAccessibilityTraitButton, button.accessibilityTraits)
+        assertEquals(UIColor.clearColor, button.tintColor)
+        assertEquals(UIColor.clearColor, button.activeTintColor)
+        val middle = assertNotNull(button.hitTest(CGPointMake(90.0, 26.0), withEvent = null))
+        listOf(1.0 to 1.0, 179.0 to 1.0, 1.0 to 51.0, 179.0 to 51.0).forEach { (x, y) ->
+            assertEquals(middle, button.hitTest(CGPointMake(x, y), withEvent = null), "a tap at $x, $y")
+        }
+        println("PLAY ON: a tap lands on $middle")
     }
 
     @Test

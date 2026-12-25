@@ -38,11 +38,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -841,9 +841,9 @@ class PlayerViewTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun playOnHoldsTheSystemsOwnButtonWhereOnlyThatOpensThePickerAndIsATapElsewhere() {
+    fun playOnIsTheSystemsOwnButtonWhereOnlyThatOpensThePickerAndATapElsewhere() {
         // The iPhone's picker opens from Apple's button alone.
-        val button: @Composable () -> Unit = { BasicText("AirPlay") }
+        val button: @Composable (Modifier) -> Unit = { BasicText("AirPlay", it) }
         var own by mutableStateOf(true)
         var asked = 0
         over({ app ->
@@ -855,12 +855,14 @@ class PlayerViewTest {
         }) { PlayerView(Settings()) }
         compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("AirPlay").assertExists()
-        compose.onNodeWithText(sharedWords("player_menu_play_on")).assertHasNoClickAction()
+        // One thing to TalkBack and VoiceOver, the system's button, which is as large as the tile it stands for.
+        val whole = compose.onNodeWithText("AirPlay").performScrollTo().getBoundsInRoot()
+        compose.onNodeWithText(sharedWords("player_menu_play_on")).assertDoesNotExist()
         own = false
         compose.waitForIdle()
         compose.onNodeWithText("AirPlay").assertDoesNotExist()
-        compose.onNodeWithText(sharedWords("player_menu_play_on")).performScrollTo().performClick()
+        assertEquals(whole, compose.onNodeWithText(sharedWords("player_menu_play_on")).getBoundsInRoot())
+        compose.onNodeWithText(sharedWords("player_menu_play_on")).performClick()
         compose.waitForIdle()
         assertEquals(1, asked)
     }

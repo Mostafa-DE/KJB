@@ -282,10 +282,10 @@ interface UiGraph {
     fun playOn(): Boolean
 
     /**
-     * The system's own button that opens its output picker, at the end of "Play on", on a phone where nothing else opens it
-     * (the iPhone); null where a tap on the row does ([playOn]).
+     * The system's own button that opens its output picker, on a phone where nothing else opens it (the iPhone): the whole
+     * "Play on" tile, with the tile's colour and name. Null where a tap on KJB's tile opens it ([playOn]).
      */
-    val outputButton: (@Composable () -> Unit)?
+    val outputButton: (@Composable (Modifier) -> Unit)?
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)

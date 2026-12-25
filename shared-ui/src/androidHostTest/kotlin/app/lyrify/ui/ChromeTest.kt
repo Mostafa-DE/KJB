@@ -824,7 +824,7 @@ class ChromeTest {
 
         override fun playOn(): Boolean = error("ChromeTest plays nothing")
 
-        override val outputButton: (@Composable () -> Unit)? get() = error("ChromeTest plays nothing")
+        override val outputButton: (@Composable (Modifier) -> Unit)? get() = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {
