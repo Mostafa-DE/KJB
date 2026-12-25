@@ -72,6 +72,12 @@ class CampScreenTest {
         assertNull(campGetting(member(state = state(autoSend = false)).copy(filling = true), lantern, "h-lantern", emptyMap(), emptyMap()))
         assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.FAILED), emptyMap()))
         assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.EXPIRED), emptyMap()))
+        // Another friend's card of the same song, left on the server or coming too, says nothing of the Camp's own file.
+        for (stage in listOf(FileStage.HELD, FileStage.WAITING, FileStage.RECEIVING)) {
+            val card = mapOf("file-0" to IncomingFile("file-0", "f-rook", lantern, file.copy(fileId = "file-0"), stage))
+            assertNull("the Camp's own failed, a friend's is $stage", campGetting(filling, lantern, "h-lantern", card + entry(FileStage.FAILED), emptyMap()))
+            assertEquals("the Camp's own comes, a friend's is $stage", CampGetting(lantern, "kit", 0.5f), campGetting(filling, lantern, "h-lantern", card + entry(FileStage.RECEIVING, got = 31), emptyMap()))
+        }
         assertNull("in step, nothing to say", campGetting(member(), lantern, "h-lantern", entry(FileStage.RECEIVING, got = 31), emptyMap()))
         // The pill: Getting while it comes, else the member's own music.
         assertEquals(CampSync.Getting, campSync(filling, me, missing = false, getting = true))
