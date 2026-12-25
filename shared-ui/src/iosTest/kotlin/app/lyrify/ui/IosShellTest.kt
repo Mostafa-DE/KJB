@@ -159,6 +159,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.fail
 import kotlin.test.Test
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -736,7 +737,7 @@ class IosShellTest {
     }
 
     @Test
-    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest {
+    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest(testTimeout = 4.minutes) {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
@@ -747,10 +748,19 @@ class IosShellTest {
         waitFor(hasText("No songs yet"))
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitForIdle()
-        // Past the library's own next look (3 s after a change), which would find the song too.
+        // Past the library's own looks, each 3 s after a change, which would find the song too. Tags that can't be read, as
+        // here, are tried again at the first of them, and that is a change as well.
         fun copyIn(name: String) {
-            val since = TimeSource.Monotonic.markNow()
-            waitUntil(timeoutMillis = 10_000) { since.elapsedNow() > 5.seconds }
+            val library = IosLibraryGraph.graph().repository.state
+            var last = library.value
+            var since = TimeSource.Monotonic.markNow()
+            waitUntil(timeoutMillis = 60_000) {
+                if (library.value !== last) {
+                    last = library.value
+                    since = TimeSource.Monotonic.markNow()
+                }
+                since.elapsedNow() > 5.seconds
+            }
             FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
         }
         copyIn("Tide")
@@ -1397,7 +1407,7 @@ internal fun ComposeUiTest.waitFor(matching: SemanticsMatcher, timeout: Long = 1
     try {
         waitUntil(timeoutMillis = timeout) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
     } catch (_: ComposeTimeoutException) {
-        fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString()}")
+        fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)}")
     }
 }
 
