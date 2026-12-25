@@ -4248,9 +4248,9 @@ class CampTest {
     }
 
     @Test
-    fun `a member asks no more for a song whose card has no file or one it does not take`() = runTest {
+    fun `a member asks no more for a song once a card of it came with its file or without`() = runTest {
         // A host whose song has an ending no KJB plays sends the song's card alone, each time it is asked.
-        val file = SongFile("h-lantern", "flac", "f".repeat(22), "elsewhere.example", 30_000_000, 30, 1)
+        val file = SongFile("h-lantern", "flac", "f".repeat(22), "files.example", 30_000_000, 30, 1)
         for (withFile in listOf(false, true)) {
             val net = camped(members = listOf("kit"))
             val kit = net["kit"]
@@ -4258,27 +4258,163 @@ class CampTest {
             wait(5 * Camp.NEED_AGAIN_MS)
             assertEquals(1, asked(net), "with a file: $withFile")
         }
-        // Another song's card, or the same one from someone else, answers nothing.
+        // Another song's card, the same one from someone else, or its file sent for no Camp or another, answers nothing.
         val net = camped(members = listOf("kit", "auk"))
         net["kit"].camp.received(friendOf("wren"), Message.Share("card-other", 1, Card(CardKind.SONG, listOf(ferry))))
         net["kit"].camp.received(friendOf("auk"), Message.Share("card-auk", 1, Card(CardKind.SONG, listOf(lantern))))
+        net["kit"].camp.received(friendOf("wren"), share(file))
+        net["kit"].camp.received(friendOf("wren"), share(file.copy(campId = "n".repeat(22))))
         wait(Camp.NEED_AGAIN_MS)
         assertEquals(2, asked(net))
     }
 
     @Test
     fun `a song that comes as its card alone comes once though the library's length is not the player's`() = runTest {
-        val net = camped(members = listOf("kit"))
-        var cards = 0
-        // A host whose song has an ending no KJB plays answers each ask with a card, as its library has the song.
-        repeat((5 * Camp.NEED_AGAIN_MS / 1_000).toInt()) {
-            if (asked(net) > cards) {
-                cards++
-                net["kit"].camp.received(friendOf("wren"), Message.Share("card-$cards", 1, Card(CardKind.SONG, listOf(lantern.copy(durationMs = lantern.durationMs + 480)))))
+        // The second host's library names it otherwise: no card of the song asked for, so the asks go on.
+        for ((title, cards) in listOf(lantern.title to 1, "Paper Lantern (Live)" to 3)) {
+            val net = camped(members = listOf("kit")) {
+                it.cards("wren")
+                it["wren"].files.alone = lantern.copy(title = title, durationMs = lantern.durationMs + 480)
             }
-            wait(1_000)
+            wait(5 * Camp.NEED_AGAIN_MS)
+            assertEquals(cards, net.sent.count { it.to == "kit" && it.message is Message.Share }, "cards of $title")
         }
-        assertEquals(1, cards, "cards of one song")
+    }
+
+    /** The stays Kit's asks say they are from, each once. */
+    private fun stays(net: Net) = net.signals(CampSignalType.NEED).filter { it.from == "kit" }.map { (it.message as Message.CampSignal).startedAt }.distinct()
+
+    /** The songs Kit asked Auk for, as far as the asks reached Auk. */
+    private fun askedAuk(net: Net) = net.signals(CampSignalType.NEED, to = "auk").filter { it.from == "kit" }.map { (it.message as Message.CampSignal).hash }
+
+    @Test
+    fun `a new host is asked for a song its dead host was asked for three times in vain`() = runTest {
+        val net = camped(members = listOf("auk", "kit"), now = playing.copy(positionMs = 190_000)) {
+            it["auk"].player.mine = it["wren"].player.mine
+            it.cards("auk")
+        }
+        // Wren's phone dies in the lantern: the bell plays on without it, and the ferry is next.
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS - 5_000)
+        assertEquals(3, asked(net, "h-ferry"), "asked of a phone that is off")
+        for (tenth in 1..200) if (net["kit"].view.hostId != "f-auk") wait(100)
+        assertEquals("f-auk", net["kit"].view.hostId)
+        wait(500)
+        assertEquals(listOf<String?>("h-ferry"), askedAuk(net), "asked at once")
+        assertEquals(1, stays(net).size, "one stay with both hosts")
+        wait(Huddle.UNDO_MS)
+        assertEquals(listOf("h-ferry"), net["kit"].files.fetched.map { it.first.hash })
+        wait(4 * Camp.NEED_AGAIN_MS)
+        assertEquals(listOf<String?>("h-ferry"), askedAuk(net), "its card came")
+    }
+
+    @Test
+    fun `the old host's card that comes after a hand-over ends a member's asks and the new host is not asked for it`() = runTest {
+        val net = camped(members = listOf("auk", "kit")) {
+            it["auk"].player.mine = it["wren"].player.mine
+            it.cards("wren")
+            it.cards("auk")
+        }
+        assertTrue(net["wren"].camp.leave(handTo = "f-auk"))
+        wait(1_000)
+        assertEquals("f-auk", net["kit"].view.hostId)
+        assertTrue(net["kit"].files.fetched.isEmpty(), "its card still held")
+        wait(Huddle.UNDO_MS)
+        assertEquals(listOf("h-lantern"), net["kit"].files.fetched.map { it.first.hash })
+        wait(4 * Camp.NEED_AGAIN_MS)
+        assertTrue("h-lantern" !in askedAuk(net), "asked for ${askedAuk(net)}")
+        assertEquals(1, listOf("wren", "auk").sumOf { host -> net[host].files.sent.count { it.first == lanternCopy && it.second == listOf("f-kit") } }, "one upload for Kit")
+    }
+
+    @Test
+    fun `a host asked again while its first answer is on its way makes no second file`() = runTest {
+        val net = camped(members = listOf("kit")) {
+            it.cards("wren")
+            it["wren"].files.sendMs = Camp.NEED_AGAIN_MS + 5_000
+        }
+        wait(5 * Camp.NEED_AGAIN_MS)
+        assertEquals(2, asked(net), "the second ask crossed the answer")
+        assertEquals(1 to 0, net["wren"].files.sent.size to net["wren"].files.again.size)
+        assertEquals(1, net["kit"].files.fetched.size)
+    }
+
+    @Test
+    fun `a member whose card got lost gets the same card again and a new file only after a leave and a join`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val files = net["wren"].files
+        assertEquals(1 to 0, files.sent.size to files.again.size)
+        net.cards("wren")
+        wait(Camp.NEED_AGAIN_MS + Huddle.UNDO_MS)
+        assertEquals(1 to 1, files.sent.size to files.again.size, "the card alone again")
+        assertEquals(1, net["kit"].files.fetched.size)
+        assertTrue(net["kit"].camp.leave())
+        wait(1_000)
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(2 to 1, files.sent.size to files.again.size, "another stay")
+        assertEquals(2, stays(net).filterNotNull().size, "each stay its own")
+    }
+
+    @Test
+    fun `a host serves each ask of KJB 4_6_0 anew as it names no stay and comes once in each`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val files = net["wren"].files
+        val before = files.sent.size
+        repeat(2) {
+            net["wren"].camp.received(net.friend("wren", "kit"), Message.CampSignal("m-old$it", 0, camp(net), CampSignalType.NEED, hash = "h-lantern"))
+            runCurrent()
+        }
+        assertEquals(before + 2 to 0, files.sent.size to files.again.size)
+    }
+
+    @Test
+    fun `a member back from a freeze first reads what came and only then asks for a song that became next meanwhile`() = runTest {
+        for (over in listOf(false, true)) {
+            val net = camped(members = listOf("kit"), iphones = setOf("kit"))
+            net.freeze("kit")
+            // The lantern ended and the bell plays: the ferry is next and was never looked for.
+            wait(150_000)
+            if (over) net["wren"].camp.end()
+            // No state comes after the thaw.
+            net["wren"].link.online = false
+            net["kit"].link.syncMs = 5_000
+            net.thaw("kit")
+            wait(3_000)
+            assertEquals(0, asked(net, "h-ferry"), "its sync still out, the Camp over: $over")
+            wait(5_000)
+            assertEquals(if (over) CampPhase.ENDED else CampPhase.LISTENING, net["kit"].view.phase)
+            assertEquals(if (over) 0 else 1, asked(net, "h-ferry"), "its sync read, the Camp over: $over")
+        }
+    }
+
+    @Test
+    fun `a member who left while its own library was read for a song does not ask for it`() = runTest {
+        val net = camped(members = listOf("kit")) { it["kit"].player.copyMs = mapOf("h-lantern" to 5_000L) }
+        assertTrue(net["kit"].camp.leave())
+        wait(5 * Camp.NEED_AGAIN_MS)
+        assertEquals(0, asked(net))
+    }
+
+    @Test
+    fun `a member that hosts now looks at the disk no more for a song it once asked for`() = runTest {
+        val net = camped()
+        assertEquals(1, asked(net))
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        wait(Camp.NEED_AGAIN_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        val looks = net["kit"].files.looks
+        wait(10_000)
+        assertEquals(0, net["kit"].files.looks - looks)
+    }
+
+    @Test
+    fun `a song missing while the host sent none is asked for once the host sends songs`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = false))
+        assertEquals(0, asked(net))
+        net["wren"].camp.changeRules(CampSettings())
+        wait(3_000)
+        assertEquals(1, asked(net))
+        assertEquals(1, net["kit"].said.count { it == CampSaid.NotSending("wren") }, "said once")
     }
 
     @Test

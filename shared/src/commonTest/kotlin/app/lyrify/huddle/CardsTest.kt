@@ -241,10 +241,21 @@ class CardsTest {
             Message.CampSignal("m11", 11, campId, CampSignalType.ASK_SKIP, seq = 12),
             Message.CampSignal("m12", 12, campId, CampSignalType.ADD, song = bell, hash = "audio-flac:" + "b2".repeat(32)),
             Message.CampSignal("m13", 13, campId, CampSignalType.NEED, hash = "audio-mp3:" + "a1".repeat(32)),
+            Message.CampSignal("m13b", 13, campId, CampSignalType.NEED, hash = "audio-mp3:" + "a1".repeat(32), startedAt = 86_400_000),
             Message.CampSignal("m14", 14, campId, CampSignalType.CONTROL, action = CampAction.SEEK, positionMs = 90_000),
             Message.CampSignal("m15", 15, campId, CampSignalType.CONTROL, action = CampAction.NEXT),
             Message.CampSignal("m16", 16, null, CampSignalType.RESEND, song = lantern, hash = "audio-mp3:" + "a1".repeat(32), fileId = "Zm9vYmFyYmF6cXV4MTIzNA"),
         ).forEach { message -> assertEquals(message, Messages.decode(Messages.encode(message))) }
+    }
+
+    @Test
+    fun `a member's ask for a song reads the same with the stay it is from and as KJB 4_6_0 writes it`() {
+        val need = Message.CampSignal("m1", 1, campId, CampSignalType.NEED, hash = "audio-mp3:" + "a1".repeat(32), startedAt = 86_400_000)
+        val before = JsonObject(mapOf("c" to JsonPrimitive(campId), "y" to JsonPrimitive("need"), "h" to JsonPrimitive(need.hash)))
+        fun sent(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }
+        val q = sent(need)["q"] as JsonObject
+        assertEquals(before, JsonObject(q - "r"), "all else as it was")
+        assertEquals(need.copy(startedAt = null), Messages.decode(boxed(JsonObject(sent(need) + ("q" to before)).toString())))
     }
 
     @Test
