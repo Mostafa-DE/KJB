@@ -951,7 +951,12 @@ class PeekSheetTest {
         }
         // To Wren, whose KJB takes files: the card alone goes, and no file is asked for once Undo is gone.
         compose.onNode(hasContentDescription(sharedWords("huddle_send_to", "Wren"))).performSemanticsAction(SemanticsActions.OnClick)
-        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        runCatching {
+            compose.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                toasts.current != null
+            }
+        }
         assertEquals(sharedWords("huddle_sent", "Wren"), toasts.current?.toast?.text)
         compose.runOnIdle { toasts.current?.dismiss() }
         runCatching {
