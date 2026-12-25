@@ -178,7 +178,10 @@ internal object IosUiGraph : UiGraph {
         )
     }
 
-    override val extras: PlayerExtras get() = IosPlayerGraph.graph.extras
+    override val extras = PlayerExtras(object : app.lyrify.player.SongStateStorage {
+        override suspend fun load() = app.lyrify.player.SongState()
+        override suspend fun save(state: app.lyrify.player.SongState) = true
+    }, CoroutineScope(Dispatchers.Unconfined))
 
     override val books: BookStore get() = IosBooks.store()
 
@@ -336,7 +339,7 @@ internal object IosUiGraph : UiGraph {
 internal fun rememberFileLyrics(files: FolderSource, path: String, book: Boolean?): PanelLyrics? {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val read by produceState<Pair<String, PanelLyrics?>?>(null, files, path, book, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        run {
             value = path to withContext(Dispatchers.IO) {
                 fileLyrics(path, book, lrc = { files.readLrc(SongRef(it)) }, tags = { files.fileOf(SongRef(it))?.let(EmbeddedLyrics::read) })
             }

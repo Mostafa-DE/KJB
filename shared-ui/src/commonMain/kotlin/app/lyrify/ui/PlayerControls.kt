@@ -598,7 +598,7 @@ fun secondaryButtons(book: Boolean, chapters: Boolean, camp: Boolean): List<Play
     PlayerButton.QUEUE,
     PlayerButton.FAVOURITE,
     PlayerButton.LIBRARY,
-    if (book || camp) PlayerButton.ROOM else PlayerButton.REPEAT,
+    if (camp) PlayerButton.ROOM else PlayerButton.REPEAT,
 )
 
 /**

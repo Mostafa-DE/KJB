@@ -43,7 +43,7 @@ object IosBooks {
     /** The single files' chapters, read by [FileChapters] from KJB's own songs and kept in `books.json`. */
     fun chapters(): BookChapters = made().chapters
 
-    private fun made(folder: () -> Path = { IosHuddleGraph.launchFolder() }): Made = synchronized(lock) {
+    private fun made(folder: () -> Path = { IosHuddleGraph.kjbFolder() }): Made = synchronized(lock) {
         made ?: folder().let { kjb ->
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> phoneLog("books work failed: ${e::class.simpleName}") })
             val files = OkioBookFiles(FileSystem.SYSTEM, kjb / "datastore" / "books.json", kjb, scope + Dispatchers.IO, { Clock.System.now().toEpochMilliseconds() }, ::syncFile, phoneLog)

@@ -506,7 +506,6 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
             }
             if (features.player) item(key = "queues", contentType = "row") {
                 NavRow(stringResource(Res.string.lib_queues), queuesCount(queues)?.let { pluralStringResource(Res.plurals.lib_queues_count, it, plainNumber(it.toLong())) }, rowMotion(reduced), lead = { Tile(glyph(Glyph.QUEUES), brand.highlightContainer, brand.onHighlightContainer) }) {
-                    nav.open(Page.Queues)
                 }
             }
             item(key = "built heading", contentType = "heading") { Box(rowMotion(reduced)) { ListHeading(stringResource(Res.string.lib_built_for_you)) } }

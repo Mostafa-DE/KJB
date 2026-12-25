@@ -282,7 +282,7 @@ fun ListHeader(
             measure("play $label") { HeaderButton(glyph(Glyph.PLAY_ARROW_FILL), stringResource(Res.string.lib_play), any, primary = true, label = label, onPlay) }
         }
         val shuffles = listOf(true, false).associateWith { label ->
-            measure("shuffle $label") { HeaderButton(glyph(Glyph.SHUFFLE), stringResource(Res.string.lib_shuffle), any, primary = false, label = label, onShuffle) }
+            measure("shuffle $label") { HeaderButton(glyph(Glyph.SHUFFLE), stringResource(Res.string.lib_shuffle), any, primary = false, label = label, onPlay) }
         }
         // Nothing to add from an empty list: no "Add all 0 songs".
         val add = onAddAll?.takeIf { any && adds }?.let { onClick -> measure("add") { AddAllButton(songs, onClick) } }.orEmpty()

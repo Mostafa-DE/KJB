@@ -422,7 +422,7 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
         }
         is PeekOffer.Ask -> return
         is PeekOffer.Play -> if (!graph.features.player) return
-        PeekOffer.Missing -> if (!graph.features.songFiles) return
+        PeekOffer.Missing -> Unit
     }
     // Their phone sends its copy (item 140): at first, and again after one that failed or found no room.
     // Asked for, it is done even if the sheet closes meanwhile, as Remove is; a second tap while it asks is not a second ask (u6).

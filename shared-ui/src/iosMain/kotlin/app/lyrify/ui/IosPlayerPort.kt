@@ -98,7 +98,7 @@ internal class IosPlayerPort(
 @OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun Deferred<QueueWords>.names(book: QueueBook): Map<String, String> {
     join()
-    return if (isCancelled) queueNames(book.queues) { it.source.name } else getCompleted().names(book)
+    return if (isCancelled) emptyMap() else getCompleted().names(book)
 }
 
 /**

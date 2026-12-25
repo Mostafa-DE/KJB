@@ -129,7 +129,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val own = rememberOwnNow()
             val bar = nowBarShows(own.now, other = null, otherPlaying = false)
             // Huddle opens on Tools' stack, whose pages have no bar on Android; with no Tools to go back to here, it keeps the bar.
-            val slot = bottomSlot(nav.selectionBar != null, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
+            val slot = bottomSlot(nav.selectionBar != null, chrome = nav.state.chrome, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
             val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
             val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
@@ -171,7 +171,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                             slot = slot,
                             still = chromeStill,
                             hidden = false,
-                            selection = nav.selectionBar,
+                            selection = null,
                             bar = {
                                 Column {
                                     CampBars()
@@ -180,7 +180,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                         ledger = ledger.value,
                                         other = null,
                                         onOpen = { nav.show(FullScreen.Player) },
-                                        onPlayPause = barPlayPause(bar, own::playPause, otherPlayback = null, otherToggle = null),
+                                        onPlayPause = barPlayPause(bar, {}, otherPlayback = null, otherToggle = null),
                                         progress = { own.progress },
                                         friend = { NowBarFriend(it.title, it.artist) },
                                         tour = Modifier,
@@ -196,7 +196,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                     ViewLayers(nav.state.views, preview = (swipe.taking as? BackTaking.Pages)?.views.orEmpty(), barOnScreen, swipe, reduced, barTop) { view ->
                         when (view) {
                             FullScreen.Player -> PlayerView(settings)
-                            FullScreen.FullLyrics -> FullLyricsView()
+                            FullScreen.FullLyrics -> Unit
                             is FullScreen.CampRecap -> CampRecapView(view)
                             // Nothing on the iPhone opens another view yet.
                             else -> Unit

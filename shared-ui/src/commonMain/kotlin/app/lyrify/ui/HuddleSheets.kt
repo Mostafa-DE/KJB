@@ -820,7 +820,7 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
  */
 @HiddenFromObjC
 fun playIt(player: PlayerUiPort, song: Song, play: FriendPlay, name: String, onPlayer: () -> Unit) {
-    player.playAlong(song.ref, 0, QueueSource(SourceKind.HUDDLE, "friend:${play.friend}", name))
+    player.playAlong(song.ref, 0, app.lyrify.player.SongsTabSource)
     onPlayer()
 }
 

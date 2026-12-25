@@ -429,7 +429,7 @@ fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react
                     if (onArtist != null) withLink(LinkAnnotation.Clickable("artist", tapped) { onArtist() }) { append(artist) } else withStyle(SpanStyle(color = colors.outline)) { append(artist) }
                     withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append(" · ") }
                     val name = meta.album.text ?: stringResource(Res.string.player_no_album)
-                    if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Album(album)) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
+                    if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Queues) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
                 },
                 style = MetaStyle,
                 textAlign = TextAlign.Center,

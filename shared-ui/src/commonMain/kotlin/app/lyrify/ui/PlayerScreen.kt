@@ -233,7 +233,7 @@ fun PlayerView(settings: Settings) {
     var pickerFoot by remember { mutableIntStateOf(0) }
     fun footIn(row: LayoutCoordinates) = details.value?.localPositionOf(row, Offset(0f, row.size.height.toFloat()))?.y?.roundToInt() ?: 0
     val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
-    val startsCamp = graph.features.camp && rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
+    val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
     // Book mode: the chapter playing (PlayerControls.kt), and the chapter sheet (PlayerSheets.kt).
     val bookNow = rememberBookNow(ui)
     var chapterSheet by remember { mutableStateOf(false) }
