@@ -378,9 +378,31 @@ class PlayerGraphIosTest {
         player.setPlayWhenReady(false)
         val faded = player.engine.volume
         pump()
-        assertTrue(player.engine.volume in 0f..faded, "paused at $faded, now ${player.engine.volume}")
+        val held = player.engine.volume
+        assertTrue(held > 0f && held <= faded, "paused at $faded, now $held")
+        pump()
+        assertEquals(held, player.engine.volume)
         assertEquals(8_100L, player.transport.value.durationMs)
         assertEquals(PausedBy.USER, player.states.pausedFor)
+        player.setPlayWhenReady(true)
+        var loudest = player.engine.volume
+        until("playing again") {
+            loudest = maxOf(loudest, player.engine.volume)
+            player.playing.value
+        }
+        assertTrue(loudest <= held, "paused at $held, back at $loudest")
+        assertEquals(8_100L, player.transport.value.durationMs)
+    }
+
+    @Test
+    fun `a sleep timer ends as the player closes`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.extras.sleep.value = sleepAfter(5)
+        pump(100.milliseconds)
+        assertNotNull(player.extras.sleep.value)
+        closed()
+        assertEquals(null, player.extras.sleep.value)
     }
 
     @Test

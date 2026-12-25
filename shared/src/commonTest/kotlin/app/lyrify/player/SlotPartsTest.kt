@@ -115,7 +115,7 @@ class SlotPartsTest {
         }
 
         /** The queue playing handed to the engine, as IosPlayerGraph does at each change of it. */
-        fun sync() = bridge.sync(core.book.value, library.resolver::find)
+        fun sync(from: Library = library) = bridge.sync(core.book.value, from.resolver::find)
 
         /** The song playing taken out of the queue. */
         fun remove() {
@@ -236,7 +236,8 @@ class SlotPartsTest {
 
     @Test
     fun aPauseInTheSleepTimersFadeHoldsItAndThePlayAfterItComesBackThere() = runTest {
-        val rig = Rig(this, songs)
+        val (old, moved) = listOf("Harbour Glass", "Archive").map { song("Music/$it/01 Paper Lantern 1.flac", durationMs = 180_000, id = 1) }
+        val rig = Rig(this, listOf(old))
         rig.play(list)
         rig.extras.sleep.value = sleepAfter(1)
         rig.rendered(175_000)
@@ -246,6 +247,10 @@ class SlotPartsTest {
         rig.engine.setPlayWhenReady(false)
         advanceTimeBy(1_001)
         assertEquals(faded, rig.engine.volume)
+        rig.graph.formats[moved.path] = rig.graph.formats.getValue(old.path)
+        rig.sync(Library.of(listOf(moved), Settings()))
+        advanceTimeBy(1_001)
+        assertEquals(faded, rig.engine.volume, "its file moved")
         rig.engine.setPlayWhenReady(true)
         assertEquals<Float?>(faded, rig.graph.gains[0])
     }
@@ -343,16 +348,18 @@ class SlotPartsTest {
     @Test
     fun aGonePartTappedBeforeTheBooksPlaceCouldBeReadIsNoTapOnTheKeptPartAfterIt() = runTest {
         val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
-        val rig = Rig(this, parts) { library -> BookState().withPlace(library.books.single(), BookPlace(2, 300_000), 1) }
-        rig.locked = true
-        rig.graph.formats -= parts[1].path
-        rig.play(bookSource(rig.library.books.single()))
-        rig.engine.seek(1, 0)
-        assertEquals(2, rig.engine.index)
-        rig.locked = false
-        advanceTimeBy(2_001)
-        rig.sync()
-        assertEquals(2 to 0L, rig.engine.index to rig.engine.positionMs)
+        for (tapped in listOf(true, false)) {
+            val rig = Rig(this, parts) { library -> BookState().withPlace(library.books.single(), BookPlace(2, 300_000), 1) }
+            rig.locked = true
+            rig.graph.formats -= parts[1].path
+            rig.play(bookSource(rig.library.books.single()))
+            if (tapped) rig.engine.seek(1, 0)
+            assertEquals(if (tapped) 2 else 0, rig.engine.index)
+            rig.locked = false
+            advanceTimeBy(2_001)
+            rig.sync()
+            assertEquals(2 to if (tapped) 0L else 300_000L, rig.engine.index to rig.engine.positionMs, "the gone part tapped: $tapped")
+        }
     }
 
     @Test
