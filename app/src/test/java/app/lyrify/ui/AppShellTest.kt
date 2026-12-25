@@ -118,6 +118,7 @@ import app.lyrify.settings.NavSettings
 import app.lyrify.settings.PlayerUiSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.SettingsStore
 import app.lyrify.stats.InsightsPage
 import app.lyrify.stats.fakeInsightsPage
@@ -1174,7 +1175,7 @@ class AppShellTest {
 
     @Test
     fun aPlayerAskedForAgainUnderTheLyricsIsOneAndSaysNothingAsBackGoesToThemFromAPage() = askedForAgainAndBack {
-        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Settings()) }
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Settings(SettingsSection.DISPLAY)) }
         compose.waitForIdle()
         assertTrue("the page", said(hasText("Theme")))
         compose.runOnUiThread { checkNotNull(newestNavigator).back() }
@@ -1213,7 +1214,7 @@ class AppShellTest {
     fun aMessageInAPagesSheetStaysThereAsTheRealShellOpensThePlayerUnderIt() {
         val toasts = ToastState()
         showShellPlaying(toasts)
-        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Settings()) }
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Settings(SettingsSection.DISPLAY)) }
         compose.waitForIdle()
         compose.onNodeWithText("Theme").performScrollTo().performClick()
         val sheet = hasText("Light or dark, or as your phone is set.")
