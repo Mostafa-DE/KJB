@@ -980,7 +980,7 @@ class PlayerViewTest {
         val birch = song("Music/Made up/Birch Harbour.mp3", title = "Birch Harbour")
         val both = Library.of(listOf(lantern, birch), Settings())
         fun queued(at: Int) = QueueBook().play(listOf(lantern.ref, birch.ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
-        fun plays(book: QueueBook) = playerUi(book, Repeat.OFF, place = null, Transport(), both, now = 0)
+        fun plays(book: QueueBook) = checkNotNull(playerUi(book, Repeat.OFF, place = null, Transport(), both, now = 0))
         val marked = PlayerExtras(
             object : SongStateStorage {
                 override suspend fun load() = SongState(bookmarks = mapOf(lantern.path to listOf(Bookmark(1, 61_000, "Bridge")), birch.path to listOf(Bookmark(2, 5_000, "Coda"))), nextBookmarkId = 3)
