@@ -805,7 +805,7 @@ class IosHuddleGraph(
             check(!kotlin.native.Platform.isDebugBinary) { "Info.plist has no $key" }
         }
 
-        /** Android's (app/build.gradle.kts huddleHost, huddleDomain and kjbRepo in the root build). */
+        /** Android's (app/build.gradle.kts liveHuddleHost, liveHuddleDomain and kjbRepo in the root build). */
         private const val HUDDLE_HOST = "kjb-huddle.up.railway.app"
 
         /** The UI tests' launch argument (iosApp/UITests), with their folder's name after it: offline, in a debug build only. */

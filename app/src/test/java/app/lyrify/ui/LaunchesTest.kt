@@ -47,7 +47,7 @@ class LaunchesTest {
     }
 
     @Test
-    fun `the manifest opens invite links of Huddle's live host only, in one checked https filter`() {
+    fun `the manifest opens invite links of the build's Huddle host only, in one checked https filter`() {
         val manifest = File("src/main/AndroidManifest.xml")
         assertFalse("Android 11 checks every https host in the manifest: one that fails takes App Links from all", manifest.readText().contains("\${huddleDomain}"))
         val root = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(manifest).documentElement
