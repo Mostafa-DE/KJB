@@ -170,7 +170,7 @@ class SwiftTokensTest {
     }
 
     @Test
-    fun `a new iPhone's first friends are told its address and once one goes the others are told a new one`() = runTest {
+    fun `a new iPhone's first friends are told its address and once one goes the others are told a new one also while KJB starts`() = runTest {
         token = { "wren-${asked.count { it == "delete" }}" }
         fun friend(name: String) = Friend("f-$name", name, "out-$name", "in-$name", HuddleCrypto.encode(ByteArray(32)), HuddleCrypto.encode(ByteArray(32)), "join-$name", addedAt = 1)
         val held = MutableStateFlow(HuddleState(name = "Wren", self = "s-wren", level = Messages.LEVEL))
@@ -194,7 +194,7 @@ class SwiftTokensTest {
             HttpAnswer.Answered(if (request.url.endsWith("messages/send")) 201 else 200, emptyMap(), "{}".encodeToByteArray())
         }, clock = { currentTime }, ticks = { currentTime * 1_000_000 })
         val huddle = Huddle(storage, server, "kjb.test", listOf("kjb.test"), { currentTime }, SecureRandom(), backgroundScope, HuddleBackupTest.MemoryHuddleLog(), photos = photos, opens = { false })
-        backgroundScope.launch { PushAddress(huddle, tokens, backgroundScope).keep() }
+        val run = backgroundScope.launch { PushAddress(huddle, tokens, backgroundScope).keep() }
         runCurrent()
         assertEquals(emptyList(), asked, "no friend, no Firebase")
 
@@ -215,5 +215,19 @@ class SwiftTokensTest {
         assertEquals("wren-3", held.value.push)
         assertEquals(1, sent.count { "out-Rook" in it })
         assertEquals(0, sent.count { "out-Kit" in it })
+
+        // KJB starts again, and the first sync reads that Kit went while Apple's answer is waited for.
+        run.cancel()
+        held.value = held.value.copy(friends = held.value.friends + friend("Kit"))
+        apple = null
+        backgroundScope.launch { PushAddress(huddle, tokens, backgroundScope).keep() }
+        runCurrent()
+        assertTrue(huddle.remove("f-Kit"))
+        sent.clear()
+        apple = true
+        checkNotNull(registered)(true)
+        runCurrent()
+        assertEquals("wren-4", held.value.push, "Kit knows the address before")
+        assertEquals(0, sent.count { "wren-3" in it })
     }
 }
