@@ -186,7 +186,7 @@ class PlayerPortIosTest {
             assertTrue(mainUntil { made.core.ready.value && made.extras.ready.value && words.isCompleted }, "the queues and the words read")
             made.extras.change { it.withPlace(tide.ref, 62_000) }
             port.play(listOf(bell.ref), 0, picked)
-            port.pause()
+            made.setPlayWhenReady(false)
             phone.refuses = true
             scope.launch(Dispatchers.Unconfined) { made.extras.said.collect { said += it } }
             runComposeUiTest {
@@ -291,7 +291,7 @@ class PlayerPortIosTest {
             sound.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil { sound.core.ready.value }, "the queues read")
             port.play(listOf(tide.ref), 0, picked)
-            port.pause()
+            sound.setPlayWhenReady(false)
             phone.refuses = true
             assertTrue(mainUntil { port.ui.value?.song != null }, "the song on: ${port.book.value.current}")
             runComposeUiTest {
