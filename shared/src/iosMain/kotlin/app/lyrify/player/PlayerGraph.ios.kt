@@ -121,7 +121,7 @@ class IosPlayerGraph internal constructor(
     /** The place last told, till the sound of it is out: the screens count on from what they are told. */
     private var ahead: Long? = null
 
-    private val notices = phoneNotices(states, core::flush, log)
+    private val notices = phoneNotices(states, {}, log)
 
     private var ticks: Job? = null
 
