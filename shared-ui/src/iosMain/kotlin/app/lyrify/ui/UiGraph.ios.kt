@@ -240,7 +240,13 @@ internal object IosUiGraph : UiGraph {
     override val extras: PlayerExtras
         get() = error("No player on the iPhone's screens yet: IosUiGraph gets its extras with I3's engine at U3h (u-plan.md D4).")
 
-    override val books: BookStore get() = IosBooks.store()
+    override val books: BookStore = BookStore(
+        object : app.lyrify.books.BookStorage {
+            override suspend fun load() = app.lyrify.books.BookState()
+            override suspend fun save(state: app.lyrify.books.BookState) = true
+        },
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+    )
 
     override fun readChapters(book: Book) = IosBooks.chapters().ensure(book)
 

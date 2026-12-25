@@ -428,7 +428,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
 class FileChapters(private val fileOf: (String) -> Path?, private val log: (String) -> Unit = {}) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
         try {
-            PayloadHash.handle(fileOf(path) ?: return@withContext null).use { file ->
+            PayloadHash.handle(fileOf(path) ?: return@withContext emptyList()).use { file ->
                 val marks = quickTimeChapters(file).ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }
                 if (marks.isEmpty()) oggChapters(EmbeddedLyrics.flacComments(file), durationMs) else chaptersInOrder(marks, durationMs)
             }
