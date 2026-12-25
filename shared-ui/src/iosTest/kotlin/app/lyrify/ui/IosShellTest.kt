@@ -70,6 +70,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
+import app.lyrify.library.TagsRead
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
@@ -736,7 +737,7 @@ class IosShellTest {
         val file = music / "Music" / "Harbour Glass" / "01 Tide Line.mp3"
         FileSystem.SYSTEM.createDirectories(checkNotNull(file.parent))
         FileSystem.SYSTEM.write(file) { writeUtf8("mp3") }
-        val source = FolderSource(FileSystem.SYSTEM, music, { _, song -> song.copy(title = tide.title, artist = tide.artist, album = tide.album, durationMs = tide.durationMs) }, emptyFlow())
+        val source = FolderSource(FileSystem.SYSTEM, music, { _, song, _ -> TagsRead.Read(song.copy(title = tide.title, artist = tide.artist, album = tide.album, durationMs = tide.durationMs)) }, emptyFlow())
         val here = assertIs<SongsRead.Songs>(source.read()).songs
         // Longer than the copy here, so KJB asks.
         val played = tide.copy(durationMs = tide.durationMs + 14_000)
