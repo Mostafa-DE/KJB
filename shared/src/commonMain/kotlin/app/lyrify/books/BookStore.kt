@@ -249,9 +249,6 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** The books the person went to a place in ([chose]), by id. */
     private val chosen = HashSet<String>()
 
-    /** The part tapped last in each book while the places could not be read ([tapped]), by the book's id. */
-    private val taps = HashMap<String, PlayingBook>()
-
     /** The books heard before their places could be read ([heard]), by id. */
     private val unplaced = HashMap<String, Book>()
 
@@ -267,10 +264,9 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
             } catch (e: Exception) {
                 return@launch notRead(e)
             }
-            chosen += taps.values.filter { it.partIndex != kept.placeOf(it.book).partIndex }.map { it.book.id }
             val before = _state.value
             val now = before.over(kept, chosen)
-            unplaced.values.removeAll { it.id in chosen || now.placeOf(it) == before.placeOf(it) }
+            unplaced.values.removeAll { now.placeOf(it) == before.placeOf(it) }
             readable = true
             _state.value = now
             // Listening before the changes that waited for the read come in.
@@ -284,18 +280,10 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
         if (_ready.value && !readable && book.id !in chosen) unplaced[book.id] = book
     }
 
-    /** The person went to a place in [book] (a seek, a bookmark, Start over): the kept place does not take it from there. */
+    /** The person went to a place in [book] (a seek, a chapter, a bookmark, Start over): the kept place does not take it from there. */
     fun chose(book: Book) {
         chosen += book.id
         unplaced -= book.id
-    }
-
-    /**
-     * The person tapped a [part], or went to it with Next or Previous: it plays from its start, or, the kept place in it,
-     * from there ([bookStart]), also when that place is read only later.
-     */
-    fun tapped(part: PlayingBook) {
-        if (readable) chose(part.book) else taps[part.book.id] = part
     }
 
     /**
