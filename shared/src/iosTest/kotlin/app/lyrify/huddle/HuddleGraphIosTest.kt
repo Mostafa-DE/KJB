@@ -1168,17 +1168,20 @@ class HuddleGraphIosTest {
         }
     }
 
-    /** A graph that a Camp brought a song this phone's library lacks, and that song. */
-    private suspend fun brought(file: Path = fixture("first-44-mono.mp3")): Pair<IosHuddleGraph, SongRef> {
+    /** The Camp's own card of the song it [brought], which has its name. */
+    private suspend fun named(made: IosHuddleGraph) =
+        made.files.received(kit, Message.Share("m2", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Rook", null, 200_000)), file = made.files.incoming.value.getValue(FILE).file.copy(campId = "camp-1"))))
+
+    /** A graph that a Camp brought a song this phone's library lacks, and that song, its [card] here or still to come ([named]). */
+    private suspend fun brought(file: Path = fixture("first-44-mono.mp3"), card: Boolean = true): Pair<IosHuddleGraph, SongRef> {
         befriend()
         val hash = checkNotNull(PayloadHash.of(file)).let { ContentKeys().audio(it.format, it.sha256) }
         val made = launch(started = true, http = friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash))
         assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
-        val card = made.files.incoming.value.getValue(FILE)
-        // The Camp's own card of it, which has its name.
-        made.files.received(kit, Message.Share("m2", 1_800_000_000_000, Card(CardKind.SONG, listOf(card.song), file = card.file.copy(campId = "camp-1"))))
+        if (card) named(made)
+        val friends = made.files.incoming.value.getValue(FILE).file
         made.files.putIncoming(emptyList())
-        made.files.fetch(card.file, CampFetch.STREAM)
+        made.files.fetch(friends, CampFetch.STREAM)
         assertTrue(mainUntil(20.seconds) { made.files.playable(hash) != null }, "${made.files.incoming.value}")
         return made to checkNotNull(made.files.playable(hash))
     }
@@ -1243,6 +1246,23 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil(20.seconds) { made.files.arriving.value.isEmpty() && made.files.file(song.path) == null }, "the Camp's copy goes: ${made.files.arriving.value}")
         player.setPlayWhenReady(false)
         assertEquals(told, listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork).map { shown()?.get(it) })
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
+    }
+
+    @Test
+    fun `a Camp's song whose name comes after it is on the lock screen by its name with nothing done to the player`() = runBlocking {
+        val (made, song) = brought(card = false)
+        val output = OfflineOutput()
+        val player = player(made, emptyList(), output)
+        player.core.campWrite { it.play(listOf(song), 0, QueueSource(SourceKind.CAMP, "camp-1", "Rook"), 1) }
+        fun shown() = MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo?.let { listOf(it[MPMediaItemPropertyTitle], it[MPMediaItemPropertyArtist]) }
+        assertTrue(mainUntil { shown() == listOf<Any?>("", null) }, "with no name yet: ${shown()}")
+        named(made)
+        // As each step of a live Camp asks for its song.
+        assertEquals(song, made.files.playable(made.files.incoming.value.getValue(FILE).file.hash))
+        assertTrue(mainUntil { shown() == listOf<Any?>("Paper Lantern", "Rook") }, "${shown()}")
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()
