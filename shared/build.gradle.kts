@@ -41,10 +41,12 @@ kotlin {
             standalone.set(false)
             val simulator = device
             doFirst {
-                val boot = ProcessBuilder("/usr/bin/xcrun", "simctl", "bootstatus", simulator.get(), "-b").inheritIO().start()
+                // Into a file: the daemon's own output never reaches CI's log.
+                val said = File.createTempFile("boot", ".txt")
+                val boot = ProcessBuilder("/usr/bin/xcrun", "simctl", "bootstatus", simulator.get(), "-b").redirectErrorStream(true).redirectOutput(said).start()
                 val ended = boot.waitFor(10, TimeUnit.MINUTES)
                 if (!ended) boot.destroyForcibly()
-                check(ended && boot.exitValue() == 0) { "the simulator didn't boot" }
+                check(ended && boot.exitValue() == 0) { "the simulator didn't boot: ${said.readText().takeLast(2_000)}" }
             }
         }
         main.configure { finalizedBy(booted) }
