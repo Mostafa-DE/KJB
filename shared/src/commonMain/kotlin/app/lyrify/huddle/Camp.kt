@@ -1868,9 +1868,6 @@ class Camp(
     /** Hashes looked for (and asked for when missing), by a member. */
     private val looked = HashSet<String>()
 
-    /** A host's files sent, by friend and hash; a member's own additions by hash; songs added that the host waits for. */
-    private val sentFiles = HashSet<String>()
-
     /**
      * A host's files on their way to members ([sendFile]): the End's stamp and [stop] stop those not started; one started runs
      * to its end. [end] waits for those only after its ended states and ENDs went, or with none sent as its gate holds, at most
@@ -1879,6 +1876,8 @@ class Camp(
      * Camp not live ([received]).
      */
     private val fileSends = ArrayList<Job>()
+
+    /** A member's own additions by hash; songs added that the host waits for. */
     private val mine = HashMap<String, SongRef>()
     private val adds = ArrayList<Addition>()
 
@@ -4011,8 +4010,6 @@ class Camp(
                         joined = joined + Joined(friend.id, friend.shownName, friend.self, CampMemberState.LISTENING, meets = friend.level >= Messages.MEET_LEVEL)
                         log("camp: ${joined.size} listening")
                     }
-                    // Their Camp's copies went as they left, its LEAVE heard or not: what they ask for now goes to them again.
-                    sentFiles.removeAll { it.startsWith("${friend.id}/") }
                     null
                 }
                 else -> {
@@ -4484,9 +4481,10 @@ class Camp(
     }
 
     /**
-     * A member lacks the song of [hash]: the host sends its file, once per member, on its own ([fileSends]), so the member's
-     * states never wait for it; none once the Camp's End is stamped or [campId] is not this host's Camp, and one not started
-     * by then never is ([sendState], [stop]).
+     * A member lacks the song of [hash]: the host sends its file each time they ask, on its own ([fileSends]), so the
+     * member's states never wait for it. They ask once a stay ([looked]), so one who asks again left and joined, their copy
+     * gone, and the host may have heard neither. None once the Camp's End is stamped or [campId] is not this host's Camp,
+     * and one not started by then never is ([sendState], [stop]).
      */
     private suspend fun sendFile(friendId: String, hash: String, campId: String) {
         lock.withLock {
@@ -4494,7 +4492,6 @@ class Camp(
             if (v.phase != CampPhase.HOSTING || v.campId != campId) return
             val state = v.state?.takeIf { !it.ended } ?: return
             val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
-            if (!sentFiles.add("$friendId/$hash")) return
             fileSends.removeAll { it.isCompleted }
             fileSends += scope.launch {
                 val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return@launch
@@ -5275,7 +5272,6 @@ class Camp(
         askedFor = null
         tookOver = false
         looked.clear()
-        sentFiles.clear()
         mine.clear()
         adds.clear()
         unreadAdds.clear()
