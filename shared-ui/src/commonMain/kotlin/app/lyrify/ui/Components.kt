@@ -297,6 +297,7 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
+        room = false,
         footer = if (action == null) {
             null
         } else {
@@ -325,7 +326,9 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
  * [scroll] where the content starts (the run log: its end). Content that is a lazy [list] scrolls itself, in the room the
  * card has. Inside a [SheetFlow] it is only that flow's current step, in the flow's own window; with no [window], only its
  * card's content, where it is put (the Camp queue in a page or the Queue panel). With no [toasts], its messages go to the
- * page's slot.
+ * page's slot. The content ends with [room] for a message ([toastRoom]), always there, so the last row's buttons never lie
+ * under its Undo; a [list] ends with [SHEET_END] only and keeps the rest as its own end padding, and a sheet with nothing
+ * to tap in its content needs none.
  */
 @Composable
 fun LyrifySheet(
@@ -338,12 +341,13 @@ fun LyrifySheet(
     list: LazyListState? = null,
     window: Boolean = true,
     toasts: Boolean = true,
+    room: Boolean = toasts,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!window || LocalSheetFlow.current) {
-        Column { SheetBody(footer, spacing, padding, scroll, list, toasts, content) }
+        Column { SheetBody(footer, spacing, padding, scroll, list, toasts, room, content) }
     } else {
-        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, list, toasts, content) }
+        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, list, toasts, room, content) }
     }
 }
 
@@ -453,20 +457,24 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
 }
 
 /**
- * A sheet's scrolling content, its toast slot ([toasts]) and its pinned footer. A drag down from anywhere on them closes
- * the sheet once the content is scrolled to its top ([dragDownCloses]), not only from the strip above (phone test
- * 2026-11-11).
+ * A sheet's scrolling content with its [room] for a message, its toast slot ([toasts]) and its pinned footer. A drag down
+ * from anywhere on them closes the sheet once the content is scrolled to its top ([dragDownCloses]), not only from the
+ * strip above (phone test 2026-11-11). A sheet with its own [list] ends as one without room, and has to keep the rest of
+ * the room itself, as that list's end padding ([toastRoom] less [SHEET_END]).
  */
 @Composable
-private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, toasts: Boolean, content: @Composable ColumnScope.() -> Unit) {
+private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, toasts: Boolean, room: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val sheet = remember { NestedScrollDispatcher() }
     val kept = remember { mutableSetOf<PointerId>() }
     Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept) { list?.canScrollBackward?.not() ?: (scroll.value == 0) }) {
         Column(
-            Modifier.weight(1f, fill = false).then(if (list == null) Modifier.verticalScroll(scroll) else Modifier).padding(start = padding, end = padding, top = 2.dp, bottom = 12.dp),
+            Modifier
+                .weight(1f, fill = false)
+                .then(if (list == null) Modifier.verticalScroll(scroll) else Modifier)
+                .padding(start = padding, end = padding, top = 2.dp, bottom = if (room && list == null) toastRoom() else SHEET_END),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) { CompositionLocalProvider(LocalSheetFingers provides kept) { content() } }
-        if (toasts) ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))
+        if (toasts) ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = SHEET_TOAST_GAP))
         if (footer != null) {
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = footer)
         }
@@ -858,6 +866,9 @@ private val SHEET_GAP = 8.dp
 
 /** How long a sheet put away and still asked for stays away: an answer may be written before its sheet goes (a Camp's asks). */
 private const val SHEET_BACK_MS = 1_000L
+
+/** The space under a sheet's content that keeps no room for a message. */
+internal val SHEET_END = 12.dp
 
 /** A sheet's handle, the sign it can be dragged away. */
 const val SHEET_HANDLE_TAG: String = "sheet handle"
