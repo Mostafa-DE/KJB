@@ -250,7 +250,7 @@ class LibraryGraphIosTest {
     }
 
     @Test
-    fun `a broken file is not read and lists by its name`() {
+    fun `a broken file is not read and lists by its name and an empty one is left out`() {
         // No song till it has bytes (FolderSource): never asked for its tags.
         write("empty.mp3", ByteArray(0))
         write("cut.m4a", bytes(tagged / "northbound-tide.m4a").copyOf(2_000))

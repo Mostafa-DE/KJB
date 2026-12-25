@@ -627,10 +627,11 @@ class HuddleGraphIosTest {
     fun `a card without an answer in the background goes again before iOS's time is given back`() = runBlocking {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
         lastParts(server)
-        server.unanswered.value = 4
+        // At 0, 2, 4, 6 and 8 s, and Huddle's own at 5 s: more than a loop of a few tries outlasts.
+        server.unanswered.value = 6
         post(UIApplicationDidEnterBackgroundNotification)
         server.let.value = Int.MAX_VALUE
-        assertTrue(mainUntil(20.seconds) { tasks.size > 1 }, "${calls.value}")
+        assertTrue(mainUntil(30.seconds) { tasks.size > 1 }, "${calls.value}")
         assertEquals(0, server.unanswered.value)
         assertEquals(ENDED, sinceAsked().filterNot { it.startsWith("https://bucket.test/") })
     }
@@ -648,6 +649,7 @@ class HuddleGraphIosTest {
 
         post(UIApplicationWillEnterForegroundNotification)
         assertTrue(mainUntil(20.seconds) { calls.value.count { it == "messages/send" } == 2 }, "${calls.value}")
+        assertNotNull(withTimeoutOrNull(10.seconds) { made.huddle.state.first { it.outbox.isEmpty() } }, "it left")
     }
 
     @Test
