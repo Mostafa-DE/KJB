@@ -48,6 +48,7 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlin.random.Random
 
 // The shared timeline (spec Amendment 2)
 
@@ -1471,9 +1472,9 @@ interface CampFiles {
 
     /**
      * [friendId] asked for [song] again in one stay, its [send] done: its card goes once more, with the file and the token
-     * they hold. The song is never uploaded a second time for it.
+     * they hold. The song is never uploaded a second time for it while that file is still on the server.
      */
-    suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = send(song, listOf(friendId), campId)
+    suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean
 
     /** Whether this phone's upload of the song of [hash] is under way: from its file's make till done, but not once a stall end went by with no part gone up. */
     fun uploading(hash: String): Boolean
@@ -1883,7 +1884,7 @@ class Camp(
     /** How often this host was asked for a song (NEED), when any host last was ([nowMs]), and [settled] once its file or card is here: no more asks this stay. */
     private class Asked(val times: Int = 0, val at: Long? = null, val settled: Boolean = false)
 
-    /** When this phone's stay in its Camp began ([nowMs]), as its NEEDs say it: its hosts only look whether two are the same. A change of host keeps it. */
+    /** The mark of this phone's stay in its Camp, as its NEEDs say it: its hosts only look whether two are the same. A change of host keeps it. */
     private var stay = 0L
 
     /**
@@ -1898,8 +1899,9 @@ class Camp(
     /** A member's NEED: who, the song's hash and the [stay] they ask in. */
     private data class SongAsk(val friendId: String, val hash: String, val stay: Long)
 
-    /** The newest send for each ask, and the asks whose file went ([sendFile]). Under [lock]. */
+    /** The send under way for each ask, the asks made again meanwhile, and those whose file went ([sendFile]). Under [lock]. */
     private val askSends = HashMap<SongAsk, Job>()
+    private val askedAgain = HashSet<SongAsk>()
     private val went = HashSet<SongAsk>()
 
     /** A member's own additions by hash; songs added that the host waits for. */
@@ -3595,7 +3597,7 @@ class Camp(
             if (v.hostId != friend.id) {
                 waitingT = null
                 rollBack()
-                // One not asked before: its asks start at none, the last one's time kept, as the old host's card may still come.
+                // This host was asked for none: the asks start at none, the last one's time kept, as the old host's card may still come.
                 looked.keys.toList().forEach { hash -> looked[hash]?.takeIf { !it.settled }?.let { looked[hash] = Asked(at = it.at) } }
             }
             answered(state.k?.takeIf { k -> state.rev != null && waitingT?.let { k.t >= it } == true })
@@ -4062,6 +4064,7 @@ class Camp(
                             _moments.tryEmit(CampMoment.Left(signal.campId!!, friend.self, signal.bye))
                         }
                         suggestAnswers.remove(friend.id)
+                        askedAgain.removeAll { it.friendId == friend.id }
                         skipping = skipping.filterNot { it.friendId == friend.id }
                         _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }, skipAsks = skipsShown(levels), brings = it.brings.filterNot { bring -> bring.byId == friend.id }) }
                     }
@@ -4512,9 +4515,10 @@ class Camp(
     /**
      * A member lacks the song of [hash]: the host sends its file each time they ask, on its own ([fileSends]), so the
      * member's states never wait for it. Asked again in the same [stay], nothing more goes while the first send is under way,
-     * and the same card after it ([CampFiles.cardAgain]). In another stay their copy is gone, and the host may have heard
-     * neither their leave nor their join: sent anew, as to a KJB that names no stay and asks once in each. None once the
-     * Camp's End is stamped or [campId] is not this host's Camp, and one not started by then never is ([sendState], [stop]).
+     * once more if that one fails, and the same card after it ([CampFiles.cardAgain]). In another stay their copy is gone,
+     * and the host may have heard neither their leave nor their join: sent anew, as to a KJB that names no stay and asks once
+     * in each. None once the Camp's End is stamped or [campId] is not this host's Camp, and one not started by then never is
+     * ([sendState], [stop]).
      */
     private suspend fun sendFile(friendId: String, hash: String, campId: String, stay: Long?) {
         lock.withLock {
@@ -4523,18 +4527,26 @@ class Camp(
             val state = v.state?.takeIf { !it.ended } ?: return
             val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
             val ask = stay?.let { SongAsk(friendId, hash, it) }
-            if (askSends[ask]?.isActive == true) return
+            if (ask != null && askSends[ask]?.isActive == true) {
+                askedAgain += ask
+                return
+            }
             val again = ask in went
             fileSends.removeAll { it.isCompleted }
             fileSends += scope.launch {
-                val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return@launch
+                val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same
                 // Started under [lock], it runs to its end: one cut short leaves its file in the book with nothing uploading it
                 // (b2 council r5, K1).
                 if (!lock.withLock { isActive }) return@launch
-                withContext(NonCancellable) {
-                    if (again) files.cardAgain(copy, friendId, campId)
-                    else if (files.send(copy, listOf(friendId), campId) && ask != null) lock.withLock { went += ask }
+                val more = withContext(NonCancellable) {
+                    val gone = copy != null && if (again) files.cardAgain(copy, friendId, campId) else files.send(copy, listOf(friendId), campId)
+                    ask != null && lock.withLock {
+                        askSends.remove(ask)
+                        if (gone) went += ask
+                        askedAgain.remove(ask) && !gone && handing == null && rules.autoSend
+                    }
                 }
+                if (more) sendFile(friendId, hash, campId, stay)
             }.also { if (ask != null) askSends[ask] = it }
         }
     }
@@ -4557,12 +4569,15 @@ class Camp(
             val looking = Asked(settled = true)
             val before = lock.withLock { looked[song.hash].also { if (it == null) looked[song.hash] = looking } }
             if (before == null) {
-                val copy = player.copy(song.song, song.hash)
-                // The library not read yet: no answer, found or not; looked for again at the next look (each second, [tick]).
-                if (copy == null) {
-                    lock.withLock { looked.remove(song.hash) }
-                    continue
+                var copy: CampCopy? = null
+                try {
+                    copy = player.copy(song.song, song.hash)
+                } finally {
+                    // The library not read yet, or the look cut short: no answer, found or not; looked for again at the next look
+                    // (each second, [tick]).
+                    if (copy == null) withContext(NonCancellable) { lock.withLock { if (looked[song.hash] === looking) looked.remove(song.hash) } }
                 }
+                if (copy == null) continue
                 if (copy.same != null) {
                     _view.update { it.copy(copies = it.copies + (song.hash to copy.same), lookedUp = it.lookedUp + song.hash) }
                     continue
@@ -5355,9 +5370,10 @@ class Camp(
         askedFor = null
         tookOver = false
         looked.clear()
-        // Never the one before, also when it comes at once after a leave.
-        stay = maxOf(nowMs(), stay + 1)
+        // No clock's time: one says the same again once the phone was started anew, or right after a leave.
+        stay = Random.nextLong()
         askSends.clear()
+        askedAgain.clear()
         went.clear()
         mine.clear()
         adds.clear()
