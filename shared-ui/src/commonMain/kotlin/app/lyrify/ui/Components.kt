@@ -4,6 +4,7 @@ package app.lyrify.ui
 
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.core.VisibilityThreshold
@@ -65,8 +66,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,8 +96,10 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.unit.Velocity
-import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -115,9 +121,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import app.lyrify.data.LyricsStatus
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 // The sung line
 
@@ -315,13 +326,14 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
 /**
  * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
  * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
- * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet), only its buttons do.
- * [padding] is the content's side margin; [scroll] where the content starts (the run log: its end). Content that is a
- * lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that flow's current step, in the
- * flow's own window; with no [window], only its card's content, where it is put (the Camp queue in a page or the Queue
- * panel). With no [toasts], its messages go to the page's slot. The content ends with [room] for a message ([toastRoom]),
- * always there, so the last row's buttons never lie under its Undo; a [list] ends with [SHEET_END] only and keeps the rest
- * as its own end padding, and a sheet with nothing to tap in its content needs none.
+ * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet, a sheet at work), only
+ * its buttons do. Out of sight for a second and still asked for, it comes back. [padding] is the content's side margin;
+ * [scroll] where the content starts (the run log: its end). Content that is a lazy [list] scrolls itself, in the room the
+ * card has. Inside a [SheetFlow] it is only that flow's current step, in the flow's own window; with no [window], only its
+ * card's content, where it is put (the Camp queue in a page or the Queue panel). With no [toasts], its messages go to the
+ * page's slot. The content ends with [room] for a message ([toastRoom]), always there, so the last row's buttons never lie
+ * under its Undo; a [list] ends with [SHEET_END] only and keeps the rest as its own end padding, and a sheet with nothing
+ * to tap in its content needs none.
  */
 @Composable
 fun LyrifySheet(
@@ -374,7 +386,9 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
 
 /**
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
- * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing.
+ * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing. Out of sight and still
+ * asked for, it comes back ([SHEET_BACK_MS]); for that second its unseen window swallows every tap and Back, answering
+ * nothing, unless work that began as it slid away is over by then.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -384,9 +398,37 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     // A tall sheet stops short of the status bar.
     val top = WindowInsets.statusBars.getTop(LocalDensity.current)
     val canHide by rememberUpdatedState(dismissible)
+    // Material keeps the first one it got for a drag.
+    val dismiss by rememberUpdatedState(onDismiss)
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden })
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Set by its dismissal, cleared by the watcher below: a second tap meanwhile answers nothing.
+    var away by remember { mutableStateOf(false) }
+    // By its place: Material counts one it wouldn't let go as shown, wherever that one slid.
+    var inSight by remember { mutableStateOf(false) }
+    // Material can leave a sheet still asked for under the screen for good, its window taking every tap: one put away, one
+    // whose work began as it slid away, one flicked down as it rose.
+    LaunchedEffect(state) {
+        snapshotFlow { inSight to away }.collectLatest { (seen) ->
+            do {
+                delay(SHEET_BACK_MS)
+                // A screen being left (Save to KJB) is drawn on for a while: no sheet comes back on it.
+                lifecycle.withResumed {}
+                // Before it shows: put away as it rises, it is answered.
+                away = false
+                // In a job of its own, as coming in sight ends this one; again if a second finger's lift stopped it unseen.
+                if (!seen) scope.launch { state.show() }
+            } while (!seen)
+        }
+    }
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden }),
+        onDismissRequest = request@{
+            if (away) return@request
+            away = true
+            if (canHide) dismiss()
+        },
+        sheetState = state,
         shape = RectangleShape,
         containerColor = Color.Transparent,
         contentColor = colors.onSurface,
@@ -399,6 +441,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         SheetWindowExit()
         Column(
             Modifier
+                .onGloballyPositioned { inSight = it.positionInRoot().y < it.findRootCoordinates().size.height }
                 .layout { measurable, constraints ->
                     val gap = top + SHEET_GAP.roundToPx()
                     val max = if (constraints.hasBoundedHeight) (constraints.maxHeight - gap).coerceAtLeast(constraints.minHeight) else constraints.maxHeight
@@ -833,6 +876,9 @@ private val EMPTY_RISE = 8.dp
 
 /** A sheet's distance from the screen's sides and bottom. */
 private val SHEET_GAP = 8.dp
+
+/** How long a sheet out of sight and still asked for stays there: an answer may be written before its sheet goes (a Camp's asks). */
+private const val SHEET_BACK_MS = 1_000L
 
 /** The space under a sheet's content that keeps no room for a message. */
 internal val SHEET_END = 12.dp

@@ -363,7 +363,8 @@ private fun RestoreSheet(state: MutableState<RestoreSheet?>, onRestore: (Restore
             val rows = remember(contents) { restoreRows(contents) }
             val missing = remember(sheet.plan, sheet.chosen) { sheet.plan.missing(sheet.chosen) }
             LyrifySheet(
-                onDismiss = { if (!sheet.restoring) onClose() },
+                onDismiss = onClose,
+                dismissible = !sheet.restoring,
                 footer = {
                     if (rows.isNotEmpty() || contents.huddle != null) {
                         LyrifyButton(
