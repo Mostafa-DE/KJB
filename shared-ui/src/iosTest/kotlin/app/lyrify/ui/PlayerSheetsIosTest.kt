@@ -75,10 +75,14 @@ class PlayerSheetsIosTest {
         CoroutineScope(Dispatchers.Unconfined),
     )
     private val player = FakePlayer()
-    private val graph = object : UiGraph by IosUiGraph {
-        override val extras get() = this@PlayerSheetsIosTest.extras
-        override val player get() = this@PlayerSheetsIosTest.player
-        override val books get() = this@PlayerSheetsIosTest.books
+    // Its Camp too, which the song sheets ask for: the iPhone's own reads the app's Info.plist, and a test binary has none.
+    private val offline by lazy { OfflineGraph() }
+    private val graph by lazy {
+        object : UiGraph by offline {
+            override val extras get() = this@PlayerSheetsIosTest.extras
+            override val player get() = this@PlayerSheetsIosTest.player
+            override val books get() = this@PlayerSheetsIosTest.books
+        }
     }
     private val item = QueueItem(1, SongRef(SONG))
     private val song = Song(item.song, "Paper Lantern", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/flac")
@@ -105,7 +109,10 @@ class PlayerSheetsIosTest {
     fun open() = own.start()
 
     @AfterTest
-    fun close() = own.close()
+    fun close() {
+        offline.close()
+        own.close()
+    }
 
     private fun ComposeUiTest.showSheets() {
         setContent {
