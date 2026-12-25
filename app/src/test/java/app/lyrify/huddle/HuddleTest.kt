@@ -4007,13 +4007,15 @@ class HuddleTest {
         val marked = song("Music/Night Readings/01 Lantern Keeper.mp3")
         // Marked and hidden: in no book of the library, and no song of it.
         val hidden = song("Music/Night Readings/02 Quiet Orchard.mp3")
+        // Marked Not a book, then hidden while a Camp plays it: only its path looks like a book's.
+        val kept = song("Audiobooks/Brass Bell.m4b")
         val podcast = song("Podcasts/Tide Talk.mp3", isPodcast = true)
         var reads = 0
         val library = flow {
             reads++
             emit(LibraryState.Loading)
             delay(1_000)
-            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, hidden, podcast), Settings(library = LibrarySettings(hiddenSongs = listOf(hidden.ref))), BookMarks(songs = setOf(marked.path, hidden.path)))))
+            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, hidden, kept, podcast), Settings(library = LibrarySettings(hiddenSongs = listOf(hidden.ref, kept.ref))), BookMarks(songs = setOf(marked.path, hidden.path), notSongs = setOf(kept.path)))))
         }
         val favourites = flowOf(listOf(music.ref))
         val (wren, _) = phone("Wren")
@@ -4028,6 +4030,7 @@ class HuddleTest {
         assertEquals(Messages.song(music) to true, juniper.sharedSong(music.path, library, favourites))
         assertEquals(Messages.song(music) to false, juniper.sharedSong(music.path, library, flowOf(emptyList())))
         for (none in listOf(book, marked, hidden, podcast)) assertNull(none.path, juniper.sharedSong(none.path, library, favourites, inCamp = { bell }))
+        assertEquals(bell to false, juniper.sharedSong(kept.path, library, favourites, inCamp = { bell }))
 
         val gone = song("Music/Brass Bell.mp3")
         assertNull(juniper.sharedSong(gone.path, library, favourites))
