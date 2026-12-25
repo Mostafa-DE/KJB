@@ -76,7 +76,7 @@ class NavStateTest {
         assertEquals(state, nav.state)
         assertEquals(opened, nav.opened)
         nav.open(artist)
-        assertEquals(listOf(album, artist), nav.state.pages)
+        assertEquals(state.open(artist), nav.state)
     }
 
     /** A value that is not KJB's saved text, as 2.x stored its tab. */
