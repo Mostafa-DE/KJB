@@ -355,6 +355,17 @@ class PhoneStatesTest {
         engine.load(items, 0, 0)
         after(100)
         assertTrue(engine.playWhenReady && engine.running)
+
+        // The last sound still goes out: the task stays till the session is back.
+        states.inFront(false)
+        states.pause()
+        engine.load(emptyList(), -1, 0)
+        forget()
+        states.play()
+        states.outputChanged(lost = true)
+        assertEquals(emptyList(), asked)
+        after(5_000)
+        assertEquals(listOf("deactivate, engine running false", "task ends"), asked)
     }
 
     @Test
