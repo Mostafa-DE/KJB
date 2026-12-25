@@ -101,9 +101,9 @@ class FolderSource(
      * so it's for a folder no one else writes to: the iPhone has its own (moveWithoutReplacing).
      */
     private val move: (part: Path, to: Path) -> Boolean = { part, to -> !files.exists(to) && files.atomicMove(part, to).let { true } },
-    /** The [Picked.origin] kept with a file; null without one. */
+    /** What [keepOrigin] kept with a file; null without it. */
     private val originOf: (Path) -> String? = { null },
-    /** Keeps a [Picked.origin] with a file, through moves and new names. One it can't keep is no failure. */
+    /** Keeps a [Picked.origin] and the file's size with a file, through moves and new names. One it can't keep is no failure. */
     private val keepOrigin: (Path, String) -> Unit = { _, _ -> },
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
@@ -196,10 +196,11 @@ class FolderSource(
      * Copies [picked] into [root], songs and their .lrc files, in the folders they were in, with names both phones can have
      * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
      * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; one whose
-     * [Picked.origin] a file here has is there already under any name, and isn't copied at all. A .lrc picked by itself
-     * keeps its name, so it finds its song. The first song there is no room for ends it. Songs are put in one import at
-     * a time, but none waits for another's copy or for the songs it reads. [onSong] hears before each song, and at the end, how
-     * many are done, of how many, and what came of them: all there is to tell once it's cancelled.
+     * [Picked.origin] a file here has is there already under any name, and isn't copied at all, unless that file's size has
+     * changed since: another app may have cut the song in its place. A .lrc picked by itself keeps its name, so it finds its
+     * song. After the first song there is no room for, only songs here by their [Picked.origin] are still told of. Songs are put
+     * in one import at a time, but none waits for another's copy or for the songs it reads. [onSong] hears before each song, and at
+     * the end, how many are done, of how many, and what came of them: all there is to tell once it's cancelled.
      */
     suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = withContext(reads) {
         val (wanted, others) = picked.partition { it.type in PLAYABLE || it.type == LYRICS }
@@ -221,7 +222,10 @@ class FolderSource(
             emptyMap()
         } else {
             try {
-                scan().mapNotNull { (path) -> originOf(path)?.let { it to path } }.toMap()
+                scan().mapNotNull { (path, file) ->
+                    currentCoroutineContext().ensureActive()
+                    originOf(path)?.takeIf { it.endsWith(" ${file.size}") }?.let { it.substringBeforeLast(' ') to path }
+                }.toMap()
             } catch (_: IOException) {
                 emptyMap() // safe: each song is looked for by its audio then
             }
@@ -250,9 +254,10 @@ class FolderSource(
                     try {
                         file.copyTo(parts.getValue(file))
                         // With nothing in it, it's no song.
-                        if (file.type != LYRICS && files.metadata(parts.getValue(file)).size == 0L) throw IOException("${file.name} is empty")
-                        // Before it's in [root], so no file is there without it.
-                        file.origin?.let { keepOrigin(parts.getValue(file), it) }
+                        val size = files.metadata(parts.getValue(file)).size
+                        if (file.type != LYRICS && size == 0L) throw IOException("${file.name} is empty")
+                        // Before it's in [root], as KJB may be ended right after. One that can't be kept leaves the file without it.
+                        file.origin?.let { keepOrigin(parts.getValue(file), "$it $size") }
                     } catch (e: IOException) {
                         if (e is NoRoomException) throw e
                         failed += file.name

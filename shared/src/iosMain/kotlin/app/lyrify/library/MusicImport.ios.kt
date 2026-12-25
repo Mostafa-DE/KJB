@@ -324,26 +324,32 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
     }
 }
 
-/** The [Picked.origin] kept with the file at [path]. */
+/** What [keepOrigin] kept with the file at [path]. */
 internal fun originOf(path: Path): String? = memScoped {
+    val read = getAttribute ?: return@memScoped null
     val bytes = allocArray<ByteVar>(ORIGIN_BYTES)
-    val length = attribute<(CPointer<ByteVar>?, CPointer<ByteVar>?, COpaquePointer?, ULong, UInt, Int) -> Long>("getxattr")(path.toString().cstr.ptr, ORIGIN.cstr.ptr, bytes, ORIGIN_BYTES.toULong(), 0u, 0)
+    val length = read(path.toString().cstr.ptr, ORIGIN.cstr.ptr, bytes, ORIGIN_BYTES.toULong(), 0u, 0)
     if (length > 0) bytes.readBytes(length.toInt()).decodeToString() else null
 }
 
 /** Keeps [origin] with the file at [path] as an extended attribute, which a move, a new name and a copy take along. */
-internal fun keepOrigin(path: Path, origin: String) = memScoped {
-    val failed = attribute<(CPointer<ByteVar>?, CPointer<ByteVar>?, COpaquePointer?, ULong, UInt, Int) -> Int>("setxattr")(path.toString().cstr.ptr, ORIGIN.cstr.ptr, origin.cstr.ptr, origin.length.toULong(), 0u, 0) != 0
+internal fun keepOrigin(path: Path, origin: String): Unit = memScoped {
+    val write = setAttribute ?: return@memScoped
+    val failed = write(path.toString().cstr.ptr, ORIGIN.cstr.ptr, origin.cstr.ptr, origin.length.toULong(), 0u, 0) != 0
     // Its next import looks at its audio, as for a song without one.
     if (failed) phoneLog("import: where a song came from isn't kept with it: ${strerror(errno)?.toKString()}")
 }
 
-/** sys/xattr.h's function [name], which Kotlin's own libraries leave out. */
-private fun <T : Function<*>> attribute(name: String): CPointer<CFunction<T>> = checkNotNull(dlsym(RTLD_DEFAULT, name)).reinterpret()
+private val getAttribute by lazy { attribute<(CPointer<ByteVar>?, CPointer<ByteVar>?, COpaquePointer?, ULong, UInt, Int) -> Long>("getxattr") }
+private val setAttribute by lazy { attribute<(CPointer<ByteVar>?, CPointer<ByteVar>?, COpaquePointer?, ULong, UInt, Int) -> Int>("setxattr") }
+
+/** sys/xattr.h's function [name], which Kotlin's own libraries leave out. Without it every song is known by its audio. */
+private fun <T : Function<*>> attribute(name: String): CPointer<CFunction<T>>? =
+    dlsym(RTLD_DEFAULT, name)?.reinterpret<CFunction<T>>().also { if (it == null) phoneLog("import: this iOS has no $name") }
 
 private const val ORIGIN = "app.lyrify.origin"
 
-/** Two numbers of 20 digits at most, and the space between. */
+/** Three numbers of 20 digits at most, and the spaces between. */
 private const val ORIGIN_BYTES = 64
 
 /** This error, then each one under it: the first often says no more than "Operation Stopped". */
