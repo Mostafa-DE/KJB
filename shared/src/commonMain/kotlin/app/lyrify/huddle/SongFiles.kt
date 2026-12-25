@@ -257,8 +257,8 @@ interface Bucket {
 
 /**
  * Where a received song file stands: waiting for its job (or Wi-Fi), arriving, saved, not to be had, or [HELD] on the server
- * till the owner's Download, with "Download songs friends send me" off (fx13); or [OTHER_COPY], on the server till Get it or
- * No thanks, as this phone has another version of the song (u6).
+ * till the owner's Download, with "Download songs friends send me" off (fx13), or till its end, as this phone can't play it
+ * ([FilePhone.plays]); or [OTHER_COPY], on the server till Get it or No thanks, as this phone has another version of the song (u6).
  */
 enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD, OTHER_COPY }
 
