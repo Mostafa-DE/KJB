@@ -20,6 +20,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -53,14 +54,16 @@ import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_time
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
- * comes to the front, as the Files app and Finder change them behind it. Public for :shared-ui's Library tab, never in
- * Swift's header.
+ * comes to the front, as the Files app and Finder change them behind it, and [NEXT_LOOK] after each change. Public for
+ * :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
-class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>) {
+class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>, nextLook: Duration = NEXT_LOOK) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
@@ -75,10 +78,17 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
 
     val repository = LibraryRepository(source, settings, scope, log = phoneLog)
 
+    init {
+        scope.launch { repository.keepLooking(nextLook) }
+    }
+
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()
 
     companion object {
+        /** From a change of the library to the graph's own next look. */
+        internal val NEXT_LOOK = 3.seconds
+
         private val lock = SynchronizedObject()
         private var made: IosLibraryGraph? = null
 
