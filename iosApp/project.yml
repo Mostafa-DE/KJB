@@ -27,10 +27,10 @@ targets:
       - name: Huddle's server
         basedOnDependencyAnalysis: false
         script: |
-          # The live server in Release, the build that ships, and in no other: a launch test would ask it.
-          case "$CONFIGURATION $KJB_HUDDLE_HOST" in
-            "Release kjb-huddle.up.railway.app") ;;
-            Release*|*" kjb-huddle.up.railway.app"|*" ") echo "error: $CONFIGURATION names the Huddle server '$KJB_HUDDLE_HOST'"; exit 1 ;;
+          # The live server in Release, the build that ships, and none in Debug: a launch test would ask it.
+          case "$CONFIGURATION $KJB_HUDDLE_HOST $KJB_HUDDLE_DOMAIN" in
+            "Release kjb-huddle.up.railway.app huddle.kjb.mostafade.com"|"Debug huddle.invalid huddle.invalid") ;;
+            *) echo "error: $CONFIGURATION names the Huddle hosts '$KJB_HUDDLE_HOST' and '$KJB_HUDDLE_DOMAIN'"; exit 1 ;;
           esac
       - name: Kotlin framework
         basedOnDependencyAnalysis: false
@@ -47,7 +47,7 @@ targets:
         KJBBuildDay: $(KJB_BUILD_DAY)
         # Huddle's server and the domain of its invite links, Android's two (app/build.gradle.kts), read by IosHuddleGraph.
         KJBHuddleHost: $(KJB_HUDDLE_HOST)
-        KJBHuddleDomain: huddle.kjb.mostafade.com
+        KJBHuddleDomain: $(KJB_HUDDLE_DOMAIN)
         # No wake-up address made by itself: KJB asks for one with a friend, as on Android (AndroidManifest.xml).
         FirebaseMessagingAutoInitEnabled: false
         UILaunchScreen: {}
@@ -84,9 +84,14 @@ targets:
         OTHER_LDFLAGS: [$(inherited), -framework, Shared]
         # No server, as Android's debug build: the launch tests run on Debug. Only Release, which ios.yml archives, has one.
         KJB_HUDDLE_HOST: huddle.invalid
+        KJB_HUDDLE_DOMAIN: huddle.invalid
       configs:
+        Debug:
+          # iOS asks each host the entitlements name for its link file.
+          CODE_SIGN_ENTITLEMENTS: KJBDebug.entitlements
         Release:
           KJB_HUDDLE_HOST: kjb-huddle.up.railway.app
+          KJB_HUDDLE_DOMAIN: huddle.kjb.mostafade.com
   KJBUITests:
     type: bundle.ui-testing
     platform: iOS
