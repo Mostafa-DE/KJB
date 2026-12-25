@@ -753,6 +753,9 @@ class ChromeTest {
         override val unmetered = MutableStateFlow(false)
         override fun huddleInFront(): Job = Job()
         override suspend fun noticesUndecided(): Boolean = false
+
+        @Composable
+        override fun rememberNoticeAsk(): () -> Unit = error("ChromeTest asks to notify of nothing")
         override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
         override val extras: PlayerExtras get() = error("ChromeTest plays nothing")
         override val books: BookStore get() = error("ChromeTest reads no books")

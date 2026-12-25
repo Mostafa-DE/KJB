@@ -4,8 +4,8 @@ import Shared
 import SwiftUI
 import UIKit
 
-// Swift only where Kotlin cannot be (lyrify-bench handoff/ios/design.md 6.3): the app entry and the push callbacks.
-// The screen is :shared-ui's MainViewController.
+// Swift only where Kotlin cannot be (lyrify-bench handoff/ios/design.md 6.3): the app entry, the links iOS opens KJB with and
+// the push callbacks. The screen is :shared-ui's MainViewController.
 @main
 struct KJBApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
@@ -13,6 +13,11 @@ struct KJBApp: App {
     var body: some Scene {
         WindowGroup {
             ComposeView().ignoresSafeArea()
+                // A Huddle invite link, KJB open or not: a URL from another app, a browsing activity from the camera's QR code.
+                .onOpenURL { MainViewControllerKt.openLink(link: $0.absoluteString) }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let link = activity.webpageURL { MainViewControllerKt.openLink(link: link.absoluteString) }
+                }
         }
     }
 }

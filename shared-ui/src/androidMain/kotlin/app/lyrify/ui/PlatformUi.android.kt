@@ -294,8 +294,9 @@ actual fun clipText(): String? {
     return (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).coerceToText(context)?.toString()?.takeIf(String::isNotBlank) }
 }
 
+/** Android's [UiGraph.rememberNoticeAsk]. */
 @Composable
-actual fun rememberNoticeAsk(): () -> Unit {
+fun rememberNoticeAsk(): () -> Unit {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     return { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed(context)) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }

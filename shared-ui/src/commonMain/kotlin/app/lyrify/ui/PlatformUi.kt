@@ -154,11 +154,6 @@ internal expect fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked
 @HiddenFromObjC
 expect fun clipText(): String?
 
-/** Asks the phone, once called, to let KJB notify (Huddle's first friend) when it does not yet; nothing when it does. */
-@Composable
-@HiddenFromObjC
-expect fun rememberNoticeAsk(): () -> Unit
-
 /**
  * This square picture as a JPEG at [quality], scaled down to [px] across when wider ([app.lyrify.huddle.photoOf]'s
  * encoder); empty when the phone cannot encode it, which photoOf takes as no fit.
