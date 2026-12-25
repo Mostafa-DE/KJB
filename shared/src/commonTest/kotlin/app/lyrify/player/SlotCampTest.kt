@@ -324,6 +324,36 @@ class SlotCampTest {
     }
 
     @Test
+    fun `a song added to a Camp that ran out is heard here over another app's sound and one added while it plays leaves the other app on`() = runTest {
+        for (hosts in listOf(true, false)) {
+            suspend fun ranOut() = if (hosts) hostRanOut() else listening().also { runsOut(it) }
+            suspend fun IPhone.camps() = if (hosts) camp else sim["wren"].camp.also { assertTrue(it.changeRules(CampSettings(CampControl.EVERYONE))) }
+            fun IPhone.otherApp() {
+                leftAndBack()
+                others = true
+            }
+
+            val out = ranOut()
+            assertTrue(out.camps().ranOutAt())
+            out.otherApp()
+            wait(1_000)
+            assertTrue(out.others, "hosts $hosts")
+            assertTrue(out.camp.add(listOf(refs[0])))
+            wait(10_000)
+            assertTrue(out.engine.isHeard, "hosts $hosts")
+            out.assertInStep()
+            assertEquals(refs[0].path, out.playing)
+
+            val on = ranOut()
+            goesOnWithout(on, on.camps()) { on.otherApp() }
+            assertTrue(on.camp.add(listOf(refs[0])))
+            assertFalse(on.states.campPlay(), "hosts $hosts, while it plays")
+            wait(5_000)
+            assertTrue(on.others, "hosts $hosts, while it plays")
+        }
+    }
+
+    @Test
     fun `a host's Next from the lock screen is heard after a call that ended with no leave to resume`() = runTest {
         for (immediate in listOf(false, true)) {
             val kit = hostRanOut(immediate)
@@ -341,6 +371,7 @@ class SlotCampTest {
     fun `a member's taps ask for KJB's sound only when the Camp takes them and a Pause never does`() = runTest {
         val taps = listOf<suspend (Camp) -> Unit>(
             { it.control(CampAction.NEXT) },
+            { it.control(CampAction.PLAY) },
             { assertTrue(it.pick(it.view.value.state!!.next.first().hash, 0)) },
         )
         for ((at, tap) in taps.withIndex()) {
