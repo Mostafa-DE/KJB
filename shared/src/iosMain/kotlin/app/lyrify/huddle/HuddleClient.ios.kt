@@ -24,6 +24,9 @@ import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import platform.Foundation.NSURL
 
+/** Any: with no Accept-Language of KJB's own, NSURLSession tells the server the phone's languages. */
+internal const val ANY_LANGUAGE = "*"
+
 /**
  * [HttpPort] over Ktor's Darwin engine (NSURLSession), which never blocks the caller and pools its own connections
  * (design 5.4): no redirect followed (Ktor's session delegate refuses them), a body read only for a status the request
@@ -53,6 +56,7 @@ internal class KtorHttp : HttpPort {
                 // Ktor sets the content type from the body, never from a header.
                 val type = request.headers.entries.firstOrNull { it.key.equals(HttpHeaders.ContentType, ignoreCase = true) }
                 request.headers.forEach { (name, value) -> if (name != type?.key) header(name, value) }
+                header(HttpHeaders.AcceptLanguage, ANY_LANGUAGE)
                 request.body?.let { setBody(ByteArrayContent(it, type?.let { header -> ContentType.parse(header.value) })) }
             }.execute { response ->
                 val status = response.status.value
