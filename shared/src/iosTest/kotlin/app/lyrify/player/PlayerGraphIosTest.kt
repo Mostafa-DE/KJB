@@ -2,6 +2,7 @@ package app.lyrify.player
 
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
+import app.lyrify.huddle.CampAction
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
@@ -54,6 +55,10 @@ class PlayerGraphIosTest {
     private var output = OfflineOutput()
     private var following = false
     private val liveCamp = MutableStateFlow<String?>(null)
+
+    /** What the Camp was asked to take, and whether it does. */
+    private val taps = mutableListOf<Pair<CampAction, Long?>>()
+    private var takes = false
     private val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
 
     /** The player is made with KJB in front. */
@@ -120,6 +125,7 @@ class PlayerGraphIosTest {
             },
             { following },
             liveCamp,
+            campTap = { action, toMs -> takes.also { taps += action to toMs } },
             newPhone = { told ->
                 expired = told
                 FakePhone()
@@ -207,6 +213,29 @@ class PlayerGraphIosTest {
         assertEquals(player.uids()[0], player.transport.value.uid)
         player.setPlayWhenReady(false)
         assertEquals(false, player.transport.value.playing)
+    }
+
+    @Test
+    fun `a live Camp is asked first for Next and Previous and a seek and only what it leaves moves this player`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.transport.value.playing }
+        takes = true
+        player.next()
+        player.previous()
+        player.seekTo(60_000)
+        assertEquals(listOf(CampAction.NEXT to null, CampAction.PREVIOUS to null, CampAction.SEEK to 60_000L), taps)
+        assertEquals(0, player.engine.index)
+        assertTrue(player.engine.positionMs < 30_000, "at ${player.engine.positionMs}")
+        takes = false
+        player.next()
+        assertEquals(1, player.engine.index)
+        player.seekTo(4_000)
+        assertEquals(4_000L, player.engine.positionMs)
+        player.previous()
+        assertEquals(0L, player.engine.positionMs)
     }
 
     @Test

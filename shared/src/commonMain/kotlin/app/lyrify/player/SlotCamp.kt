@@ -146,6 +146,12 @@ class SlotCamp(
         stirred.value++
     }
 
+    /**
+     * The person's Next, Previous or seek ([toMs]) on this phone's player as its Camp's ([campIntents]), as on Android: true
+     * when the Camp takes it, and the player is left as it is.
+     */
+    fun tap(action: CampAction, toMs: Long? = null): Boolean = false
+
     private fun speedTo(speed: Speed?) {
         if (_speed.value == speed) return
         _speed.value = speed

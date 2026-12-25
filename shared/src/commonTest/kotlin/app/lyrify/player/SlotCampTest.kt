@@ -158,6 +158,19 @@ class SlotCampTest {
             scope.wait(10_000)
         }
 
+        /** The person's Next, Previous and seek, as IosPlayerGraph has them. */
+        fun next() {
+            if (!slot.tap(CampAction.NEXT)) engine.toNext()
+        }
+
+        fun previous() {
+            if (!slot.tap(CampAction.PREVIOUS)) engine.toPrevious(core.repeat.value)
+        }
+
+        fun seekTo(positionMs: Long) {
+            if (!slot.tap(CampAction.SEEK, positionMs)) engine.seek(engine.index, positionMs)
+        }
+
         /** Out of the front and back: from then on the Camp's own Play leaves another app its sound. */
         fun leftAndBack() {
             states.inFront(false)
@@ -192,6 +205,17 @@ class SlotCampTest {
         it.joins()
         wait(15_000)
         it.assertInStep()
+    }
+
+    /** Kit's iPhone hosting its own queue's Camp for 15 s, Wren in it. */
+    private suspend fun TestScope.hosting(): IPhone = IPhone(this, sim()).also {
+        it.playsOwn()
+        assertTrue(it.camp.start(listOf("f-wren"), CampSettings()))
+        wait(5_000)
+        assertTrue(it.sim["wren"].camp.join(it.camp.view.value.campId!!))
+        wait(10_000)
+        it.assertInStep()
+        assertEquals(CampPhase.HOSTING, it.camp.view.value.phase)
     }
 
     /** On to the Camp's last song and past its end: silent for everyone, till it is played again (Previous). */
@@ -292,6 +316,60 @@ class SlotCampTest {
         assertTrue(kit.camp.start(listOf("f-wren"), CampSettings()))
         wait(10_000)
         kit.assertInStep()
+    }
+
+    @Test
+    fun `a host's Next and Previous and seek here move the Camp for everyone`() = runTest {
+        val kit = hosting()
+        kit.next()
+        wait(15_000)
+        assertEquals(refs[1].path, kit.playing)
+        kit.assertInStep()
+        assertEquals("h-bell", kit.sim["wren"].view.state?.hash, "Wren's Camp")
+        kit.seekTo(60_000)
+        wait(5_000)
+        kit.assertInStep()
+        assertTrue(kit.engine.positionMs in 64_000..66_000, "${kit.engine.positionMs}")
+        kit.previous()
+        wait(15_000)
+        assertEquals("h-bell", kit.sim["wren"].view.state?.hash, "Previous past a song's first seconds starts it again")
+        assertTrue(kit.engine.positionMs in 13_000..16_000, "${kit.engine.positionMs}")
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `a host paused just for itself moves the Camp and stays paused`() = runTest {
+        val kit = hosting()
+        kit.states.pause()
+        wait(3_000)
+        assertEquals(StepOut.PAUSED, kit.camp.view.value.away)
+        kit.next()
+        wait(5_000)
+        assertEquals("h-bell", kit.sim["wren"].view.state?.hash)
+        assertFalse(kit.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a member's Next here moves this phone's player alone and never the Camp`() = runTest {
+        val kit = listening()
+        val state = kit.sim["wren"].view.state
+        assertFalse(kit.slot.tap(CampAction.NEXT))
+        kit.next()
+        wait(100)
+        assertEquals(refs[1].path, kit.playing)
+        wait(10_000)
+        assertEquals(state?.hash, kit.sim["wren"].view.state?.hash)
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `outside a Camp Next moves this phone's player`() = runTest {
+        val kit = IPhone(this, sim())
+        kit.playsOwn()
+        kit.next()
+        wait(1_000)
+        assertEquals(refs[1].path, kit.playing)
+        assertTrue(kit.engine.isHeard)
     }
 
     @Test

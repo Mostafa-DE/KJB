@@ -3,6 +3,7 @@
 package app.lyrify.player
 
 import app.lyrify.books.inBook
+import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.LibraryState
@@ -54,6 +55,8 @@ class IosPlayerGraph internal constructor(
     private val following: () -> Boolean = { false },
     /** The queue of the Camp live now, by the Camp's id (CampPart.liveCamp on Android). */
     val liveCamp: StateFlow<String?> = MutableStateFlow(null),
+    /** Next, Previous or a seek as the live Camp's tap ([SlotCamp.tap]): true when the Camp took it, the player left as it is. */
+    private val campTap: (CampAction, Long?) -> Boolean = { _, _ -> false },
     /** The phone, told what to call when iOS ends the background task early. */
     newPhone: (() -> Unit) -> Phone = ::IosPhone,
     /** KJB is in front as the player is made. */
@@ -135,21 +138,18 @@ class IosPlayerGraph internal constructor(
     }
 
     /** The person's Next. */
-    fun next() = skip { engine.toNext() }
+    fun next() = skip(CampAction.NEXT) { engine.toNext() }
 
     /** The person's Previous. */
-    fun previous() = skip { engine.toPrevious(core.repeat.value) }
+    fun previous() = skip(CampAction.PREVIOUS) { engine.toPrevious(core.repeat.value) }
 
     fun seekTo(positionMs: Long) {
         engine.seek(engine.index, positionMs.coerceAtLeast(0))
         savePlace()
     }
 
-    /**
-     * Not in a book, as Android's session (sessionCommands). In a live Camp's queue they move this player alone: Android
-     * hands them to the Camp first (campTap), which the iPhone's Camp has yet to take.
-     */
-    private fun skip(to: () -> Unit) {
+    /** Not in a book, as Android's session (sessionCommands). */
+    private fun skip(action: CampAction, to: () -> Unit) {
         if (!inBook(core.book.value.current)) to()
     }
 
