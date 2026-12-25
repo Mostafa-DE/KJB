@@ -90,7 +90,7 @@ data class PlaylistsState(
     private fun edit(id: String, change: (Playlist) -> Playlist): PlaylistsState = copy(playlists = playlists.map { if (it.id == id) change(it) else it })
 
     companion object {
-        /** What the app sees until the playlists file can be read: no playlists and no hearts to show. */
+        /** What stands in while the playlists file can't be read: no playlists and no hearts to show. */
         val UNREADABLE: PlaylistsState = PlaylistsState(readable = false)
     }
 }
@@ -122,7 +122,10 @@ private fun takeOne(copies: MutableMap<String, Int>, song: String): Boolean {
 
 /** Playlists and Favourites: `playlists.json` in the app ([PlaylistsRepository]), a fake in other features' tests. */
 interface PlaylistStore : FavouritesPort {
-    /** The playlists and Favourites now and after every change; [PlaylistsState.UNREADABLE], which is empty, until the file can be read. */
+    /**
+     * The playlists and Favourites now and after every change. While the file can't be read, a new collector gets
+     * [PlaylistsState.UNREADABLE], which is empty, and one that has them keeps what it has.
+     */
     val state: Flow<PlaylistsState>
 
     /** A new playlist named [name] (trimmed) holding [songs]; null when the name is blank or it could not be stored. */
@@ -158,9 +161,9 @@ interface PlaylistStore : FavouritesPort {
     suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean
 
     /**
-     * A backup (backup/): the state as stored; null while the file cannot be read. After a start over it is the empty
-     * state: the backup leaves it out while the store's started-over note is there (AppBackupStores.playlists), which its
-     * writes keep.
+     * The state as stored, for a backup (backup/) and for a heart's Undo; null while the file cannot be read. After a
+     * start over it is the empty state: the backup leaves it out while the store's started-over note is there
+     * (AppBackupStores.playlists), which its writes keep.
      */
     suspend fun stored(): PlaylistsState?
 }

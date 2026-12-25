@@ -252,7 +252,7 @@ data class UiFeatures(
     val photos: Boolean,
     /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
     val camp: Boolean,
-    /** Send a friend a song picked from the library: off on the iPhone until its song picker (U4b). */
+    /** Send a friend a song picked from the library: off on the iPhone until it can send files (I2d) and the picker lists a big library off the main thread. */
     val sendSongs: Boolean,
     /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
     val player: Boolean,

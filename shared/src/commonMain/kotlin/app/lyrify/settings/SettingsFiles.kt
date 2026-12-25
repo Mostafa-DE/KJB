@@ -20,9 +20,9 @@ import okio.Path
 /**
  * [SettingsStore] on DataStore over Okio, `settings.json` at [file] as SettingsRepository keeps it on Android: the same
  * JSON, read field by field, so one a newer KJB wrote gives what this version knows; one that is not settings at all
- * first copied to [backupDir] ([keepAside]), then started over; the defaults while it cannot be read, then what it holds;
- * a failed write tried again a few times, then false. One per file and process. `syncFile` syncs by path, so
- * [fileSystem]'s paths are FileSystem.SYSTEM's.
+ * first copied to [backupDir] ([keepAside]), then started over; while it cannot be read a new collector gets the defaults,
+ * then what it holds, and one that has it keeps it; a failed write tried again a few times, then false. One per file and
+ * process. `syncFile` syncs by path, so [fileSystem]'s paths are FileSystem.SYSTEM's.
  */
 internal class OkioSettingsFiles(
     private val fileSystem: FileSystem,

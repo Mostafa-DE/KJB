@@ -58,14 +58,14 @@ internal class SyncedMoves(fileSystem: FileSystem, private val sync: (Path) -> U
 }
 
 /**
- * This as the IOException it is, or null for anything else. On the iPhone DataStore's (a CorruptionException it could not
- * start over from) is a class of its own, not okio's; on Android both are java.io's.
+ * This as okio's IOException, or null when it is no IOException. On the iPhone DataStore has an IOException class of its
+ * own, thrown when it cannot start a damaged file over (CorruptionException); on Android both are java.io's.
  */
 internal fun Throwable.asIOException(): IOException? = this as? IOException ?: (this as? DataStoreIOException)?.let { IOException(it.message, it) }
 
 /**
  * A store's data read again after a failed read, for as long as it is collected ([reading]): an iPhone woken before its
- * first unlock cannot read files yet. One per store.
+ * first unlock cannot read files yet, and a damaged file cannot be started over while there is no room. One per store.
  */
 internal class ReadAgain {
     /** Counts what [worked]: the file can be read then, so no collector waits longer. */
@@ -75,20 +75,22 @@ internal class ReadAgain {
     fun worked() = works.update { it + 1 }
 
     /**
-     * [data], with what [failed] gives in its place until it can be read, asked once per collection. A read that fails
-     * after one that worked changes nothing for who collects: what they have stays.
+     * [data], with what [failed] gives in its place until it can be read, asked once for reads that fail in a row. A read
+     * that fails after one that worked changes nothing for who collects: what they have stays.
      */
     fun <T> reading(data: Flow<T>, failed: (IOException) -> T): Flow<T> = flow {
         var seen = works.value
         var given = false
+        var failures = 0
         emitAll(
             data.onEach {
                 given = true
+                failures = 0
                 worked()
-            }.retryWhen { e, failures ->
+            }.retryWhen { e, _ ->
                 val failure = e.asIOException() ?: return@retryWhen false
-                if (failures == 0L) failed(failure).let { if (!given) emit(it) }
-                val wait = (FIRST_WAIT_MS shl failures.coerceAtMost(5).toInt()).coerceAtMost(MAX_WAIT_MS)
+                if (failures == 0) failed(failure).let { if (!given) emit(it) }
+                val wait = (FIRST_WAIT_MS shl failures++.coerceAtMost(5)).coerceAtMost(MAX_WAIT_MS)
                 withTimeoutOrNull(wait) { works.first { it != seen } }
                 seen = works.value
                 true

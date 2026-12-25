@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -99,12 +100,15 @@ import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.recapMonthOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.After
@@ -124,6 +128,7 @@ import java.time.ZoneId
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.datetime.toKotlinYearMonth
+import kotlin.coroutines.ContinuationInterceptor
 
 /**
  * Library at 7,000 songs (area council u4, 2026-12-03): its lists sort off the main thread, once per change the user
@@ -389,14 +394,17 @@ class LibrarySmoothnessTest {
         assertEquals(LibrarySettings(listSorts = mapOf(year)), read)
     }
 
-    // With plays off the page's key and the store's are the same: which of them is written is
-    // aSortPickedAndTurnedRoundBeforeThePageShowsItKeepsThePick's.
+    // The page shows what `shownWith` makes of the store, so this can't tell which of the two is written:
+    // aSortPickedAndTurnedRoundBeforeThePageShowsItKeepsThePick does.
     @Test
     fun turningATabsDefaultSortRoundWherePlaysAreNotKeptStoresThatSort() {
         val stored = MutableStateFlow(sortedByPlays)
         sortSheets(stored, stored, playCounts = false) { tab, sort ->
             compose.onAllNodesWithText("Z to A").onFirst().performClick()
             compose.waitUntil(10_000) { sort(stored.value.library) == defaultSortOf(tab) to true }
+            // A tap on the sort already chosen keeps its way round.
+            changed { compose.onNode(hasText(if (tab == LibraryTab.ARTISTS) "Name" else "Title") and isSelected()).performClick() }
+            assertEquals(defaultSortOf(tab) to true, sort(stored.value.library))
         }
     }
 
@@ -533,12 +541,13 @@ class LibrarySmoothnessTest {
         }
         openSortSheet("Sort by File name")
         listOf("File name", "A to Z").forEach { chosen ->
-            compose.onNode(hasText(chosen) and isSelected()).performClick()
-            compose.waitForIdle()
+            changed { compose.onNode(hasText(chosen) and isSelected()).performClick() }
             assertEquals(chosen, Settings(), stored.value)
         }
         compose.onAllNodesWithText("Z to A").onFirst().performClick()
         compose.waitUntil(10_000) { stored.value.library.listSorts[SongList.FOLDER] == ListSort(SortSongs.FILE_NAME, reversed = true) }
+        changed { compose.onNode(hasText("File name") and isSelected()).performClick() }
+        assertEquals(ListSort(SortSongs.FILE_NAME, reversed = true), stored.value.library.listSorts[SongList.FOLDER])
     }
 
     /** Taps the sort chip that says [chip], the one on the screen: a header measures its chip twice, and a pager places its neighbour's. */
@@ -575,9 +584,19 @@ class LibrarySmoothnessTest {
             override val plays = counted ?: app.plays
             override val settings = object : SettingsStore {
                 override val settings = read
-                override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value) }
+                override suspend fun update(change: (Settings) -> Settings) = true.also { stored.value = change(stored.value); changes.incrementAndGet() }
             }
         }
+    }
+
+    /** How often [phoneOf]'s settings were asked to change, also where they stayed the same. */
+    private val changes = AtomicInteger()
+
+    /** [tap], and its change of the settings made. */
+    private fun changed(tap: () -> Unit) {
+        val before = changes.get()
+        tap()
+        compose.waitUntil(10_000) { changes.get() > before }
     }
 
     /** Songs (Library as it opens), Albums or Artists of [graph]'s [library]. */
@@ -1290,26 +1309,43 @@ class LibrarySmoothnessTest {
         assertTrue("the header counts the lists shown", compose.onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty())
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class) // Job.parent
     @Test
     fun playlistsAskForNoPlaysWhereNoneAreKept() {
         val app = uiGraph
-        val asked = AtomicInteger()
+        val asked = Collections.synchronizedSet(mutableSetOf<String>())
         val plays = object : PlaysQuery by app.plays {
-            override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> = emptyList<SongPlays>().also { asked.incrementAndGet() }
+            // Not played asks for every song's plays, Most played for its top ones.
+            override suspend fun mostPlayed(limit: Int, since: Long?): List<SongPlays> = emptyList<SongPlays>().also { asked += if (limit == Int.MAX_VALUE) "Not played" else "Most played" }
 
-            override suspend fun recentlyPlayed(limit: Int, since: Long?): List<SongPlays> = emptyList<SongPlays>().also { asked.incrementAndGet() }
+            override suspend fun recentlyPlayed(limit: Int, since: Long?): List<SongPlays> = emptyList<SongPlays>().also { asked += "Recently played" }
         }
         val settings = MutableStateFlow(Settings())
-        fun counted(playCounts: Boolean) = phoneOf(Library.of(songs, Settings()), settings, settings, playCounts, counted = plays)
+        fun counted(playCounts: Boolean): UiGraph {
+            val phone = phoneOf(Library.of(songs, Settings()), settings, settings, playCounts, counted = plays)
+            return object : UiGraph by phone {
+                override val features = phone.features.copy(suggestions = false)
+            }
+        }
         var graph by mutableStateOf(counted(playCounts = false))
-        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(graph) { PlaylistsPage() } } } }
-        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Recently added, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitForIdle()
-        assertEquals(0, asked.get())
-        // Most played, Recently played, and Not played, which asks for Most played's over all time.
+        lateinit var effects: Job
+        compose.setContent {
+            effects = rememberCoroutineScope().coroutineContext.job.parent!!
+            Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(graph) { PlaylistsPage() } } }
+        }
+        // Most played and Recently played ask on the composition's own dispatcher: they are in by waitForIdle. Not played
+        // asks on Dispatchers.Default, in a child of its effect's Job until that has ended: it is in once none is left.
+        fun Job.offMain(): Boolean = children.any { (it as? CoroutineScope)?.coroutineContext?.get(ContinuationInterceptor) == Dispatchers.Default || it.offMain() }
+        fun asks(): Set<String> {
+            compose.waitUntil("Playlists shows, with no work left off the main thread", 10_000) {
+                compose.waitForIdle()
+                compose.onAllNodesWithContentDescription("Recently added, ", substring = true).fetchSemanticsNodes().isNotEmpty() && !effects.offMain()
+            }
+            return asked.toSet()
+        }
+        assertEquals(emptySet<String>(), asks())
         compose.runOnIdle { graph = counted(playCounts = true) }
-        // The count alone never lets Robolectric's main looper draw the new page.
-        compose.waitUntil(10_000) { compose.waitForIdle(); asked.get() >= 3 }
+        assertEquals(setOf("Most played", "Recently played", "Not played"), asks())
     }
 
     @Test

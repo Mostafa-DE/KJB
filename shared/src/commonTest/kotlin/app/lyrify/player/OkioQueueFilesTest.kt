@@ -193,7 +193,7 @@ class OkioQueueFilesTest {
         val store = queues(sync = { if (syncs.getAndUpdate { it + 1 } == 0) throw IOException("not synced") })
         val main = Dispatchers.Default.limitedParallelism(1)
         val core = PlayerCore(store, CoroutineScope(scope.coroutineContext + main), wall = { 70 }, log = { line -> log.update { it + line } })
-        core.ready.first { it }
+        assertNotNull(withTimeoutOrNull(10_000) { core.ready.first { it } }, "the queues were never read: $logged")
         assertTrue(core.stored, "$logged")
         assertEquals(2, syncs.value)
         assertEquals(QueuesJson.encode(QueueBook()), read(queuesFile))
