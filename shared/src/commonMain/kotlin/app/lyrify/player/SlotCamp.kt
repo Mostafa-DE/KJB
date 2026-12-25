@@ -237,7 +237,7 @@ class SlotCamp(
 
     /**
      * Rule D for a host (state table 2c, with no step 0); a member is only quiet, no step-out. Then the live link
-     * is let go: a host's whose Camp is over, and that of whoever is still in it unless KJB was opened meanwhile.
+     * is let go, that of a host whose Camp is over, or of whoever is still in one unless KJB was opened meanwhile.
      */
     override suspend fun lastJobs() {
         if (camp.view.value.phase == CampPhase.HOSTING) {
