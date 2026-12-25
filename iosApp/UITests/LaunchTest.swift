@@ -42,6 +42,13 @@ final class LaunchTest: XCTestCase {
             XCTAssertTrue(tab.waitForExistence(timeout: 30), name)
             XCTAssertEqual(tab.label, name)
             tab.tap()
+            // Search opens with its field ready and the keyboard in the bar's place; the keyboard's search key brings the bar back.
+            if tag == "bar SEARCH" {
+                let key = app.keyboards.buttons["Search"]
+                XCTAssertTrue(key.waitForExistence(timeout: 30), "Search opens with the keyboard up")
+                key.tap()
+                XCTAssertTrue(tab.waitForExistence(timeout: 30), "the bar is back once the keyboard is away")
+            }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: tab)], timeout: 30), .completed, name)
         }
         // The bar holds those three only: Tools waits for its rows (U4e's e-7), and the tabs the default leaves off, Downloads

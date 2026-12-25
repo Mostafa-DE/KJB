@@ -148,6 +148,7 @@ jobs:
           print(f"release link: {f'{linked - compiled:.0f} s' if linked and compiled else 'unfinished'}, "
                 f"heap held {held[0]} MB after a {held[2]} pause, {sum(pause[1] for pause in pauses) / 1000:.0f} s of pauses, "
                 f"lowest free memory {free}%, most swap {swap:.0f} MB")
+          print("::group::Collections", read("gc-*.log"), "::endgroup::", sep="\n")
           PY
       - name: Entitlements and Info.plist in the archive (A-56, F-A3, T-I1-3)
         # A hard stop on purpose: a missing entitlement here is A-56's answer, and the sign job never gets this archive.
