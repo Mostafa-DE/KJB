@@ -1232,6 +1232,8 @@ class HuddleGraphIosTest {
         val store = BookStore(books, made.scope)
         // No book plays here, so no file is read for chapters.
         return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(settings), folder = folder, newNodes = nodes, newPhone = { PlayersPhone(route) }).also {
+            // Closed after the test, also a failed one: its plays go to the next test's graph else.
+            player = it
             if (attached) it.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
         }
@@ -1244,8 +1246,9 @@ class HuddleGraphIosTest {
     /** A graph that a Camp brought a song this phone's library lacks, [file], and that song, its [card] here or still to come ([named]). */
     private suspend fun brought(file: Path = fixture("first-44-mono.mp3"), card: Boolean = true): Pair<IosHuddleGraph, SongRef> {
         befriend()
-        val hash = checkNotNull(PayloadHash.of(file)).let { ContentKeys().audio(it.format, it.sha256) }
-        val made = launch(started = true, http = friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash, ending = file.name.substringAfterLast('.')))
+        val bytes = FileSystem.SYSTEM.read(file) { readByteArray() }
+        val hash = PayloadHash.of(file)?.let { ContentKeys().audio(it.format, it.sha256) } ?: "bytes:${bytes.size}:${bytes.toByteString().sha256().hex()}"
+        val made = launch(started = true, http = friendsSong(bytes, hash = hash, ending = file.name.substringAfterLast('.')))
         assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
         if (card) named(made)
         val friends = made.files.incoming.value.getValue(FILE).file
@@ -1374,8 +1377,10 @@ class HuddleGraphIosTest {
         val at = Clock.System.now().toEpochMilliseconds()
         made.camp.received(rook, Message.CampSignal("i1", at, campId, CampSignalType.INVITE, song = card.song, startedAt = at))
         assertTrue(made.camp.join(campId))
-        made.camp.received(rook, Message.CampState("s1", at, campId, seq = 1, serverMs = at, positionMs = 0, playing = true, song = card.song, hash = card.file.hash, members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren"))))
-        made.camp.received(rook, Message.Share("m2", at, Card(CardKind.SONG, listOf(card.song), file = card.file.copy(campId = campId))))
+        made.camp.received(rook, Message.CampState("s1", at, campId, seq = 1, serverMs = at, positionMs = 0, playing = true, song = card.song, hash = card.file.hash, membersKeep = false, members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren"))))
+        val share = Message.Share("m2", at, Card(CardKind.SONG, listOf(card.song), file = card.file.copy(campId = campId)))
+        made.files.received(rook, share)
+        made.camp.received(rook, share)
         assertTrue(mainUntil(30.seconds, each = ::plays) { player.playing.value }, "not heard in the Camp: ${made.camp.view.value}, ${made.files.incoming.value}")
         // The first look after it was put on may place it once more.
         var last = begun()
@@ -1805,7 +1810,7 @@ class HuddleGraphIosTest {
         val (library, song) = lantern(FileSystem.SYSTEM.read(longSong(folder / "tones", "long-48000-0.wav")) { readByteArray() }, "Paper Lantern.wav")
         val graph = launch(started = true, http = kits(answer), library = library)
         val out = OfflineOutput().also { output = it }
-        val made = player(graph, listOf(song(library)), out).also { player = it }
+        val made = player(graph, listOf(song(library)), out)
         made.core.switch(Move.START) { it.play(listOf(song), 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
         assertTrue(mainUntil { made.engine.loaded.size == 1 }, "the song is not loaded")
         made.setPlayWhenReady(true)
