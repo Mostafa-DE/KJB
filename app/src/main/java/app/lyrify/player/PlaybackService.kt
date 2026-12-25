@@ -79,7 +79,6 @@ import app.lyrify.ui.EXTRA_DESTINATION
 import app.lyrify.ui.LockLyricsActivity
 import app.lyrify.ui.LockLyricsPart
 import app.lyrify.ui.MainActivity
-import app.lyrify.ui.campSeek
 import app.lyrify.widget.WidgetPart
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures

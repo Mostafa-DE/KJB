@@ -12,9 +12,11 @@ import app.lyrify.huddle.CampSeek
 import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SPEED_FROM_MS
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.filler
 import app.lyrify.library.Library
 import app.lyrify.library.Song
@@ -39,6 +41,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  * leads.
  */
 fun campIntents(view: CampView): Boolean = view.phase == CampPhase.HOSTING && !view.ownQueue && view.away != StepOut.OWN
+
+/**
+ * Where a seek on this phone's player goes on the Camp's timeline ([state] at [serverNow]): as far from the Camp's place
+ * now as [toMs] is from [fromMs], this phone's own place (paused just for itself it stands still, filling in it plays
+ * another song), and within the Camp's song. Null while the Camp has no song.
+ */
+fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? =
+    campPlace(state, serverNow)?.let { place -> (place.positionMs + toMs - fromMs).coerceIn(0, place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE) }
 
 /**
  * The id of the Camp whose copy this phone keeps now ([SourceKind.CAMP], [app.lyrify.player.QueueBook.campNext]): a host

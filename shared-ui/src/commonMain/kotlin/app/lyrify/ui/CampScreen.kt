@@ -95,6 +95,7 @@ import app.lyrify.player.PlayNextTo
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.campSeek
 import app.lyrify.player.playNextTo
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.launch
@@ -584,15 +585,6 @@ fun campAnswerWords(outcome: Timeline.Outcome): StringResource? = when (outcome)
     Timeline.Outcome.NOT_ALLOWED -> Res.string.camp_host_controls
     Timeline.Outcome.HELD, Timeline.Outcome.APPLIED, Timeline.Outcome.DUPLICATE, Timeline.Outcome.ALREADY_THERE, Timeline.Outcome.HAND_OVER -> null
 }
-
-/**
- * Where a seek on this phone's player goes on the Camp's timeline ([state] at [serverNow]): as far from the Camp's place
- * now as [toMs] is from [fromMs], this phone's own place (paused just for itself it stands still, filling in it plays
- * another song), and within the Camp's song. Null while the Camp has no song.
- */
-@HiddenFromObjC
-fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? =
-    campPlace(state, serverNow)?.let { place -> (place.positionMs + toMs - fromMs).coerceIn(0, place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE) }
 
 /** A list's tap asks first ([CampPickSheet]) while the Camp plays on this phone, never one of the Camp's own queue. */
 @HiddenFromObjC
