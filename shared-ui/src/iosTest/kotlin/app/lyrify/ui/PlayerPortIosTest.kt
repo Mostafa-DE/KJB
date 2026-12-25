@@ -3,7 +3,6 @@ package app.lyrify.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.and
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -43,6 +42,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.sinceBootNanos
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,7 +124,8 @@ class PlayerPortIosTest {
         }
         val made = IosPlayerGraph(songs, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(Settings()), own.folder, newNodes = { Silent() }, newPhone = { refuses }, shareablePlays = {}, tellPlaying = {})
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val port = IosPlayerPort(made, songs, scope, IosBooks.store())
+        val words = scope.async { queueWords() }
+        val port = IosPlayerPort(made, songs, scope, IosBooks.store(), words)
         val said = mutableListOf<ExtrasSaid>()
         scope.launch(Dispatchers.Unconfined) { made.extras.said.collect { said += it } }
         val graph = object : UiGraph by offline {
@@ -133,7 +134,7 @@ class PlayerPortIosTest {
             override val extras = made.extras
         }
         try {
-            assertTrue(mainUntil { made.core.ready.value && port.wordsRead.isCompleted }, "the queues and the words read")
+            assertTrue(mainUntil { made.core.ready.value && words.isCompleted }, "the queues and the words read")
             runComposeUiTest {
                 setContent {
                     CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { IosApp() }
