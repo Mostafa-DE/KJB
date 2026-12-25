@@ -4381,7 +4381,8 @@ class CampTest {
             val files = net["wren"].files
             wait(2 * Camp.NEED_AGAIN_MS)
             assertEquals(3 to 1, asked(net) to files.tries, "all asks made in the first send")
-            wait(10 * Camp.NEED_AGAIN_MS)
+            // Long enough for a third send, and over before the song is: the ferry's comes then.
+            wait(4 * Camp.NEED_AGAIN_MS)
             assertEquals(2, files.tries, "$lost sends lost")
             assertEquals(2 - lost, files.sent.size, "$lost sends lost")
             assertEquals(2 - lost, net["kit"].files.fetched.size, "$lost sends lost")
