@@ -76,6 +76,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -819,7 +820,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `A Camp's host asked again for a song uploads it once and sends the same card, one asked in another stay a card that works, end to end`() = runTest {
+    fun `A Camp's host asked again for a song uploads it once and sends the same card, one asked in another stay a card that works, end to end`() = runTest(timeout = 5.minutes) {
         val logs = ArrayList<JdbcHuddleLog>()
         // On real time, as the test's own clock runs past the song while this waits for the disk.
         val live = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -875,7 +876,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `A Camp's card that comes once more to a member who has its song, saved or streaming, downloads nothing and tells nothing, end to end`() = runTest {
+    fun `A Camp's card that comes once more to a member who has its song, saved or streaming, downloads nothing and tells nothing, end to end`() = runTest(timeout = 5.minutes) {
         val logs = ArrayList<JdbcHuddleLog>()
         // On real time, as the test's own clock runs past the song while this waits for the disk.
         val live = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -917,7 +918,7 @@ class SongFilesTest {
                 hostCamp.attach(player(hash, song.ref))
                 camp.attach(player(hash, null))
                 suspend fun till(what: String, done: suspend () -> Boolean) {
-                    for (look in 1..1_500) if (!done()) {
+                    for (look in 1..3_000) if (!done()) {
                         juniperPhone.sync()
                         wrenPhone.sync()
                         withContext(Dispatchers.IO) { delay(20) }

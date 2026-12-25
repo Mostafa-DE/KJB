@@ -4366,7 +4366,7 @@ class CampTest {
                 it["wren"].files.sendMs = SLOW_SEND_MS
             }
             wait(2 * Camp.NEED_AGAIN_MS + 8_000)
-            assertEquals(3 to 1, asked(net) to net["wren"].files.sent.size, "all asks made in the first send, lost: $lost")
+            assertEquals(Triple(3, 1, 1), net["wren"].files.let { Triple(asked(net), it.sent.size, it.tries) }, "all asks made in the first send, and no card again at once, lost: $lost")
             net.cards("wren")
             wait(5 * Camp.NEED_AGAIN_MS)
             assertEquals(3 to 2, asked(net) to net["wren"].files.tries, "lost: $lost")
@@ -4446,7 +4446,7 @@ class CampTest {
     fun `an ask that comes while the host waits to send a card once more starts no send of its own`() = runTest {
         val net = camped(members = listOf("kit")) { it["wren"].files.sendMs = Camp.NEED_AGAIN_MS + 5_000 }
         val files = net["wren"].files
-        // Kit's second ask came in the first send, the third in the wait after it.
+        // Kit's second ask came in the first send, as the host waits only for one that did, the third in the wait.
         wait(2 * Camp.NEED_AGAIN_MS + 2_000)
         assertEquals(3 to 1, asked(net) to files.tries, "it waits")
         wait(5 * Camp.NEED_AGAIN_MS)
@@ -4524,6 +4524,19 @@ class CampTest {
             runCurrent()
         }
         assertEquals(before + 2 to 0, files.sent.size to files.again.size)
+    }
+
+    @Test
+    fun `a host asked twice in one stay sends the card alone again and asked in another sends the file anew`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val files = net["wren"].files
+        val before = files.sent.size
+        val made = listOf(1L, 1L, 2L).mapIndexed { n, stay ->
+            net["wren"].camp.received(net.friend("wren", "kit"), Message.CampSignal("m-stay$n", 0, camp(net), CampSignalType.NEED, hash = "h-lantern", startedAt = stay))
+            runCurrent()
+            files.sent.size - before to files.again.size
+        }
+        assertEquals(listOf(1 to 0, 1 to 1, 2 to 1), made)
     }
 
     @Test

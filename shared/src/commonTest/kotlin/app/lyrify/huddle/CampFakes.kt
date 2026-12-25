@@ -3,6 +3,7 @@ package app.lyrify.huddle
 import app.lyrify.library.SongRef
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.suspendCoroutine
+import kotlin.test.assertNotNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -546,7 +547,7 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
         phone.files.cards = { friendId, card ->
             scope.backgroundScope.launch {
                 delay(Huddle.UNDO_MS)
-                val file = card.file?.let { file -> file.copy(hash = phone.player.mine.entries.first { it.value.path == file.hash }.key) }
+                val file = card.file?.let { file -> file.copy(hash = assertNotNull(phone.player.mine.entries.firstOrNull { it.value.path == file.hash }, "$name sent ${file.hash}, no song of theirs").key) }
                 phone.link.post(friendId) { id, at -> Message.Share(id, at, card.copy(file = file)) }
             }
         }
