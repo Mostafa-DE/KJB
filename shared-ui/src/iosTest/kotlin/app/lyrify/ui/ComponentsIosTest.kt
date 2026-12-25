@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -33,6 +35,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** A LyrifySheet on the iPhone: it opens with its handle; a button or a swipe down puts it away (u-plan.md, U1e). A friend's postcard (U2c). */
 @OptIn(ExperimentalTestApi::class)
@@ -120,6 +123,7 @@ class ComponentsIosTest {
                 LyrifyTheme { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { BasicText("Notes") } }
             }
         }
+        fun top() = onNodeWithText("Notes").getUnclippedBoundsInRoot().top
         fun work(on: Boolean) {
             busy = on
             // While nothing moves, the clock alone doesn't tell the sheet.
@@ -140,14 +144,20 @@ class ComponentsIosTest {
 
         work(true)
         onNodeWithText("Notes").performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
-        mainClock.advanceTimeBy(2_000)
+        // Short of the second after which one that left would be back.
+        mainClock.advanceTimeBy(750)
         onNodeWithText("Notes").assertIsDisplayed()
         assertEquals(1, away)
 
         // Work that begins as it slides away.
         work(false)
+        val rest = top()
         onNodeWithContentDescription("Close sheet").performClick()
-        mainClock.advanceTimeBy(50)
+        var frames = 0
+        while (top() <= rest && frames++ < 10) mainClock.advanceTimeByFrame()
+        // Just off its place and in sight: still moving, so its next frame tells the sheet.
+        assertTrue(top() > rest)
+        onNodeWithText("Notes").assertIsDisplayed()
         busy = true
         mainClock.advanceTimeBy(500)
         onNodeWithText("Notes").assertIsNotDisplayed()
@@ -160,6 +170,25 @@ class ComponentsIosTest {
         onNodeWithText("Notes").assertIsNotDisplayed()
         assertEquals(2, away)
         mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun `a tap before a sheet has been in sight answers nothing and it still comes up`() = runComposeUiTest {
+        var away = 0
+        mainClock.autoAdvance = false
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }) { BasicText("Notes") } }
+            }
+        }
+        // A click takes a frame itself, and could end on a card in sight.
+        untilInSight {
+            assertEquals(0, away)
+            onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        }
+        mainClock.advanceTimeBy(700)
+        assertEquals(0, away)
+        onNodeWithText("Notes").assertIsDisplayed()
     }
 
     @Test
@@ -239,6 +268,18 @@ class ComponentsIosTest {
  */
 internal val GENTLE_FLICK = listOf(1, 1, 2, 3, 4, 6, 8, 10, 12)
 
+/** Does [act] at every frame until a rising sheet's card, whose top edge is 9 dp over its handle, is on the screen. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.untilInSight(act: () -> Unit) {
+    var times = 0
+    while (times < 60 && onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top - 9.dp >= onNodeWithContentDescription("Close sheet").getUnclippedBoundsInRoot().bottom) {
+        act()
+        mainClock.advanceTimeByFrame()
+        times++
+    }
+    assertTrue(times in 1..59, "$times times before it was in sight")
+}
+
 /**
  * A finger down on [node] at [from], moved [way] by each of [moves] in px, a frame of 16 ms each, and lifted. What it drags
  * is laid out after each move, as on a phone: moves sent in one go all meet it where it was at first. [held] runs before
@@ -254,6 +295,7 @@ internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInj
             waitForIdle()
         }
         held()
+        // Not in the finally: with the sheet already gone it would throw over what failed first.
         node.performTouchInput { up() }
     } finally {
         mainClock.autoAdvance = true
