@@ -58,6 +58,7 @@ class IosPlayerGraph internal constructor(
     books: BookStore,
     settings: Flow<Settings>,
     folder: Path = IosHuddleGraph.kjbFolder(),
+    files: FileSystem = FileSystem.SYSTEM,
     private val newNodes: () -> NodeGraph = { AvNodeGraph({ fileOf(SongRef(it)) }) },
     /** A live Camp's follower drives the player (CampPart.following on Android). */
     private val following: () -> Boolean = { false },
@@ -73,10 +74,10 @@ class IosPlayerGraph internal constructor(
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
 
-    val core = PlayerCore(OkioQueueFiles(FileSystem.SYSTEM, folder / "queues.json", folder / "playback.json", folder, scope + Dispatchers.IO, Dispatchers.IO, ::now, ::syncFile, log), scope, ::now, log = log)
+    val core = PlayerCore(OkioQueueFiles(files, folder / "queues.json", folder / "playback.json", folder, scope + Dispatchers.IO, Dispatchers.IO, ::now, ::syncFile, log), scope, ::now, log = log)
 
     /** Per-song places, speeds and bookmarks, as Android's PlayerGraph.extras: `datastore/song-state.json` in [folder]. */
-    val extras = PlayerExtras(OkioSongStateFiles(FileSystem.SYSTEM, folder / "datastore" / "song-state.json", folder, scope + Dispatchers.IO, ::now, ::syncFile, log), scope, log)
+    val extras = PlayerExtras(OkioSongStateFiles(files, folder / "datastore" / "song-state.json", folder, scope + Dispatchers.IO, ::now, ::syncFile, log), scope, log)
 
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing.asStateFlow()
@@ -272,6 +273,7 @@ class IosPlayerGraph internal constructor(
         }
 
         override fun onError(error: SlotError, next: Int) {
+            parts.failed()
             // No song of the queue could be read: the engine stopped by itself.
             if (!engine.playWhenReady) states.pause()
         }

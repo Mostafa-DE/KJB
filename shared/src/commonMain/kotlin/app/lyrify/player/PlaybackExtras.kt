@@ -4,6 +4,8 @@ package app.lyrify.player
 
 import app.lyrify.books.Book
 import app.lyrify.books.playsAsBook
+import app.lyrify.data.ReadAgain
+import app.lyrify.data.asIOException
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.settings.PlaybackSettings
@@ -27,7 +29,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -68,6 +72,12 @@ data class Speed(val speed: Float = 1f, val keepPitch: Boolean = true, val semit
  * made (ms since 1970), 0 for one made before KJB kept that (3.1.1 and earlier): Tools > Bookmarks lists the newest first.
  */
 data class Bookmark(val id: Long, val positionMs: Long, val note: String, val addedAt: Long = 0)
+
+/** [mark] as it is among these: under its id, or the new one it got as song state was read after it was made ([SongState.over]). */
+fun List<Bookmark>.same(mark: Bookmark): Bookmark? {
+    val here = filter { it.positionMs == mark.positionMs && it.addedAt == mark.addedAt }
+    return here.find { it.id == mark.id } ?: here.find { it.addedAt > 0 }
+}
 
 /** A bookmark with the song it is in: a list of a book's bookmarks holds several parts. */
 data class SongMark(val song: SongRef, val mark: Bookmark)
@@ -138,6 +148,27 @@ data class SongState(
         val list = bookmarksOf(path)
         if (list.none { it.id == id }) return this
         return copy(bookmarks = bookmarks + (path to list.map { if (it.id == id) it.copy(note = note.trim().take(MAX_NOTE)) else it }))
+    }
+
+    /** [withNote] on [mark] itself, whatever its id is by now ([same]). */
+    fun withNote(path: String, mark: Bookmark, note: String): SongState = bookmarksOf(path).same(mark)?.let { withNote(path, it.id, note) } ?: this
+
+    /**
+     * This state, set while the [kept] one could not be read, over that: what was set for a song wins over what was kept for
+     * it, and its bookmarks join the kept ones under new ids. The kept places of the songs at [unplaced] stay
+     * ([PlayerExtras.heard]).
+     */
+    fun over(kept: SongState, unplaced: Set<String> = emptySet()): SongState {
+        val set = kept.copy(
+            usual = if (usual == Speed()) kept.usual else usual,
+            speeds = (kept.speeds - speeds.keys + speeds).entries.toList().takeLast(MAX_SPEEDS).associate { it.key to it.value },
+            part = part ?: kept.part,
+            ids = kept.ids + ids,
+        )
+        val marked = bookmarks.entries.fold(set) { state, (path, marks) ->
+            marks.fold(state) { all, mark -> all.withBookmark(SongRef(path, ids[path]), mark.positionMs, mark.note, mark.addedAt)?.first ?: all }
+        }
+        return places.entries.filter { it.key !in unplaced || it.key !in kept.places }.fold(marked) { state, (path, positionMs) -> state.withPlace(SongRef(path, ids[path]), positionMs) }
     }
 
     /** The place kept for [song]: [positionMs], or none when null; at most [MAX_PLACES], the oldest go first. */
@@ -325,8 +356,8 @@ interface SongStateStorage {
 /**
  * The extras of the whole app, one per process (`PlayerGraph.extras`): the [state] kept in `song-state.json` (speeds, places,
  * bookmarks, the part repeating), the [sleep] timer, and what the service [said]. The player's sheets change them; the
- * service's drivers apply them to the player. Read from storage once ([ready]); every change is stored, none after a
- * read that failed. Main thread.
+ * service's drivers apply them to the player. Read from storage once ([ready]); every change is stored, none while the
+ * file cannot be read: it is read again then, as the queues are. Main thread.
  */
 class PlayerExtras(private val storage: SongStateStorage, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val _state = MutableStateFlow(SongState())
@@ -340,6 +371,10 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      * leaves the song state out and a restore of it fails.
      */
     var readable: Boolean = false
+        private set
+
+    /** The usual speed as `song-state.json` had it, when it could be read only later: a Speed sheet opened before did not know it. */
+    var usualKept: Speed? = null
         private set
 
     /** The sleep timer: set from the player, run and ended by the service (`SleepDriver`). */
@@ -360,8 +395,15 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
 
+    /** The songs the person went to a place in ([chose]), by path. */
+    private val chosen = HashSet<String>()
+
+    /** The songs started from their start before their places could be read ([heard]), by path. */
+    private val unplaced = HashSet<String>()
+
     init {
         scope.launch {
+            var refused = false
             val read = try {
                 storage.load()
             } catch (e: CancellationException) {
@@ -369,15 +411,53 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             } catch (e: Exception) {
                 // Read as nothing kept, so the player still plays; the file is left as it is, nothing written over it.
                 log("song state not read: ${e::class.simpleName}")
+                refused = e.asIOException() != null
                 null
             }
-            read?.let { _state.value = it }
             readable = read != null
+            read?.let {
+                unplaced.retainAll(it.places.keys)
+                _state.value = it
+            }
             // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { writing.withLock { storage.save(_state.value) } } }
+            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
             _ready.value = true
+            if (!refused) return@launch
+            val kept = ReadAgain().reading<SongState?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
+            launch(start = CoroutineStart.UNDISPATCHED) { keep() }
+            readable = true
+            usualKept = kept.usual
+            val now = _state.value.over(kept, unplaced)
+            unplaced.retainAll(kept.places.keys)
+            _state.value = now
         }
     }
+
+    /** The song at [path] starts from its start: while song state could not be read, maybe for want of its place. */
+    fun heard(path: String) {
+        if (readable) unplaced -= path else if (path !in chosen) unplaced += path
+    }
+
+    /** The person went to a place in the song at [path] (a seek, a bookmark, its part): the kept place does not take it from there. */
+    fun chose(path: String) {
+        chosen += path
+        unplaced -= path
+    }
+
+    /**
+     * Whether the song at [path] was started before its kept place could be read, and is to go on from that now: till it
+     * does, or the person went to a place in it ([chose]), where it stands is no place to keep.
+     */
+    fun goesBack(path: String): Boolean = readable && path in unplaced
+
+    /** The place of [song] left at [positionMs], or none when null; never over a kept one it is still to go to ([goesBack]). */
+    fun keepPlace(song: SongRef, positionMs: Long?) {
+        // As it is now: before the first read has ended the change comes after it, and the song may be at its place by then.
+        val unread = song.path in unplaced && (readable || !_ready.value)
+        change { if (unread && song.path in it.places) it else it.withPlace(song, positionMs) }
+    }
+
+    private suspend fun keep() = _state.drop(1).collect { writing.withLock { storage.save(_state.value) } }
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (SongState) -> SongState) {
@@ -496,6 +576,9 @@ class ExtrasDriver(
 
     /** Where the song playing was last seen: at a song change the player is in the next one already. */
     private var lastMs: Long = 0
+
+    /** The song playing started before its place could be read, and takes it once it is ([goBack]). */
+    private var waits = false
     private val path = MutableStateFlow<String?>(null)
     private val playing = MutableStateFlow(false)
 
@@ -504,6 +587,7 @@ class ExtrasDriver(
 
     /** Runs until cancelled. */
     suspend fun run() = coroutineScope {
+        launch { extras.state.collect { goBack() } }
         launch { combine(path, extras.state, bookSpeed, campSpeed) { song, state, book, camp -> camp ?: book ?: state.speedOf(song) }.distinctUntilChanged().collect { port.setSpeed(it.speed, it.pitch) } }
         // A part set or moved while its song plays takes the player into it; the loop runs while the song plays. In a Camp
         // neither moves the player: the Camp does (cs1 item 10).
@@ -534,6 +618,7 @@ class ExtrasDriver(
 
     /** The song [uid] started (`EngineListener.onSongStarted` in :app). */
     fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
+        waits = false
         val looping = extras.state.value.part
         val parked = extras.parked == uid
         extras.parked = null
@@ -559,17 +644,40 @@ class ExtrasDriver(
         if (extras.state.value.part?.let { it.path != song.path } == true) extras.change { it.copy(part = null) }
         val jump = extras.jumpingTo == song.path
         extras.jumpingTo = null
-        // Not a new play: a lap, a bookmark's jump, a park at the start, or a song held by its part. A book's part
-        // starts where its book's place says (books/BookPlayback.kt), a Camp's song at the Camp's place, never at a place
-        // of its own.
-        if (lap || jump || parked || song.inBook || inCamp || extras.state.value.part?.path == song.path) return
+        // A book's part starts where its book's place says (books/BookPlayback.kt), a Camp's song at the Camp's place,
+        // never at a place of its own.
+        if (song.inBook || inCamp) return
+        // At a place already: a bookmark's jump, a song held by its part, or the queue's own place, as a restart brings it.
+        val placed = jump || extras.state.value.part?.path == song.path || !natural && lastMs >= FROM_THE_START_MS
+        if (placed) extras.chose(song.path) else extras.heard(song.path)
+        // Not a new play: a lap, or a park at the start.
+        if (placed || lap || parked) return
+        waits = !extras.readable
+        resume(song, lastMs, natural)
+    }
+
+    /** [song], started at [startMs], goes on from its kept place, when it has one to take. */
+    private fun resume(song: Playing, startMs: Long, natural: Boolean) {
         val kept = extras.state.value.places[song.path] ?: return
         // Come in at its place already (crossfade loads the next song there): nothing to move, only the toast.
-        if (natural && startedAtPlace(mode(), song.durationMs, kept, port.positionMs)) return extras.say(ExtrasSaid.Resumed(song.path, kept))
-        val at = resumeAt(mode(), song.durationMs, kept, port.positionMs) ?: return
-        port.seek(port.index, at)
+        if (natural && startedAtPlace(mode(), song.durationMs, kept, startMs)) return extras.say(ExtrasSaid.Resumed(song.path, kept))
+        val at = resumeAt(mode(), song.durationMs, kept, startMs) ?: return
+        // Before the seek, which is no choice of the person's ([seeked]).
         lastMs = at
+        port.seek(port.index, at)
         extras.say(ExtrasSaid.Resumed(song.path, at))
+    }
+
+    /** The song playing goes to its kept place, when that was read only after it started ([PlayerExtras.goesBack]). */
+    private fun goBack() {
+        if (!waits || !extras.readable) return
+        waits = false
+        val was = current?.takeIf { !inCamp && extras.goesBack(it.path) && port.loaded.getOrNull(port.index) == it.uid } ?: return
+        extras.chose(was.path)
+        // Named again: its length may be known only since the library was read.
+        val song = songOf(was.uid) ?: was
+        current = song
+        if (extras.state.value.part?.path != song.path) resume(song, startMs = 0, natural = false)
     }
 
     fun playingChanged(playing: Boolean) {
@@ -581,6 +689,7 @@ class ExtrasDriver(
 
     /** A seek inside the song playing: past B of its part, it goes back to A at once (before A, it plays on into the part); not in a Camp. */
     fun seeked(toMs: Long) {
+        if (!inCamp && abs(toMs - lastMs) > OWN_SEEK_MS) current?.let { extras.chose(it.path) }
         lastMs = toMs
         val part = extras.state.value.part?.takeIf { it.path == current?.path && !inCamp } ?: return
         loopTo(part, toMs)?.let {
@@ -603,12 +712,15 @@ class ExtrasDriver(
     private fun keep(song: Playing, positionMs: Long) {
         if (song.inBook || inCamp) return
         val place = placeToKeep(mode(), song.durationMs, positionMs)
-        if (extras.state.value.places[song.path] != place) extras.change { it.withPlace(song.song, place) }
+        if (extras.state.value.places[song.path] != place) extras.keepPlace(song.song, place)
     }
 
     private companion object {
         /** How often the position is noted while playing. */
         const val LOOK_EVERY_MS: Long = 1_000
+
+        /** A seek this near is the driver's own, to where [lastMs] stands already, or changes nothing. */
+        const val OWN_SEEK_MS: Long = 3_000
 
         /** The loop looks again at most this often near B, and at least this often. */
         const val LOOP_MIN_WAIT_MS: Long = 20

@@ -4,8 +4,8 @@ package app.lyrify.ui
 
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
-import app.lyrify.books.asBook
 import app.lyrify.books.resumeIntoBook
+import app.lyrify.books.switchAsBook
 import app.lyrify.books.toBookmark
 import app.lyrify.books.toChapter
 import app.lyrify.huddle.CampView
@@ -57,7 +57,7 @@ import kotlin.native.HiddenFromObjC
 /**
  * KJB's own player as the screens use it, but for what plays the sound (on Android, PlayerConnection): queue changes
  * straight into the model ([PlayerCore]), which the player applies; a book's file started from a list or a queue plays
- * its book ([asBook], by the library [read] and [bookStore], `books.json`). Main thread only.
+ * its book ([switchAsBook], by the library [read] and [bookStore], `books.json`). Main thread only.
  */
 @HiddenFromObjC
 abstract class OwnPlayerPort(
@@ -193,6 +193,7 @@ abstract class OwnPlayerPort(
             }
         }
         extras().jumpingTo = song.path
+        library?.bookOf(song.path)?.let(bookStore::chose)
         if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, picked(), core.now()) }) play()
     }
 
@@ -322,12 +323,7 @@ abstract class OwnPlayerPort(
         if (campAsks(camp(), source)) _campPick.value = CampPicked(songs(), 0, source, own) else own()
     }
 
-    /**
-     * [change], or the book's own queue when the song it starts is a book's file ([asBook]): a book always plays as a book.
-     * The user's [move] is noted as [PlayerCore.switch] notes it. False when refused (the host's copy of its Camp queue).
-     */
-    private fun switchAsBook(move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean =
-        core.switch(move) { book -> book.asBook(change(book), library(), bookStore.state.value, core.now()) }
+    private fun switchAsBook(move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean = core.switchAsBook({ library() }, bookStore, move, change)
 
     /** The library as read now, not as [library] last passed it on: a book started right after the read is known. */
     private fun library(): Library? = (read.value as? LibraryState.Ready)?.library

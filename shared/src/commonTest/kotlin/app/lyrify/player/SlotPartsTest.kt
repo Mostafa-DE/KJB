@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -47,9 +48,12 @@ class SlotPartsTest {
             test.backgroundScope,
             { test.currentTime },
         )
+
+        /** No file can be read, as on an iPhone before its first unlock. */
+        var locked = false
         val extras = PlayerExtras(
             object : SongStateStorage {
-                override suspend fun load() = state
+                override suspend fun load() = if (locked) throw IOException("not permitted") else state
 
                 override suspend fun save(state: SongState) = true
             },
@@ -57,7 +61,7 @@ class SlotPartsTest {
         )
         val books = BookStore(
             object : BookStorage {
-                override suspend fun load() = marks(library)
+                override suspend fun load() = if (locked) throw IOException("not permitted") else marks(library)
 
                 override suspend fun save(state: BookState) = true
             },
@@ -76,6 +80,8 @@ class SlotPartsTest {
                 override fun onSeeked(fromMs: Long, toMs: Long) = parts.seeked(toMs)
 
                 override fun onPlayingChanged(playing: Boolean) = parts.playingChanged(playing)
+
+                override fun onError(error: SlotError, next: Int) = parts.failed()
 
                 override fun onEnded() {
                     engine.setPlayWhenReady(false)
@@ -102,15 +108,18 @@ class SlotPartsTest {
             test.backgroundScope.launch { extras.said.collect { said += it } }
             test.runCurrent()
             core.change { it.play(library.all.map(Song::ref), index, source, now = 1).book }
-            bridge.sync(core.book.value, library.resolver::find)
+            sync()
             engine.setPlayWhenReady(true)
             test.runCurrent()
         }
 
+        /** The queue playing handed to the engine, as IosPlayerGraph does at each change of it. */
+        fun sync() = bridge.sync(core.book.value, library.resolver::find)
+
         /** The song playing taken out of the queue. */
         fun remove() {
             core.change { book -> book.removeUids(book.currentId!!, listOf(engine.loaded[engine.index])) }
-            bridge.sync(core.book.value, library.resolver::find)
+            sync()
             test.runCurrent()
         }
 
@@ -242,5 +251,33 @@ class SlotPartsTest {
         rig.rendered(599_000)
         rig.toTheEnd()
         assertEquals(true, rig.books.state.value.entryOf(book)?.finished)
+    }
+
+    @Test
+    fun aBookStartedBeforeItsPlaceCouldBeReadGoesThereOnceItCanAlsoPastAPartThatCannotBePlayed() = runTest {
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        for (gone in listOf(false, true)) {
+            val rig = Rig(this, parts) { library -> BookState().withPlace(library.books.single(), BookPlace(2, 300_000), 1) }
+            rig.locked = true
+            if (gone) rig.graph.formats -= parts[0].path
+            rig.play(bookSource(rig.library.books.single()))
+            assertEquals(if (gone) 1 else 0, rig.engine.index)
+            rig.locked = false
+            advanceTimeBy(2_001)
+            rig.sync()
+            assertEquals(2 to 300_000L, rig.engine.index to rig.engine.positionMs, "the first part gone: $gone")
+        }
+    }
+
+    @Test
+    fun aSongStartedBeforeItsPlaceCouldBeReadGoesThereOnceItCan() = runTest {
+        val rig = Rig(this, songs, SongState(places = mapOf(songs[0].path to 60_000L)))
+        rig.locked = true
+        rig.play(album)
+        rig.rendered(5_000)
+        rig.locked = false
+        advanceTimeBy(2_001)
+        assertEquals(60_000L, rig.engine.positionMs)
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Resumed(songs[0].path, 60_000)), rig.said)
     }
 }

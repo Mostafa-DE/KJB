@@ -2,6 +2,10 @@ package app.lyrify.books
 
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import app.lyrify.library.Library
+import app.lyrify.library.song
+import app.lyrify.player.Speed
+import app.lyrify.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,9 +16,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -179,20 +186,27 @@ class BookStoreTest {
     fun stop() = io.cancel()
 
     /** A DataStore whose reads fail as a busy or failing disk does: nothing may be written after such a read. */
-    private class FailingRead : DataStore<BookState> {
+    private class FailingRead(var stored: BookState = BookState()) : DataStore<BookState> {
+        var fails = true
         var writes = 0
-        override val data: Flow<BookState> = flow { throw IOException("read failed") }
+        override val data: Flow<BookState> = flow {
+            if (fails) throw IOException("read failed")
+            emit(stored)
+        }
 
         override suspend fun updateData(transform: suspend (t: BookState) -> BookState): BookState {
             writes++
-            return transform(BookState())
+            return transform(stored).also { stored = it }
         }
     }
+
+    /** The store on [disk], which it reads again for as long as the test runs. */
+    private fun TestScope.store(disk: FailingRead, log: (String) -> Unit = {}): BookStore = BookStore(BookFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope, log)
 
     @Test
     fun `a read that fails leaves no books in the store and the file is never written over`() = runTest {
         val disk = FailingRead()
-        val store = store(BookFiles(disk, StandardTestDispatcher(testScheduler)) {})
+        val store = store(disk)
         runCurrent()
         store.change { it.markSongs(listOf("/storage/emulated/0/Music/a.mp3"), on = true) }
         runCurrent()
@@ -200,6 +214,60 @@ class BookStoreTest {
         assertTrue(store.ready.value)
         assertFalse(store.readable)
         assertEquals(0, disk.writes)
+    }
+
+    private val library = Library.of(listOf("Lantern Keeper", "Quiet Orchard", "Tide Almanac").map { song("Audiobooks/$it.m4b", title = it, durationMs = 36_000_000) }, Settings()).books.associateBy { it.title }
+    private val keeper = library.getValue("Lantern Keeper")
+    private val orchard = library.getValue("Quiet Orchard")
+    private val almanac = library.getValue("Tide Almanac")
+    private val note = "/storage/emulated/0/Music/Spoken/Note.mp3"
+    private val kept = BookState()
+        .withPlace(keeper, BookPlace(0, 18_000_000), now = 5).withSpeed(keeper, Speed(1.25f)).withChapters(keeper, "stamp", listOf(Chapter(0, 36_000_000, "One")))
+        .withPlace(orchard, BookPlace(0, 60_000), now = 6)
+        .withPlace(almanac, BookPlace(0, 90_000), now = 7)
+        .markSongs(listOf(note), on = false).markSongs(listOf("/storage/emulated/0/Music/a.mp3"), on = true).markFolder("Music/Rips", emptyList(), on = true)
+
+    @Test
+    fun `books that can be read only after the start are read by themselves then, with what was played and marked meanwhile over them`() = runTest {
+        val disk = FailingRead(kept)
+        val store = store(disk)
+        runCurrent()
+        val meanwhile: (BookState) -> BookState = {
+            it.withPlace(keeper, BookPlace(0, 40_000), now = 9).withSpeed(orchard, Speed(1.5f)).markFinished(almanac)
+                .markSongs(listOf(note), on = true).markFolder("Music/Rips", emptyList(), on = false)
+        }
+        store.change(meanwhile)
+        runCurrent()
+        assertEquals(0, disk.writes)
+
+        disk.fails = false
+        advanceTimeBy(2_000)
+
+        // As if it had been changed on the books kept, but for the place of a book only started: that is the kept one.
+        assertEquals(meanwhile(kept).withPlace(keeper, BookPlace(0, 18_000_000), now = 9), store.state.value)
+        assertTrue(store.readable)
+        assertEquals(store.state.value, disk.stored)
+
+        store.change { it.startOver(keeper) }
+        runCurrent()
+        assertEquals(BookPlace(), disk.stored.placeOf(keeper))
+    }
+
+    @Test
+    fun `books read only later are as they were kept when nothing changed meanwhile, the library hears their marks, and nothing is written`() = runTest {
+        val disk = FailingRead(kept)
+        val logs = mutableListOf<String>()
+        val store = store(disk) { logs += it }
+        val marks = mutableListOf<BookMarks>()
+        backgroundScope.launch { store.marks.toList(marks) }
+        advanceTimeBy(100_000)
+        disk.fails = false
+        advanceTimeBy(31_000)
+
+        assertEquals(kept, store.state.value)
+        assertEquals(listOf(BookMarks(), kept.marks), marks)
+        assertEquals(0, disk.writes)
+        assertEquals(listOf("books not read: IOException"), logs)
     }
 
     @Test
