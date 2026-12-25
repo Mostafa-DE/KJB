@@ -5304,6 +5304,23 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aCampRejoinedWhileThePlayerSlidesAwayClosesItTooOnceLeftWithNothingLoaded() = joinedWithNothingLoaded(sends = true, slides = true) { camp, nav, _ ->
+        button(sharedWords("camp_leave")).performClick()
+        closes(nav, "the Camp left, the player")
+        // The shell's player takes no touches as it slides away, so Library's card under it does.
+        val rejoin = hasText(sharedWords("camp_rejoin")) and hasClickAction()
+        shows(rejoin)
+        compose.onNode(rejoin).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil("Rejoin opens the player again", 10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            camp.view.value.phase == CampPhase.JOINING && nav.state.views == listOf<FullScreen>(FullScreen.Player)
+        }
+        button(sharedWords("camp_leave")).performClick()
+        closes(nav, "the Camp left again, the player")
+        assertEquals(CampPhase.LEFT, camp.view.value.phase)
+    }
+
+    @Test
     fun aHostThatSendsNoSongsIsNamedAndNothingSaysThisPhonesMusicPlays() = joinedWithNothingLoaded(sends = false) { _, _, _ ->
         val notSending = hasText(sharedWords("camp_not_sending", "Kit")) and inPlayer
         compose.onNode(notSending, useUnmergedTree = true).assertExists()
