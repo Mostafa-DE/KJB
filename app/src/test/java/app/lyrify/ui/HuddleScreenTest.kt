@@ -533,11 +533,15 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `What leaves your phone says each song you play goes with a small picture of its cover, when you started and last stopped playing, and the open Camp you are in`() {
+    fun `What leaves your phone says all that goes with each song you play, and the open Camp you are in only where there are Camps`() {
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val camp = ", and which Camp you are in while friends can join it or ask to"
+        val plays = checkNotNull(Regex("""<string name="huddle_privacy_plays">([^<]*)</string>""").find(strings)).groupValues[1]
         assertTrue(
-            "so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, and which Camp you are in while friends can join it or ask to, unless you stop sharing with them or listen privately." in
-                File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText(),
+            plays,
+            "so each song you play goes to them too, with a small picture of its cover, whether it is one of your favourites, where you are in it, when you started playing and when you last paused or stopped$camp, unless you stop sharing with them or listen privately." in plays,
         )
+        assertTrue("""<string name="huddle_privacy_plays_no_camp">${plays.replace(camp, "")}</string>""" in strings)
     }
 
     @Test
