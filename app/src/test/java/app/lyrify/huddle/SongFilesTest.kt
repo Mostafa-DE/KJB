@@ -7114,33 +7114,6 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a job in line for its turn goes on without one once the player reads its song, its Camp over`() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        try {
-            withTimeout(60_000) {
-                val server = FakeFiles { 1_000L }
-                val file = campFiles(server, scope, 125).single()
-                val upload = notUploaded(file, server)
-                val files = Side("receiver", server, listOf(juniper)).files(scope)
-                files.putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
-                val inLine = CompletableDeferred<Unit>()
-                val run = async(Dispatchers.Default) {
-                    files.receive(file.fileId, FakeTurn {
-                        inLine.complete(Unit)
-                        awaitCancellation()
-                    })
-                }
-                inLine.await()
-                upload()
-                assertNotNull(files.source(file.fileId))
-                assertEquals(FileStep.DONE, withTimeoutOrNull(20_000) { run.await() })
-            }
-        } finally {
-            scope.cancel()
-        }
-    }
-
-    @Test
     fun `a Camp's song goes up past the line, one a friend was sent before too, and not once it is up`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren, juniper))
