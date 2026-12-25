@@ -5480,9 +5480,9 @@ class Camp(
          * [SAMPLES_EVERY_MS] on, up to [SAMPLES_EVERY_MAX_MS] apart once steady (a phone's clock drifts at most 12 ms off
          * the server's in that, under [SETTLED_MS]). At most [CLOCK_ROOM], one more each [CLOCK_ROOM_MS]: 100 in any 10
          * minutes, however often the network changes, under the server's 120 a socket (huddle-server API.md).
-         * A join with its state here and no settled clock after its 16 takes [JOIN_SAMPLES_MORE] more, one each [TICK_MS]:
-         * the 21 of a join given up, with no network change, leave 19 of a full room, the next join's 16 and the 3 that
-         * settle a clock.
+         * A join with its state here and no settled clock after its 16 takes [JOIN_SAMPLES_MORE] more, one a
+         * [TICK_MS] at most, each once the room has one: the 21 of a join given up, with no network change, leave 19 of a
+         * full room, the next join's 16 and the 3 that settle a clock.
          */
         private const val JOIN_SAMPLES = 16
         private const val JOIN_SAMPLES_MORE = 5

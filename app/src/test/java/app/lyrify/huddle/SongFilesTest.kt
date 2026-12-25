@@ -712,7 +712,8 @@ class SongFilesTest {
                 creating.await()
                 val second = scope.async { host.send(song.ref, listOf(wren.id), camp) }
                 // The second's audio read, the last thing seen of it before it waits for the first. Nothing tells of the wait
-                // itself: the time after is for a send that doesn't wait to reach files/create, and too little fails no right one.
+                // itself: the time after is for a send that doesn't wait to reach files/create. Too little can let such a one
+                // pass and fails no right one.
                 while (sender.phone.hashes < 2) delay(10)
                 delay(500)
                 go.complete(Unit)
