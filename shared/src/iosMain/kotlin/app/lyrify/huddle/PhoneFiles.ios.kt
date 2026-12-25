@@ -129,6 +129,8 @@ internal class IosPhoneFiles(
 
     override val playsArriving: Boolean = false
 
+    override fun plays(ending: String): Boolean = FolderSource.plays(ending)
+
     override fun canSave(): Boolean = true
 
     override fun room(size: Long): Boolean {
