@@ -866,7 +866,7 @@ enum class CoverAt {
     /** Anywhere else: starting on whatever size of the song's cover is already in memory. */
     ELSEWHERE,
 
-    /** Blurred behind a card or the player: a small one under its own key (`backdropRequest` in :app). */
+    /** Blurred behind a card, the player or a collection's head: a small one under its own key (`backdropRequest` in :app). */
     BACKDROP,
 }
 

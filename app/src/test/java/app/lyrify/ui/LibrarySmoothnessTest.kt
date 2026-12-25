@@ -99,6 +99,20 @@ import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.recapMonthOf
+import app.lyrify.tags.CoversTags
+import app.lyrify.tags.CoversTagsStore
+import app.lyrify.tags.FakeAlbumSource
+import app.lyrify.tags.TagDirs
+import app.lyrify.tags.TagsGraph
+import app.lyrify.tags.UndoStore
+import app.lyrify.tags.lookup.AlbumMatch
+import app.lyrify.tags.lookup.Credit
+import app.lyrify.tags.lookup.Lookup
+import app.lyrify.tags.lookup.MbMedium
+import app.lyrify.tags.lookup.MbRelease
+import app.lyrify.tags.lookup.MbTrack
+import app.lyrify.tags.lookup.MetaAnswer
+import app.lyrify.tags.lookup.Proposal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -121,11 +135,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.time.ZoneId
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.datetime.toKotlinYearMonth
+import kotlin.io.path.createTempDirectory
 
 /**
  * Library at 7,000 songs (area council u4, 2026-12-03): its lists sort off the main thread, once per change the user
@@ -613,16 +630,17 @@ class LibrarySmoothnessTest {
     @Test(timeout = 60_000)
     fun theCollectionMenusOpenTheAppsOwnRenameMergeCoversAndBooks() {
         useLibrary(songs)
+        useCovers(songs)
         lateinit var nav: Navigator
         var page by mutableStateOf<Page.CollectionPages>(Page.Artist("Made-up artist"))
         compose.setContent {
             Shell(remember { mutableStateOf(LedgerState()) }) {
                 nav = LocalNavigator.current
-                key(page) { CollectionPage(page) }
+                if (nav.state.pages.lastOrNull() == Page.CoversTags) CoversTagsPage() else key(page) { CollectionPage(page) }
             }
         }
         fun shows(text: String) {
-            runCatching { compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
+            runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
             assertTrue(text, compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty())
         }
         fun menu(words: String) {
@@ -645,14 +663,16 @@ class LibrarySmoothnessTest {
         } finally {
             compose.runOnIdle { openRename("") }
         }
+        compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
+        menu("lib_more_folder")
+        shows(sharedWords("book_mark"))
         compose.runOnIdle { page = Page.Album(albumKey(songs.first())!!) }
         menu("lib_more_album")
         tap("tools_covers")
         compose.waitForIdle()
         assertEquals(Page.CoversTags, nav.state.pages.lastOrNull())
-        compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
-        menu("lib_more_folder")
-        shows(sharedWords("book_mark"))
+        // The album's review, no song ticked: from a song's sheet that song would be.
+        shows(compose.activity.resources.getQuantityString(R.plurals.tags_change_songs, 0, 0))
     }
 
     /** Taps the sort chip that says [chip], the one on the screen: a header measures its chip twice, and a pager places its neighbour's. */
@@ -1516,13 +1536,45 @@ class LibrarySmoothnessTest {
         libraryBack = { LibraryGraph.putRepository(before) }
     }
 
+    /** The app's Covers & tags looks [songs]' album up as a made-up release of the same songs, and changes nothing. */
+    private fun useCovers(songs: List<Song>) {
+        val credit = Credit(listOf(Credit.Part("Made-up artist")))
+        val tracks = songs.mapIndexed { i, song -> MbTrack("t$i", "r$i", i + 1, song.title, song.durationMs, credit) }
+        val release = MbRelease("made-up", "Made up", credit, releaseGroup = null, trackCount = tracks.size, media = listOf(MbMedium(1, "CD", tracks.size, tracks)))
+        val folder = createTempDirectory("kjb-covers").toFile()
+        val covers = CoversTags(
+            songs = { songs },
+            source = FakeAlbumSource().apply {
+                answer = { Lookup.Done(Proposal.Ready(AlbumMatch.match(it, release))) }
+                previewOf = { MetaAnswer.NotFound }
+            },
+            write = { _, _, _, _, _ -> error("nothing is changed here") },
+            undoEntry = { error("nothing is undone here") },
+            undo = UndoStore(TagDirs(folder) {}),
+            store = CoversTagsStore(File(folder, "covers-tags.json")),
+            lyrics = { _, _ -> },
+            coversChanged = {},
+            access = { true },
+            scope = scope,
+        )
+        val field = TagsGraph::class.java.getDeclaredField("coversTags").apply { isAccessible = true }
+        val before = field.get(TagsGraph)
+        field.set(TagsGraph, covers)
+        coversBack = {
+            field.set(TagsGraph, before)
+            folder.deleteRecursively()
+        }
+    }
+
     private var libraryBack: () -> Unit = {}
+    private var coversBack: () -> Unit = {}
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @After
     fun putTheLibraryBack() {
         libraryBack()
         scope.cancel()
+        coversBack()
     }
 
     /**
