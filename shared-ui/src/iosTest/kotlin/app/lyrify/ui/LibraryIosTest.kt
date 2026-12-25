@@ -461,8 +461,8 @@ class LibraryIosTest {
             Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Add to…", "Shuffle", "Go to artist")),
             Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next", "Add to…", "Shuffle")),
             Triple(Page.Playlist("p1"), "More for this playlist", listOf("Rename", "Delete playlist")),
-            // Changed on purpose (U3h): Mark as book came with the books. Hide folder has no way back yet but its Undo (U4b council r1).
-            Triple(Page.Folder("Music"), "More for this folder", listOf("Mark as book")),
+            // Changed on purpose (U3h): Mark as book came with the books. Changed on purpose (U4e): with Settings to take it back in, a folder has Hide folder.
+            Triple(Page.Folder("Music"), "More for this folder", listOf("Mark as book", "Hide folder")),
         ).forEach { (shown, more, has) ->
             page = shown
             waitUntil("the button $more", 10_000) { onAllNodesWithContentDescription(more).fetchSemanticsNodes().isNotEmpty() }

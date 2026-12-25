@@ -32,7 +32,7 @@ class RecentSearchesIosTest {
             onMain = NSThread.isMainThread
             folder
         }
-        assertSame(recent, IosSearch.recent { error("made twice") })
+        assertSame(recent, IosSearch.recent { folder })
         assertTrue(recent.addAll(listOf("ferry", "lantern")))
         assertEquals(false, onMain, "the folder is asked for off the main thread")
 

@@ -33,6 +33,7 @@ import app.lyrify.data.LedgerState
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
 import app.lyrify.data.StartedOver
+import app.lyrify.data.startFresh
 import app.lyrify.downloads.Downloads
 import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.downloads.DownloadsStore

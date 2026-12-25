@@ -62,6 +62,7 @@ import app.lyrify.sinceBootNanos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import okio.FileSystem
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -151,9 +152,12 @@ class PlayerShellIosTest {
     @BeforeTest
     fun open() {
         coverPort = IosCovers
-        // Past onboarding, with the player's hints said, which would come over what is looked at.
-        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true), playerUi = it.playerUi.copy(flipHintShown = true, recentQueueHintShown = true)) }))
+        start()
     }
+
+    /** Past onboarding and the tour, with the player's hints said, which would come over what is looked at. */
+    private fun start(display: DisplaySettings = DisplaySettings(), tourSeen: Boolean = true) =
+        own.start(SettingsJson.encode(Settings(display = display).let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = tourSeen), playerUi = it.playerUi.copy(flipHintShown = true, recentQueueHintShown = true)) }))
 
     @AfterTest
     fun close() {
@@ -163,10 +167,10 @@ class PlayerShellIosTest {
 
     private var launch by mutableStateOf(0)
 
-    private fun ComposeUiTest.show(graph: UiGraph, dock: List<DockItemSetting> = DisplaySettings.DEFAULT_DOCK) {
+    private fun ComposeUiTest.show(graph: UiGraph) {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                key(launch) { IosApp(dock) }
+                key(launch) { IosApp() }
             }
         }
         waitFor(hasContentDescription("Library") and isSelectable())
@@ -288,7 +292,15 @@ class PlayerShellIosTest {
 
     @Test
     fun everythingBooksLightsUpInTheShellPlaysOrOpensAPageThatIsNotEmpty() = runComposeUiTest(testTimeout = 3.minutes) {
-        val places = mapOf("Library's songs" to libraryAt(LibraryTab.SONGS), "Library's folders" to libraryAt(LibraryTab.FOLDERS), "the books' folder" to open(Page.Folder("Stories")))
+        val places = mapOf(
+            "Library's songs" to libraryAt(LibraryTab.SONGS),
+            "Library's folders" to libraryAt(LibraryTab.FOLDERS),
+            // Changed on purpose (U4e): the folder has its menu without the books too, for Hide folder.
+            "the books' folder's menu" to {
+                runOnUiThread { nav().open(Page.Folder("Stories")) }
+                tap(hasContentDescription("More for this folder") and onScreen)
+            },
+        )
         val found = walk(graph(), places) { copy(books = it) }
         assertEquals(listOf(true, true, true), places.keys.map { found.getValue(it).isNotEmpty() }, "$found")
     }
@@ -315,15 +327,19 @@ class PlayerShellIosTest {
 
     @Test
     fun theBarsBooksShowsTheBooks() = runComposeUiTest {
-        show(graph(), DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.BOOKS)) })
+        // Changed on purpose (U4e): the shell reads the bar's tabs from the settings.
+        start(DisplaySettings(dock = DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.BOOKS)) }))
+        show(graph())
         onNode(hasContentDescription("Books") and isSelectable()).performClick()
         waitFor(hasContentDescription("Quiet Orchard, Auk Tern, Not started", substring = true) and hasClickAction() and onScreen)
     }
 
     @Test
     fun theBarsBooksAreThereWhileTheLibraryIsReadAndThenOnlyWithABookInIt() = runComposeUiTest {
+        // Changed on purpose (U4e): the shell reads the bar's tabs from the settings.
+        start(DisplaySettings(dock = DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.SEARCH, DockTab.BOOKS)) }))
         library.value = LibraryState.Loading
-        show(graph(), DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.SEARCH, DockTab.BOOKS)) })
+        show(graph())
         val books = hasContentDescription("Books") and isSelectable()
         onNode(books).performClick()
         library.value = LibraryState.Ready(Library.of(music, Settings()))
@@ -348,15 +364,16 @@ class PlayerShellIosTest {
         tap(hasContentDescription("Close the player") and onScreen)
         waitFor(mark)
         assertEquals(listOf<Page>(Page.Bookmarks), nav().state.pages)
-        // A full screen, as Android's: neither tabs nor Now bar, and Back is Library with both.
-        val library = hasContentDescription("Library") and isSelectable() and onScreen
+        // A full screen, as Android's: neither tabs nor Now bar, and Back is Tools with both. Changed on purpose (U4e): it was
+        // Library, as Tools had nothing in it.
+        val tools = hasContentDescription("Tools") and isSelectable() and onScreen
         val bar = hasContentDescription("Open the player, Paper Lantern", substring = true) and onScreen
         settle()
-        assertEquals(0 to 0, onAllNodes(library).fetchSemanticsNodes().size to onAllNodes(bar).fetchSemanticsNodes().size, "tabs and Now bar on Bookmarks")
+        assertEquals(0 to 0, onAllNodes(tools).fetchSemanticsNodes().size to onAllNodes(bar).fetchSemanticsNodes().size, "tabs and Now bar on Bookmarks")
         tap(hasContentDescription("Back") and onScreen)
-        waitFor(library)
+        waitFor(tools)
         waitFor(bar)
-        onNode(library).assertIsSelected()
+        onNode(tools).assertIsSelected()
     }
 
     @Test
@@ -390,6 +407,48 @@ class PlayerShellIosTest {
         tap(hasContentDescription("Close the player") and onScreen)
         waitFor(bar)
         assertEquals(emptyList(), nav().state.views)
+    }
+
+    @Test
+    fun theTourFindsEachThingItNamesPlaysTheSongAndDoneEndsItForGood() = runComposeUiTest {
+        start(tourSeen = false)
+        // Held: the tour asks for a frame for as long as it shows, so nothing here is ever idle.
+        mainClock.autoAdvance = false
+        val graph = graph()
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { IosApp() }
+        }
+        fun step(title: String, go: SemanticsMatcher, says: String = title) {
+            val there = { listOf(hasText(title), hasText(says), go).all { onAllNodes(it).fetchSemanticsNodes().isNotEmpty() } }
+            val came = runCatching {
+                waitUntil(timeoutMillis = 10_000) {
+                    mainClock.advanceTimeByFrame()
+                    there()
+                }
+            }.isSuccess
+            assertTrue(came, "the tour has no $title with ${go.description} that says $says")
+            // A step whose control is not there is passed after a second and a half.
+            mainClock.advanceTimeBy(3_000)
+            assertTrue(there(), "the tour went past $title: it found nothing to point at")
+            onNode(go).performClick()
+        }
+        val next = hasText("Next") and hasClickAction()
+        step("Your music", next)
+        step("Play a song", hasContentDescription("Play Bell Buoy"))
+        step("Play a song", hasContentDescription("Open the player"))
+        assertEquals(listOf("play"), player.asked)
+        step("Synced lyrics", next)
+        step("Find anything", next, "Search songs, albums, artists and playlists by name.")
+        step("More tools", hasText("Done") and hasClickAction(), "Huddle lives here. Settings has everything else, including this tour.")
+        val seen = runCatching {
+            waitUntil(timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                SettingsJson.decode(FileSystem.SYSTEM.read(own.file) { readUtf8() })?.nav?.tourSeen == true
+            }
+        }.isSuccess
+        assertTrue(seen, "the tour seen is not kept")
+        mainClock.autoAdvance = true
+        waitFor(hasContentDescription("Tools") and isSelectable())
     }
 
     @Test
@@ -482,7 +541,9 @@ class PlayerShellIosTest {
 
     @Test
     fun theBarsQueuesShowsTheQueuesAndSelectingSomeTakesTheBarsPlace() = runComposeUiTest {
-        show(graph(), DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.QUEUES)) })
+        // Changed on purpose (U4e): the shell reads the bar's tabs from the settings.
+        start(DisplaySettings(dock = DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.QUEUES)) }))
+        show(graph())
         val dock = hasContentDescription("Queues") and isSelectable()
         onNode(dock).performClick()
         waitFor(hasText("No queues yet") and onScreen)

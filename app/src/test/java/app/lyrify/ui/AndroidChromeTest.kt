@@ -299,9 +299,19 @@ class AndroidChromeTest {
     fun `the iPhone's bar and Settings' page of it go by the same offers, its Books by the library`() {
         // No iPhone unit test sees what the shell gives the page (LocalDockBar); PlayerShellIosTest has the bar itself.
         val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
-        assertTrue(shell, "val offers = DockOffers(downloads = false, books = booksOffered(library))" in shell)
-        assertTrue(shell, "dockItems(dock) { features.offers(it) && offers.offers(it) }" in shell)
+        assertTrue(shell, "val offers = DockOffers(features.downloads, booksOffered(LocalUiGraph.current.library.collectAsState().value))" in shell)
+        assertTrue(shell, "dockItems(display.dock) { features.offers(it) && offers.offers(it) }" in shell)
         assertTrue(shell, "LocalDockBar provides DockBar(items, offered = offers, " in shell)
+    }
+
+    @Test
+    fun `the iPhone's screen is light or dark as the stored theme says before its first frame, and its window with it`() {
+        // Dead button 7. No iPhone unit test can open kjbViewController, so what it is made with is read here.
+        val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
+        assertTrue(shell, "}.apply { overrideUserInterfaceStyle = interfaceStyleOf(IosSettings.now()?.display?.theme ?: ThemeChoice.SYSTEM) }" in shell)
+        val changed = shell.substringAfter("private fun WindowTheme(").substringBefore("\n}\n")
+        // The controller too, or it would keep the theme KJB opened with.
+        assertTrue(changed, "controller.overrideUserInterfaceStyle = style\n        window.overrideUserInterfaceStyle = style" in changed)
     }
 
     @Test
