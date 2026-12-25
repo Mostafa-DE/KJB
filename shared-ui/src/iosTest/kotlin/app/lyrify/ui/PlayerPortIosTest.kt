@@ -78,6 +78,7 @@ import kotlin.test.assertTrue
 import kotlin.test.Test
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The screens' player on the iPhone ([IosPlayerPort]) over the real player and Camp, the sound and the phone faked. */
@@ -89,7 +90,7 @@ class PlayerPortIosTest {
 
         override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) = Unit
 
-        override fun play(slot: Int, atNodeFrame: Long?): Long = 0L.also { running = true }
+        override fun play(slot: Int, atNodeFrame: Long?): Long = 0L.also { on = true }
 
         override fun stop(slot: Int) = Unit
 
@@ -103,13 +104,16 @@ class PlayerPortIosTest {
         override val ioBufferUs = 0L
         override val nowNs get() = sinceBootNanos()
 
-        override fun start(): Boolean = true.also { running = true }
+        /** Never starts from here on, though iOS gives the sound. */
+        var dead = false
+        private var on = false
 
-        override var running = false
-            private set
+        override fun start(): Boolean = (!dead).also { on = true }
+
+        override val running get() = on && !dead
 
         override fun rest() {
-            running = false
+            on = false
         }
 
         override fun release() = rest()
@@ -142,19 +146,47 @@ class PlayerPortIosTest {
         override fun activate() = !refuses
     }
 
-    /** Whether [words] come on screen: the main queue runs meanwhile, and a message's own time stands still. */
-    private fun ComposeUiTest.comes(words: String, within: Duration = 10.seconds) = mainUntil(within) { onAllNodes(hasText(words)).fetchSemanticsNodes().isNotEmpty() }
+    private fun ComposeUiTest.shows(words: String) = onAllNodes(hasText(words)).fetchSemanticsNodes().isNotEmpty()
 
-    /** The refusal holds its place against [next], which is shown once the refusal's time is over. */
-    private fun ComposeUiTest.refusalThen(next: String) {
-        assertFalse(comes(next, within = 2.seconds), "\"$next\" took the refusal's place")
-        onNode(hasText(refusal)).assertExists()
-        mainClock.advanceTimeBy(6_500)
-        assertTrue(comes(next), "\"$next\" was lost")
+    /** Whether [words] come on screen, the clock held but for a frame at each look: a message's own time goes slower than [within]. */
+    private fun ComposeUiTest.comes(words: String, within: Duration = 10.seconds): Boolean {
+        mainClock.autoAdvance = false
+        return mainUntil(within) {
+            mainClock.advanceTimeByFrame()
+            shows(words)
+        }
     }
 
-    /** In the whole app, with a queue paused, a song in the list is tapped that has a kept place at 1:02, and iOS gives no sound; [then] gets what the player said. */
-    private fun refusedTap(settings: Settings = Settings(), hintShown: Boolean = true, then: ComposeUiTest.(List<ExtrasSaid>) -> Unit) {
+    /** [first] is up, and only then the refusal: a second passes till the Play is given up on, and where that is too short [again] begins its tries anew. */
+    private fun ComposeUiTest.refusedLate(first: String, said: List<ExtrasSaid>, again: () -> Unit) {
+        assertTrue((1..20).any { comes(first, within = 500.milliseconds).also { up -> if (!up) again() } }, "\"$first\" was not said")
+        assertEquals(emptyList(), said, "refused before \"$first\"")
+        // Without a frame, so [first] stays up.
+        assertTrue(mainUntil { said.isNotEmpty() }, "given up without a word")
+    }
+
+    /** The refusal holds its place against [next], which is shown for its whole time, 3 s, once the refusal's is over, and not again. */
+    private fun ComposeUiTest.refusalThen(next: String) {
+        // One that was up has faded by then.
+        mainClock.advanceTimeBy(500)
+        assertFalse(comes(next, within = 1.seconds), "\"$next\" took the refusal's place")
+        onNode(hasText(refusal)).assertExists()
+        // Near the end of the refusal's 3 s, the rest a frame at a time: never past the next one's.
+        mainClock.advanceTimeBy(1_500)
+        assertTrue(comes(next), "\"$next\" was lost")
+        mainClock.advanceTimeBy(2_500)
+        assertTrue(shows(next), "\"$next\" went before its time")
+        mainClock.advanceTimeBy(1_500)
+        assertFalse(comes(next, within = 1.seconds), "\"$next\" came twice")
+        assertFalse(shows(refusal), "refused twice")
+    }
+
+    /**
+     * In the whole app, with a queue paused, a song in the list is tapped that has a kept place at 1:02, and iOS gives no
+     * sound, or, where [first] is what is on screen by then, gives it to an engine that never starts; [then] gets what the
+     * player said.
+     */
+    private fun refusedTap(settings: Settings = Settings(), hintShown: Boolean = true, first: String? = null, then: ComposeUiTest.(List<ExtrasSaid>) -> Unit) {
         val own = OwnSettings(library = true)
         // Past onboarding and the tour.
         own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true), playerUi = it.playerUi.copy(recentQueueHintShown = hintShown)) }))
@@ -163,12 +195,14 @@ class PlayerPortIosTest {
         val (tide, bell) = listOf("Tide Line", "Bell Buoy").map { Song(SongRef("Music/$it.mp3"), it, "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg") }
         val songs = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide, bell), Settings())))
         val phone = Refusing()
-        val made = IosPlayerGraph(songs, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(settings), own.folder, newNodes = { Silent() }, newPhone = { phone }, shareablePlays = {}, tellPlaying = {})
+        val nodes = Silent()
+        val made = IosPlayerGraph(songs, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(settings), own.folder, newNodes = { nodes }, newPhone = { phone }, shareablePlays = {}, tellPlaying = {})
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val words = scope.async { queueWords() }
         val port = IosPlayerPort(made, songs, scope, IosBooks.store(), words)
         val said = mutableListOf<ExtrasSaid>()
         val refused = CompletableDeferred<Unit>()
+        if (first != null) refused.complete(Unit)
         val graph = object : UiGraph by offline {
             override val library = songs
             override val player = port
@@ -187,7 +221,7 @@ class PlayerPortIosTest {
             made.extras.change { it.withPlace(tide.ref, 62_000) }
             port.play(listOf(bell.ref), 0, picked)
             made.setPlayWhenReady(false)
-            phone.refuses = true
+            if (first == null) phone.refuses = true else nodes.dead = true
             scope.launch(Dispatchers.Unconfined) { made.extras.said.collect { said += it } }
             runComposeUiTest {
                 setContent {
@@ -199,6 +233,7 @@ class PlayerPortIosTest {
                 val row = hasContentDescription("Tide Line, Kit Calloway", substring = true) and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
                 waitFor(row)
                 onNode(row).performClick()
+                if (first != null) refusedLate(first, said) { port.play() }
                 assertTrue(comes(refusal), "no word of the refusal: $said")
                 refused.complete(Unit)
                 assertEquals(false, made.playing.value)
@@ -227,11 +262,19 @@ class PlayerPortIosTest {
     fun theFirstQueueLeftForRecentIsToldAfterTheRefusalAndNotInItsPlace() = refusedTap(hintShown = false) { refusalThen("Your last queue is in Recent") }
 
     @Test
+    fun aRefusalThatComesLateIsReadOverTheFirstQueueLeftForRecentWhichComesBackOnce() = "Your last queue is in Recent".let { hint ->
+        refusedTap(hintShown = false, first = hint) { said ->
+            refusalThen(hint)
+            assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused), said)
+        }
+    }
+
+    @Test
     fun aSongWithAKeptPlaceThatIosRefusesEndsOnTheRefusal() = refusedTap(Settings(playback = PlaybackSettings(rememberPlace = RememberPlace.ALL_SONGS))) { said ->
         assertEquals(listOf(ExtrasSaid.Resumed("Music/Tide Line.mp3", 62_000), ExtrasSaid.Refused), said)
         assertFalse(comes("Resumed at 1:02", within = 2.seconds), "it stands in for the refusal")
         onNode(hasText(refusal)).assertExists()
-        mainClock.advanceTimeBy(6_500)
+        mainClock.advanceTimeBy(3_500)
         assertFalse(comes("Resumed at 1:02", within = 1.seconds), "told of a song that doesn't play")
     }
 
@@ -266,18 +309,26 @@ class PlayerPortIosTest {
     }
 
     @Test
-    fun aCampStartedWhilePausedInACallSaysTheRefusalAndThenThatTheCampIsOn() {
+    fun aCampStartedWhilePausedInACallSaysTheRefusalAndThenThatTheCampIsOn() = refusedCamp(late = false)
+
+    @Test
+    fun aRefusalThatComesLateIsReadOverTheCampIsOnWhichComesBackOnce() = refusedCamp(late = true)
+
+    /** A Camp is started from its sheet while paused, and iOS gives no sound, or, [late], gives it to an engine that never starts. */
+    private fun refusedCamp(late: Boolean) {
         val own = OwnSettings(library = true)
         own.start(SettingsJson.encode(Settings().let { it.copy(huddle = it.huddle.copy(sendNoteSeen = true)) }))
         coverPort = IosCovers
         befriend(own)
         val offline = OfflineGraph()
         val invited = CompletableDeferred<Unit>()
+        if (late) invited.complete(Unit)
         val made = IosHuddleGraph(own.folder, own.songs, IosLibraryGraph.graph(), flowOf(Settings()), flowOf(emptyList()), "kjb-huddle.test", "kjb.test", "4.6.0", server { invited.await() }, sockets = null)
         val tide = Song(SongRef("kjb-docs:/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "", null, null, 4, "audio/mpeg")
         val songs = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide), Settings())))
         val phone = Refusing()
-        val sound = IosPlayerGraph(songs, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(Settings()), own.folder, newNodes = { Silent() }, newPhone = { phone }, shareablePlays = {}, tellPlaying = {})
+        val nodes = Silent()
+        val sound = IosPlayerGraph(songs, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(Settings()), own.folder, newNodes = { nodes }, newPhone = { phone }, shareablePlays = {}, tellPlaying = {})
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val port = IosPlayerPort(sound, songs, scope, IosBooks.store())
         val graph = object : UiGraph by offline {
@@ -292,7 +343,9 @@ class PlayerPortIosTest {
             assertTrue(mainUntil { sound.core.ready.value }, "the queues read")
             port.play(listOf(tide.ref), 0, picked)
             sound.setPlayWhenReady(false)
-            phone.refuses = true
+            if (late) nodes.dead = true else phone.refuses = true
+            val said = mutableListOf<ExtrasSaid>()
+            scope.launch(Dispatchers.Unconfined) { sound.extras.said.collect { said += it } }
             assertTrue(mainUntil { port.ui.value?.song != null }, "the song on: ${port.book.value.current}")
             runComposeUiTest {
                 var sheet by mutableStateOf<CampSheet?>(CampSheet.Start())
@@ -311,10 +364,13 @@ class PlayerPortIosTest {
                 val start = hasText("Start a Camp") and hasClickAction() and isEnabled()
                 assertTrue(mainUntil(10.seconds) { onAllNodes(start).fetchSemanticsNodes().isNotEmpty() }, "no Start")
                 onNode(start).performClick()
+                val on = "Your Camp is on. 1 friend invited."
+                if (late) refusedLate(on, said) { port.play() }
                 assertTrue(comes(refusal), "no word of the refusal: ${made.camp.view.value}")
                 assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
                 invited.complete(Unit)
-                refusalThen("Your Camp is on. 1 friend invited.")
+                refusalThen(on)
+                assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused), said)
             }
         } finally {
             invited.complete(Unit)
