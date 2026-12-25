@@ -45,6 +45,8 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindowScene
+import platform.UserNotifications.UNAuthorizationOptionAlert
+import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
@@ -91,6 +93,12 @@ internal object IosUiGraph : UiGraph {
         UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings ->
             done.resume(undecided(settings?.authorizationStatus))
         }
+    }
+
+    /** iOS asks only once of itself; later calls answer without a prompt. */
+    @Composable
+    override fun rememberNoticeAsk(): () -> Unit = {
+        UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
     }
 
     /** Nothing plays until U3h brings I3's engine: no song, no queue, and nothing a Camp waits on. */

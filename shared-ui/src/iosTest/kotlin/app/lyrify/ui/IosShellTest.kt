@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -28,6 +29,7 @@ import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.SecureRandom
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Accepted
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
@@ -694,6 +696,34 @@ class IosShellTest {
     }
 
     @Test
+    fun theIphoneAsksToNotifyOnceWithTheFirstFriendThereAndNotBefore() = runComposeUiTest {
+        // The server a joined invite needs: a yes to it.
+        val graph = OfflineGraph(
+            { request -> if (request.url.endsWith("/invites/accept")) HttpAnswer.Answered(200, emptyMap(), "{}".encodeToByteArray()) else HttpAnswer.Unsent },
+            HuddleState(name = "Auk"),
+        )
+        try {
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            skipSetup()
+            // Huddle's page, so its state is read by now.
+            onNode(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).performClick()
+            waitFor(hasText("Invite a friend"))
+            waitForIdle()
+            assertEquals(0, graph.noticeAsks, "with no friend")
+            runBlocking { assertIs<Accepted.Joined>(graph.huddle.accept(checkNotNull(graph.huddle.parse(inviteLink("Wren"))))) }
+            runCatching { waitUntil(timeoutMillis = 5_000) { kept()?.nav?.huddleNotificationsAsked == true } }
+            waitForIdle()
+            assertEquals(1, graph.noticeAsks, "with Wren there")
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test
     fun shareLinkSaysNoWhereIosWouldShowNothing() {
         // U2h-a council r1 K: the test binary has no window, so only the refusals can be shown here.
         assertFalse(shareFrom(null, "https://kjb-huddle.test/i#code"), "no window")
@@ -776,6 +806,16 @@ internal class OfflineGraph(
     override val unmetered get() = made.unmetered
 
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = made.answer(song, path, yes)
+
+    /** Times KJB asked to notify; never iOS itself, whose notification centre ends a process with no app bundle, as the tests' is. */
+    var noticeAsks = 0
+        private set
+
+    // As iOS answers until its question is.
+    override suspend fun noticesUndecided() = true
+
+    @Composable
+    override fun rememberNoticeAsk(): () -> Unit = { noticeAsks++ }
 
     fun unlock() = allow(0x180u) // 0600
 
