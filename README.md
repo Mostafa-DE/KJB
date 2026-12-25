@@ -136,10 +136,11 @@ gets covers from the Cover Art Archive and archive.org.
   already have a friend with their name, KJB tells them so. With what you play go a small picture of its cover, whether
   it is one of your favourites, where you are in it, and when you started playing and last paused or stopped. Each is
   locked on your phone so only your friends' phones can open it.
-- The server deletes most messages once they are delivered, and every one within 30 days. It stores no names, songs or
-  IP addresses. While your phone talks to it, it sees your phone's address, your KJB's version, and each message's kind
-  and size, never what is in it. Railway, the company that runs the server's computers, may keep your phone's address
-  and your KJB's version in a log for a while.
+- The server deletes most messages once they are delivered, and every one within 30 days. It saves no names, songs or
+  IP addresses. While your phone talks to it, it sees your phone's address and your KJB's version. It sees that two
+  phones exchange messages, when, and each one's kind and size, never what is in it. It keeps your phone's address in
+  its memory until it next restarts, to stop too many requests. Railway, the company that runs the server's computers,
+  may keep your phone's address and your KJB's version in a log for a while.
 - An invite link holds your name, your random number, what your version of KJB can do, and the song, album or playlist
   you invite with, if any. Anyone who has the link can read that.
 - When you send one song, its file goes too, unless you turn off Send the song file too. A song file is locked on your
@@ -149,8 +150,9 @@ gets covers from the Cover Art Archive and archive.org.
 - In a Camp, what you do goes locked to its host, and the host's phone passes most of it on to everyone in it, also to
   people who aren't your friends: your name and random number, whether you are there, away, getting the song or grabbing
   a drink, the songs that play and come next, who added each and whether it is one of their favourites, songs dedicated
-  with a note, reactions, phrases, goodbyes, who may control the Camp and how friends join it. The host also gets the
-  songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp needs to keep in step.
+  with a note, reactions, phrases, goodbyes, and the Camp's rules, like who may control it and how friends join. The
+  host also gets the songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp
+  needs to keep in step.
   While friends can join a Camp or ask to, its host's friends are told that it is on and what is playing. Then the
   friends you share your plays with also see that you are in it.
 - A Camp sends song files by itself. The host's phone sends a song to anyone in the Camp who doesn't have it, unless
