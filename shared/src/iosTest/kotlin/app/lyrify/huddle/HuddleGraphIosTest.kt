@@ -110,7 +110,7 @@ class HuddleGraphIosTest {
         retryMs: Long = 60_000,
         home: Path = folder,
         library: IosLibraryGraph = library(home),
-        sockets: SocketPort = KtorSockets(),
+        sockets: SocketPort? = KtorSockets(),
         unlocked: UnlockedFiles = UnlockedFiles(),
     ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), host, "kjb.test", "4.6.0", http, sockets, retryMs, unlocked = unlocked).also { graphs += it }
 
@@ -834,22 +834,24 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a Camp's songs go up three at a time beside three others again once KJB was killed`() = runBlocking {
+    fun `a Camp's songs go up beside three others again once KJB was killed`() = runBlocking {
         befriend()
         val library = library()
-        val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road", "Tide Bell")
-        val server = SongServer(300_000, let = 0, files = (1..7).map { FILE.dropLast(1) + it })
-        // No network: they wait in the book, the Camp's four last.
+        val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road")
+        val server = SongServer(300_000, let = 0, files = (1..6).map { FILE.dropLast(1) + it })
+        // No network: they wait in the book, the Camp's two last.
         val killed = graph(http = server, library = library)
-        for (song in songs.take(3)) assertEquals(SendAnswer.SENT, killed.files.send(song, listOf("f-kit"), note = null))
-        for (song in songs.drop(3)) assertTrue(killed.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
+        for (song in songs.take(4)) assertEquals(SendAnswer.SENT, killed.files.send(song, listOf("f-kit"), note = null))
+        for (song in songs.drop(4)) assertTrue(killed.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
         killed.close()
 
         val made = graph(http = server, library = library)
         made.network.value = FileNetwork.WIFI
         made.front.value = true
-        assertTrue(mainUntil(20.seconds) { server.begun.value >= 6 }, "${server.begun.value} began")
-        assertFalse(mainUntil(2.seconds) { server.begun.value > 6 }, "the Camp's fourth waits for one of its three places")
+        // Three in all when the Camp's have no places of their own, two when Kit's do not go at all.
+        assertTrue(mainUntil(20.seconds) { server.begun.value >= 5 }, "${server.begun.value} began")
+        // A slow Mac can only let a wrong one pass here: SongFileJobsTest holds the bound.
+        assertFalse(mainUntil(2.seconds) { server.begun.value > 5 }, "Kit's fourth waits for one of the three")
     }
 
     @Test
@@ -860,7 +862,7 @@ class HuddleGraphIosTest {
         val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road", "Tide Bell", "Winter Field")
         val ids = (1..8).map { FILE.dropLast(1) + it }
         val server = SongServer(300_000, let = 0, files = ids)
-        val made = graph(http = server, library = library)
+        val made = graph(http = server, library = library, sockets = null)
         made.network.value = FileNetwork.WIFI
         made.front.value = true
         // The three places taken by others, then the Camp's own three: its last two wait.
@@ -876,8 +878,8 @@ class HuddleGraphIosTest {
         val boot = { sinceBootNanos() / 1_000_000 }
         made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), hashes.last(), 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
         assertTrue(made.camp.start(listOf("f-auk"), CampSettings()))
-        // Time for the two to stand in line for the Camp's places, which nothing tells of.
-        delay(2_000)
+        // Time for the two to stand in line, which nothing tells of. Begun they would show here, as parts begin on the main queue.
+        assertFalse(mainUntil(2.seconds) { server.sent.value.size > 6 }, "the Camp's last two wait for one of its three places")
         // The three others' go, and one of the Camp's.
         server.let.value = 4
         assertTrue(mainUntil(20.seconds) { server.sent.value.size == 7 }, "${server.sent.value}")
