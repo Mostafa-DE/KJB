@@ -438,10 +438,14 @@ class SongFiles(
      * does not name, as they were sent.
      */
     fun sendOrder(state: Message.CampState?): List<String> {
-        return sentFiles.value.filter { !it.done }.map { it.fileId }
+        val songs = listOfNotNull(state?.hash) + state?.next.orEmpty().map { it.hash }
+        return sentFiles.value.filter { !it.done }.sortedBy { sent -> songs.indexOf(sent.hash).let { if (it < 0) songs.size else it } }.map { it.fileId }
     }
 
-    /** Songs arriving that a queue plays, by their `kjbfile://` path ([playable]): their tags, for the player. */
+    /**
+     * Songs arriving that a queue plays, by their `kjbfile://` path ([playable]): their tags, for the player. A saved song's too,
+     * by its own path, where the player opens whole files alone: only till the library has it, so a reader asks the library first.
+     */
     private val _arriving = MutableStateFlow<Map<String, Song>>(emptyMap())
     val arriving: StateFlow<Map<String, Song>> = _arriving.asStateFlow()
 
@@ -2011,7 +2015,7 @@ class SongFiles(
      * copy, else where Save put it since, as the book names it; null for one not all here, or gone. It may go at the Camp's end
      * ([ended]): a player goes on with the file it has open.
      */
-    fun file(path: String): String? = _incoming.value[path.substringAfter("$SCHEME://", "")]?.takeIf { it.stage == FileStage.SAVED }?.let(::whole)
+    fun file(path: String): String? = _incoming.value[path.substringAfter("$SCHEME://", "")]?.takeIf { it.stage == FileStage.SAVED }?.let(::whole)?.takeIf(phone::isFile)
 
     /**
      * The file a saved [entry] is read from. Theirs kept for the Camp beside this phone's copy of it (council P1): read at their

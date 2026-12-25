@@ -241,6 +241,10 @@ internal class IosHuddleGraph(
         dropSocket = socket::networkChanged,
     )
 
+    init {
+        order = { files.sendOrder(camp.view.value.state) }
+    }
+
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
 
