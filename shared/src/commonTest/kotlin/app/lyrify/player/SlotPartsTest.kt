@@ -453,6 +453,24 @@ class SlotPartsTest {
     }
 
     @Test
+    fun aSongHeardToItsEndBeforeItsPlaceCouldBeReadHasNoneAnyMore() = runTest {
+        val rig = Rig(this, songs, SongState(places = mapOf(songs[0].path to 60_000L)))
+        rig.locked = true
+        rig.play(list)
+        rig.rendered(176_000)
+        rig.toTheEnd()
+        assertEquals(1, rig.engine.index)
+        rig.locked = false
+        advanceTimeBy(2_001)
+        assertTrue(rig.extras.readable)
+        assertEquals(emptyMap(), rig.extras.state.value.places)
+        rig.engine.seek(0, 0)
+        runCurrent()
+        assertEquals(0 to 0L, rig.engine.index to rig.engine.positionMs)
+        assertEquals(emptyList(), rig.said)
+    }
+
+    @Test
     fun aSongWhoseFileMovedBeforeItsPlaceCouldBeReadGoesThereAndKeepsItsPlaceFromThere() = runTest {
         val (old, moved) = listOf("Harbour Glass", "Archive").map { song("Music/$it/01 Paper Lantern 1.flac", durationMs = 180_000, id = 1) }
         val rig = Rig(this, listOf(old), SongState(places = mapOf(old.path to 60_000L), ids = mapOf(old.path to 1L)))

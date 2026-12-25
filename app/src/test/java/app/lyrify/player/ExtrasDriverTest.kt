@@ -378,6 +378,7 @@ class ExtrasDriverTest {
         var length = 0L
         val (run, disk) = drivingUnread(halfWay) { uid -> songs[uid]?.copy(durationMs = length) }
         run.start(long)
+        run.pausedAt(20_000)
         length = long.durationMs
         read(run, disk)
         assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
