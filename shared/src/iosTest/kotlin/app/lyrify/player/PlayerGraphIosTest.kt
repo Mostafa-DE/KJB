@@ -456,7 +456,7 @@ class PlayerGraphIosTest {
             assertTrue(mainUntil(turns = 0) { clockAsked || !transport.value.playing }, "no tick")
             assertTrue(transport.value.playing, "told a stop before the sound")
             // The start may be more than a second old by the real clock: no tick comes before this sound.
-            output.render(4)
+            this@PlayerGraphIosTest.output.render(4)
         } finally {
             stillAt = null
         }
