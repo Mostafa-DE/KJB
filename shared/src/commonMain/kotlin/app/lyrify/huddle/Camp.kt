@@ -1899,7 +1899,7 @@ class Camp(
     private data class SongAsk(val friendId: String, val hash: String, val stay: Long)
 
     /** The newest send for each ask, and the asks whose file went ([sendFile]). Under [lock]. */
-    private val sends = HashMap<SongAsk, Job>()
+    private val askSends = HashMap<SongAsk, Job>()
     private val went = HashSet<SongAsk>()
 
     /** A member's own additions by hash; songs added that the host waits for. */
@@ -4523,7 +4523,7 @@ class Camp(
             val state = v.state?.takeIf { !it.ended } ?: return
             val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
             val ask = stay?.let { SongAsk(friendId, hash, it) }
-            if (sends[ask]?.isActive == true) return
+            if (askSends[ask]?.isActive == true) return
             val again = ask in went
             fileSends.removeAll { it.isCompleted }
             fileSends += scope.launch {
@@ -4535,7 +4535,7 @@ class Camp(
                     if (again) files.cardAgain(copy, friendId, campId)
                     else if (files.send(copy, listOf(friendId), campId) && ask != null) lock.withLock { went += ask }
                 }
-            }.also { if (ask != null) sends[ask] = it }
+            }.also { if (ask != null) askSends[ask] = it }
         }
     }
 
@@ -5357,7 +5357,7 @@ class Camp(
         looked.clear()
         // Never the one before, also when it comes at once after a leave.
         stay = maxOf(nowMs(), stay + 1)
-        sends.clear()
+        askSends.clear()
         went.clear()
         mine.clear()
         adds.clear()
