@@ -67,7 +67,7 @@ import kotlin.time.Clock
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiddenFromObjC
-class IosPlayerGraph internal constructor(
+class IosPlayerGraph(
     private val library: StateFlow<LibraryState>,
     /** Today's file of a library's song (FolderSource.fileOf). */
     private val fileOf: (SongRef) -> Path?,
