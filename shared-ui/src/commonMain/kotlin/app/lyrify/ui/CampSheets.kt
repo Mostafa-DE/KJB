@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -992,7 +993,7 @@ fun CampQueueSheet(
             null
         },
     ) {
-        LazyColumn(Modifier.weight(1f, fill = false), state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(Modifier.weight(1f, fill = false), state = list, contentPadding = PaddingValues(bottom = if (toasts) toastRoom() - SHEET_END else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item { Text(stringResource(Res.string.camp_queue_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() }) }
             item { Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) }
             // Keyed by the song in the host's queue, so a held row keeps its handle's drag as it passes others.
@@ -1255,6 +1256,7 @@ fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampF
 fun AskAnswerSheet(title: String, line: String, no: String, yes: String, yesIcon: Int, onNo: () -> Unit, onYes: () -> Unit, extra: String? = null, onExtra: () -> Unit = {}, closed: Boolean = false) {
     LyrifySheet(
         onDismiss = onNo,
+        room = false,
         footer = {
             if (closed) {
                 LyrifyButton(stringResource(Res.string.insights_close), onClick = onNo, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY)

@@ -2,12 +2,22 @@ package app.lyrify.player
 
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
+import app.lyrify.books.BookPlace
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStorage
+import app.lyrify.books.BookStore
+import app.lyrify.books.bookSource
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
+import app.lyrify.settings.PlaybackSettings
+import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import okio.FileSystem
@@ -29,10 +39,13 @@ import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
 import platform.AVFAudio.AVAudioSessionMediaServicesWereResetNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOverride
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonUnknown
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
+import platform.Foundation.NSThread
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
@@ -58,6 +71,19 @@ class PlayerGraphIosTest {
     private var following = false
     private val liveCamp = MutableStateFlow<String?>(null)
     private val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+    private val settings = MutableStateFlow(Settings())
+    private val scope = CoroutineScope(Dispatchers.Main.immediate)
+    private var keptBooks = BookState()
+    private val books by lazy {
+        BookStore(
+            object : BookStorage {
+                override suspend fun load() = if (locked) throw IOException("not permitted") else keptBooks
+
+                override suspend fun save(state: BookState) = true
+            },
+            scope,
+        )
+    }
 
     /** The player is made with KJB in front. */
     private var front = true
@@ -66,8 +92,20 @@ class PlayerGraphIosTest {
     private val asked = mutableListOf<String>()
     private var expired: () -> Unit = {}
 
-    /** The phone as before its first unlock: no file of the queues can be read. */
+    /** The phone as before its first unlock: no file of the queues, the songs or the books can be read. */
     private var locked = false
+
+    /** The output the session tells. */
+    private var route = OutputKey(OutputKind.WIRED)
+
+    /** Another app's sound, or a call's, plays. */
+    private var others = false
+
+    /** Whether each question for [route] came on the main thread. */
+    private val routeAskedOnMain = mutableListOf<Boolean>()
+
+    /** Whether each task began on the main thread. */
+    private val tasksOnMain = mutableListOf<Boolean>()
 
     /** Whether the graph's dones reach the engine. */
     private var dones = true
@@ -78,13 +116,18 @@ class PlayerGraphIosTest {
 
     /** When the engine looked at the graph's renders: each tick does, a few times at once. */
     private val looks = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
+    private lateinit var nodes: NodeGraph
+
+    /** Where the graph's clock stands still, and whether the engine asked it since: only a start and a tick with no sound yet do. */
+    private var stillAt: Long? = null
+    private var clockAsked = false
 
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else fixture(it) }
 
     private inner class FakePhone : Phone {
-        override val output = OutputKey(OutputKind.WIRED)
+        override val output: OutputKey get() = route.also { routeAskedOnMain += NSThread.isMainThread }
         override val taskLeftMs = 30_000L
-        override val othersSound = false
+        override val othersSound: Boolean get() = others
 
         override fun activate(): Boolean = true.also { asked += "activate" }
 
@@ -93,6 +136,7 @@ class PlayerGraphIosTest {
         }
 
         override fun beginTask() {
+            tasksOnMain += NSThread.isMainThread
             asked += "task begins"
         }
 
@@ -112,6 +156,8 @@ class PlayerGraphIosTest {
         return IosPlayerGraph(
             library,
             { file(it.path) },
+            books,
+            settings,
             folder,
             object : ForwardingFileSystem(FileSystem.SYSTEM) {
                 override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
@@ -120,12 +166,14 @@ class PlayerGraphIosTest {
                 output = OfflineOutput()
                 val graph = AvNodeGraph(::file, output.engine, output::render1)
                 object : NodeGraph by graph {
+                    override val nowNs: Long get() = stillAt?.also { clockAsked = true } ?: graph.nowNs
+
                     override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame }
 
                     override fun lastRender(slot: Int): Render? = graph.lastRender(slot).also { looks += TimeSource.Monotonic.markNow() }
 
                     override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) = graph.schedule(slot, path, fromFrame) { if (dones) done() }
-                }
+                }.also { nodes = it }
             },
             { following },
             liveCamp,
@@ -159,6 +207,7 @@ class PlayerGraphIosTest {
     @AfterTest
     fun close() {
         closed()
+        scope.cancel()
         FileSystem.SYSTEM.deleteRecursively(folder)
     }
 
@@ -174,6 +223,8 @@ class PlayerGraphIosTest {
         FileSystem.SYSTEM.deleteRecursively(folder)
 
         following = true
+        // Long enough for a tick to tell it playing: two songs of 0.3 s may both be rendered before one.
+        songs = listOf(songs[0], song("Music/long-44100-1.wav"))
         val member = player()
         member.playAll()
         until("at the last song") { member.engine.index == 1 && member.playing.value }
@@ -218,6 +269,16 @@ class PlayerGraphIosTest {
         assertEquals(false, player.transport.value.playing)
     }
 
+    /** [start], then a tick with nothing rendered. The graph's clock stands still: on a slow Mac too the start has not failed. */
+    private fun IosPlayerGraph.tickedBeforeSound(start: () -> Unit) {
+        stillAt = nodes.nowNs
+        start()
+        clockAsked = false
+        assertTrue(mainUntil(turns = 0) { clockAsked || !transport.value.playing }, "no tick")
+        stillAt = null
+        assertTrue(transport.value.playing, "told a stop before the sound")
+    }
+
     @Test
     fun `a place told before its sound is out is told again once it is`() {
         songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
@@ -225,20 +286,16 @@ class PlayerGraphIosTest {
         until("the queues read") { player.core.ready.value }
         player.playAll()
         until("told it plays") { player.transport.value.playing }
-        player.seekTo(4_000)
-        assertEquals(4_000L, player.transport.value.positionMs)
-        var stopped = false
-        until("told where the sound is") {
-            stopped = stopped || !player.transport.value.playing
-            player.transport.value.positionMs > 4_000
+        player.tickedBeforeSound {
+            player.seekTo(4_000)
+            assertEquals(4_000L, player.transport.value.positionMs)
         }
-        player.next()
-        assertEquals(0L, player.transport.value.positionMs)
-        until("told where the next song's sound is") {
-            stopped = stopped || !player.transport.value.playing
-            player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 }
+        until("told where the sound is") { player.transport.value.positionMs > 4_000 }
+        player.tickedBeforeSound {
+            player.next()
+            assertEquals(0L, player.transport.value.positionMs)
         }
-        assertEquals(false, stopped, "told a stop before the sound")
+        until("told where the next song's sound is") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
     }
 
     @Test
@@ -318,6 +375,136 @@ class PlayerGraphIosTest {
         assertEquals(1, player.engine.index)
         player.previous()
         assertEquals(1, player.engine.index)
+    }
+
+    @Test
+    fun `a speed set is the sound's and the screens hear it with the song's length`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues and the extras read") { player.core.ready.value && player.extras.ready.value }
+        player.extras.change { it.withSpeed(null) { Speed(1.5f) } }
+        player.playAll()
+        until("told it plays") { player.playing.value }
+        assertEquals(1.5f to 8_100L, player.transport.value.let { it.speed to it.durationMs })
+        until("parked") { !player.engine.playWhenReady }
+        output.render(12)
+        assertEquals(388_800 / 1.5, output.span.count().toDouble(), 3_000.0, output.heard())
+    }
+
+    @Test
+    fun `the sleep timer's last song ends and the next one waits at its start`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.extras.sleep.value = sleepAfter(1)
+        player.playAll()
+        until("asleep") { player.extras.sleep.value == null }
+        assertEquals(Triple(false, 1, 0L), Triple(player.engine.playWhenReady, player.engine.index, player.engine.positionMs))
+        assertEquals(PausedBy.USER, player.states.pausedFor)
+    }
+
+    @Test
+    fun `a pause in the sleep timer's fade holds the volume and the screens keep the song's length`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.extras.sleep.value = sleepAfter(1)
+        player.playAll()
+        until("fading") { player.playing.value && player.engine.volume < 0.2f }
+        val faded = player.engine.volume
+        player.setPlayWhenReady(false)
+        pump()
+        val held = player.engine.volume
+        assertTrue(held > 0f && held <= faded, "paused at $faded, now $held")
+        pump()
+        assertEquals(held, player.engine.volume)
+        assertEquals(8_100L, player.transport.value.durationMs)
+        assertEquals(PausedBy.USER, player.states.pausedFor)
+        player.setPlayWhenReady(true)
+        var loudest = player.engine.volume
+        until("playing again") {
+            loudest = maxOf(loudest, player.engine.volume)
+            player.playing.value
+        }
+        assertTrue(loudest <= held, "paused at $held, back at $loudest")
+        assertEquals(8_100L, player.transport.value.durationMs)
+    }
+
+    @Test
+    fun `a sleep timer ends as the player closes`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.extras.sleep.value = sleepAfter(5)
+        pump(100.milliseconds)
+        assertNotNull(player.extras.sleep.value)
+        closed()
+        assertEquals(null, player.extras.sleep.value)
+    }
+
+    @Test
+    fun `a timer by songs ends when the song playing leaves the queue with none after it`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 1, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        player.extras.sleep.value = sleepAfter(5)
+        player.setPlayWhenReady(true)
+        player.core.change { it.removeUids(it.currentId!!, listOf(player.uids()[1])) }
+        until("the timer over") { player.extras.sleep.value == null }
+        assertEquals(false, player.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a song left past five seconds goes on from there where the settings remember every song`() {
+        settings.value = Settings(playback = PlaybackSettings(rememberPlace = RememberPlace.ALL_SONGS))
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues and the extras read") { player.core.ready.value && player.extras.ready.value }
+        player.playAll()
+        until("past 5 s") { player.playing.value && player.engine.positionMs > 5_200 }
+        player.setPlayWhenReady(false)
+        val at = player.engine.positionMs
+        assertEquals(at, player.extras.state.value.places[songs[0].path])
+        player.next()
+        assertEquals(1 to 0L, player.engine.index to player.engine.positionMs)
+        player.previous()
+        assertEquals(player.uids()[0] to at, player.transport.value.let { it.uid to it.positionMs })
+    }
+
+    @Test
+    fun `a book plays at its own speed and a pause keeps its place`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Audiobooks/Quiet Orchard/$it", album = "Quiet Orchard") }
+        val player = player()
+        until("the queues and the books read") { player.core.ready.value && books.ready.value }
+        val book = (library.value as LibraryState.Ready).library.books.single()
+        books.change { it.withSpeed(book, Speed(1.25f)) }
+        player.core.switch(Move.START) { it.play(book.parts.map { part -> part.ref }, 1, bookSource(book), 1) }
+        until("loaded") { player.engine.loaded.size == 2 }
+        player.setPlayWhenReady(true)
+        until("past 1 s") { player.playing.value && player.engine.positionMs > 1_000 }
+        assertEquals(1.25f, player.transport.value.speed)
+        player.setPlayWhenReady(false)
+        assertEquals(BookPlace(1, player.engine.positionMs), books.state.value.placeOf(book))
+    }
+
+    @Test
+    fun `a book started before the first unlock goes to its kept place after it also past a part that cannot be played`() {
+        songs = listOf("gone.wav", "long-44100-1.wav", "long-48000-2.wav").map { song("Audiobooks/Quiet Orchard/$it", album = "Quiet Orchard") }
+        val book = Library.of(songs, Settings()).books.single()
+        keptBooks = keptBooks.withPlace(book, BookPlace(2, 4_000), 1)
+        locked = true
+        val player = player()
+        until("the queues and the books shown empty") { player.core.ready.value && books.ready.value }
+        player.core.switch(Move.START) { it.play(book.parts.map { part -> part.ref }, 0, bookSource(book), 1) }
+        until("loaded") { player.engine.loaded.size == 3 }
+        player.setPlayWhenReady(true)
+        until("past the first part") { player.playing.value && player.engine.index == 1 }
+        player.setPlayWhenReady(false)
+
+        locked = false
+        until("in the kept part") { player.engine.index == 2 }
+        assertEquals(4_000L, player.engine.positionMs)
+        assertEquals(false, player.engine.playWhenReady)
     }
 
     @Test
@@ -603,10 +790,12 @@ class PlayerGraphIosTest {
     @Test
     fun `headphones out told on a thread of iOS's own pauses and so does an interruption that tells it`() {
         val player = playingPast(1_000)
+        routeAskedOnMain.clear()
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
             post(AVAudioSessionRouteChangeNotification, AVAudioSessionRouteChangeReasonKey to AVAudioSessionRouteChangeReasonOldDeviceUnavailable)
         }
         until("paused") { !player.engine.playWhenReady }
+        assertEquals(listOf(true), routeAskedOnMain, "headphones out handled off the main thread")
         assertEquals(PausedBy.USER, player.states.pausedFor)
 
         player.setPlayWhenReady(true)
@@ -636,9 +825,9 @@ class PlayerGraphIosTest {
     }
 
     /** The waits between ticks, the shortest first; what is a few ms apart is one tick's. A slow Mac only makes them longer. */
-    private fun waits(): List<Duration> = looks.zipWithNext { one, next -> next - one }.filter { it > 20.milliseconds }.sorted()
+    private fun waits(marks: List<TimeSource.Monotonic.ValueTimeMark> = looks): List<Duration> = marks.zipWithNext { one, next -> next - one }.filter { it > 20.milliseconds }.sorted()
 
-    private fun betweenTicks(): Duration = assertNotNull(waits().let { it.getOrNull(it.size / 2) }, "no ticks")
+    private fun betweenTicks(marks: List<TimeSource.Monotonic.ValueTimeMark> = looks): Duration = assertNotNull(waits(marks).let { it.getOrNull(it.size / 2) }, "no ticks")
 
     @Test
     fun `a Play that gives no sound yet is ticked fast for its first second and then four times a second`() {
@@ -649,13 +838,38 @@ class PlayerGraphIosTest {
         // Nothing is rendered from here on.
         player.setPlayWhenReady(true)
         looks.clear()
-        // The first second is counted in ticks, 20 of them however slow the Mac; the shortest of ten waits is the least late.
-        assertTrue(mainUntil(turns = 0) { waits().size >= 10 }, "ticked ${waits().size} times")
-        assertTrue(waits().first() < 200.milliseconds, "a tick each ${waits()} at first")
+        // Waits of 50 ms on the same main queue: what a slow Mac adds to the ticks', it adds to these.
+        val beside = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
+        CoroutineScope(Dispatchers.Main).launch {
+            repeat(11) {
+                beside += TimeSource.Monotonic.markNow()
+                delay(50)
+            }
+        }
+        // The first second is counted in ticks, 20 of them however slow the Mac.
+        assertTrue(mainUntil(turns = 0) { waits().size >= 10 && waits(beside).size >= 10 }, "ticked ${waits().size} times")
+        assertTrue(betweenTicks() < betweenTicks(beside) + 100.milliseconds, "a tick each ${waits()} at first, 50 ms beside them took ${waits(beside)}")
         mainUntil(within = 2.seconds, turns = 0) { false }
         looks.clear()
         mainUntil(within = 2.seconds, turns = 0) { false }
         assertTrue(betweenTicks() > 200.milliseconds, "a tick each ${betweenTicks()} later")
+    }
+
+    @Test
+    fun `a song that falls back to the speaker for a reason nobody chose pauses and one sent there plays on`() {
+        val player = playingPast(1_000)
+        for ((reason, playsOn) in listOf(AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory to false, AVAudioSessionRouteChangeReasonUnknown to false, null to false, AVAudioSessionRouteChangeReasonOverride to true)) {
+            route = OutputKey(OutputKind.WIRED)
+            player.setPlayWhenReady(true)
+            until("playing") { player.playing.value }
+            route = OutputKey.SPEAKER
+            post(AVAudioSessionRouteChangeNotification, *listOfNotNull(reason?.let { AVAudioSessionRouteChangeReasonKey to it }).toTypedArray())
+            output.engine.stop()
+            post(AVAudioEngineConfigurationChangeNotification)
+            until("settled after reason $reason") { !player.engine.playWhenReady || output.engine.running }
+            assertEquals(playsOn to playsOn, player.engine.playWhenReady to output.engine.running, "reason $reason")
+            if (!playsOn) assertEquals(PausedBy.USER, player.states.pausedFor, "reason $reason")
+        }
     }
 
     @Test
@@ -675,6 +889,56 @@ class PlayerGraphIosTest {
         post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to 0uL)
         until("paused") { !player.engine.playWhenReady }
         assertEquals(PausedBy.PHONE, player.states.pausedFor)
+    }
+
+    @Test
+    fun `a call's end told just before the front is heard before it`() {
+        val player = playingPast(1_000)
+        for (heard in listOf(true, false)) {
+            post(UIApplicationDidEnterBackgroundNotification)
+            post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
+            if (heard) until("held") { player.states.suppressed }
+            post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+            post(UIApplicationWillEnterForegroundNotification)
+            // With nothing run in between: the front alone, or the call's start alone before it, would have paused it.
+            assertEquals(false to true, player.states.suppressed to player.engine.playWhenReady, "the call's start heard before: $heard")
+        }
+    }
+
+    @Test
+    fun `a Camp plays in KJB opened right after a call's end with no leave or a services reset`() {
+        val camp = object : CampHold {
+            override val holds = true
+            override val spareMs = PhoneStates.TASK_SPARE_MS
+
+            override fun front(on: Boolean) = Unit
+
+            override fun start() = true
+
+            override fun stop() = Unit
+
+            override suspend fun callOutlived() = Unit
+        }
+        for (reset in listOf(false, true)) {
+            val scope = MainScope()
+            val states = PhoneStates(SlotEngine(SlotEngineTest.FakeNodeGraph(), object : SlotListener {}), FakePhone(), scope, player = {}, rebuild = {}, refused = {}, nowMs = { 0 }, log = {}, camp = camp)
+            val notices = phoneNotices(states) {}
+            post(UIApplicationDidEnterBackgroundNotification)
+            if (reset) {
+                post(AVAudioSessionMediaServicesWereResetNotification)
+            } else {
+                others = true
+                post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
+                pump()
+                post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to 0uL)
+            }
+            post(UIApplicationWillEnterForegroundNotification)
+            pump()
+            others = false
+            assertTrue(states.campPlay(), "services reset: $reset")
+            notices.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
+            scope.cancel()
+        }
     }
 
     @Test
@@ -727,6 +991,17 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `the front lost told on another thread reaches the player on the main one`() {
+        val player = playingPast(1_000)
+        player.setPlayWhenReady(false)
+        asked.clear()
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { post(UIApplicationDidEnterBackgroundNotification) }
+        until("given back") { "task ends" in asked }
+        assertEquals(listOf(true), tasksOnMain, "the front handled off the main thread")
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+    }
+
+    @Test
     fun `a queue that ends in the background gives the session back and so does one with no song to read`() {
         front = false
         val player = player()
@@ -756,6 +1031,34 @@ class PlayerGraphIosTest {
         expired()
         assertEquals(PausedBy.PHONE to false, player.states.pausedFor to player.engine.playWhenReady)
         assertEquals("task ends", asked.last())
+    }
+
+    @Test
+    fun `a Play before the library is read plays the stored queue once it is also with KJB left meanwhile or before`() {
+        // Long enough for a tick to tell it playing, as above.
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val first = player()
+        first.playAll()
+        first.setPlayWhenReady(false)
+        until("the queue stored") { FileSystem.SYSTEM.exists(folder / "queues.json") }
+        closed()
+
+        for ((inFront, waiting) in listOf(true to listOf("task begins", "deactivate, engine running false"), false to listOf("task begins"))) {
+            front = inFront
+            asked.clear()
+            val player = player(read = false)
+            until("the queues read") { player.core.ready.value }
+            player.setPlayWhenReady(true)
+            if (inFront) post(UIApplicationDidEnterBackgroundNotification)
+            pump()
+            assertEquals(waiting, asked)
+            assertEquals(false, player.engine.playWhenReady)
+            library.value = LibraryState.Ready(Library.of(songs, Settings()))
+            until("playing") { player.playing.value }
+            assertEquals(songs.size, player.engine.loaded.size)
+            assertEquals(waiting + listOf("activate", "task ends"), asked)
+            closed()
+        }
     }
 
     @Test

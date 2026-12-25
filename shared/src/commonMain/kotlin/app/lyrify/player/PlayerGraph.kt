@@ -220,7 +220,7 @@ class PlayerCore(
                 _book.value = book
                 _repeat.value = repeat
             }
-            // A change that waited for the queues lands before [keep] runs: it is told what the file holds.
+            // A change that waited for the queues may land before [keep] begins: told what the file holds, it stores that change too.
             val kept = _book.value
             _ready.value = true
             if (stored) launch { keep(kept) } else if (failure is IOException) readLater()

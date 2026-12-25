@@ -76,6 +76,12 @@ expect fun newCollator(): Collator
 internal expect fun syncFile(path: Path)
 
 /**
+ * [path]'s bytes; null only when nothing is there, and an IOException for anything else, such as a folder out of reach.
+ * Okio alone cannot tell the two apart on Android: its source throws FileNotFoundException and its metadata is null for both.
+ */
+internal expect fun readIfThere(path: Path): ByteArray?
+
+/**
  * Nanoseconds on the clock that counts the phone's sleep too, as SystemClock.elapsedRealtimeNanos: Huddle's clock samples
  * (design.md state table F-23). Compared only by deltas, never with the awake clock.
  */
@@ -107,6 +113,15 @@ internal fun String.cutMatches(pattern: Regex, with: String = ""): String {
         append(whole, at, whole.length)
     }
 }
+
+/** Whether [codePoint] is a letter or a decimal digit (general categories L and Nd), as Character.isLetterOrDigit(int). */
+expect fun isLetterOrDigitCodePoint(codePoint: Int): Boolean
+
+/** Whether [codePoint] is a mark or an invisible format character (general categories M and Cf). */
+expect fun isMarkOrFormatCodePoint(codePoint: Int): Boolean
+
+/** [codePoint]'s simple lower case, one code point in and one out, as Character.toLowerCase(int). */
+expect fun lowerCodePoint(codePoint: Int): Int
 
 /** [codePoint]'s simple upper case, one code point in and one out, as Character.toUpperCase(int): "ß" stays "ß". */
 expect fun upperCodePoint(codePoint: Int): Int

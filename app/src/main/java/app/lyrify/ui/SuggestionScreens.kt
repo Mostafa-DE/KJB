@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -108,6 +107,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toJavaDayOfWeek
 import kotlinx.datetime.toJavaLocalDate
 import kotlinx.datetime.toKotlinDayOfWeek
+import org.jetbrains.compose.resources.stringResource
 
 // Suggestions' pages (SG1, the approved mockup suggest/preview-suggestions-v2.html): For you (the Library card, its page
 // and the Insights section), More like this, Settings > Suggestions, Never suggest and Suggestions health. The mark, the
@@ -178,6 +178,36 @@ internal fun rememberOnRepeat(library: Library?): OnRepeat? {
         value = repeat.copy(songs = repeat.songs.mapNotNull { played -> shown.resolver.find(played.song)?.takeIf(shown::shows)?.let { played.copy(song = it.ref) } })
     }.value
 }
+
+/** The line under Weekly mix in Playlists: its songs and the day it was made, or when the first one comes. */
+@Composable
+internal fun weeklyLine(weekly: WeeklyMix?): String =
+    when (weekly) {
+        is WeeklyMix.Made -> listOf(
+            pluralStringResource(R.plurals.lib_songs, weekly.picks.size, weekly.picks.size),
+            DateUtils.formatDateTime(LocalContext.current, weekly.made.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
+        ).joinToString(" · ")
+        is WeeklyMix.Waiting -> stringResource(R.string.suggest_weekly_first, weekdayText(weekly.next))
+        null -> ""
+    }
+
+/** The line under On Repeat in Playlists: its songs, or how many it has so far. */
+@Composable
+internal fun onRepeatLine(repeat: OnRepeat?): String =
+    when {
+        repeat == null -> ""
+        repeat.ready -> listOf(pluralStringResource(R.plurals.lib_songs, repeat.songs.size, repeat.songs.size), stringResource(R.string.suggest_last_30_days)).joinToString(" · ")
+        repeat.played -> pluralStringResource(R.plurals.suggest_so_far, repeat.songs.size, repeat.songs.size)
+        else -> stringResource(R.string.suggest_on_repeat_none_title)
+    }
+
+/** Favourites' card in Built for you, at the top of Songs: how many favourite songs ("120 songs", or "None yet"), and the page it opens. */
+data class FavouritesRow(val line: ToolLine, val page: Page)
+
+fun favouritesRow(songs: Int): FavouritesRow = FavouritesRow(
+    if (songs > 0) ToolLine.Count(R.plurals.lib_songs, songs) else ToolLine.Text(R.string.lib_none_yet),
+    Page.BuiltIn(BuiltInList.FAVOURITES),
+)
 
 /** [day]'s weekday in the phone's language: "Monday". */
 @Composable
@@ -759,14 +789,6 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
     }
 }
 
-/** An album's or an artist's More like this, beside its page's own buttons (the mockup's version 1 button, kept). */
-@Composable
-internal fun MoreLikeButton(onClick: () -> Unit) {
-    Box(Modifier.padding(horizontal = ScreenPadding, vertical = 4.dp)) {
-        LyrifyButton(stringResource(R.string.suggest_more_like), onClick, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_explore, compact = true)
-    }
-}
-
 // Settings
 
 /**
@@ -774,10 +796,9 @@ internal fun MoreLikeButton(onClick: () -> Unit) {
  * mix (on or off, its day and its notification, KJB 4.2), the sound analysis's progress with its Pause switch (KJB
  * 4.2), the never list and Suggestions health.
  */
-internal fun LazyListScope.suggestionSettings(sections: SettingsSections, onOpen: (Page) -> Unit) {
-    item(key = SettingsSection.SUGGESTIONS.name, contentType = "section") {
-        SettingsSectionCard(SettingsSection.SUGGESTIONS, sections) { SuggestionSettingsRows(onOpen) }
-    }
+@Composable
+internal fun SuggestionsSection(sections: SettingsSections, onOpen: (Page) -> Unit) {
+    SettingsSectionCard(SettingsSection.SUGGESTIONS, sections) { SuggestionSettingsRows(onOpen) }
 }
 
 @Composable

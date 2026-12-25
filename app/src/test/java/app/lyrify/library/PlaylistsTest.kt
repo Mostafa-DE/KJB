@@ -1,15 +1,25 @@
 package app.lyrify.library
 
+import androidx.datastore.core.CorruptionException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import okio.FileHandle
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
+import okio.Path
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -320,6 +330,22 @@ class PlaylistsTest {
     }
 
     @Test
+    fun `lists open while the file cannot be read show what it holds once it can`() = runBlocking {
+        val kept = PlaylistsState(listOf(roadTrip), favouriteSongs = listOf(bell))
+        // A folder in the file's place cannot be read as one.
+        val file = File(folder.root, "playlists.json").apply { mkdir() }
+        val shown = withTimeoutOrNull(10_000) {
+            repository(file).state.onEach {
+                if (file.isDirectory) {
+                    file.delete()
+                    file.writeText(PlaylistsJson.encode(kept))
+                }
+            }.take(2).toList()
+        }
+        assertEquals(listOf(PlaylistsState.UNREADABLE, kept), shown)
+    }
+
+    @Test
     fun `a file that is not playlists is kept aside before the store starts over`() = runBlocking {
         val file = File(folder.root, "playlists.json").apply { writeText("{ not playlists") }
         val store = repository(file)
@@ -330,6 +356,41 @@ class PlaylistsTest {
         assertArrayEquals("{ not playlists".toByteArray(), kept.single().readBytes())
         assertNotNull(store.create("Road trip"))
         assertFalse(logs.toString(), logs.any { "not playlists" in it })
+    }
+
+    @Test
+    fun `a copy of an unreadable file that the full disk cuts short is removed again, and the next try makes it whole`() = runBlocking {
+        var full = true
+        val disk = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
+                super.openReadWrite(file, mustCreate, mustExist).let { if (full && file.name.startsWith("playlists-corrupt-")) Full(it) else it }
+        }
+        var now = NOW
+        val serializer = PlaylistsSerializer(backupDir, clock = { now++ }, log = {}, fileSystem = disk)
+        val copies = { backupDir.listFiles().orEmpty().filter { it.name.startsWith("playlists-corrupt-") } }
+
+        repeat(3) {
+            val failed = runCatching { serializer.readFrom("{ not playlists".byteInputStream()) }.exceptionOrNull()
+            assertTrue("$failed", failed is IOException && failed !is CorruptionException)
+        }
+        assertEquals(emptyList<File>(), copies())
+
+        full = false
+        assertTrue(runCatching { serializer.readFrom("{ not playlists".byteInputStream()) }.exceptionOrNull() is CorruptionException)
+        assertEquals("{ not playlists", copies().single().readText())
+    }
+
+    /** [file] on a disk that takes its first 4 bytes. */
+    private class Full(private val file: FileHandle) : FileHandle(true) {
+        override fun protectedWrite(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) {
+            file.write(fileOffset, array, arrayOffset, 4)
+            throw IOException("no space left")
+        }
+        override fun protectedRead(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int): Int = file.read(fileOffset, array, arrayOffset, byteCount)
+        override fun protectedFlush() = file.flush()
+        override fun protectedResize(size: Long) = file.resize(size)
+        override fun protectedSize(): Long = file.size()
+        override fun protectedClose() = file.close()
     }
 
     @Test

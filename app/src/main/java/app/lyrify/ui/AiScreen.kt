@@ -870,6 +870,7 @@ private fun AiDownloadSheet(models: ModelState, paused: Boolean, stopping: Boole
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
+        room = false,
         footer = if (onDisk(models) <= 0) {
             null
         } else {
@@ -917,6 +918,7 @@ fun RunLogSheet(text: String, onDismiss: () -> Unit) {
         spacing = 12.dp,
         // Opens at the end: the latest lines.
         scroll = rememberScrollState(Int.MAX_VALUE),
+        room = false,
         footer = { LyrifyButton(stringResource(R.string.ai_log_close), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) },
     ) {
         Text(stringResource(R.string.ai_log_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })

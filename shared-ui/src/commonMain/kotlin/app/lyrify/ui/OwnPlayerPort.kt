@@ -6,6 +6,7 @@ import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
 import app.lyrify.books.resumeIntoBook
 import app.lyrify.books.switchAsBook
+import app.lyrify.books.toBookmark
 import app.lyrify.books.toChapter
 import app.lyrify.huddle.CampView
 import app.lyrify.library.Library
@@ -36,6 +37,7 @@ import app.lyrify.player.onLiveCamp
 import app.lyrify.player.pickedSource
 import app.lyrify.player.playerUi
 import app.lyrify.player.seekTarget
+import app.lyrify.player.toSpot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -177,9 +179,22 @@ abstract class OwnPlayerPort(
         play()
     }
 
-    override fun markAlone(song: SongRef, positionMs: Long) = orCamp(picked(), { listOf(song) }) {
+    override fun jumpTo(song: SongRef, positionMs: Long) {
+        val library = library.value
+        val music = library?.bookOf(song.path) == null
+        if (music && ui.value?.path() == song.path) {
+            seekTo(positionMs)
+            return play()
+        }
+        if (music && campCopy(camp(), core.book.value.current, playing = true)) {
+            return orCamp(picked(), { listOf(song) }) {
+                extras().jumpingTo = song.path
+                playFrom(listOf(song), 0, positionMs, picked())
+            }
+        }
         extras().jumpingTo = song.path
-        playFrom(listOf(song), 0, positionMs, picked())
+        library?.bookOf(song.path)?.let(bookStore::chose)
+        if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, picked(), core.now()) }) play()
     }
 
     override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) = orCamp(source, { listOf(song) }) {
@@ -271,6 +286,7 @@ abstract class OwnPlayerPort(
     }
 
     override fun toChapter(book: BookNow, index: Int) {
+        bookStore.chose(book.book)
         core.switch { it.toChapter(book, index, library(), core.now()) }
         play()
     }

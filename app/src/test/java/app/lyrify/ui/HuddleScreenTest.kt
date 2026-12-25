@@ -3,7 +3,6 @@ package app.lyrify.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.luminance
-import app.lyrify.R
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
@@ -24,6 +23,8 @@ import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.song
 import app.lyrify.settings.LibraryTab
 import app.lyrify.uiSources
+import org.jetbrains.compose.resources.PluralStringResource
+import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,17 +50,19 @@ class HuddleScreenTest {
 
     @Test
     fun `Tools says what Huddle is for, then who waits, then how many friends with the cards not opened as the badge`() {
-        assertEquals(EntryRow(ToolLine.Text(R.string.huddle_tool_none), null), huddleEntry(HuddleState(), emptyList()))
+        val strings = sharedResources<StringResource>("getAllStringResources")
+        val countedFriends = sharedResources<PluralStringResource>("getAllPluralStringResources").getValue("huddle_friends")
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList()))
         val waiting = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))
-        assertEquals(EntryRow(ToolLine.Text(R.string.huddle_tool_waiting), null), huddleEntry(waiting, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList()))
         // A friend request in a Camp is not an invite waiting on the Huddle page.
         val requested = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1, forSelf = "Auk".padEnd(22, '0'), campId = "camp-1")))
-        assertEquals(EntryRow(ToolLine.Text(R.string.huddle_tool_none), null), huddleEntry(requested, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(requested, emptyList()))
         val friends = HuddleState(friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper")))
         // Changed on purpose: the cards come from the history (Huddle.inbox), not huddle.json.
         val inbox = listOf(Received("m1", "f1", 3, card), Received("m2", "f2", 2, card, opened = true), Received("m3", "gone", 1, card))
-        assertEquals(EntryRow(ToolLine.Count(R.plurals.huddle_friends, 2), 1), huddleEntry(friends, inbox))
-        assertEquals("cards left in huddle.json from before count no more", EntryRow(ToolLine.Count(R.plurals.huddle_friends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList()))
+        assertEquals(EntryRow(EntryLine.Count(countedFriends, 2), 1), huddleEntry(friends, inbox))
+        assertEquals("cards left in huddle.json from before count no more", EntryRow(EntryLine.Count(countedFriends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList()))
     }
 
     @Test
@@ -97,11 +100,11 @@ class HuddleScreenTest {
         assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("SourceKind.HUDDLE -> return context.getString(R.string.huddle_from, source.name)"))
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("SourceKind.HUDDLE -> stringResource(Res.string.huddle_from, source.name)"))
         // The player's own line is "From <name>" already: the friend's name goes in it as it is.
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("val queueName = ui.queue.name ?: ui.queue.source.name.takeIf { ui.queue.source.kind == SourceKind.HUDDLE } ?: sourceLabel("))
-        assertTrue(player.contains("fromLine(stringResource(R.string.player_from, name), bold,"))
+        assertTrue(player.contains("fromLine(stringResource(Res.string.player_from, name), bold,"))
         assertTrue("""<string name="huddle_from">From %1${'$'}s</string>""" in File("src/main/res/values/strings_huddle.xml").readText())
-        assertTrue("""<string name="player_from">From %1${'$'}s</string>""" in File("src/main/res/values/strings_player.xml").readText())
+        assertTrue("""<string name="player_from">From %1${'$'}s</string>""" in File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText())
     }
 
     @Test
@@ -317,12 +320,11 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `Play along moves the player to the friend's place even when their song's queue plays already, and Join and play is for a song`() {
+    fun `Play along is gone from a friend's sheet, and an invite's card keeps one ticket`() {
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText()
         // Changed on purpose (fx13): Play along is gone, Camp plays along.
         assertFalse(sheets.contains("playAlongMs(play, System.currentTimeMillis())"))
         val invite = uiSources().single { it.name == "HuddleInvite.kt" }.readText()
-        assertTrue(invite.contains("if (card?.kind == CardKind.SONG && found is Match.Found) {"))
         assertTrue(invite.contains("val ticket = rememberSaveable { Uuid.random().toString() }"))
         assertTrue(invite.contains("huddle.ticketLink(ticket, card)"))
     }
@@ -354,9 +356,9 @@ class HuddleScreenTest {
         // (LibraryHead); an invite alone is no friend. LibrarySmoothnessTest draws the row with a friend.
         val everywhere = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText()
         assertEquals(2, Regex(Regex.escape("if (tab == head.opensOn && head.friends) item(key = \"huddle\"")).findAll(everywhere).count())
-        assertTrue(File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap?.toKotlinYearMonth(), state.value?.friends.orEmpty().isNotEmpty(), state, inbox)"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap?.value?.month, state.value?.friends.orEmpty().isNotEmpty(), state, inbox)"))
         // Each tab's list has it at its top, right under the month's recap card when that shows (in1's first row).
-        val lines = (File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText() + File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()).lines()
+        val lines = uiSources().filter { it.name in setOf("LibraryScreen.kt", "LibraryTabs.kt", "BooksScreen.kt") }.flatMap { it.readLines() }
         LibraryTab.entries.forEach { tab ->
             val row = lines.indexOfFirst { "huddleFriends(LibraryTab.$tab, head)" in it }
             assertTrue("$tab has the row", row > 0)
@@ -475,7 +477,7 @@ class HuddleScreenTest {
     @Test
     fun `Settings' Wi-Fi only says it is for songs friends send, and a Camp plays on any network`() {
         // The lead's ruling (2026-11-26, a2's open finding): Wi-Fi only holds back background downloads; a Camp streams.
-        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         assertTrue("""<string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi. A Camp plays on any network</string>""" in strings)
         assertTrue("""<string name="set_huddle_wifi_off">Songs friends send come on any network</string>""" in strings)
     }
@@ -693,9 +695,11 @@ class HuddleScreenTest {
         assertEquals(Have.MAYBE, haveOf(Match.Maybe(mine), null, FileStage.RECEIVING))
         // The card opened tells its file's words on the chip, once, and a card alone keeps Get <name>'s copy.
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText().also { assertTrue("private fun ReceivedSheet(", "private fun ReceivedSheet(" in it) }.substringAfter("private fun ReceivedSheet(").also { assertTrue("return\n    }\n    LyrifySheet(", "return\n    }\n    LyrifySheet(" in it) }.substringBefore("return\n    }\n    LyrifySheet(")
-        assertTrue(sheet.contains("file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })"))
+        // Changed on purpose (U2h-c): the stage shown, which is a failed one for a file the iPhone can't play; on Android it is the file's own.
+        assertTrue(sheet.contains("file = arriving?.let { it.shown to copyWords(CopyState.File(it), from, wifiOnly) })"))
         // A had copy asked for again as a new file (Grok review): the chip's had is the file it shows, not the card's first.
-        assertTrue(sheet.contains("had = arriving?.had == true,"))
+        // Changed on purpose (U2h-c council r2): only a had copy this phone can play.
+        assertTrue(sheet.contains("had = arriving?.hadHere == true,"))
         assertFalse(sheet.contains("Text(copyWords(CopyState.File(arriving)"))
         // Changed on purpose (fx13): its Get <name>'s copy is the friend's song's one button, whose steps it shows.
         assertTrue(sheet.contains("answerable -> FriendSongButton(checkNotNull(friend), song, offer, copy, Modifier.fillMaxWidth())"))
@@ -703,10 +707,11 @@ class HuddleScreenTest {
         // says where their copy is, shows no chip and tells TalkBack no Not in your library meanwhile.
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText()
         // Changed on purpose (council): a postcard follows the newest file of its friend's song, as its card opened does.
-        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },"))
+        // Changed on purpose (U2h-c): the stage shown, as the opened card's above.
+        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.shown to copyWords(CopyState.File(it), name, wifiOnly) },"))
         // Changed on purpose (u6 round 3, Grok review): a song whose audio was here already has the check of In your library.
         assertTrue(parts.also { assertTrue("fun Postcard(", "fun Postcard(" in it) }.substringAfter("fun Postcard(").also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringBefore("fun KeptPostcard(").contains("HaveChip(have, Modifier.padding(top = 2.dp), some, file, had)"))
-        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.had == true,"))
+        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.hadHere == true,"))
         val plays = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText().also { assertTrue("private fun PlaysPage(", "private fun PlaysPage(" in it) }.substringAfter("private fun PlaysPage(")
         assertTrue(plays.contains("if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)"))
         assertTrue(plays.contains("Match.Missing -> stringResource(Res.string.huddle_not_found).takeIf { copy !is CopyState.File }"))
@@ -718,7 +723,8 @@ class HuddleScreenTest {
         assertTrue(sheet.contains("val mine = kept is Sent"))
         // Changed on purpose (HY2): neither shows for a past friend's card either ([answerable]).
         assertTrue(sheet.contains("val answerable = !mine && friend != null"))
-        assertTrue(sheet.contains("if (answerable) LyrifyButton(stringResource(Res.string.huddle_send_back)"))
+        // Changed on purpose (U2h-a): Send back also needs the phone's song picker (UiFeatures.sendSongs).
+        assertTrue(sheet.contains("if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back)"))
         // Changed on purpose (fx13): the text ask is gone; a friend's copy is asked for from their phone, by a friend's card.
         assertTrue(sheet.contains("answerable -> FriendSongButton("))
         assertTrue(sheet.contains("val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }"))
@@ -753,7 +759,7 @@ class HuddleScreenTest {
         assertTrue(thread.contains("MenuRow(stringResource(Res.string.huddle_delete_history), glyph(Glyph.DELETE), destructive = true"))
         assertTrue(thread.contains("ConfirmDialog("))
         assertTrue(thread.contains("huddle.deleteHistory(friendId)"))
-        assertTrue("nothing to send to a past friend", thread.contains("action = stringResource(Res.string.huddle_send_song_to, name).takeIf { past == null }"))
+        assertTrue("nothing to send to a past friend", thread.contains("action = stringResource(Res.string.huddle_send_song_to, name).takeIf { past == null && LocalUiGraph.current.features.sendSongs }"))
         // View all keeps a past friend's cards, under the name you saw them by, and shows whenever cards are kept, a past
         // friend's alone too; the row itself shows friends still here.
         assertTrue(history.also { assertTrue("private fun CardsPage(", "private fun CardsPage(" in it) }.substringAfter("private fun CardsPage(").contains("state?.past.orEmpty().associate { it.id to it.name }"))
@@ -775,7 +781,7 @@ class HuddleScreenTest {
         // Friends' songs are matched again, off the main thread, when the library is read again or a download ends: the
         // app's one matcher since fx5 (item 16).
         // Changed on purpose (fx8): and Huddle's song files, so a saved one plays from its card.
-        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("cardMatchers(LibraryGraph.repository(context).state, Downloads.state, files(context).incoming.map { it.values.toList() })"))
+        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("cardMatchers(LibraryGraph.repository(context).state, Downloads.state.map { it.items.savedCards() to it.answers }, files(context).incoming.map { it.values.toList() })"))
     }
 
     @Test
@@ -794,7 +800,7 @@ class HuddleScreenTest {
         assertTrue(history.contains("onDismiss = { asking = null },\n            onDismissButton = {"))
         assertTrue(sheets.contains("onDismiss = { asking = null },\n                onDismissButton = {"))
         // The cards look again once an answer is kept. Changed on purpose (fx8): with Huddle's saved song files too.
-        assertTrue(File("src/main/java/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, links.first, links.second, saved)"))
+        assertTrue(File("../shared/src/commonMain/kotlin/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, linked.first, linked.second, saved)"))
     }
 
     @Test

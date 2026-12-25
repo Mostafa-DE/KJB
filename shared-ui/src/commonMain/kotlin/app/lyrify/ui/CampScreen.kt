@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +98,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.playNextTo
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -652,7 +654,8 @@ fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit, onMe
     val camp = rememberCamp()
     val streaming by remember(graph) { graph.songFiles.streaming }.collectAsStateWithLifecycle()
     val incoming by remember(graph) { graph.songFiles.incoming }.collectAsStateWithLifecycle()
-    val huddle = rememberHuddleState() ?: HuddleState()
+    val loaded = rememberHuddleState()
+    val huddle = loaded ?: HuddleState()
     // Read at every draw, not only with no clock, so the pill follows the clock between sends.
     val now = rememberNow().value
     val line by camp.lines.collectAsStateWithLifecycle()
@@ -670,15 +673,22 @@ fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit, onMe
     // Never back to 1: a bubble gone and a new one in the same frame would get the old one's finished timer.
     var notes by remember { mutableIntStateOf(0) }
     val known = remember(view.campId) { HashMap<String, CampFace>() }
-    LaunchedEffect(view.state?.members, view.hostId, huddle) {
+    // Set once Huddle's state and the settings were read, a stand-in for an unreadable one too: until then a moment waits,
+    // or it would be judged by a phone with no friends and no code of its own, and with Clean words off.
+    var read by remember { mutableStateOf(false) }
+    LaunchedEffect(view.state?.members, view.hostId, loaded, settings != null) {
         (listOfNotNull(huddle.friends.firstOrNull { it.id == view.hostId }?.self, huddle.self) + view.state?.members.orEmpty().mapNotNull { it.self }).forEach { self ->
             campReactor(view, huddle, self)?.let { known[self] = it }
         }
+        if (loaded != null && settings != null) read = true
     }
     val byes = BYE_WORDS.map { stringResource(it) }
     val noteOf by rememberUpdatedState<suspend (CampMoment) -> CampNote?> { moment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, campSocial(view, huddle), { self -> campReactor(view, huddle, self) ?: known[self] }, byes) }
     LaunchedEffect(camp) {
-        camp.moments.collect { moment -> noteOf(moment)?.let { note = IndexedValue(++notes, it) } }
+        camp.moments.collect { moment ->
+            snapshotFlow { read }.first { it }
+            noteOf(moment)?.let { note = IndexedValue(++notes, it) }
+        }
     }
     CampBand(
         title = if (hosting) stringResource(Res.string.camp_yours) else stringResource(Res.string.camp_with, host),
@@ -1405,8 +1415,9 @@ fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onOpen: (Boo
  * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
  * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
- * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are read
- * before it opens: it opens on this phone's own order. Nothing for a Camp that does not react ([campReacts]).
+ * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are as a
+ * rule read before it opens: it opens on this phone's own order. Open before the settings are read, it has the default
+ * order and the clean lines until they are. Nothing for a Camp that does not react ([campReacts]).
  */
 @Composable
 fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier) {
@@ -1426,7 +1437,8 @@ fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boo
     var asked by rememberSaveable(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
     var asking by remember(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
     if (!open || !campReacts(view, huddle)) return
-    val clean = settings?.camp?.cleanWords == true
+    // Clean until the settings are read.
+    val clean = settings?.camp?.cleanWords != false
     // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More, the other
     // twelve six to a row under them, More's place left empty. Narrower only where the cover is too narrow for seven, so
     // each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.
@@ -1629,11 +1641,12 @@ fun CampfireButton(onClick: () -> Unit) {
  * ("Camp with <host> is playing", spec 2.5); while other music plays on for the Camp's song (4.3), "Getting <song> from
  * <host>" over how much of it came ([campGetting]), or "Playing your music" when nothing comes. Then the host's one banner
  * at a time (4.5, design 5.3): the asks to skip the Camp shows ([CampView.skipAsks]) first, as its song plays now, Keep
- * or Skip; else the first suggestion, Not now or Add, one answer each.
+ * or Skip; else the first suggestion, Not now or Add, one answer each. None on a phone without the Camp ([UiFeatures.camp]).
  */
 @Composable
 fun CampBars() {
     val graph = LocalUiGraph.current
+    if (!graph.features.camp) return
     val camp = rememberCamp()
     val view = rememberCampView()
     val incoming by remember(graph) { graph.songFiles.incoming }.collectAsStateWithLifecycle()
@@ -1760,17 +1773,19 @@ fun CampBar(text: String, action: String?, below: (@Composable () -> Unit)? = nu
 /**
  * The Camp's card (spec 5), at the top of Library's friends and of the Huddle page: a friend's invite ("<host> started a
  * Camp", the song, Join and Not now; Rejoin Camp after you left it), your Camp (its song, how many listen, Open the Camp),
- * or a slim row for the Camp you are in. With [start] (the Huddle page) and no Camp, "Start a Camp" for friends.
+ * or a slim row for the Camp you are in. With [start] (the Huddle page) and no Camp, "Start a Camp" for friends. None of
+ * it, an invite's Join too, on a phone without the Camp ([UiFeatures.camp]).
  */
 @Composable
 fun CampCardHost(modifier: Modifier, start: Boolean = false) {
+    val graph = LocalUiGraph.current
+    if (!graph.features.camp) return
     val camp = rememberCamp()
     val view = rememberCampView()
     val nav = LocalNavigator.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val now by rememberNow()
-    val graph = LocalUiGraph.current
     // The Camp this phone was in last, ended or left, while its recap is here (4.5, design 3.8).
     val recap by produceState<String?>(null, view.phase, view.campId) {
         value = view.campId?.takeIf { (view.phase == CampPhase.ENDED || view.phase == CampPhase.LEFT) && campRecapHere(graph.campLog, it) }
@@ -1802,7 +1817,7 @@ fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         is CampCard.In -> CampCardRow(stringResource(Res.string.camp_with, card.hostName), card.song, stringResource(Res.string.camp_open), modifier, onClick = player)
         null -> if (start) {
             Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, view.micTo.takeIf { view.phase == CampPhase.LEFT }, Modifier, onInsights = { nav.open(Page.CampRecaps) }) { nav.show(FullScreen.CampRecap(campId)) } }
+                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, view.micTo.takeIf { view.phase == CampPhase.LEFT }, Modifier, onInsights = { nav.open(Page.CampRecaps) }.takeIf { graph.features.insights }) { nav.show(FullScreen.CampRecap(campId)) } }
                 CampBandCard(stringResource(Res.string.camp_new), stringResource(Res.string.camp_start), stringResource(Res.string.camp_card_text), Modifier) {
                     LyrifyButton(stringResource(Res.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = glyph(Glyph.LOCAL_FIRE_DEPARTMENT), compact = true)
                 }
@@ -1883,13 +1898,13 @@ fun CampBandCard(kicker: String, title: String, line: String, modifier: Modifier
 /**
  * The Huddle page's card once the Camp ended or you [left] it, while its recap is here (4.5, design 3.8): the song plays
  * on, or who has the mic you passed as you left ([micTo]); the recap is ready and the rest is deleted; See the recap
- * ([onRecap]) and, beside it, Insights' Camp recaps ([onInsights]).
+ * ([onRecap]) and, beside it, Insights' Camp recaps ([onInsights], none on a phone without Insights).
  */
 @Composable
-fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, onInsights: () -> Unit, onRecap: () -> Unit) {
+fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, onInsights: (() -> Unit)?, onRecap: () -> Unit) {
     CampBandCard(stringResource(if (left) Res.string.camp_left_card else Res.string.camp_ended_card), micTo?.let { stringResource(Res.string.camp_mic_has, it) } ?: stringResource(Res.string.camp_plays_on), stringResource(Res.string.camp_recap_ready), modifier) {
         LyrifyButton(stringResource(Res.string.camp_see_recap), onClick = onRecap, compact = true)
-        LyrifyButton(stringResource(Res.string.recap_see_insights), onClick = onInsights, kind = ButtonKind.SECONDARY, compact = true)
+        onInsights?.let { LyrifyButton(stringResource(Res.string.recap_see_insights), onClick = it, kind = ButtonKind.SECONDARY, compact = true) }
     }
 }
 
@@ -1899,15 +1914,16 @@ fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, onInsights:
  * The Camp in the app, once (the shell, AndroidShell.kt): what it says once as messages ("Kit is hosting now", "Auk added
  * Paper Lantern"), the Camp ending, the host's answer to a member asking to skip or to its suggestion (4.5), the sheet
  * for a song tapped in a Camp ([CampPickSheet]), and Delete mine or Keep both for another version of a Camp song once the
- * host's copy is here.
+ * host's copy is here. None of it on a phone without the Camp ([UiFeatures.camp]).
  */
 @Composable
 fun CampHost() {
+    val graph = LocalUiGraph.current
+    if (!graph.features.camp) return
     val camp = rememberCamp()
     val view = rememberCampView()
     val toasts = LocalToasts.current
     val nav = LocalNavigator.current
-    val graph = LocalUiGraph.current
     LaunchedEffect(camp) {
         camp.said.collect { said ->
             val words = when (said) {

@@ -38,21 +38,21 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.ZoneOffset
 
+/** :shared-ui's words for [name], as the unit tests' SharedStrings.kt reads them: its Res is internal. */
+internal fun sharedWords(name: String): String {
+    val res = Class.forName("app.lyrify.sharedui.Res")
+    val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
+    check(all is Map<*, *>)
+    val words = all[name]
+    check(words is StringResource) { name }
+    return runBlocking { getString(words) }
+}
+
 /** The index strip on the phone: on a long list only, a touch or TalkBack jumping to a letter, and the handle of a list with none. Made-up names only. */
 @RunWith(AndroidJUnit4::class)
 class IndexStripDeviceTest {
     @get:Rule
     val compose = createComposeRule()
-
-    /** :shared-ui's words for [name], as the unit tests' SharedStrings.kt reads them: its Res is internal. */
-    private fun sharedWords(name: String): String {
-        val res = Class.forName("app.lyrify.sharedui.Res")
-        val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
-        check(all is Map<*, *>)
-        val words = all[name]
-        check(words is StringResource) { name }
-        return runBlocking { getString(words) }
-    }
 
     /** 12 made-up rows for each letter, A to Z. */
     private val names = ('A'..'Z').flatMap { letter -> (1..12).map { "$letter made-up song $it" } }

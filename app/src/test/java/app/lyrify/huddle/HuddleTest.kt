@@ -54,9 +54,10 @@ class HuddleTest {
         history: JdbcHuddleLog = history(),
         log: (String) -> Unit = {},
         openCamp: () -> String? = { null },
+        decode: (ByteArray) -> Message? = Messages::decode,
     ): Pair<Huddle, MemoryHuddle> {
         server.clock = { now + testScheduler.currentTime }
-        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log, openCamp = openCamp, photos = tempPhotos(), opens = { it.picture != null }) to storage
+        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log, openCamp = openCamp, photos = tempPhotos(), opens = { it.picture != null }, decode = decode) to storage
     }
 
     /** The cards friends sent [this] phone, the newest first, as Sent to you's See all lists them. */
@@ -163,6 +164,24 @@ class HuddleTest {
         assertTrue(server.waiting(juniperOnWren.outBox).isEmpty())
         assertTrue(wrenState.now.outbox.isEmpty())
         assertFalse("too late once it went", wren.unsend(id))
+    }
+
+    @Test
+    fun `a card told to go now goes before its hold is over, once, and no other does`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        val id = wren.send(juniperOnWren.id, song)!!
+        val other = wren.send(juniperOnWren.id, song)!!
+        server.online = false
+        assertFalse(wren.sendNow(id))
+        server.online = true
+        assertTrue(wren.sendNow(id))
+        assertEquals(listOf(other), wrenState.now.outbox.map { it.id })
+        assertEquals(1, server.waiting(juniperOnWren.outBox).size)
+        assertTrue("gone already", wren.sendNow(id))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertEquals(2, server.waiting(juniperOnWren.outBox).size)
     }
 
     @Test
@@ -2588,6 +2607,52 @@ class HuddleTest {
         assertEquals(1, wrenState.now.friends.single().notOpenedReads)
         val secret = listOf("Wren", "Juniper", lantern.title, bell.title, juniperOnWren.id, juniperOnWren.inBox, juniperOnWren.outBox)
         assertTrue(logged.none { line -> secret.any { it in line } })
+    }
+
+    @Test
+    fun `a message that cannot be read counts as one that does not open, and the others in the box and other friends' are read`() = runTest {
+        val logged = ArrayList<String>()
+        val unread = Card(CardKind.SONG, listOf(bell))
+        val (wren, wrenState) = phone("Wren", log = { logged += it }, decode = { bytes -> Messages.decode(bytes).also { if ((it as? Message.Share)?.card == unread) throw NumberFormatException(bell.title) } })
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val (rook, rookState) = phone("Rook")
+        rook.accept(rook.parse(link(wren))!!)
+        assertTrue(wren.sync())
+        val after = Card(CardKind.ALBUM, listOf(lantern, bell), name = "Harbour Glass")
+        for (card in listOf(song, unread, after)) juniper.send(wrenOnJuniper.id, card)
+        rook.send(rookState.now.friends.single().id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        repeat(Huddle.NOT_OPENED_RETRIES) { read ->
+            assertTrue(wren.sync())
+            assertEquals("read ${read + 1}: it waits with the one after it", 2, server.waiting(juniperOnWren.inBox).size)
+            assertEquals(3, wren.cards().size)
+            assertEquals(setOf(song, after), wren.cards().map { it.card }.toSet())
+        }
+        assertTrue(wren.sync())
+        assertTrue("then it goes", server.waiting(juniperOnWren.inBox).isEmpty())
+        assertEquals("each card came once", 3, wren.cards().size)
+        assertEquals(0, wrenState.now.friends.single { it.id == juniperOnWren.id }.notOpenedReads)
+        assertTrue(logged.toString(), logged.none { bell.title in it })
+    }
+
+    @Test
+    fun `a song file whose lyrics have a time that makes no number comes in with them, and so does what waited behind it`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val handed = ArrayList<Message>()
+        wren.plug { _, message -> handed += message }
+        val file = SongFile("full:" + "a".repeat(64), "mp3", "b".repeat(22), host, 5_000_000, 5, now + 1_000_000)
+        val lyrics = CardLyrics("[00:01.000][0:\uD835\uDFCE]Made-up dawn\n[00:02.000]Made-up noon\n[00:03.000]Made-up dusk\n", LyricsStatus.SYNCED)
+        val share = Messages.encode(Message.Share("m1", now, song.copy(file = file), lyrics))
+        server.replay(juniperOnWren.inBox, HuddleCrypto.encode(HuddleCrypto.seal(HuddleCrypto.decode(wrenOnJuniper.outKey)!!, share, juniperOnWren.inBox.encodeToByteArray(), random)))
+        juniper.send(wrenOnJuniper.id, Card(CardKind.SONG, listOf(bell)))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertTrue(wren.sync())
+        assertEquals(listOf(file, null), handed.map { (it as Message.Share).card.file })
+        assertEquals("[00:01.000]Made-up dawn\n[00:02.000]Made-up noon\n[00:03.000]Made-up dusk\n", (handed.first() as Message.Share).lyrics?.lrc)
+        assertTrue(server.waiting(juniperOnWren.inBox).isEmpty())
     }
 
     @Test
