@@ -5094,7 +5094,7 @@ class CampPlayerLayoutTest {
      * [test] in the app's Camp with Kit a friend, over [book] as this phone's queues, with no live link, so nothing goes on
      * the network; [player] is the player's part the Camp asks. A Camp still on is left, or ended, after it.
      */
-    private fun inACampWithKit(book: QueueBook, player: CampPlayer, test: (camp: Camp) -> Unit) {
+    private fun inACampWithKit(book: QueueBook, player: CampPlayer, kit: Friend = campKit, test: (camp: Camp) -> Unit) {
         val camp = HuddleGraph.camp(compose.activity)
         val link = Camp::class.java.getDeclaredField("link").apply { isAccessible = true }
         val real = link.get(camp) as CampLink
@@ -5104,7 +5104,7 @@ class CampPlayerLayoutTest {
         room.javaClass.getDeclaredField("left").apply { isAccessible = true }.setDouble(room, 40.0)
         val ahead = System.currentTimeMillis() - SystemClock.elapsedRealtime()
         queues(book)
-        inTheAppsCamp(listOf(campKit)) {
+        inTheAppsCamp(listOf(kit)) {
             link.set(camp, object : CampLink by real {
                 override fun hold(): Job = Job()
 
@@ -5151,21 +5151,25 @@ class CampPlayerLayoutTest {
     /** What the player was asked in [joinedWithNothingLoaded]. */
     private val asked = CopyOnWriteArrayList<String>()
 
+    /** Where the player's buttons go in [joinedWithNothingLoaded], for what a greyed one never sends. */
+    private var steer: ((CampAction, Long?) -> Unit)? = null
+
     /**
      * Kit's Camp joined by its card on a phone with nothing loaded, as one that has never played, and [test] in the player
      * that opened, once Kit's first state is heard: Kit sends songs or not ([sends]), [control]s them or lets everyone, and
      * the song is not here, nor any other to play for it. A turn of the follower goes with `follows`. With [slides] the
-     * player is still drawn once closed, as while it slides away.
+     * player is still drawn once closed, as while it slides away; with [told] the app says what the Camp tells it. [kit] is
+     * Kit as a friend.
      */
-    private fun joinedWithNothingLoaded(sends: Boolean, control: CampControl = CampControl.HOST, slides: Boolean = false, test: (camp: Camp, nav: Navigator, follows: () -> Unit) -> Unit) {
+    private fun joinedWithNothingLoaded(sends: Boolean, control: CampControl = CampControl.HOST, slides: Boolean = false, told: Boolean = false, kit: Friend = campKit, test: (camp: Camp, nav: Navigator, follows: () -> Unit) -> Unit) {
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         val part = object : CampPlayer by NotedPlayer() {
             // The library is read, and has neither the song nor another version of it.
             override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy()
         }
-        inACampWithKit(QueueBook(), part) { camp ->
+        inACampWithKit(QueueBook(), part, kit) { camp ->
             val turns = turns(camp)
-            camp(CampView(invites = listOf(CampInvite(CAMP_ID, campKit.id, campKit.name, lantern, System.currentTimeMillis(), CampJoin.FREE))))
+            camp(CampView(invites = listOf(CampInvite(CAMP_ID, kit.id, kit.name, lantern, System.currentTimeMillis(), CampJoin.FREE))))
             val graph = { app: UiGraph ->
                 object : UiGraph by app {
                     override val player = object : PlayerUiPort by app.player {
@@ -5191,6 +5195,8 @@ class CampPlayerLayoutTest {
                 Shell(1f, graph) {
                     CompositionLocalProvider(LocalNavigator provides nav) {
                         CampCardHost(Modifier)
+                        if (told) CampHost()
+                        steer = rememberCampSteer(rememberCampView(), ui = null) {}
                         val open = FullScreen.Player in nav.state.views
                         val opened = remember { Kept(false) }
                         if (open) opened.value = true
@@ -5210,7 +5216,7 @@ class CampPlayerLayoutTest {
                 campId = CAMP_ID, serverMs = camp.serverNow()!!, autoSend = sends, control = control,
                 members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren"), next = listOf(CampSong(bell, "h-bell")),
             )
-            runBlocking { camp.received(campKit, kits) }
+            runBlocking { camp.received(kit, kits) }
             compose.waitUntil("Kit's state is heard, and its song looked for here", 10_000) { camp.view.value.phase == CampPhase.LISTENING && "h-lantern" in camp.view.value.lookedUp }
             follows(camp, turns)
             assertTrue("the follower has nothing to play for Kit's song", camp.view.value.filling)
@@ -5253,9 +5259,14 @@ class CampPlayerLayoutTest {
         for (at in 0..1) waits[at].assertIsNotEnabled()
         compose.onNode(hasContentDescription(activity.getString(R.string.lib_favourite_song)) and inPlayer).assertDoesNotExist()
         button(sharedWords("player_queue")).assertIsEnabled()
-        // Only Kit controls: Next asks them, and needs no song here.
+        // Only Kit controls: Previous says so, and Next asks them, which needs no song here.
+        button(activity.getString(R.string.player_previous)).assertIsEnabled().performClick()
+        says(sharedWords("camp_host_controls", "Kit"))
+        compose.runOnUiThread { toasts.current?.dismiss() }
         button(activity.getString(R.string.player_next)).assertIsEnabled().performClick()
         shows(hasText(sharedWords("camp_ask_skip")))
+        // There is no next song to play just for them.
+        compose.onNodeWithText(sharedWords("camp_own")).assertDoesNotExist()
         val cancel = hasText(sharedWords("remove_cancel")) and hasClickAction()
         compose.onNode(cancel).performClick()
         compose.waitUntil("the ask is closed", 10_000) {
@@ -5322,11 +5333,15 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun aHostThatSendsNoSongsIsNamedAndNothingSaysThisPhonesMusicPlays() = joinedWithNothingLoaded(sends = false) { _, _, _ ->
+    fun aHostThatSendsNoSongsIsNamedAndNothingSaysThisPhonesMusicPlays() = joinedWithNothingLoaded(sends = false) { _, _, follows ->
         val notSending = hasText(sharedWords("camp_not_sending", "Kit")) and inPlayer
         compose.onNode(notSending, useUnmergedTree = true).assertExists()
         compose.onNode(hasText(sharedWords("camp_sync_waiting", "Kit")) and inPlayer, useUnmergedTree = true).assertExists()
         for (words in listOf("camp_filling", "camp_sync_filling")) compose.onAllNodesWithText(sharedWords(words), useUnmergedTree = true).assertCountEquals(0)
+        // The heart and More promise no download.
+        val greyed = compose.onAllNodes(hasContentDescription(sharedWords("camp_not_sending", "Kit")) and inPlayer)
+        greyed.assertCountEquals(2)
+        for (at in 0..1) greyed[at].assertIsNotEnabled()
         // A friend's old card of the same song says nothing of the Camp's own file.
         val file = SongFile("h-lantern", "mp3", "file-9", "huddle.example", 4_000_000, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
         incoming(mapOf("file-9" to IncomingFile("file-9", "f-rook", lantern, file, FileStage.EXPIRED, at = System.currentTimeMillis())))
@@ -5339,10 +5354,15 @@ class CampPlayerLayoutTest {
         incoming(emptyMap())
         compose.onNode(hasText(TITLE) and inPlayer).assertExists()
         compose.onNode(hasText(sharedWords("camp_filling")) and inPlayer, useUnmergedTree = true).assertExists()
+        // And that song is removed from this phone.
+        queues(QueueBook())
+        follows()
+        compose.onNode(notSending, useUnmergedTree = true).assertExists()
+        compose.onNode(hasText(sharedWords("camp_sync_waiting", "Kit")) and inPlayer, useUnmergedTree = true).assertExists()
     }
 
     @Test
-    fun aCampsSheetStaysOpenAsItsFirstSongLoadsAndThePlayerClosesOnceTheCampIsOverWithNothingLoaded() = joinedWithNothingLoaded(sends = true) { camp, nav, _ ->
+    fun aCampsSheetStaysOpenAsItsFirstSongLoadsAndThePlayerClosesOnceTheCampIsOverWithNothingLoaded() = joinedWithNothingLoaded(sends = true) { camp, nav, follows ->
         button(sharedWords("camp_settings")).performClick()
         val speaker = hasContentDescription(sharedWords("camp_late"))
         shows(speaker)
@@ -5351,8 +5371,10 @@ class CampPlayerLayoutTest {
         compose.onNode(hasText(TITLE) and inPlayer).assertExists()
         compose.onNode(speaker).assertExists()
         queues(QueueBook())
-        compose.waitForIdle()
+        follows()
         assertEquals("in the Camp", listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        // The Camp's song comes again, and nothing plays for it.
+        for (words in listOf(sharedWords("camp_getting", lantern.title, "Kit"), sharedWords("camp_sync_getting", "Kit"))) compose.onNode(hasText(words) and inPlayer, useUnmergedTree = true).assertExists()
         camp(camp.view.value.copy(phase = CampPhase.ENDED))
         closes(nav, "the Camp over")
         // Open on this phone's own song before the Camp, and that song gone in it.
@@ -5379,6 +5401,13 @@ class CampPlayerLayoutTest {
             button(activity.getString(R.string.player_play)).assertIsNotEnabled()
         }
         camps("a member who may control")
+        // A seek moves nobody: there is no song's place to seek from.
+        compose.runOnIdle { checkNotNull(steer)(CampAction.SEEK, 60_000) }
+        repeat(100) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull("a seek with no song", camp.view.value.real)
+        }
         // Kit leaves, and passes the mic.
         runBlocking { camp.received(campKit, Message.CampSignal("m-hand", System.currentTimeMillis(), CAMP_ID, CampSignalType.HAND_OVER)) }
         shows(hasText(sharedWords("camp_yours")) and inPlayer, unmerged = true)
@@ -5389,6 +5418,7 @@ class CampPlayerLayoutTest {
         fun notHere(song: CardSong) = hasText("${song.title} · ${sharedWords("player_not_on_phone")}") and inPlayer
         compose.onNode(notHere(lantern), useUnmergedTree = true).assertExists()
         for (words in listOf("camp_filling", "camp_sync_ran_out")) compose.onAllNodesWithText(sharedWords(words), useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodes(hasContentDescription(sharedWords("player_not_on_phone")) and inPlayer).assertCountEquals(2)
         button(activity.getString(R.string.player_next)).performClick()
         compose.waitUntil("the Camp goes on to its next song, looked for here", 10_000) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -5407,39 +5437,32 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun whatALeaveAndTheHostsEndSayWithNothingLoadedNamesNoSong() {
-        val activity = compose.activity
-        val nav = Navigator(NavState.start(DockTab.LIBRARY))
-        var sheet by mutableStateOf<CampSheet?>(null)
-        queues(QueueBook())
-        inTheAppsCamp {
-            compose.setContent {
-                Shell(1f) {
-                    CompositionLocalProvider(LocalNavigator provides nav) {
-                        CampHost()
-                        CampSheetsHost(sheet) { sheet = it }
-                    }
-                }
-            }
-            // In Camp settings, and the Leave sheet's own.
-            for ((shown, leave) in listOf(CampSheet.Settings to sharedWords("camp_leave_camp"), CampSheet.Leave to activity.getString(R.string.camp_leave))) {
-                camp(member)
-                compose.runOnUiThread { sheet = shown }
-                val button = hasText(leave) and hasClickAction()
-                shows(button)
-                compose.onNode(button).performScrollTo().performClick()
-                says(sharedWords("camp_left_card"))
-                compose.runOnUiThread { toasts.current?.dismiss() }
-                compose.waitUntil("the toast is gone", 10_000) {
-                    shadowOf(Looper.getMainLooper()).idle()
-                    toasts.current == null
-                }
-            }
-            compose.runOnUiThread { nav.show(FullScreen.Player) }
-            camp(member)
-            camp(member.copy(phase = CampPhase.ENDED))
-            says(sharedWords("camp_ended_recap"))
-        }
+    fun leaveInCampSettingsOverThePlayerWithNothingLoadedNamesNoSong() = joinedWithNothingLoaded(sends = false) { _, nav, _ ->
+        button(sharedWords("camp_settings")).performClick()
+        val leave = hasText(sharedWords("camp_leave_camp")) and hasClickAction()
+        shows(leave)
+        compose.onNode(leave).performScrollTo().performClick()
+        says(sharedWords("camp_left_card"))
+        closes(nav, "the Camp left, the player")
+    }
+
+    @Test
+    fun theLeaveSheetOverThePlayerWithNothingLoadedNamesNoSong() = joinedWithNothingLoaded(sends = false, kit = campKit.copy(level = Messages.SOCIAL_LEVEL)) { _, nav, _ ->
+        button(sharedWords("camp_leave")).performClick()
+        val leave = hasText(sharedWords("camp_leave")) and hasClickAction()
+        shows(leave)
+        compose.onNode(leave).performScrollTo().performClick()
+        says(sharedWords("camp_left_card"))
+        closes(nav, "the Camp left, the player")
+    }
+
+    @Test
+    fun theHostsEndWithNothingLoadedNamesNoSongAndClosesThePlayer() = joinedWithNothingLoaded(sends = false, told = true) { camp, nav, _ ->
+        val now = checkNotNull(camp.view.value.state)
+        runBlocking { camp.received(campKit, now.copy(id = "s-end", seq = now.seq + 1, ended = true)) }
+        assertEquals(CampPhase.ENDED, camp.view.value.phase)
+        says(sharedWords("camp_ended_recap"))
+        closes(nav, "Kit ended the Camp, the player")
     }
 
     @Test
