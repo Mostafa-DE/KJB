@@ -75,7 +75,7 @@ class ComponentsIosTest {
     }
 
     @Test
-    fun `a quick pull down on a sheet's content closes it well short of half its height`() = runComposeUiTest {
+    fun `a sheet pulled by its content goes by the finger's way and speed, as on Android`() = runComposeUiTest {
         var open by mutableStateOf(true)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
@@ -84,13 +84,25 @@ class ComponentsIosTest {
                 }
             }
         }
-        onNodeWithText("Notes").performTouchInput {
-            down(topCenter + Offset(0f, 20.dp.toPx()))
-            repeat(10) { moveBy(Offset(0f, 12.dp.toPx())) }
-            up()
+        // Each move is a frame of 16 ms, in dp.
+        val pulls = listOf(
+            Triple("190 dp at 500 a second, short of half its height", List(24) { 8 }, true),
+            Triple("a quick flick of 80 dp", List(4) { 20 }, true),
+            Triple("a slow pull of 50 dp", List(50) { 1 }, false),
+            Triple("160 dp down, flicked up at the end", List(20) { 8 } + List(4) { -12 }, false),
+        )
+        val closed = pulls.associate { (pull, moves) ->
+            open = true
+            waitForIdle()
+            onNodeWithText("Notes").performTouchInput {
+                down(topCenter + Offset(0f, 20.dp.toPx()))
+                moves.forEach { moveBy(Offset(0f, it.dp.toPx())) }
+                up()
+            }
+            waitForIdle()
+            pull to !open
         }
-        waitForIdle()
-        assertFalse(open)
+        assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, closed)
     }
 
     @Test

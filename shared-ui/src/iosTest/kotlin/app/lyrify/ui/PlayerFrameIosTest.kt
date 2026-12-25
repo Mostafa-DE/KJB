@@ -168,23 +168,36 @@ class PlayerFrameIosTest {
     }
 
     @Test
-    fun aQuickFlickDownShutsTheQueueAndClosesThePlayerWellShortOfTheWayASlowDragNeeds() = runComposeUiTest {
+    fun aFlickShutsTheQueueAndClosesThePlayerShortOfTheWayASlowPullNeedsAndAFlickBackUpDoesNot() = runComposeUiTest {
         showPlayer()
         val height = onRoot().fetchSemanticsNode().size.height
-        fun flick(from: Offset) {
+        fun pull(from: Offset, moves: List<Float>) {
             onRoot().performTouchInput {
                 down(from)
-                repeat(5) { moveBy(Offset(0f, height * 0.04f)) }
+                moves.forEach { moveBy(Offset(0f, height * it)) }
                 up()
             }
             waitForIdle()
         }
+        // Each move is a frame of 16 ms, in parts of the screen's height. The one that closes comes last: the player stays where it was let go.
+        val pulls = listOf(
+            Triple("a slow pull", List(50) { 0.004f }, false),
+            Triple("down, flicked up at the end", List(6) { 0.04f } + List(4) { -0.03f }, false),
+            Triple("a quick flick", List(5) { 0.04f }, true),
+        )
         handle().performClick()
         waitForIdle()
-        flick(onNodeWithContentDescription("Queue").fetchSemanticsNode().boundsInRoot.center)
-        assertFalse(queue.shown)
+        val shut = pulls.associate { (pull, moves) ->
+            pull(onNodeWithContentDescription("Queue").fetchSemanticsNode().boundsInRoot.center, moves)
+            pull to !queue.shown
+        }
+        assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, shut, "the queue")
         assertEquals(0, closed)
-        flick(onNodeWithTag("cover").fetchSemanticsNode().boundsInRoot.topCenter + Offset(0f, height * 0.1f))
-        assertEquals(1, closed)
+        val cover = onNodeWithTag("cover").fetchSemanticsNode().boundsInRoot.topCenter + Offset(0f, height * 0.1f)
+        val gone = pulls.associate { (pull, moves) ->
+            pull(cover, moves)
+            pull to (closed == 1)
+        }
+        assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, gone, "the player")
     }
 }
