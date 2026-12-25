@@ -14,6 +14,7 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.readBytes
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -70,7 +71,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 @HiddenFromObjC
 class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, settings: Flow<Settings>, nextLook: Duration = NEXT_LOOK) {
-    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> phoneLog("library work failed: ${e::class.simpleName}") })
 
     val source = FolderSource(
         FileSystem.SYSTEM,
@@ -156,7 +157,7 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
                     writeUtf8("KJB plays the songs you put in this folder. Lyrics go next to their song, in a .lrc file with the same name.\n")
                 }
             } catch (_: IOException) {
-                // safe: a folder that can't be listed or a full phone, and the next start tries again
+                // safe: the next start tries again, but on a full phone the file may stay, empty; its name says it all
             }
         }
 

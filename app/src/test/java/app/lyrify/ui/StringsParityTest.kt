@@ -71,7 +71,7 @@ class StringsParityTest {
         // The strings Status.kt, IndexStrip.kt, OnboardingScreen.kt, BottomBar.kt, Lists.kt, Sheets.kt, Controls.kt, Huddle.kt, Camp.kt, HuddleParts.kt, HuddleInvite.kt, HuddleProfile.kt, CampSheets.kt, CampScreen.kt, CampRecap.kt, InsightsParts.kt, HuddleSheets.kt, SentToYou.kt, HuddleScreen.kt, HuddleHistory.kt, HuddleEverywhere.kt, SongFilter.kt, ArtistNames.kt, SongActions.kt, LibraryHiding.kt, NowBar.kt, PlayerControls.kt, PlayerChips.kt, ShareSheets.kt, SongSheets.kt, PlayerCover.kt, PlayerFrame.kt and AddMusic.ios.kt read.
         val read = uiSources().filter { it.name in setOf("Status.kt", "IndexStrip.kt", "OnboardingScreen.kt", "BottomBar.kt", "Lists.kt", "Sheets.kt", "Controls.kt", "Huddle.kt", "Camp.kt", "HuddleParts.kt", "HuddleInvite.kt", "HuddleProfile.kt", "CampSheets.kt", "CampScreen.kt", "CampRecap.kt", "InsightsParts.kt", "HuddleSheets.kt", "SentToYou.kt", "HuddleScreen.kt", "HuddleHistory.kt", "HuddleEverywhere.kt", "SongFilter.kt", "ArtistNames.kt", "SongActions.kt", "LibraryHiding.kt", "NowBar.kt", "PlayerControls.kt", "PlayerChips.kt", "ShareSheets.kt", "SongSheets.kt", "PlayerCover.kt", "PlayerFrame.kt", "AddMusic.ios.kt") }
             .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
-        assertEquals(909, read.size)
+        assertEquals(910, read.size)
         assertEquals(read, strings.keys.toSortedSet())
         assertEquals(emptyList<String>(), strings.filter { runBlocking { getString(it.value) }.isBlank() }.map { it.key })
         val (kept, onlyShared) = strings.entries.partition { resources.getIdentifier(it.key, "string", context.packageName) != 0 }

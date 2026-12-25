@@ -291,7 +291,7 @@ class MusicImportIosTest {
     }
 
     @Test
-    fun `a stopped import keeps the songs already in and a second one has to wait its turn`() = runBlocking {
+    fun `a stopped import keeps the songs already in and a second one is not taken`() = runBlocking {
         val import = import()
         import.start { onSong ->
             val kite = Picked("Rips", "Kite.mp3") { path -> FileSystem.SYSTEM.write(path) { writeUtf8("kite") } }
@@ -308,6 +308,27 @@ class MusicImportIosTest {
         assertEquals(listOf("Kite.mp3"), FileSystem.SYSTEM.list(graph.folder).map { it.name })
         // iOS's extra time: asked for at the start and with each song, and all of it given back.
         assertEquals(3 to 0, asked to held)
+    }
+
+    @Test
+    fun `an import that breaks is not told of as stopped and the next one is taken`() = runBlocking {
+        val import = import()
+        import.start { throw IllegalStateException("made-up") }
+        assertEquals(Adding.Ended(Imported(emptyList(), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())
+
+        import.addFiles(listOf(write("files/Tide Bell.mp3")))
+        assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())
+    }
+
+    @Test
+    fun `songs of the Music app are named by artist and title and one it keeps is told of`() = runBlocking<Unit> {
+        val tide = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString())
+        val import = import()
+        import.addSongs(listOf(MusicAppSong(1u, "Northbound Tide", "Wren", tide), MusicAppSong(2u, null, "Kit", tide), MusicAppSong(3u, "Paper Lantern", "Auk", null)))
+
+        val songs = listOf(SongRef("kjb-docs:/Wren - Northbound Tide.m4a"), SongRef("kjb-docs:/Kit.m4a"))
+        assertEquals(Adding.Ended(Imported(songs, emptyList(), emptyList(), listOf("Auk - Paper Lantern.m4a")), stopped = false), import.ended())
+        listed(2)
     }
 
     @Test
