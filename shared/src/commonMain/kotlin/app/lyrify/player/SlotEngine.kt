@@ -245,7 +245,7 @@ class SlotEngine(
             applyGain()
         }
 
-    /** The sample heard now: the last render less the path's delay, which at [rate] is that much more of the song. */
+    /** The sample heard now ([heard]): the last render and the time since it, less the path's delay, which at [rate] is that much more of the song. */
     override val positionMs: Long
         get() {
             entry(::promoteIfStarted)
@@ -593,9 +593,19 @@ class SlotEngine(
 
     private fun starting(): Boolean = current?.let { graph.running && !suppressed && graph.nowNs - playedAtNs[it.slot] < START_WITHIN_NS } == true
 
-    /** The frame of its song [segment] was at [agoUs] before [render], at [rate]. */
-    private fun heard(segment: Segment, render: Render, agoUs: Long): Long =
-        segment.fromFrame + render.frame - (agoUs * segment.format.sampleRate * rate.toDouble() / 1_000_000).toLong()
+    /** Whether iOS stamps a render with when its buffer is out, an IO buffer on, not with when it ran: seen once, so. */
+    private var stampsAhead = false
+
+    /**
+     * The frame of its song [segment] was at [agoUs] before now, at [rate]: [render]'s and the time since it ran, an IO
+     * buffer at most, as a locked iPhone renders only each 93 ms.
+     */
+    private fun heard(segment: Segment, render: Render, agoUs: Long): Long {
+        val stampedUs = (graph.nowNs - render.hostNs) / 1_000
+        if (stampedUs < 0) stampsAhead = true
+        val sinceUs = (if (stampsAhead) stampedUs + graph.ioBufferUs else stampedUs).coerceIn(0, graph.ioBufferUs)
+        return segment.fromFrame + render.frame - ((agoUs - sinceUs) * segment.format.sampleRate * rate.toDouble() / 1_000_000).toLong()
+    }
 
     /** The song after the one playing for the repeat mode: the same one for Repeat one, the first after the last for Repeat all. */
     private fun nextIndex(): Int = when {
