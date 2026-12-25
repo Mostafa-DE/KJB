@@ -29,6 +29,7 @@ import app.lyrify.player.longSong
 import app.lyrify.player.mainUntil
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.IosSettings
+import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
@@ -1103,7 +1104,9 @@ class HuddleGraphIosTest {
 
             override fun endTask() = Unit
         }
-        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
+        // The songs here are of 8 s: "Skip short clips" would leave the library, and so the Camp, none.
+        val clips = Settings(playback = PlaybackSettings(skipShortClips = false))
+        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, clips)))
         val store = BookStore(books, made.scope)
         // No book plays here, so no file is read for chapters.
         return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(Settings()), folder = folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { phone }, tellPlaying = { IosHuddleGraph.sounding.value = it }).also {
@@ -1184,9 +1187,11 @@ class HuddleGraphIosTest {
         player.setPlayWhenReady(true)
         assertTrue(mainUntil(each = { output.render() }) { player.playing.value }, "not heard")
 
-        val started = CoroutineScope(Dispatchers.Default).launch { assertTrue(made.camp.start(listOf(kit.id), CampSettings())) }
+        val started = CoroutineScope(Dispatchers.Default).async { made.camp.start(listOf(kit.id), CampSettings()) }
         val hashes = songs.map { checkNotNull(made.hashOf(it)) }
-        assertTrue(mainUntil(20.seconds, each = { output.render() }) { started.isCompleted && made.camp.view.value.state?.hash == hashes[0] }, "${made.camp.view.value}")
+        assertTrue(mainUntil(20.seconds, each = { output.render() }) { started.isCompleted }, "the Camp's start never ends")
+        assertTrue(started.await(), "no Camp starts from the song playing")
+        assertTrue(mainUntil(each = { output.render() }) { made.camp.view.value.state?.hash == hashes[0] }, "${made.camp.view.value}")
         assertEquals(CampPhase.HOSTING, player.campView.phase)
         assertTrue(mainUntil(each = { output.render() }) { player.extras.ready.value }, "the extras read")
         player.extras.change { it.copy(speeds = mapOf(songs[1].path to Speed(1.5f))) }
