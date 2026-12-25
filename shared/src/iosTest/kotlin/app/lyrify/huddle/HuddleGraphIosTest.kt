@@ -1587,6 +1587,8 @@ class HuddleGraphIosTest {
     fun `Kit sees the picture in the song's folder when the song has none of its own`() = runBlocking {
         val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
         val picture = assertNotNull(AvTagReader().artwork(tagged))
+        // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
+        val cover = assertNotNull(friendsCover(picture))
         FileSystem.SYSTEM.createDirectories(folder / "Documents" / "Tide")
         FileSystem.SYSTEM.write(folder / "Documents" / "Tide" / "AlbumArt.jpg") { write(picture) }
         val (library, song) = lantern(FileSystem.SYSTEM.read(fixture("first-44-mono.mp3")) { readByteArray() }, "Tide/Paper Lantern.mp3")
@@ -1596,12 +1598,14 @@ class HuddleGraphIosTest {
         // One read later than COVER_WAIT_MS goes with the song's next now, a minute on.
         if (!mainUntil(8.seconds) { nows.any { it.cover != null } }) plays(1, song, began, SharedPlays.HEARTBEAT_MS)
         assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
-        assertContentEquals(friendsCover(picture), nows.firstNotNullOf { it.cover }.jpeg)
+        assertContentEquals(cover, nows.firstNotNullOf { it.cover }.jpeg)
     }
 
     @Test
     fun `a cover that could not be read is not taken for none and is read again after the song's next now`() = runBlocking {
         val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
+        // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
+        val cover = assertNotNull(friendsCover(assertNotNull(AvTagReader().artwork(tagged))))
         val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })
         val reads = MutableStateFlow(0)
         launch(http = kits(), library = library, picture = { of -> if (reads.updateAndGet { it + 1 } == 1) null else of.read() })
@@ -1613,6 +1617,7 @@ class HuddleGraphIosTest {
         // One read later than COVER_WAIT_MS goes with the song's next now.
         if (!mainUntil(3.seconds) { nows.any { it.cover != null } }) plays(1, song, began, 2 * SharedPlays.HEARTBEAT_MS)
         assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
+        assertContentEquals(cover, nows.firstNotNullOf { it.cover }.jpeg)
         assertEquals(2, reads.value)
     }
 
