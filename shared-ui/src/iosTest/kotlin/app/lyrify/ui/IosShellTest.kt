@@ -5,11 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -211,10 +213,16 @@ class IosShellTest {
         onNodeWithText("Skip tour").performClick()
         val back = hasContentDescription("Back") and onScreen
         val song = hasContentDescription("Made-up", substring = true) and onScreen
-        // The row of each of [names], read with what it holds after its name, opens the page of that name with a song on it.
+        // Everything to tap in the list shown but the songs, which play, and its headers' own buttons.
+        val rows = hasClickAction() and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)) and !hasContentDescription("Made-up", substring = true) and
+            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and onScreen
+        // The list has a row for each of [names] and no other; each, read with what it holds after its name, opens the page of that name with a song on it.
         fun openEach(vararg names: String) {
+            for (name in names) waitFor(rows and hasContentDescription("$name, ", substring = true))
+            waitForIdle()
+            assertEquals(names.size, onAllNodes(rows).fetchSemanticsNodes().size, "a row no name here opens, or one gone:\n${onAllNodes(rows).printToString()}")
             for (name in names) {
-                val row = hasClickAction() and hasContentDescription("$name, ", substring = true) and !hasContentDescription("Made-up", substring = true) and onScreen
+                val row = rows and hasContentDescription("$name, ", substring = true)
                 waitFor(row)
                 onNode(row).performClick()
                 waitFor(back)
