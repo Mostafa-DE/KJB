@@ -7,6 +7,7 @@ import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.bookSource
+import app.lyrify.books.switchAsBook
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
@@ -19,7 +20,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -111,6 +115,15 @@ class PlayerGraphIosTest {
     private var dones = true
     private var player: IosPlayerGraph? = null
 
+    /** What Huddle's song files were told of the player's sound. */
+    private val told = MutableStateFlow(emptyList<Boolean>())
+
+    /** They were told off the main thread. */
+    private val toldElsewhere = MutableStateFlow(false)
+
+    /** Another thread is slow: a telling there waits. */
+    private val held = MutableStateFlow(false)
+
     /** Each start asked of the graph. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
 
@@ -118,11 +131,17 @@ class PlayerGraphIosTest {
     private val looks = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
     private lateinit var nodes: NodeGraph
 
-    /** Where the graph's clock stands still, and whether the engine asked it since: only a start and a tick with no sound yet do. */
+    /** Where the graph's clock stands still, and whether the engine asked it since: a tick with no sound yet does, and each song's start. */
     private var stillAt: Long? = null
     private var clockAsked = false
 
-    private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else fixture(it) }
+    private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else fixture(it) }
+
+    /** The fixtures' tone as AAC, under [name]. */
+    private fun m4b(name: String) = (folder / "songs" / name).also {
+        FileSystem.SYSTEM.createDirectories(folder / "songs")
+        FileSystem.SYSTEM.copy(fixture("first-44-mono.m4a"), it)
+    }
 
     private inner class FakePhone : Phone {
         override val output: OutputKey get() = route.also { routeAskedOnMain += NSThread.isMainThread }
@@ -182,6 +201,13 @@ class PlayerGraphIosTest {
                 FakePhone()
             },
             front = front,
+            tellPlaying = { plays ->
+                if (!NSThread.isMainThread) {
+                    toldElsewhere.value = true
+                    runBlocking { held.first { !it } }
+                }
+                told.update { it + plays }
+            },
         ).also { player = it }
     }
 
@@ -206,6 +232,7 @@ class PlayerGraphIosTest {
 
     @AfterTest
     fun close() {
+        held.value = false
         closed()
         scope.cancel()
         FileSystem.SYSTEM.deleteRecursively(folder)
@@ -246,6 +273,33 @@ class PlayerGraphIosTest {
         assertEquals(0 to 0L, player.engine.index to player.engine.positionMs)
     }
 
+    @Test
+    fun `Huddle's song files are told each time the sound starts and stops`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { told.value.lastOrNull() == true }
+        player.next()
+        until("in the next song") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
+        player.setPlayWhenReady(false)
+        until("told it stopped") { told.value.lastOrNull() == false }
+        assertEquals(listOf(false, true, false), told.value)
+    }
+
+    @Test
+    fun `a stop is told to Huddle's song files before the pause returns`() {
+        // Huddle may look in what the main queue runs next whether KJB may be stopped (finishParts, Share.begin).
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { told.value.lastOrNull() == true }
+        held.value = true
+        player.setPlayWhenReady(false)
+        assertEquals(false to false, toldElsewhere.value to told.value.last(), "told off the main thread, playing as the pause returns")
+    }
+
     private fun IosPlayerGraph.uids() = core.book.value.current!!.items.map { it.uid }
 
     @Test
@@ -272,11 +326,16 @@ class PlayerGraphIosTest {
     /** [start], then a tick with nothing rendered. The graph's clock stands still: on a slow Mac too the start has not failed. */
     private fun IosPlayerGraph.tickedBeforeSound(start: () -> Unit) {
         stillAt = nodes.nowNs
-        start()
-        clockAsked = false
-        assertTrue(mainUntil(turns = 0) { clockAsked || !transport.value.playing }, "no tick")
-        stillAt = null
-        assertTrue(transport.value.playing, "told a stop before the sound")
+        try {
+            start()
+            clockAsked = false
+            assertTrue(mainUntil(turns = 0) { clockAsked || !transport.value.playing }, "no tick")
+            assertTrue(transport.value.playing, "told a stop before the sound")
+            // The start may be more than a second old by the real clock: no tick comes before this sound.
+            output.render(4)
+        } finally {
+            stillAt = null
+        }
     }
 
     @Test
@@ -485,6 +544,35 @@ class PlayerGraphIosTest {
         assertEquals(1.25f, player.transport.value.speed)
         player.setPlayWhenReady(false)
         assertEquals(BookPlace(1, player.engine.positionMs), books.state.value.placeOf(book))
+    }
+
+    @Test
+    fun `an m4b tapped in a list sounds and goes on from its kept place after music`() {
+        // As the iPhone's screens start one ([IosPlayerPort]) while it has no Books tab: from Huddle, a playlist or a queue.
+        val music = songs
+        songs = music + song("Stories/Quiet Orchard.m4b", durationMs = 300)
+        val player = player()
+        until("the queues and the books read") { player.core.ready.value && books.ready.value }
+        val read = (library.value as LibraryState.Ready).library
+        val book = read.books.single()
+        fun tap(at: Int) {
+            assertTrue(player.core.switchAsBook({ read }, books) { it.play(listOf(songs[at].ref), 0, SongsTabSource, 1) })
+            until("song $at loaded") { player.engine.loaded == player.uids() }
+        }
+
+        tap(music.size)
+        player.setPlayWhenReady(true)
+        until("started") { plays.isNotEmpty() }
+        // Paused with nothing more rendered, so the place is this one and not the end of so short a book.
+        player.seekTo(200)
+        player.setPlayWhenReady(false)
+        assertEquals(BookPlace(0, 200), books.state.value.placeOf(book))
+
+        tap(0)
+        assertEquals(0L, player.engine.positionMs)
+        tap(music.size)
+        assertEquals(bookSource(book), player.core.book.value.current?.source)
+        assertEquals(200L, player.engine.positionMs)
     }
 
     @Test
@@ -838,17 +926,25 @@ class PlayerGraphIosTest {
         // Nothing is rendered from here on.
         player.setPlayWhenReady(true)
         looks.clear()
-        // Waits of 50 ms on the same main queue: what a slow Mac adds to the ticks', it adds to these.
-        val beside = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
-        CoroutineScope(Dispatchers.Main).launch {
-            repeat(11) {
-                beside += TimeSource.Monotonic.markNow()
-                delay(50)
+        // Waits of 50 and of 250 ms on the same main queue: what a slow Mac adds to the ticks', it adds to these.
+        val main = CoroutineScope(Dispatchers.Main)
+        val (fast, slow) = listOf(50L, 250L).map { wait ->
+            mutableListOf<TimeSource.Monotonic.ValueTimeMark>().also { marks ->
+                main.launch {
+                    while (true) {
+                        marks += TimeSource.Monotonic.markNow()
+                        delay(wait)
+                    }
+                }
             }
         }
-        // The first second is counted in ticks, 20 of them however slow the Mac.
-        assertTrue(mainUntil(turns = 0) { waits().size >= 10 && waits(beside).size >= 10 }, "ticked ${waits().size} times")
-        assertTrue(betweenTicks() < betweenTicks(beside) + 100.milliseconds, "a tick each ${waits()} at first, 50 ms beside them took ${waits(beside)}")
+        try {
+            // The first second is counted in ticks, 20 of them however slow the Mac.
+            assertTrue(mainUntil(turns = 0) { waits().size >= 10 && waits(fast).size >= 10 && waits(slow).size >= 3 }, "ticked ${waits().size} times")
+        } finally {
+            main.cancel()
+        }
+        assertTrue(betweenTicks() - betweenTicks(fast) < betweenTicks(slow) - betweenTicks(), "a tick each ${waits()} at first, beside them 50 ms took ${waits(fast)} and 250 ms ${waits(slow)}")
         mainUntil(within = 2.seconds, turns = 0) { false }
         looks.clear()
         mainUntil(within = 2.seconds, turns = 0) { false }

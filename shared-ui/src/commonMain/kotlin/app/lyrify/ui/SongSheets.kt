@@ -211,7 +211,7 @@ fun SongMenuSheet(
                                         SheetRow.REPEAT_PART -> MenuTile(glyph(Glyph.REPEAT), stringResource(if (player != null && rememberPartOn(player)) Res.string.part_stop else Res.string.player_menu_ab), onClick = { onRow(row) })
                                         SheetRow.BOOKMARK -> MenuTile(glyph(Glyph.BOOKMARK_ADD), stringResource(Res.string.player_menu_bookmark), onClick = { onRow(row) })
                                         SheetRow.BOOKMARKS -> MenuTile(glyph(Glyph.BOOKMARK), stringResource(Res.string.bookmarks_title), onClick = { onRow(row) })
-                                        SheetRow.PLAY_ON -> MenuTile(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), onClick = { onRow(row) })
+                                        SheetRow.PLAY_ON -> MenuTile(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), onClick = { onRow(row) }, button = LocalUiGraph.current.outputButton)
                                         // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
                                         SheetRow.EQUALIZER -> MenuTile(glyph(Glyph.EQUALIZER), stringResource(Res.string.player_menu_equalizer), onClick = { onRow(row) })
                                         // The lyrics' status under the word, as the row's pill said it.

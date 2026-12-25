@@ -91,6 +91,7 @@ internal enum class Glyph {
     EMOJI_EVENTS, PAUSE_CIRCLE, TOUCH_APP,
     EDIT_NOTE,
     OPEN_IN_FULL,
+    CLEAR_ALL, PUSH_PIN,
 }
 
 /**

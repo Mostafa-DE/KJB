@@ -21,6 +21,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
@@ -78,9 +80,10 @@ fun MainViewController(): UIViewController {
 /**
  * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell: the bottom bar holding
  * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Library and
- * Playlists (U4b), Search (U4d) and Huddle (U2h-a) have their screens; any other tab offered shows its header until its
- * screens come (u-plan.md U2b), Huddle at its end. Tools is not offered until its rows come ([UiFeatures.tools]). The
- * Camp's bars, messages, sheets and recap are in it too (U2h-b); without [UiFeatures.camp] none of them shows.
+ * Playlists (U4b), Search (U4d), Huddle (U2h-a) and Queues (U3h) have their screens; any other tab offered shows its
+ * header until its screens come (u-plan.md U2b), Huddle at its end. Over the bar is the Now bar, which opens the player
+ * (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The Camp's bars, messages, sheets and recap are in
+ * it too (U2h-b); without [UiFeatures.camp] none of them shows.
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
@@ -122,17 +125,27 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val ledger = remember { mutableStateOf(LedgerState()) }
             val doubleTaps = rememberDoubleTaps()
             var addMusic by rememberSaveable { mutableStateOf(false) }
+            val settings = rememberSettings()
+            val own = rememberOwnNow()
+            val bar = nowBarShows(own.now, other = null, otherPlaying = false)
+            // Huddle opens on Tools' stack, whose pages have no bar on Android; with no Tools to go back to here, it keeps the bar.
+            val slot = bottomSlot(nav.selectionBar != null, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
+            val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
+            val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
             PagesBack(nav, pages, swipe, reduced)
             CompositionLocalProvider(
                 LocalNavigator provides nav,
                 LocalLedger provides ledger,
+                LocalPlayingPath provides (bar as? NowBarShows.Own)?.now?.path,
                 LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()),
                 LocalDoubleTaps provides doubleTaps,
                 LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value,
             ) {
                 SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).doubleTapHost(doubleTaps)) {
-                    Box(Modifier.fillMaxSize()) {
+                    // Under the views, but over the views a back swipe from a page goes back to, as on Android.
+                    val overViews = swipe.taking is BackTaking.Pages
+                    Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { swipe.taking is BackTaking.Pages }) {
                         CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
                                 holder.SaveableStateProvider(shown.key) {
@@ -144,6 +157,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                     if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
                                         DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
                                         DockTab.PLAYLISTS -> PlaylistsPage()
+                                        DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
                                         else -> MainTopBar(shown.tab, under = false, backdrop = null)
@@ -154,19 +168,35 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                         BottomChrome(
                             modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { bottom = with(density) { it.height.toDp() } },
                             barTop = barTop,
-                            slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty()),
-                            still = false,
+                            slot = slot,
+                            still = chromeStill,
                             hidden = false,
-                            selection = null,
-                            bar = { Column { CampBars() } },
+                            selection = nav.selectionBar,
+                            bar = {
+                                Column {
+                                    CampBars()
+                                    NowBar(
+                                        shows = bar,
+                                        ledger = ledger.value,
+                                        other = null,
+                                        onOpen = { nav.show(FullScreen.Player) },
+                                        onPlayPause = barPlayPause(bar, own::playPause, otherPlayback = null, otherToggle = null),
+                                        progress = { own.progress },
+                                        friend = { NowBarFriend(it.title, it.artist) },
+                                        tour = Modifier,
+                                    )
+                                }
+                            },
                             // Tagged for LaunchTest: Library's own tabs share a name with one of the bar's.
                             dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier.testTag("bar ${it.name}") }) },
                         )
                     }
+                    if (overViews) Box(Modifier.fillMaxSize().zIndex(1.5f).drawBehind { drawRect(Color.Black, alpha = backPeek(swipe.progress, swipe.fromLeft, size.width).dim) })
                     ViewsBack(nav, swipe, reduced)
-                    // No Now bar until U3h, and no page opens from a view, so no back swipe goes to one.
-                    ViewLayers(nav.state.views, preview = emptyList(), barOnScreen = false, swipe, reduced, barTop) { view ->
+                    ViewLayers(nav.state.views, preview = (swipe.taking as? BackTaking.Pages)?.views.orEmpty(), barOnScreen, swipe, reduced, barTop) { view ->
                         when (view) {
+                            FullScreen.Player -> PlayerView(settings)
+                            FullScreen.FullLyrics -> FullLyricsView()
                             is FullScreen.CampRecap -> CampRecapView(view)
                             // Nothing on the iPhone opens another view yet.
                             else -> Unit
@@ -175,8 +205,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                     HeartPops(doubleTaps, Modifier.zIndex(HEARTS_Z))
                 }
                 AddMusic(addMusic) { addMusic = false }
-                // No player on the iPhone until U3h, and no card it could play: nothing here shows one.
-                HuddleHost(openedInvite.collectAsState().value, onInviteTaken = { openedInvite.value = null }, onPlayer = {}, ledger = ledger.value)
+                HuddleHost(openedInvite.collectAsState().value, onInviteTaken = { openedInvite.value = null }, onPlayer = { nav.show(FullScreen.Player) }, ledger = ledger.value)
                 CampHost()
             }
             // A page that left its stack forgets its saved state.
@@ -200,7 +229,8 @@ private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {
         }
     }
     is Page.HuddlePages -> { { HuddleHistoryPage(page) } }
-    is Page.QueuePages, is Page.ListeningPages, is Page.SuggestionPages,
+    is Page.QueuePages -> { { QueuePage(page) } }
+    is Page.ListeningPages, is Page.SuggestionPages,
     is Page.Songs, Page.Bookmarks, Page.Tones, Page.Downloads, Page.Trash, Page.Duplicates,
     is Page.Check, Page.Ai, Page.CoversTags, Page.TagHistory,
     is Page.Settings, Page.LibraryTabs, Page.FoldersToSkip, Page.HiddenSongs, Page.SplitArtists, Page.NeverSuggest, Page.SuggestionsHealth,

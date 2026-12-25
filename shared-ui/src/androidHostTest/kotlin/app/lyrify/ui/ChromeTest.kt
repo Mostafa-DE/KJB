@@ -721,7 +721,7 @@ class ChromeTest {
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
-            books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+            books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
             lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, tools = false,
         )
 
@@ -858,6 +858,8 @@ class ChromeTest {
         override fun songOpened(path: String) = error("ChromeTest opens no song")
 
         override fun playOn(): Boolean = error("ChromeTest plays nothing")
+
+        override val outputButton: (@Composable (Modifier, Color) -> Unit)? get() = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {

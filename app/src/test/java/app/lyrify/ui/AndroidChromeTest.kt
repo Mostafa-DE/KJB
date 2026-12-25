@@ -283,14 +283,30 @@ class AndroidChromeTest {
     }
 
     @Test
-    fun `the iPhone's bar leaves the keyboard to the screen, by the shared bottomSlot as Android's does`() {
+    fun `the iPhone's bar leaves the keyboard to the screen by the shared bottomSlot, and while it has no Tools shows on every page`() {
         // U2h-a council r1 C: on the name step the bar rode up on the keyboard over Save. The simulator's LaunchTest checks
         // Save stays hittable with the keyboard up; iOS has no isImeVisible, so the keyboard's inset says it. A Camp's recap
         // covers the bar, as every view does (U2h-b slice 2).
         val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
         assertTrue("val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime, fullScreen = state.views.isNotEmpty())" in java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
-        assertTrue(shell, "slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())," in shell)
-        assertFalse(shell, "BottomSlot.BAR_AND_DOCK" in shell)
+        assertTrue(shell, "val slot = bottomSlot(nav.selectionBar != null, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())" in shell)
+        assertTrue(shell, "slot = slot," in shell)
+        assertFalse(shell, "slot = BottomSlot." in shell)
+    }
+
+    @Test
+    fun `the iPhone's Play on tile is Apple's route button, as large as the tile and in its colour, and a slow drag on it scrolls`() {
+        // Compose's tests have no place for a UIView, so what the tile is made of is read here.
+        val source = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText()
+        val tile = source.substringAfter("override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile ->", "").substringBefore("\n    }\n")
+        listOf(
+            "UIKitView(",
+            "factory = ::routeButton,",
+            "modifier = modifier,",
+            "it.backgroundColor = UIColor(red = tile.red.toDouble(), green = tile.green.toDouble(), blue = tile.blue.toDouble(), alpha = tile.alpha.toDouble())",
+            "UIKitInteropInteractionMode.Cooperative(delayMillis = 500)",
+        ).forEach { assertTrue("$it is not in: $tile", it in tile) }
+        assertTrue("fun routeButton(): AVRoutePickerView = AVRoutePickerView()" in source)
     }
 
     @Test

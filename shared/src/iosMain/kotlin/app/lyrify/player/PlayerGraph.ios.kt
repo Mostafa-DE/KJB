@@ -57,7 +57,7 @@ class IosPlayerGraph internal constructor(
     fileOf: (SongRef) -> Path?,
     books: BookStore,
     settings: Flow<Settings>,
-    folder: Path = IosHuddleGraph.kjbFolder(),
+    folder: Path = IosHuddleGraph.launchFolder(),
     files: FileSystem = FileSystem.SYSTEM,
     private val newNodes: () -> NodeGraph = { AvNodeGraph({ fileOf(SongRef(it)) }) },
     /** A live Camp's follower drives the player (CampPart.following on Android). */
@@ -70,6 +70,8 @@ class IosPlayerGraph internal constructor(
     newPhone: (() -> Unit) -> Phone = ::IosPhone,
     /** KJB is in front as the player is made; false also at a launch the person made, if iOS tells the front only after it. */
     front: Boolean = true,
+    /** Told whether it plays, on the main thread before its next turn: Huddle's song files go on behind KJB while it does (IosHuddleGraph.sounding). */
+    tellPlaying: (Boolean) -> Unit,
 ) {
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
@@ -141,6 +143,7 @@ class IosPlayerGraph internal constructor(
             combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
+        scope.launch { playing.collect { tellPlaying(it) } }
         scope.launch { core.followLibrary(library) }
         scope.launch { parts.run() }
         scope.launch { extras.followLibrary(library) }
@@ -287,7 +290,7 @@ class IosPlayerGraph internal constructor(
         /** The process's player, over the iPhone's library. */
         val graph: IosPlayerGraph by lazy {
             val songs = IosLibraryGraph.graph()
-            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground)
+            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground, tellPlaying = { IosHuddleGraph.sounding.value = it })
         }
     }
 }

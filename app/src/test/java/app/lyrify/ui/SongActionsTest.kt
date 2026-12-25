@@ -383,9 +383,9 @@ class SongActionsTest {
         assertTrue(collections.contains("if (rememberPlayNextTo() == null) return null"))
         assertTrue(collections.contains("            playNext = playSongsNext != null,\n"))
         assertTrue(collections.contains("rows = artistRows(playNext = playSongsNext != null, "))
-        val more = File("src/main/java/app/lyrify/ui/QueuesPage.kt").readText().substringAfter("private fun QueueMoreSheet(").substringBefore("\n}\n")
+        val more = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/QueuesPage.kt").readText().substringAfter("private fun QueueMoreSheet(").substringBefore("\n}\n")
         assertTrue(more.contains("val playNext = rememberPlayNextTo()"))
-        assertTrue(more.contains("if (playNext != null) ActionRow(R.drawable.ic_queue_play_next"))
+        assertTrue(more.contains("if (playNext != null) ActionRow(glyph(Glyph.QUEUE_PLAY_NEXT)"))
         assertTrue(more.contains("if (playNext == PlayNextTo.CAMP) {"))
     }
 

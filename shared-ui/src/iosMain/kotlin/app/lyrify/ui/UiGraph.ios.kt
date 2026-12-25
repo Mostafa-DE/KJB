@@ -12,16 +12,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
+import androidx.compose.ui.viewinterop.UIKitInteropProperties
+import androidx.compose.ui.viewinterop.UIKitView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
-import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
 import app.lyrify.books.ChapterReader
 import app.lyrify.books.IosBooks
@@ -35,6 +43,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.FolderSource
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Library
@@ -47,19 +56,13 @@ import app.lyrify.library.search.IosSearch
 import app.lyrify.library.search.LyricsSearch
 import app.lyrify.library.search.NoLyricsSearch
 import app.lyrify.library.search.RecentSearches
+import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LocalTrack
-import app.lyrify.player.CampPicked
-import app.lyrify.player.NoPlayback
-import app.lyrify.player.PlaybackCommands
+import app.lyrify.player.IosPlayerGraph
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
-import app.lyrify.player.QueueBook
-import app.lyrify.player.QueueSource
-import app.lyrify.player.Repeat
-import app.lyrify.player.ShuffleStep
-import app.lyrify.player.Undo
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
@@ -67,31 +70,40 @@ import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.lib_unreadable_title
+import app.lyrify.sharedui.player_menu_play_on
 import app.lyrify.stats.InteractionsPort
 import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
 import app.lyrify.stats.PlaysQuery
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.YearMonth
 import okio.Path
 import org.jetbrains.compose.resources.stringResource
+import platform.AVKit.AVRoutePickerView
 import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSLog
 import platform.Foundation.NSThread
 import platform.Foundation.NSURL
+import platform.UIKit.UIAccessibilityTraitButton
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIColor
 import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindowScene
+import platform.UIKit.accessibilityLabel
+import platform.UIKit.accessibilityTraits
+import platform.UIKit.isAccessibilityElement
 import platform.UIKit.popoverPresentationController
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionSound
@@ -105,17 +117,17 @@ import kotlin.coroutines.suspendCoroutine
 
 /**
  * Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, the songs in KJB's folder
- * ([IosLibraryGraph.graph]), its settings kept ([IosSettings]), its playlists and Favourites ([IosPlaylists]) and its
- * books with their files' chapters ([IosBooks]); the rest idle until U3h.
+ * ([IosLibraryGraph.graph]), the settings kept ([IosSettings]), the playlists and Favourites ([IosPlaylists]), and KJB's
+ * own player ([IosPlayerGraph.graph]) with its books and their files' chapters ([IosBooks]).
  */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
-        books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
-        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, tools = false,
+        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
+        books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
+        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, tools = false,
     )
 
     override val settings: SettingsStore
@@ -146,7 +158,7 @@ internal object IosUiGraph : UiGraph {
 
     override val campLog: CampLog get() = IosHuddleGraph.graph().history
 
-    override val cardMatcher: StateFlow<CardMatcher?> = MutableStateFlow(null)
+    override val cardMatcher: StateFlow<CardMatcher?> get() = IosHuddleGraph.graph().matcher
 
     override val songFiles: SongFilesPort = NoSongFiles
 
@@ -168,83 +180,17 @@ internal object IosUiGraph : UiGraph {
         UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
     }
 
-    /** Nothing plays until U3h brings I3's engine: no song, no queue, and nothing a Camp waits on. */
-    override val player: PlayerUiPort = object : PlayerUiPort, PlaybackCommands by NoPlayback {
-        override val ui: StateFlow<PlayerUi?> = MutableStateFlow(null)
-
-        override val book: StateFlow<QueueBook> = MutableStateFlow(QueueBook())
-
-        override val campPick: StateFlow<CampPicked?> = MutableStateFlow(null)
-
-        override val liveCamp: StateFlow<String?> = MutableStateFlow(null)
-
-        override fun picked(play: Boolean): CampPicked? = null
-
-        override fun campPickAhead(note: String?, ahead: suspend (List<SongRef>) -> Unit) = Unit
-
-        override fun ownCopy() = Unit
-
-        override fun next() = Unit
-
-        override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) = Unit
-
-        override fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) = done(null)
-
-        override val library: StateFlow<Library?> = MutableStateFlow(null)
-
-        override val toRecent: SharedFlow<Unit> = MutableSharedFlow()
-
-        override suspend fun awaitNothingLoaded() = Unit
-
-        override fun attach() = Unit
-
-        override fun detach() = Unit
-
-        override fun playPause() = Unit
-
-        override fun play() = Unit
-
-        override fun previous() = Unit
-
-        override fun seekTo(positionMs: Long) = Unit
-
-        override fun seekBy(deltaMs: Long) = Unit
-
-        override fun cycleRepeat(): Repeat = Repeat.OFF
-
-        override fun cycleShuffle(): ShuffleStep = ShuffleStep.OFF
-
-        override fun plainShuffle(): Boolean = false
-
-        override fun keepMood(on: Boolean): Boolean = false
-
-        override fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource) = Unit
-
-        override fun jumpTo(song: SongRef, positionMs: Long) = Unit
-
-        override fun rename(queueId: String, name: String): Boolean = false
-
-        override fun delete(queueId: String): Undo? = null
-
-        override fun deleteAll(ids: Collection<String>): Undo? = null
-
-        override fun pin(queueId: String, on: Boolean): Boolean = false
-
-        override fun resume(queueId: String) = Unit
-
-        override fun playFromStart(queueId: String) = Unit
-
-        override fun jump(queueId: String, index: Int) = Unit
-
-        override fun toChapter(book: BookNow, index: Int) = Unit
-
-        override fun move(queueId: String, from: Int, to: Int): Boolean = false
-
-        override fun remove(queueId: String, uid: Long): Undo? = null
+    /** KJB's own player ([IosPlayerGraph.graph], made as KJB launches), for the screens. */
+    override val player: PlayerUiPort by lazy {
+        IosPlayerPort(
+            IosPlayerGraph.graph,
+            library,
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> NSLog("KJB: the player's screens: background work failed: ${e::class.simpleName}") }),
+            books,
+        )
     }
 
-    override val extras: PlayerExtras
-        get() = error("No player on the iPhone's screens yet: IosUiGraph gets its extras with I3's engine at U3h (u-plan.md D4).")
+    override val extras: PlayerExtras get() = IosPlayerGraph.graph.extras
 
     override val books: BookStore get() = IosBooks.store()
 
@@ -307,7 +253,7 @@ internal object IosUiGraph : UiGraph {
 
     @Composable
     override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? =
-        error("No player on the iPhone's screens yet: IosUiGraph reads a song's fileLyrics at U3h (u-plan.md D4).")
+        rememberFileLyrics(IosLibraryGraph.graph().source, path, book)
 
     /** None yet: the iPhone's Share is the song's file alone. */
     @Composable
@@ -343,8 +289,23 @@ internal object IosUiGraph : UiGraph {
     /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
     override fun songOpened(path: String) = Unit
 
-    /** None till AVRoutePickerView lies over the song sheet's Play on tile: the player says it could not open. */
+    /** No screen asks it: [outputButton] opens the picker. */
     override fun playOn(): Boolean = false
+
+    /** [routeButton] on the tile's colour, as Compose cuts a hole for a UIView and draws the tile's words over it. */
+    override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile ->
+        val name = stringResource(Res.string.player_menu_play_on)
+        UIKitView(
+            factory = ::routeButton,
+            modifier = modifier,
+            update = {
+                it.backgroundColor = UIColor(red = tile.red.toDouble(), green = tile.green.toDouble(), blue = tile.blue.toDouble(), alpha = tile.alpha.toDouble())
+                it.accessibilityLabel = name
+            },
+            // Half a second, not the 150 ms it starts with: a slow drag from here scrolls the menu, and a tap is given over as the finger lifts.
+            properties = UIKitInteropProperties(UIKitInteropInteractionMode.Cooperative(delayMillis = 500), isNativeAccessibilityEnabled = true),
+        )
+    }
 
     /** Never asked till U4i: Insights is off on the iPhone. */
     @Composable
@@ -386,6 +347,34 @@ internal object IosUiGraph : UiGraph {
         UIPasteboard.generalPasteboard.string = text
         return false
     }
+}
+
+/**
+ * [fileLyrics] of the song at [path], from [files]: null till they are read, never the song's before. Read again each time
+ * KJB comes to the front, as the Files app may have changed them and a locked phone reads none.
+ */
+@Composable
+internal fun rememberFileLyrics(files: FolderSource, path: String, book: Boolean?): PanelLyrics? {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val read by produceState<Pair<String, PanelLyrics?>?>(null, files, path, book, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            value = path to withContext(Dispatchers.IO) {
+                fileLyrics(path, book, lrc = { files.readLrc(SongRef(it)) }, tags = { files.fileOf(SongRef(it))?.let(EmbeddedLyrics::read) })
+            }
+        }
+    }
+    return read?.takeIf { it.first == path }?.second
+}
+
+/**
+ * Apple's AirPlay button, which alone opens iOS's picker: its own icon clear, as KJB draws its own, and one button to
+ * VoiceOver. Its size, colour and name are [IosUiGraph.outputButton]'s.
+ */
+private fun routeButton(): AVRoutePickerView = AVRoutePickerView().apply {
+    tintColor = UIColor.clearColor
+    activeTintColor = UIColor.clearColor
+    isAccessibilityElement = true
+    accessibilityTraits = UIAccessibilityTraitButton
 }
 
 /** Whether iOS has not asked yet ([status] from its notification settings; null when it gave none). */

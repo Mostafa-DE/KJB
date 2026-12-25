@@ -8,6 +8,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -275,6 +276,12 @@ interface UiGraph {
     /** "Play on": the phone's own output picker (the phone, Bluetooth speakers and headphones); false when none opened. */
     fun playOn(): Boolean
 
+    /**
+     * The system's own button that opens its output picker, on a phone where nothing else opens it (the iPhone): the whole
+     * "Play on" tile, in the tile's colour and with its name. Null where a tap on KJB's tile opens it ([playOn]).
+     */
+    val outputButton: (@Composable (Modifier, Color) -> Unit)?
+
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
 
@@ -361,13 +368,13 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
-    /** A Camp to start or join: off on the iPhone until its player plays one (U3h), so nothing offers one that cannot start. */
+    /** A Camp to start or join: off on the iPhone until its player plays one, so nothing offers one that cannot start. */
     val camp: Boolean,
     /** Send a friend a song picked from the library: off on the iPhone until it can send files (I2d) and the picker lists a big library off the main thread. */
     val sendSongs: Boolean,
-    /** Shows Settings' Wi-Fi only, Download songs and Song requests, nothing else: on exactly where [UiGraph.songFiles] is not `NoSongFiles`, so both change in one commit. */
+    /** Get a friend's copy of a song not here, and Settings' Wi-Fi only, Download songs and Song requests: on exactly where [UiGraph.songFiles] is not `NoSongFiles`, so both change in one commit. */
     val songFiles: Boolean,
-    /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
+    /** Play a friend's song or card and the player it opens, and Playlists' Queues row. */
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played, and Playlists' Most played, Recently played and Not played. */
     val playCounts: Boolean,
@@ -378,12 +385,14 @@ data class UiFeatures(
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
-    /** The Books tab: off on the iPhone till U3h, whose player plays them. */
+    /** The Books tab: off on the iPhone till its pages come. */
     val books: Boolean,
     /** New playlist, whose dialog is the song sheets' ([songSheets]): the two go on together. */
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,
+    /** What only Android's player does to the sound: Volume levelling, its boost and the Gapless playback switch. Off on the iPhone in release 1. */
+    val playerSound: Boolean,
     /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
     val mediaService: Boolean,
     /** What Android asks the user to turn on in the phone's settings: notification access, All files access, no battery limits. */
@@ -396,7 +405,7 @@ data class UiFeatures(
     val selectLyrics: Boolean,
     /** KJB's equalizer, a row of the player's "⋯". */
     val equalizer: Boolean,
-    /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */
+    /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
     /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
     val tools: Boolean,

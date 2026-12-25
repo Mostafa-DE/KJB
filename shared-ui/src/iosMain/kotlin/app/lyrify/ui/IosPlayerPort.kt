@@ -46,8 +46,8 @@ import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 
 /**
- * The iPhone's player for the screens ([OwnPlayerPort]): over the process's own player, so nothing connects or lets go. No
- * Camp till I2d wires it, and no files other apps opened till I5. Main thread only.
+ * The iPhone's player for the screens ([OwnPlayerPort]): over the process's own player, so nothing connects or lets go. An
+ * idle Camp while [UiFeatures.camp] is off, and no files other apps opened till I5. Main thread only.
  */
 internal class IosPlayerPort(
     private val player: IosPlayerGraph,
@@ -60,7 +60,7 @@ internal class IosPlayerPort(
     camp = { CampView() },
     liveCamp = player.liveCamp,
     opened = flowOf(emptyMap()),
-    names = { words.await().names(it) },
+    names = words::names,
     ticks = { sinceBootNanos() / 1_000_000 },
     suggests = false,
 ) {
@@ -92,6 +92,13 @@ internal class IosPlayerPort(
     override fun extras(): PlayerExtras = player.extras
 
     override fun playlists(): PlaylistStore = IosPlaylists.store()
+}
+
+/** The queues of [book] by name once the words are read; by their sources' names when they could not be, as a queue without a name is in no list. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal suspend fun Deferred<QueueWords>.names(book: QueueBook): Map<String, String> {
+    join()
+    return if (isCancelled) queueNames(book.queues) { it.source.name } else getCompleted().names(book)
 }
 
 /**

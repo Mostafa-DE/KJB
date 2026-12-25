@@ -73,6 +73,7 @@ import app.lyrify.huddle.NowState
 import app.lyrify.huddle.PastFriend
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.ResendAsk
+import app.lyrify.huddle.Sent
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.Want
@@ -94,6 +95,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -847,6 +850,71 @@ class HuddleHostTest {
     }
 
     @Test
+    fun aFriendsSongNotHereIsOfferedOnEachOfItsPlacesExactlyWhereThePhoneHasSongFiles() {
+        // The iPhone has none till U2h-b (U3h): no ask, no fetch and no words of one, nor room or a tap for it.
+        val near = wren.copy(level = Messages.FILE_LEVEL)
+        val now = System.currentTimeMillis()
+        val card = Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard)))
+        val album = Received("c-album", wren.id, now, Card(CardKind.ALBUM, listOf(tideCard, tideCard.copy(title = "Made-up Reef"))))
+        fun playing(friend: Friend) = HuddleState(name = "Kit", friends = listOf(friend), live = mapOf(friend.id to Message.Now("n-1", now - 10_000, tideCard, NowState.PLAYING, 120_000)))
+        var has by mutableStateOf(true)
+        var at by mutableStateOf("")
+        runBlocking {
+            HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(near)) }
+            assertTrue(history().keep(listOf(card, album), listOf(FriendPlay(wren.id, now - 3_600_000, tideCard)), playsFrom = 0))
+        }
+        compose.setContent {
+            Shell(
+                graph = { app ->
+                    object : UiGraph by app {
+                        override val features get() = app.features.copy(songFiles = has, sendSongs = false)
+                        override val cardMatcher = MutableStateFlow(cardMatcher(emptyList()))
+                    }
+                },
+            ) {
+                when (at) {
+                    "their sheet" -> PeekSheet(near, playing(near), cardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {})
+                    "an older KJB's sheet" -> PeekSheet(wren, playing(wren), cardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {})
+                    "playing now" -> Box(Modifier.testTag("card")) { FriendCard(FriendNow(near, FriendPlay(wren.id, now, tideCard), playing = true), PeekOffer.Missing, CopyState.Offer, "Wren", onPlay = {}, onOpen = {}, onSend = {}, onMore = {}) }
+                    "a card's sheet" -> ReceivedHost(card.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "an album's rows" -> ReceivedHost(album.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "a recent play" -> HuddleHistoryPage(Page.HuddlePlays(wren.id))
+                }
+            }
+        }
+        val copy = sharedWords("huddle_get_copy", "Wren")
+        val get = sharedWords("huddle_get_it")
+        val older = sharedWords("huddle_get_old", "Wren")
+        val missing = sharedWords("huddle_copy_missing", "Wren")
+        val row = says(tideCard.title) and hasClickAction()
+        fun offered() = listOf(copy, get, older, missing).filter(::shown) + listOf("a tap").filter { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+        fun size() = compose.waitForIdle().let {
+            when (at) {
+                "playing now" -> compose.onNodeWithTag("card").fetchSemanticsNode().size.height.toFloat()
+                "a card's sheet" -> -compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+                else -> 0f
+            }
+        }
+        val places = listOf("their sheet" to listOf(copy), "an older KJB's sheet" to listOf(older), "playing now" to listOf(copy), "a card's sheet" to listOf(copy, missing), "an album's rows" to listOf(get), "a recent play" to listOf(copy, "a tap"))
+        val said = mutableListOf<String>()
+        for ((place, words) in places) {
+            has = true
+            at = place
+            compose.waitForIdle()
+            waitFor(words.first())
+            said += "$place, with: ${offered()}"
+            val tall = size()
+            val line = if (place == "a card's sheet") compose.onNodeWithText(missing).fetchSemanticsNode().size.height else 0
+            has = false
+            compose.waitForIdle()
+            said += "$place, without: ${offered()}"
+            val room = with(compose.density) { mapOf("playing now" to (48.dp + 12.dp).toPx(), "a card's sheet" to (52.dp + 24.dp + 10.dp).toPx() + line)[place] ?: 0f }
+            if (abs(tall - size() - room) > 1f) said += "$place keeps the button's room: ${tall - size()} of $room px gone"
+        }
+        assertEquals(places.flatMap { (place, words) -> listOf("$place, with: $words", "$place, without: []") }.joinToString("\n"), said.joinToString("\n"))
+    }
+
+    @Test
     fun withoutThePlayerACardsSheetStillGetsASongNotHereAndAsksAboutAnotherCopy() {
         // U2h-c council r1: neither needs the player nor Send, so the sheet keeps its buttons.
         // The history keeps a card's file only with an id as phones make them and the parts its size takes (Messages.cardOf).
@@ -980,6 +1048,59 @@ class HuddleHostTest {
             withBoth = false
             assertEquals("$card, here: ${here != null}", with(compose.density) { (52.dp + 24.dp).toPx() }, top() - offered, 1f)
         }
+    }
+
+    @Test
+    fun anAlbumsOrPlaylistsCardWithNoneOfItsSongsHereLeavesNoRoomForPlay() {
+        // U3h council r3 nit 3: where Send back doesn't show either, from a friend on the iPhone, and on Android a card you
+        // sent or a past friend's. With a song of it here, Play has its 52 dp place and the 24 dp round it.
+        var plays by mutableStateOf(false)
+        var sends by mutableStateOf(false)
+        var id by mutableStateOf("c-album")
+        val matcher = MutableStateFlow<CardMatcher?>(null)
+        val now = System.currentTimeMillis()
+        fun album(id: String) = Card(CardKind.ALBUM, listOf(tideCard, tideCard.copy(title = "Made-up $id")))
+        val playlist = album("c-playlist").copy(kind = CardKind.PLAYLIST, name = "Night drive")
+        runBlocking {
+            HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren), past = listOf(PastFriend("f-gone", "Auk", now))) }
+            assertTrue(history().keep(listOf(Received("c-album", wren.id, now, album("c-album")), Sent("c-sent", wren.id, now, album("c-sent"), delivered = true), Received("c-past", "f-gone", now, album("c-past")), Received("c-playlist", wren.id, now, playlist)), playsFrom = 0))
+        }
+        compose.setContent {
+            Shell(
+                graph = { app ->
+                    object : UiGraph by app {
+                        override val features get() = app.features.copy(player = plays, sendSongs = sends)
+                        override val cardMatcher = matcher
+                    }
+                },
+            ) { ReceivedHost(id, onPlayer = {}, onSendBack = {}, onClose = {}) }
+        }
+        fun top() = compose.waitForIdle().let { compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y }
+        val said = mutableListOf<String>()
+        val cards = listOf("c-album" to false, "c-sent" to true, "c-past" to true, "c-playlist" to false)
+        val play = sharedPlural("huddle_play_found", 1)
+        for ((card, send) in cards) {
+            for (here in listOf(emptyList(), listOf(tide))) {
+                plays = false
+                sends = send
+                id = card
+                matcher.value = cardMatcher(here)
+                showing("Made-up $card")
+                val without = top()
+                plays = true
+                said += "$card, ${here.size} here: ${((without - top()) / compose.density.density).roundToInt()} dp${if (shown(play)) ", $play" else ""}"
+            }
+        }
+        // A friend's, with none of its songs here and Play on: Send back keeps its own.
+        id = "c-album"
+        matcher.value = cardMatcher(emptyList())
+        showing("Made-up c-album")
+        sends = false
+        val without = top()
+        sends = true
+        showing(sharedWords("huddle_send_back"))
+        said += "Send back: ${((without - top()) / compose.density.density).roundToInt()} dp"
+        assertEquals((cards.flatMap { (card) -> listOf("$card, 0 here: 0 dp", "$card, 1 here: 76 dp, $play") } + "Send back: 76 dp").joinToString("\n"), said.joinToString("\n"))
     }
 
     private fun shown(words: String) = compose.onAllNodes(says(words)).fetchSemanticsNodes().isNotEmpty()

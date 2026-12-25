@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,17 +32,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -55,6 +60,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
@@ -106,7 +112,6 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.time.TimeSource
 import kotlin.time.measureTime
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -119,11 +124,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.compose.resources.ExperimentalResourceApi
-import org.jetbrains.compose.resources.ResourceReader
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
-import org.jetbrains.compose.resources.getSystemResourceEnvironment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -139,7 +141,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
-import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import app.lyrify.settings.SettingsStore
 import app.lyrify.tags.CoverVersions
 import app.lyrify.stats.InteractionsPort
@@ -893,6 +894,48 @@ class PlayerViewTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun playOnIsTheSystemsOwnButtonWhereOnlyThatOpensThePickerAndKjbsOwnTileElsewhere() {
+        // The iPhone's picker opens from Apple's button alone.
+        val button: @Composable (Modifier, Color) -> Unit = { modifier, tile -> Box(modifier.background(tile).semantics { contentDescription = "AirPlay" }) }
+        var own by mutableStateOf(true)
+        var asked = 0
+        over({ app ->
+            object : UiGraph by app {
+                override val outputButton get() = button.takeIf { own }
+
+                override fun playOn(): Boolean = true.also { asked++ }
+            }
+        }) { PlayerView(Settings()) }
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+        compose.waitForIdle()
+        // One thing to TalkBack and VoiceOver, the system's button, which is as large as the tile it stands for.
+        val airPlay = compose.onNodeWithContentDescription("AirPlay").performScrollTo()
+        val whole = airPlay.getBoundsInRoot()
+        val drawn = airPlay.captureToImage().toPixelMap()
+        compose.onNodeWithText(sharedWords("player_menu_play_on")).assertDoesNotExist()
+        // A tap on it is the system's alone: KJB asks for no picker of its own.
+        airPlay.performClick()
+        compose.waitForIdle()
+        assertEquals(0, asked)
+        own = false
+        compose.waitForIdle()
+        airPlay.assertDoesNotExist()
+        val tile = compose.onNodeWithText(sharedWords("player_menu_play_on"))
+        assertEquals(whole, tile.getBoundsInRoot())
+        // KJB's icon and words in KJB's tile on both; but for the curve of the corners, which a clip and a shape draw a hair apart.
+        val plain = tile.captureToImage().toPixelMap()
+        assertEquals(plain.width to plain.height, drawn.width to drawn.height)
+        val corner = with(compose.density) { 14.dp.roundToPx() }
+        fun edge(at: Int, size: Int) = at < corner || at >= size - corner
+        val apart = (0 until plain.height).sumOf { y -> (0 until plain.width).count { x -> !(edge(x, plain.width) && edge(y, plain.height)) && plain[x, y] != drawn[x, y] } }
+        assertEquals("pixels drawn otherwise", 0, apart)
+        assertEquals("the round corner", plain[0, 0], drawn[0, 0])
+        compose.onNodeWithText(sharedWords("player_menu_play_on")).performClick()
+        compose.waitForIdle()
+        assertEquals(1, asked)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun turningToTheLyricsAndTheirFullScreenAreNotedThroughTheGraphAndTurningBackIsNot() {
         val noted = mutableListOf<String>()
         over({ app ->
@@ -1138,29 +1181,6 @@ class PlayerViewTest {
     private fun KeepSaid(says: MutableList<String>) {
         val toasts = LocalToasts.current
         LaunchedEffect(toasts) { snapshotFlow { toasts.current?.toast?.text }.collect { if (it != null) says += it } }
-    }
-
-    /**
-     * Holds the read of :shared-ui's string [name] till what it gives completes, as when another thread is still at it: the
-     * resources share one read of a string among all who ask for it. By reflection, as they offer no reader of one's own to
-     * [org.jetbrains.compose.resources.getString].
-     */
-    @OptIn(ExperimentalResourceApi::class)
-    private fun holdWords(name: String): CompletableDeferred<Unit> {
-        val gate = CompletableDeferred<Unit>()
-        val library = "org.jetbrains.compose.resources"
-        Class.forName("$library.ResourceCaches").run { getMethod("clear\$components_resources_library").invoke(getField("INSTANCE").get(null)) }
-        val reader = Class.forName("$library.ResourceReaderKt").getMethod("getDefaultResourceReader").invoke(null) as ResourceReader
-        val held = object : ResourceReader by reader {
-            override suspend fun readPart(path: String, offset: Long, size: Long): ByteArray {
-                gate.await()
-                return reader.readPart(path, offset, size)
-            }
-        }
-        val load = Class.forName("$library.StringResourcesKt").declaredMethods.single { it.name == "loadString" && it.parameterCount == 4 }.apply { isAccessible = true }
-        val words = sharedResources<StringResource>("getAllStringResources").getValue(name)
-        CoroutineScope(Dispatchers.Unconfined).launch { suspendCoroutineUninterceptedOrReturn<Any?> { load.invoke(null, words, held, getSystemResourceEnvironment(), it) } }
-        return gate
     }
 
     private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure

@@ -153,7 +153,7 @@ class LibraryIosTest {
     fun aDoubleTapOnAnAlbumKeepsItAsAFavouriteUntilItsUndo() = runComposeUiTest {
         val album = FavouriteCollection(CollectionKind.ALBUM, "low-harbour")
         setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
                 LyrifyTheme {
                     Column(Modifier.doubleTapHost(rememberDoubleTaps())) {
                         NavRow("Low Harbour", "Wren", favourite = FavouriteTarget.album(album.key), lead = {}) {}
@@ -374,8 +374,9 @@ class LibraryIosTest {
         assertEquals(0, onAllNodesWithText("Books").fetchSemanticsNodes().size)
         playlists = true
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
-        listOf("Favourites", "Recently added").forEach { list -> assertEquals(1, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list) }
-        listOf("Queues", "Weekly mix", "On Repeat", "Most played", "Recently played", "Not played").forEach { list ->
+        // Changed on purpose (U3h): Queues is there with the player.
+        listOf("Queues", "Favourites", "Recently added").forEach { list -> assertEquals(1, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list) }
+        listOf("Weekly mix", "On Repeat", "Most played", "Recently played", "Not played").forEach { list ->
             assertEquals(0, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list)
         }
         assertEquals(0, onAllNodesWithText("New playlist").fetchSemanticsNodes().size)

@@ -97,8 +97,8 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches: an idle Camp ([camp]) (design I2c-D1); Android's SharedPlays and matcher come with the
- * items that bring plays and Camp. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
+ * ([graph]), made as KJB launches: an idle Camp ([camp]) (design I2c-D1); Android's SharedPlays comes with the
+ * item that brings plays. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
  * card-answers.json and huddle-photos; huddle.json, which holds the keys, and the song files' book and parts (I2d) in a
  * folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark:
  * a file's would go with DataStore's next write, which puts a new file in its place. Songs received are saved into
@@ -124,6 +124,8 @@ class IosHuddleGraph(
     unlocked: UnlockedFiles = UnlockedFiles(),
     /** Tells the phone's network as it is and at each change, on the main queue, till what it answers is called. */
     private val paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
+    /** Sound keeps KJB running, the player's or a paused Camp's hold, so song files go on behind it (F-22): the process's is [sounding]. */
+    internal val playing: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -172,9 +174,6 @@ class IosHuddleGraph(
 
     /** KJB is in the foreground ([watch]). */
     internal val front = MutableStateFlow(false)
-
-    /** Sound keeps KJB running, the player's or a paused Camp's hold: set by IosPlayerGraph, so song files go on behind it (F-22). */
-    internal val playing = MutableStateFlow(false)
 
     /** The phone's network, for song files ([watch]). */
     internal val network = MutableStateFlow(FileNetwork.NONE)
@@ -244,6 +243,11 @@ class IosHuddleGraph(
     /** [yes] to "Is this the song?" for a friend's [song] and the copy at [path], kept for good ([CardAnswer]), as Android's Downloads.answer. */
     fun answer(song: CardSong, path: String, yes: Boolean) {
         scope.launch { answers.answered(song, path, yes) }
+    }
+
+    /** The library's matcher for friends' songs, as Android's HuddleGraph.matcher; null till the library is read. */
+    val matcher: StateFlow<CardMatcher?> by lazy {
+        cardMatchers(library.repository.state, answers.kept.map { emptyList<Pair<CardSong, String>>() to it }, files.incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
     }
 
     /**
@@ -449,6 +453,12 @@ class IosHuddleGraph(
         internal var made: IosHuddleGraph? = null
 
         /**
+         * [playing] of the process's graph, set by IosPlayerGraph on the main thread. Not in the graph, so a Play or a stop is
+         * told at once: it makes no graph and waits for none.
+         */
+        internal val sounding = MutableStateFlow(false)
+
+        /**
          * The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its
          * front rule; what makes it is read only then. A debug build launched with [OFFLINE] in its
          * [arguments] (the UI tests) sends nothing and has no live link, over the test's own folder ([launchFolder]); a
@@ -486,6 +496,7 @@ class IosHuddleGraph(
                     if (offline != null) null else KtorSockets(),
                     awake = awake,
                     paths = paths,
+                    playing = sounding,
                 )
             }.also { graph ->
                 made = graph
@@ -534,8 +545,8 @@ class IosHuddleGraph(
         }
 
         /**
-         * KJB's folder for this launch, its settings' and its Huddle's: Application Support's ([kjbFolder]), or the UI
-         * tests' own ([offlineFolder]).
+         * KJB's folder for this launch, its settings', its Huddle's, its queues' and its books': Application Support's
+         * ([kjbFolder]), or the UI tests' own ([offlineFolder]).
          */
         @OptIn(ExperimentalNativeApi::class)
         fun launchFolder(

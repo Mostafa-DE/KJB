@@ -360,8 +360,6 @@ class PlayerExtrasRowTest {
             made.set(PlayerGraph, connection)
             LibraryGraph.putRepository(library)
         }
-        // The player's first opening says "Tap the cover for lyrics" for 3 s: in a sheet it floats over the last row and takes its tap.
-        runBlocking { Lyrify.settings(activity).update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) } }
         val core = PlayerGraph.core(activity)
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -828,6 +826,8 @@ class PlayerExtrasRowTest {
         val starts = mutableListOf<Pair<Long, Long?>>()
         val folder = createTempDirectory("kjb-books").toFile()
         try {
+            // As on a fresh install: "Tap the cover for lyrics" is up when the book's sheet opens, whose last row keeps clear of it.
+            runBlocking { Lyrify.settings(compose.activity).update { it.copy(playerUi = it.playerUi.copy(showLyrics = false, flipHintShown = false)) } }
             // A device test's file (tools/make_book_fixtures.py).
             val file = File("src/androidTest/assets/books/lantern-qt-only.m4b").copyTo(File(folder, "Lantern Tale.m4b"))
             val tale = song("Audiobooks/Lantern Tale.m4b", durationMs = 12_000).copy(ref = SongRef(file.path))

@@ -44,7 +44,7 @@ class HuddleIosTest {
         }
         onNodeWithText("Wren sent you a song").assertExists()
         onNodeWithText("Made-up Tide").assertExists()
-        // Changed on purpose (U2h-a): no Play until the iPhone has its player (U3h).
+        // No Play without the player.
         onNodeWithText("Play").assertDoesNotExist()
         plays = true
         waitForIdle()
