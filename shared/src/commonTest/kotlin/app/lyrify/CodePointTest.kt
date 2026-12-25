@@ -1,19 +1,50 @@
 package app.lyrify
 
+import app.lyrify.reading.CharClass
+import app.lyrify.reading.UNICODE
+import app.lyrify.reading.classOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.fail
 
-/** What Search asks of one character, held to one table on Android and the iPhone. */
+/** What Search asks of one character, held to the same answers on Android's Java and on the iPhone. */
 class CodePointTest {
     private class Row(val codePoint: Int, val letterOrDigit: Boolean = false, val markOrFormat: Boolean = false, val lower: Int = codePoint)
 
     @Test
-    fun `letters and digits and marks and lower case are the same on both phones`() {
+    fun `every character both phones know has one answer on both`() {
+        val later = LATER.split(Regex("\\s+")).flatMapTo(HashSet()) { range -> range.split('-').map { it.toInt(16) }.let { it.first()..it.last() } }
+        // Planes 4 to 13 have no characters, 15 and 16 are private use.
+        val points = ((0..0x3347F) + (0xE0000..0xE01EF)).filter { it !in later }
+        val digest = points.fold(0) { sum, point ->
+            sum * 31 + (if (isLetterOrDigitCodePoint(point)) 1 else 0) + (if (isMarkOrFormatCodePoint(point)) 2 else 0) + 4 * (lowerCodePoint(point) - point)
+        }
+        if (digest == DIGEST) return
+        val others = points.filter {
+            isLetterOrDigitCodePoint(it) != (classOf(it) == CharClass.LETTER) || isMarkOrFormatCodePoint(it) != (classOf(it) == CharClass.MARK) || lowerCodePoint(it) != (UNICODE.lower[it] ?: it)
+        }
+        fail("$digest. Other than KJB's table, where only digits and format characters should be: ${others.joinToString(" ") { it.toString(16) }}")
+    }
+
+    @Test
+    fun `a character of each kind has the answer its kind should`() {
         val answers = TABLE.map { listOf(it.codePoint.toString(16), isLetterOrDigitCodePoint(it.codePoint), isMarkOrFormatCodePoint(it.codePoint), lowerCodePoint(it.codePoint).toString(16)) }
         assertEquals(TABLE.map { listOf(it.codePoint.toString(16), it.letterOrDigit, it.markOrFormat, it.lower.toString(16)) }, answers)
     }
 
     private companion object {
+        /** Unicode's own answers, the same in UnicodeData.txt 13.0, 15.0, 16.0, 17.0 and 18.0 for the characters asked. */
+        const val DIGEST = 1048240315
+
+        /** Letters, digits, marks and format characters newer than Unicode 13 (DerivedAge.txt 18.0), which one phone may know and another not. */
+        const val LATER = """558 58b-58c 5c8-5c9 870-89f 8b5 8c8-8d2 b53-b54 c3c c5c-c5d cdc-cdd cf3 ece 170d 1715-171f 180f
+            1ac1-1af0 1b4c 1c89-1c8a 1dfa 208f 209d-209f 2c2f 2c5f 9ffd-9fff a7c0-a7c1 a7cb-a7f4 ab6c-ab6d
+            10570-105f3 10780-107bf 10940-10959 10d40-10d85 10ec2-10eff 10f70-10f85 11070-11075 110c2 1123f-11241
+            11380-113e2 116d0-116e3 11740-11746 11ab0-11abf 11b0a-11bf9 11db0-11df1 11f00-11f5a 12f90-12ff0 1342f
+            13439-143fa 16100-16139 16a70-16ac9 16d40-16d79 16ea0-16ed3 16ff2-16ff3 187f8-187ff 18cd6-18cff
+            18d09-1affe 1b11f-1b132 1b155 1b168 1ccf0-1cf46 1d127-1d128 1d250-1d281 1d6a6 1df00-1dfff 1e030-1e08f
+            1e290-1e2ae 1e4d0-1e7fe 2a6de-2a6df 2b735-2b73f 2b81e 2cea2-2cead 2ebf0-2ee5d 31350-33479"""
+
         val TABLE = listOf(
             // Letters: Latin, a capital with a dot, sharp s, a title-case pair, Greek, Cyrillic, Arabic, a modifier, a kanji.
             Row(0x41, letterOrDigit = true, lower = 0x61),

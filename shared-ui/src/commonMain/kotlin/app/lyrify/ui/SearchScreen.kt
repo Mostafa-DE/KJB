@@ -114,6 +114,7 @@ import app.lyrify.stats.Target
 import app.lyrify.stats.TargetKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -223,9 +224,9 @@ fun SearchPage() {
     val recent = remember(graph) { graph.recentSearches }
     val interactions = remember(graph) { graph.interactions }
     val searches by recent.state.collectAsStateWithLifecycle()
-    // The lyrics index looks again when Search opens and after lyrics were written or removed.
+    // The lyrics index, where there is one, looks again when Search opens and after lyrics were written or removed.
     val ledger by LocalLedger.current
-    LaunchedEffect(Unit) { if (graph.features.lyricsSearch) graph.refreshLyrics() }
+    LaunchedEffect(ledger) { if (graph.features.lyricsSearch) graph.refreshLyrics() }
     val results = rememberSearchResults(query.text)
     val commit = { result: Target? ->
         recent.add(query.text)
@@ -277,6 +278,7 @@ fun SearchPage() {
             }
         }
     }
+    ui?.let { graph.SongSheetsSlot(sheets, it) {} }
 }
 
 /** "View all" of one group of results for the page's words: every result, with Shuffle and Play over songs. */
@@ -333,12 +335,13 @@ fun SearchAllPage(page: Page.SearchAll) {
                     }
                 }
             }
-            resultRows(results, page.group, all = true, ui, reduced, onSong = { play(results, it) }, onMore = sheets::openSong) {
+            resultRows(results, page.group, all = true, ui, reduced, onSong = { play(results, it) }, onMore = if (graph.features.songSheets) sheets::openSong else null) {
                 interactions.searched(page.query, targetOf(it))
                 nav.open(it)
             }
         }
     }
+    ui?.let { graph.SongSheetsSlot(sheets, it) {} }
 }
 
 /**
@@ -361,7 +364,7 @@ private fun rememberSearchResults(query: String, lyricPages: LazyListState? = nu
     val index by produceState<Pair<Library, SearchIndex>?>(null, library, shown.showFileNames) {
         value = library?.let { withContext(Dispatchers.Default) { it to SearchIndex.kept(it, shown) } }
     }
-    // The built-in lists' counts follow each play logged and the day turning, as Library's do.
+    // The built-in lists' counts follow the day turning and, where plays are kept, each one logged, as Library's do.
     val written by remember(graph) { graph.playsWritten }.collectAsStateWithLifecycle()
     val today = rememberToday()
     val lists by produceState(emptyList<ListRow>(), library, playlists, names, shown, written, today) {
@@ -412,7 +415,7 @@ fun namedResults(query: String, found: LibraryHits, lists: List<Hit<ListRow>>, b
 }
 
 /** The lyrics Search asks: none where [UiFeatures.lyricsSearch] is off, whatever the graph holds. */
-private val UiGraph.searchedLyrics: LyricsSearch get() = lyricsSearch.also { NoLyricsSearch }
+private val UiGraph.searchedLyrics: LyricsSearch get() = if (features.lyricsSearch) lyricsSearch else NoLyricsSearch
 
 /** Every song In lyrics finds for [query], for Shuffle and Play in its "View all", whose list reads only the pages shown. */
 private suspend fun lyricSongs(graph: UiGraph, query: String): List<Song> {
@@ -441,7 +444,7 @@ private suspend fun listRows(library: Library, playlists: PlaylistsState, names:
             BuiltInList.RECENTLY_ADDED to glyph(Glyph.SCHEDULE),
             BuiltInList.NOT_PLAYED to glyph(Glyph.TIMER_OFF),
         )
-        BuiltInList.entries.map { ListRow(Page.BuiltIn(it), names.getValue(it), count(it), icons.getValue(it)) }.filter { graph.features.playCounts || (it.page as Page.BuiltIn).list !in LISTS_BY_PLAYS } +
+        BuiltInList.entries.filter { graph.features.playCounts || it !in LISTS_BY_PLAYS }.map { ListRow(Page.BuiltIn(it), names.getValue(it), count(it), icons.getValue(it)) } +
             playlists.playlists.map { ListRow(Page.Playlist(it.id), it.name, library.listed(it.songs).size, glyph(Glyph.QUEUE_MUSIC)) }
     }
 

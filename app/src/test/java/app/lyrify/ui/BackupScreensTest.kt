@@ -45,7 +45,7 @@ class BackupScreensTest {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) {
                 LyrifyTheme {
-                    SettingsScreen(
+                    AndroidSettingsScreen(
                         settings = Settings(),
                         onChange = {},
                         grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
@@ -83,22 +83,19 @@ class BackupScreensTest {
     }
     @Test
     fun `Settings, Backup has Back up now, Restore and Automatic backup, each wired to its action`() {
-        val settings = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
+        val settings = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
         val shell = File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText()
         val screens = File("src/main/java/app/lyrify/ui/BackupScreens.kt").readText()
 
         listOf(
-            "section(SettingsSection.BACKUP, sections)",
+            "SettingsSection.BACKUP -> SettingsSectionCard(at, sections)",
             "SettingItem.BACKUP_NOW, first = !backup.lost, onClick = backup.backUpNow",
             "SettingItem.RESTORE, onClick = backup.restore",
             "SettingItem.AUTO_BACKUP, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic",
         ).forEach { assertTrue(it, settings.contains(it)) }
         // The rows are drawn from their items (SettingsSearch.kt), which hold their titles.
-        assertEquals(listOf(R.string.set_backup_now, R.string.set_restore, R.string.set_auto_backup), listOf(SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.AUTO_BACKUP).map { it.title })
+        assertEquals(listOf("Back up now", "Restore", "Automatic backup"), listOf(SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.AUTO_BACKUP).map { sharedWords(it.title) })
         assertTrue(shell.contains("rememberBackupActions {"))
-        assertEquals("Back up now", setting("set_backup_now"))
-        assertEquals("Restore", setting("set_restore"))
-        assertEquals("Automatic backup", setting("set_auto_backup"))
         // The stub is gone: the save dialog (or a folder), the open dialog and the folder for automatic backup.
         assertFalse(screens.contains("Milestone B2 replaces this body"))
         listOf("ActivityResultContracts.CreateDocument(", "ActivityResultContracts.OpenDocument(", "ActivityResultContracts.OpenDocumentTree(").forEach { assertTrue(it, screens.contains(it)) }
@@ -106,14 +103,14 @@ class BackupScreensTest {
 
     @Test
     fun `while a store's data could not be read, Backup says so first, with Start fresh and Restore, in plain words`() {
-        val settings = File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText()
+        val settings = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
         val screens = File("src/main/java/app/lyrify/ui/BackupScreens.kt").readText()
 
         listOf(
             "if (backup.lost) {",
             "stringResource(R.string.backup_lost_title)",
             "Text(stringResource(R.string.backup_lost_line))",
-            "LyrifyButton(stringResource(R.string.backup_start_fresh), onClick = { sheet = SettingsSheet.START_FRESH }",
+            "LyrifyButton(stringResource(R.string.backup_start_fresh), onClick = { sheet = AndroidSettingsSheet.START_FRESH }",
             "LyrifyButton(stringResource(R.string.restore_button), onClick = backup.restore",
         ).forEach { assertTrue(it, settings.contains(it)) }
         // Looked for off the main thread as Settings opens and after a restore; Start fresh clears every note.
@@ -252,9 +249,6 @@ class BackupScreensTest {
 
     private fun strings(): Map<String, String> =
         Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(FILE.readText()).associate { it.groupValues[1] to it.groupValues[2].replace("\\'", "'") }
-
-    private fun setting(name: String): String? =
-        Regex("""<string name="$name">([^<]*)</string>""").find(File("src/main/res/values/strings_settings.xml").readText())?.groupValues?.get(1)
 
     private companion object {
         /** Unit tests run in the module's folder. */

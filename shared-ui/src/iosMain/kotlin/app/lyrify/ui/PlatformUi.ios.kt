@@ -114,6 +114,8 @@ internal actual fun glassBlur(): Boolean = phoneSetting(
     onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification),
 ) { glassOn() }
 
+internal actual val blurs: Boolean get() = true
+
 /** VoiceOver as the phone has it; PlatformUiIosTest puts in its own, as the simulator can't switch it. */
 internal var voiceOverOn: () -> Boolean = { UIAccessibilityIsVoiceOverRunning() }
 

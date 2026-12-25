@@ -234,7 +234,7 @@ interface TrashSheets {
     fun show(songs: List<SongRef>)
 }
 
-/** The sheet [UiGraph.rememberWhyThis] placed: [open] shows it once the song is known; [lost], "Not feeling it?" after early skips. */
+/** The sheet [UiGraph.rememberWhyThis] placed: [open] opens it, only while the song is known; [lost]: "Not feeling it?", after early skips. */
 @HiddenFromObjC
 interface WhyThis {
     val lost: Boolean
@@ -265,13 +265,13 @@ data class UiFeatures(
     val photos: Boolean,
     /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
     val camp: Boolean,
-    /** Send a friend a song picked from the library: off on the iPhone until its song picker (U4b). */
+    /** Send a friend a song picked from the library, and Settings' rows for friends' song files: off on the iPhone until its picker (U4b) and transfer (I2d). */
     val sendSongs: Boolean,
-    /** Play a friend's song or card, and the player it opens: off on the iPhone until its player (U3h). */
+    /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
     val player: Boolean,
-    /** KJB keeps each song's plays: the sorts by Play count and Last played. */
+    /** KJB keeps each song's plays: the sorts by Play count and Last played, and Playlists' Most played, Recently played and Not played. */
     val playCounts: Boolean,
-    /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: on the iPhone till its lyrics index (I4f). */
+    /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: off on the iPhone till its lyrics index (I4f). */
     val lyricsSearch: Boolean,
     /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till U4c brings them. */
     val songSheets: Boolean,
@@ -284,13 +284,22 @@ data class UiFeatures(
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,
+    /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
+    val mediaService: Boolean,
+    /** What Android asks the user to turn on in the phone's settings: notification access, All files access, no battery limits. */
+    val phoneAccess: Boolean,
+    /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
+    val crashReports: Boolean,
 ) {
-    /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
+    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
         DockTab.DOWNLOADS -> downloads
         DockTab.INSIGHTS -> insights
         else -> true
     }
+
+    /** Whether Library may have [tab] at all: Books only where its feature is. */
+    fun offers(tab: LibraryTab): Boolean = tab != LibraryTab.BOOKS || books
 }
 
 /**

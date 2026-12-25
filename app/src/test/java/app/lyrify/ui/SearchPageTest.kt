@@ -76,6 +76,9 @@ class SearchPageTest {
     private val ledger = mutableStateOf(LedgerState())
     private var sheet: OpenSheet? = null
 
+    private val playsWritten = MutableStateFlow(0)
+    private val reading = MutableStateFlow(false)
+
     @Volatile
     private var playsRead = false
 
@@ -109,6 +112,9 @@ class SearchPageTest {
         described("3 results")
         described("More for Most of the Tide")
         assertTrue(playsRead)
+        assertEquals("a play logged counts the lists again", 1, playsWritten.subscriptionCount.value)
+        reading.value = true
+        shown("Reading your lyrics…")
     }
 
     @Test
@@ -151,16 +157,19 @@ class SearchPageTest {
         type("not played")
         described("0 results")
         assertFalse("the lists by plays are not worked out", playsRead)
+        assertEquals("a play logged counts nothing again", 0, playsWritten.subscriptionCount.value)
     }
 
     @Test
     fun `where no lyrics are searched, the field does not name them, and Search asks for none and finds none`() {
+        reading.value = true
         show(changed = { it.copy(lyricsSearch = false) })
         shown("Songs, artists, albums")
         // A line of Tide Bell's and no name: "0 results" is said only once the search is done.
         type("made up")
         described("0 results")
         assertFalse("lyrics were asked for", lyricsAsked)
+        compose.onNodeWithText("Reading your lyrics…").assertDoesNotExist()
         assertEquals(0, refreshed)
     }
 
@@ -239,6 +248,7 @@ class SearchPageTest {
                 refreshed++
             }
 
+            override val playsWritten = this@SearchPageTest.playsWritten
             override val plays: PlaysQuery get() = uiGraph.plays.also { playsRead = true }
 
             @Composable
@@ -280,8 +290,12 @@ class SearchPageTest {
 
     /** Tide Bell has the one line of lyrics. */
     private inner class Lines : LyricsSearch by NoLyricsSearch {
-        override suspend fun find(query: String, library: Library, settings: LibrarySettings, from: Int, limit: Int): List<LyricHit> =
-            if (query in FOUND) listOf(LyricHit(bell, bell.title, LINE, 1_000, Match(MatchKind.WORD_START, 0, 4))) else emptyList()
+        override val building = reading
+
+        override suspend fun find(query: String, library: Library, settings: LibrarySettings, from: Int, limit: Int): List<LyricHit> {
+            lyricsAsked = true
+            return if (query in FOUND) listOf(LyricHit(bell, bell.title, LINE, 1_000, Match(MatchKind.WORD_START, 0, 4))) else emptyList()
+        }
 
         override suspend fun count(query: String): Int {
             lyricsAsked = true

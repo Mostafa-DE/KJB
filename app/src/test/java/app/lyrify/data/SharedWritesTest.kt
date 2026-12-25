@@ -447,7 +447,6 @@ class SharedWritesTest {
             // huddle.json (DataStore), and a copy of an unreadable one, in the app's files.
             "huddle/HuddleStore.kt",
             "dupes/DuplicatesStore.kt",
-            "library/Playlists.kt",
             "library/search/RecentSearchesStore.kt",
             "models/ModelStore.kt",
             "overnight/AiRunLog.kt",

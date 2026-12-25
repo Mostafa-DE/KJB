@@ -140,7 +140,7 @@ class VectorIconsTest {
         assertTrue(Regex("""fun BrandMark\([\s\S]*?background\(BrandBlack\)[\s\S]*?BrandK\(""").containsMatchIn(components))
         // Companion Now's top bar, onboarding, About, empty states and the AI ring's centre.
         listOf("CompanionNowScreen.kt", "OnboardingScreen.kt", "SettingsScreen.kt", "AiScreen.kt").forEach { name ->
-            assertTrue(name, Regex("""BrandMark\(|BrandK\(|R\.drawable\.ic_brand_k""").containsMatchIn(ui.getValue(name)))
+            assertTrue(name, Regex("""BrandMark\(|BrandK\(|glyph\(Glyph\.BRAND_K\)""").containsMatchIn(ui.getValue(name)))
         }
         assertTrue(Regex("""EmptyArt\.Glyph -> BrandK\(""").containsMatchIn(components))
         // The karaoke line stays only as the "Looking up" signature and the missing cover's stand-in.
@@ -204,10 +204,10 @@ class VectorIconsTest {
         assertEquals(app.lyrify.sharedui.R.drawable.ic_queue_music, DockTab.PLAYLISTS.icon)
         // The player's Queue button, the Queue sheet and every queue page.
         assertTrue(Regex("""PlayerButton\.QUEUE -> RoundButton\(glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("PlayerControls.kt")))
-        assertFalse("ic_queue_music" in ui.getValue("QueueScreens.kt"))
+        assertFalse("ic_queue_music" in ui.getValue("QueueScreens.kt") + ui.getValue("QueuesPage.kt"))
         // Playlists' row for Queues, Add to's queues, a new queue's name, and the toasts of songs added to a queue.
         assertTrue(Regex("""Res\.string\.lib_queues\), [^\n]*Tile\(glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("LibraryScreen.kt")))
-        assertTrue(Regex("""is AddTarget\.Queue -> NavRow\([\s\S]*?lead = \{ Tile\(R\.drawable\.ic_queues\) \}""").containsMatchIn(ui.getValue("SongSheets.kt")))
+        assertTrue(Regex("""is AddTarget\.Queue -> NavRow\([\s\S]*?lead = \{ Tile\(R\.drawable\.ic_queues\) \}""").containsMatchIn(ui.getValue("AddToSheet.kt")))
         assertTrue(Regex("""OpenSheet\.NewQueue -> NameDialog\([^\n]*R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("SongSheetsHost.kt")))
         assertTrue("Said.AddedToQueue, is Said.AlreadyIn -> glyph(Glyph.QUEUES)" in ui.getValue("SongActions.kt"))
         // Companion Now's line for getting lyrics for the queue playing.

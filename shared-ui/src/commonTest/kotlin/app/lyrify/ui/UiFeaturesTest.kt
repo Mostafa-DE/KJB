@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibraryTab
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -10,7 +11,7 @@ class UiFeaturesTest {
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
-        books = true, newPlaylists = true, backupFiles = true,
+        books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
     )
 
     @Test
@@ -31,13 +32,21 @@ class UiFeaturesTest {
     }
 
     @Test
-    fun theIphonesDockHasNeitherDownloadsNorInsightsAndNoOtherFeatureTakesATabOff() {
+    fun withoutBooksNeitherTheBarNorLibraryOffersThemAndEveryOtherTabStays() {
+        val off = on.copy(books = false)
+        assertEquals(DockTab.entries - DockTab.BOOKS, DockTab.entries.filter(off::offers))
+        assertEquals(LibraryTab.entries - LibraryTab.BOOKS, LibraryTab.entries.filter(off::offers))
+        assertEquals(LibraryTab.entries, LibraryTab.entries.filter(on::offers))
+    }
+
+    @Test
+    fun theIphonesDockHasNoDownloadsInsightsOrBooksAndNoOtherFeatureTakesATabOff() {
         val none = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = false, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
-            books = false, newPlaylists = false, backupFiles = false,
+            books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
         )
-        assertEquals(DockTab.entries - DockTab.DOWNLOADS - DockTab.INSIGHTS, DockTab.entries.filter(none::offers))
+        assertEquals(DockTab.entries - DockTab.DOWNLOADS - DockTab.INSIGHTS - DockTab.BOOKS, DockTab.entries.filter(none::offers))
     }
 }

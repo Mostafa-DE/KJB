@@ -1,0 +1,5 @@
+Music/
+Music/Paper Lantern.mp3 2167152 d45085c477701c7caf5170998dc4138064b7f4bf7d6b55139b63601c75ebcd52
+huddle-files.json
+
+{"sent":[{"fileId":"F1xxxxxxxxxxxxxxxxxxxx","owner":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","key":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI","hash":"test:d45085c477701c7caf5170998dc4138064b7f4bf7d6b55139b63601c75ebcd52","path":"<root>/Music/Paper Lantern.mp3","ext":"mp3","size":2167152,"modifiedAt":1700000000000,"parts":3,"expiresAt":1700259200000,"song":{"title":"Paper Lantern","artist":"Kit Calloway","album":"Harbour Glass","durationMs":201000},"tokens":{"f-Wren":"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"},"waiting":[{"friendId":"f-Wren","note":"for the drive","campId":null,"song":{"title":"Paper Lantern","artist":"Kit Calloway","album":"Harbour Glass","durationMs":201000},"lyrics":null}],"done":false,"sealed":{"0":"MlaeSWSjYAbNrEgkc_Gg4VusMDTMyB5dQU4Nz8c_HMU","1":"fTObs99LP-HRLWarZcNGn-jG_u7TsslKj9nHB5shV8Q","2":"Wk8tcMknwHnEvUlpf5bNKTaAvVhiMhsPsMh91HA5Muk"},"asked":[],"askedUntil":0}],"incoming":[],"asks":[],"wants":[],"owed":[]}

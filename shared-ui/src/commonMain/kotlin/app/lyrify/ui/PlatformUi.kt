@@ -42,6 +42,9 @@ internal expect fun reducedMotion(): Boolean
 @Composable
 internal expect fun glassBlur(): Boolean
 
+/** Whether the phone draws a blur at all ([Backdrop]): Android 11 does not. */
+internal expect val blurs: Boolean
+
 /** A back swipe as the phone reports it: how far ([progress], 0 to 1) and whether it started at the left edge. */
 @HiddenFromObjC
 data class BackProgress(val progress: Float, val fromLeft: Boolean)
@@ -79,6 +82,12 @@ internal enum class Glyph {
     CHAPTER_NEXT, CHAPTER_PREVIOUS, EXPLORE, FORMAT_LIST_NUMBERED, FORWARD_5, FORWARD_10, FORWARD_15, FORWARD_30,
     REPEAT, REPEAT_ONE, REPLAY_5, REPLAY_10, REPLAY_15, REPLAY_30, SKIP_PREVIOUS_FILL,
     SNOOZE, SPEED,
+    DESCRIPTION, BLOCK, BOOKMARK, BOOKMARK_ADD, CONTENT_CUT, EQUALIZER, RING_VOLUME, SELL, SPEAKER,
+    AUTO_AWESOME, BACKUP, BATTERY_FULL, CONTRAST, DARK_MODE, MOVIE,
+    NOTIFICATIONS, REFRESH, RESUME, SETTINGS_BACKUP_RESTORE, SYSTEM_UPDATE,
+    TAB, TRAVEL_EXPLORE, VOLUME_UP, WIDGETS, WIFI,
+    ARROW_DOWNWARD, ARROW_UPWARD,
+    EMOJI_EVENTS, PAUSE_CIRCLE, TOUCH_APP,
 }
 
 /**

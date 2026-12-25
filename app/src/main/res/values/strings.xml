@@ -7,7 +7,6 @@
     <string name="menu_run_log">Run log</string>
     <string name="nav_library">Library</string>
     <string name="nav_playlists">Playlists</string>
-    <string name="nav_attention">Something needs you</string>
 
     <!-- Tools: each row's one-line status -->
     <plurals name="tools_check">
@@ -46,11 +45,9 @@
     <string name="ledger_unreadable">KJB pauses until it can read it again. If your phone is low on space, free some up.</string>
 
     <!-- First run -->
-    <string name="setup_notifications_title">See what\'s playing</string>
     <string name="setup_notifications_action">Open notification access</string>
     <!-- No Settings screen opened for a permission. -->
     <string name="access_no_settings">Open Settings &gt; Apps &gt; KJB on your phone to turn this on.</string>
-    <string name="setup_files_title">Save lyrics files</string>
     <string name="setup_allow">Allow</string>
     <string name="setup_not_now">Not now</string>
     <string name="setup_done">On</string>
@@ -98,7 +95,6 @@
     <string name="retrying">Retrying…</string>
 
     <!-- Songs -->
-    <string name="songs_title">Songs</string>
     <string name="search_clear">Clear search</string>
     <!-- TalkBack name of a status segment or chip: its label and the formatted count. -->
     <string name="filter_count">%1$s, %2$s songs</string>
@@ -261,8 +257,6 @@
     <string name="settings_turn_on">Turn on</string>
     <string name="settings_unrestricted">Unrestricted</string>
     <string name="settings_restricted">Restricted</string>
-    <string name="settings_about">About</string>
-    <string name="version_label">Version %1$s</string>
 
     <!-- Notifications -->
     <string name="ai_models_downloading">%1$d%% (%2$s of %3$s)</string>
