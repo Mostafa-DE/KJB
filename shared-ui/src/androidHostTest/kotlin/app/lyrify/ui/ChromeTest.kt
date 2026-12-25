@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -283,13 +284,17 @@ class ChromeTest {
     @Test
     fun `the newest slot on screen shows the message, and the one under it takes over when it leaves`() {
         val toasts = ToastState()
-        val shell = Any()
-        val sheet = Any()
+        val shell = mutableStateOf(false)
+        val sheet = mutableStateOf(false)
         toasts.register(shell)
         assertTrue(toasts.showsIn(shell))
         toasts.register(sheet)
         assertFalse(toasts.showsIn(shell))
         assertTrue(toasts.showsIn(sheet))
+        sheet.value = true
+        assertTrue("a view covers the newest", toasts.showsIn(shell))
+        sheet.value = false
+        assertTrue("the view closed", toasts.showsIn(sheet))
         toasts.unregister(sheet)
         assertTrue(toasts.showsIn(shell))
         toasts.unregister(shell)

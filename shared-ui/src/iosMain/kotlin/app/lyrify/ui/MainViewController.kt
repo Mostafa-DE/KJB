@@ -208,7 +208,7 @@ private fun IosShell(settings: Settings) {
                         .backPeek(swipe) { swipe.taking is BackTaking.Pages }
                         .then(if (nav.state.views.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}),
                 ) {
-                    CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
+                    CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom), LocalLayerCovered provides nav.state.views.isNotEmpty()) {
                         Box(Modifier.fillMaxSize().nestedScroll(hide)) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
                                 holder.SaveableStateProvider(shown.key) {

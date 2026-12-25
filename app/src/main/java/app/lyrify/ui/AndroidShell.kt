@@ -265,7 +265,7 @@ fun AppShell(
                     .backPeek(swipe) { swipe.taking is BackTaking.Pages }
                     .then(if (state.views.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}),
             ) {
-                CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
+                CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom), LocalLayerCovered provides state.views.isNotEmpty()) {
                     // Every page's scrolls pass here on their way up, for Hide while scrolling; nothing is taken from them.
                     Box(Modifier.fillMaxSize().nestedScroll(hide)) {
                         PageLayers(pages, swipe, rtl, reduced, order = items, reachable = reachable) { shown ->
