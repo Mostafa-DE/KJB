@@ -40,6 +40,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -697,8 +698,8 @@ class AppShellTest {
         assertEquals(1, tour.targets.of(TourStop.TOOLS).size)
         assertEquals(1, tour.targets.chrome().size)
         assertEquals(1, tour.targets.of(TourStop.TABS).size)
-        // Library's Songs marks its rows, for the tour's Play a song.
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Paper Lantern")).fetchSemanticsNodes().isNotEmpty() && tour.targets.of(TourStop.SONG).isNotEmpty() }
+        // Library's Songs marks its rows, for the tour's Play a song: a late song times out here, a missing mark fails below.
+        compose.waitUntil("Library's song shows", 5_000) { compose.onAllNodesWithContentDescription("Paper Lantern", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(1, tour.targets.of(TourStop.SONG).size)
         // What the shell says it has: a song in the library, none in KJB's player.
         val plan = compose.runOnUiThread { tour.start().let { tour.state?.plan }.also { tour.skip() } }
