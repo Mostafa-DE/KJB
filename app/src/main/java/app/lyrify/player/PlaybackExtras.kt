@@ -135,7 +135,7 @@ class ExtrasDriver(
         if (song.inBook || inCamp) return
         // At a place already: a bookmark's jump, a song held by its part, or the queue's own place, as a restart brings it.
         val placed = jump || extras.state.value.part?.path == song.path || !natural && lastMs >= FROM_THE_START_MS
-        if (placed) extras.chose(song.song) else extras.heard(song.path)
+        if (placed) extras.chose(song.song) else extras.heard(song.song)
         // Not a new play: a lap, or a park at the start.
         if (placed || lap || parked) return
         waits = !extras.readable

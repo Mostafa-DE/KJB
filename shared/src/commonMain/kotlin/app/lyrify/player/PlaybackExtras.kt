@@ -405,7 +405,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     private val chosen = HashMap<String, SongRef>()
 
     /** The songs started from their start before their places could be read ([heard]), by path. */
-    private val unplaced = HashSet<String>()
+    private val unplaced = HashMap<String, SongRef>()
 
     /** The songs heard to their end ([finished]), by path. */
     private val finished = HashSet<String>()
@@ -428,7 +428,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             }
             readable = read != null
             read?.withoutPlaces(finished)?.let {
-                unplaced.retainAll(it.places.keys)
+                unplaced.keys.retainAll(it.places.keys)
                 _state.value = it
             }
             // Listening before the changes that waited for the read come in.
@@ -440,15 +440,13 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             // What was set meanwhile first: under a moved song's old path it would lose to the kept place.
             followNow()
             // The library may know songs by new paths already, as the player may since: a song started or loaded goes by both.
-            val library = followed
-            val follow = (library?.let(stored::followLibrary) ?: stored).withoutPlaces(finished)
+            val follow = (followed?.let(stored::followLibrary) ?: stored).withoutPlaces(finished)
             val gone = played || loaded != null && loaded != stored.part?.path && loaded != follow.part?.path
             readable = true
             usualKept = stored.usual
             val moved = if (gone) follow.copy(part = null) else follow
-            library?.let { unplaced += stored.copy(places = stored.places.filterKeys(unplaced::contains)).followLibrary(it).places.keys }
-            val now = _state.value.over(moved, unplaced)
-            unplaced.retainAll(stored.places.keys + moved.places.keys)
+            val now = _state.value.over(moved, unplaced.keys)
+            unplaced.keys.retainAll(stored.places.keys + moved.places.keys)
             _state.value = now
             keep(file)
         }
@@ -465,20 +463,22 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     }
 
     /**
-     * The state and the places the person went to, after the library as it is now: a song can start by its new path, or a
-     * late read end, before [followLibrary] hears of it.
+     * The state after the library as it is now: a song can start by its new path, or a late read end, before
+     * [followLibrary] hears of it. What was noted of a song meanwhile ([chose], [heard]) goes by its new path too, and by
+     * the old one still, as the song playing may.
      */
     fun followNow() {
         val read = library?.value?.takeIf { it !== followed } ?: return
         followed = read
         change { it.followLibrary(read) }
         val songs = (read as? LibraryState.Ready)?.library ?: return
-        chosen += chosen.values.mapNotNull { songs.resolver.find(it)?.ref }.associateBy(SongRef::path)
+        for (noted in listOf(chosen, unplaced)) noted += noted.values.mapNotNull { songs.resolver.find(it)?.ref }.associateBy(SongRef::path)
+        unplaced -= chosen.keys
     }
 
-    /** The song at [path] starts from its start: while song state could not be read, maybe for want of its place. */
-    fun heard(path: String) {
-        if (readable) unplaced -= path else if (path !in chosen) unplaced += path
+    /** [song] starts from its start: while song state could not be read, maybe for want of its place. */
+    fun heard(song: SongRef) {
+        if (readable) unplaced -= song.path else if (song.path !in chosen) unplaced[song.path] = song
     }
 
     /** The person went to a place in [song] (a seek, a bookmark, its part): the kept place does not take it from there. */
