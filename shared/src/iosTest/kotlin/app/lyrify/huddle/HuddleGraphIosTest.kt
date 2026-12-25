@@ -898,21 +898,16 @@ class HuddleGraphIosTest {
                     while (made.underWay.value > 0 && !free.value) usleep(1_000u)
                 }
             }
-            // No thread is left once no more of them get one.
-            var held = 0
-            withTimeout(20.seconds) {
-                while (held == 0 || held != taken.value) {
-                    held = taken.value
-                    delay(500)
-                }
-            }
+            // The part keeps one of its threads, these all the others: none is left till the part is over.
+            withTimeoutOrNull(20.seconds) { taken.first { it >= IO_THREADS - 1 } }
+            assertEquals(IO_THREADS - 1, taken.value, "threads of Dispatchers.IO taken beside the part's own")
 
             post(UIApplicationDidEnterBackgroundNotification)
             assertEquals(listOf("asked"), tasks)
             ends.value = true
             assertTrue(mainUntil(20.seconds) { tasks.size == 2 }, "$tasks")
             assertEquals(listOf("asked", "given back"), tasks)
-            assertTrue(taken.value < 1_000, "a thread for each, so the watch may have run while the part was under way")
+            assertEquals(IO_THREADS - 1, taken.value, "a thread more was free, so the watch may have run while the part was under way")
         } finally {
             ends.value = true
             free.value = true

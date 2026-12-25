@@ -7702,7 +7702,7 @@ class CampTest {
     // awake frozen join
 
     @Test
-    fun `a replaced gate's sync that hands its old state on after the new gate opened moves no quiet clock so its gone host still ends it T-A11-5`() = runTest {
+    fun `a replaced gate's sync that hands its old state on after the new gate opened is no news of now so its gone host still ends it T-A11-5`() = runTest {
         val net = camped(members = listOf("auk", "kit"), iphones = setOf("kit"))
         val kit = net["kit"]
         val host = net["wren"]
@@ -7730,6 +7730,41 @@ class CampTest {
         wait(Camp.GONE_MS - 18_000)
         assertEquals(CampPhase.LISTENING, kit.view.phase, "quiet under 179 s since the state before the freeze")
         wait(4_000)
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+    }
+
+    @Test
+    fun `a replaced gate's sync that hands on a state posted earlier than the one before it leaves the quiet to count from the later post T-A11-5`() = runTest {
+        val net = camped(listOf("kit"), iphones = setOf("kit"))
+        val kit = net["kit"]
+        val host = net["wren"]
+        net.freeze("kit")
+        wait(5_000)
+        host.camp.changed(player = false)
+        wait(1_000)
+        // The host's clock steps back, so its next state names an earlier time.
+        host.link.skewMs = -30_000
+        host.camp.networkChanged()
+        wait(3_000)
+        host.camp.changed(player = false)
+        wait(1_000)
+        host.link.online = false
+        val later = net.states("kit").maxOf { it.serverMs }
+        assertTrue(net.states("kit").last().serverMs < later - 20_000, "${net.states("kit").map { it.serverMs - later }}")
+        // The first gate's sync hands both on 10 s later; the second gate's never answers, so it stays shut.
+        kit.link.online = false
+        kit.link.syncAnswers += true
+        kit.link.handMs += 10_000
+        net.thaw("kit", awakeMs = 0)
+        wait(1_000)
+        net.freeze("kit")
+        wait(8_000)
+        net.thaw("kit", awakeMs = 0)
+        wait(4_000)
+        assertEquals(net.states("kit").last().seq, kit.view.state!!.seq, "both handed on")
+        wait(later + Camp.GONE_MS - 5_000 - SERVER - currentTime)
+        assertEquals(CampPhase.LISTENING to true, kit.view.phase to kit.view.thawing, "175 s since the later post, its gate shut")
+        wait(10_000)
         assertEquals(CampPhase.ENDED, kit.view.phase)
     }
 
