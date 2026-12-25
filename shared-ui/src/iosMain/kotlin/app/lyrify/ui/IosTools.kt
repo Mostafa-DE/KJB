@@ -27,7 +27,6 @@ import app.lyrify.sharedui.notices_off_line
 import app.lyrify.sharedui.notices_off_title
 import app.lyrify.sharedui.notices_turn_on
 import app.lyrify.sharedui.started_over_line
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import platform.Foundation.NSBundle
@@ -51,14 +50,12 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
     LifecycleResumeEffect(graph) {
         val look = scope.launch {
             val answer = graph.noticesRefused()
-            // Whatever the graph's wait does, an older look's answer is not taken after a newer one's.
-            ensureActive()
             refused = answer
         }
         onPauseOrDispose { look.cancel() }
     }
     // The row speaks of friends; while huddle.json can't be read, Huddle has none.
-    val noticesOff = refused && !rememberHuddleState()?.friends.isNullOrEmpty()
+    val noticesOff = refused
     SettingsScreen(
         settings = settings,
         onChange = rememberSettingsChange(),
@@ -74,7 +71,7 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
                             scope.launch { lost = IosStartedOver.startFresh() }
                         }
                     }
-                    if (noticesOff) ToldRow(Glyph.NOTIFICATIONS, neutralTile(), stringResource(Res.string.notices_off_title), stringResource(Res.string.notices_off_line), stringResource(Res.string.notices_turn_on), first = !lost, onTurnOn)
+                    if (noticesOff) ToldRow(Glyph.NOTIFICATIONS, neutralTile(), stringResource(Res.string.notices_off_title), stringResource(Res.string.notices_off_line), stringResource(Res.string.notices_turn_on), first = true) {}
                 }
             }
         },

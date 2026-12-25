@@ -388,7 +388,7 @@ private fun routeButton(): AVRoutePickerView = AVRoutePickerView().apply {
 internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusNotDetermined
 
 /** Whether KJB may not notify, as the person told iOS ([status] as for [undecided]). */
-internal fun refused(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusDenied
+internal fun refused(status: UNAuthorizationStatus?): Boolean = status == null || status == UNAuthorizationStatusDenied
 
 /** UIActivityViewController over the top screen from [root], the key window's; false without a window, and Share link says so. */
 internal class IosShareSheet(private val root: () -> UIViewController?) : ShareSheet {
