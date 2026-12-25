@@ -380,7 +380,7 @@ class LibraryIosTest {
         listOf("Weekly mix", "On Repeat", "Most played", "Recently played", "Not played").forEach { list ->
             assertEquals(0, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list)
         }
-        assertEquals(1, onAllNodesWithText("New playlist").fetchSemanticsNodes().size)
+        assertEquals(1, onAllNodesWithContentDescription("New playlist").fetchSemanticsNodes().size)
         assertEquals(1, onAllNodesWithContentDescription("More options").fetchSemanticsNodes().size)
     }
 

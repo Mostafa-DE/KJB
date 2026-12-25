@@ -51,7 +51,6 @@ import app.lyrify.SecureRandom
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
-import app.lyrify.books.IosBooks
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Accepted
 import app.lyrify.huddle.CampJoin
@@ -375,7 +374,7 @@ class IosShellTest {
         // Everything to tap in the list shown but the songs, which play, its headers' own buttons, and Playlists' Queues and
         // New playlist, which PlayerShellIosTest and SongSheetsIosTest open.
         val rows = hasClickAction() and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)) and !hasContentDescription("Made-up", substring = true) and
-            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and !hasText("New playlist") and onScreen
+            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and !hasContentDescription("New playlist") and onScreen
         // The list has a row for each of [names] and no other; each, read with what it holds after its name, opens the page of that name with a song on it.
         fun openEach(vararg names: String) {
             for (name in names) waitFor(rows and hasContentDescription("$name, ", substring = true))
@@ -551,10 +550,14 @@ class IosShellTest {
     fun aBookLooseInKjbsFolderShowsInLibrarysBooksWithItsChaptersReadAndPlays() {
         FileSystem.SYSTEM.write(own.songs / "Quiet Orchard.m4b") { writeUtf8("no audio") }
         own.start()
+        // With the iPhone's own books, where its chapters are kept.
+        val graph = object : UiGraph by offline {
+            override val books get() = IosUiGraph.books
+        }
         runComposeUiTest {
             coverPort = IosCovers
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
                     IosApp(DisplaySettings.DEFAULT_DOCK)
                 }
             }
@@ -565,8 +568,8 @@ class IosShellTest {
             val card = hasContentDescription("Quiet Orchard, ", substring = true) and hasClickAction() and onScreen
             waitFor(card)
             // None in it, which is kept as read, so it is not read again.
-            fun read() = IosBooks.store().state.value.books.values.singleOrNull { it.title == "Quiet Orchard" }
-            waitUntil(timeoutMillis = 10_000) { read()?.chaptersStamp != null }
+            fun read() = graph.books.state.value.books.values.singleOrNull { it.title == "Quiet Orchard" }
+            assertTrue(mainUntil { read()?.chaptersStamp != null }, "no chapters read")
             assertEquals(emptyList(), read()?.chapters)
             onNode(card).performClick()
             waitUntil(timeoutMillis = 5_000) { offline.player.taps.any { "/Quiet Orchard.m4b 0 QueueSource(kind=BOOK" in it } }
