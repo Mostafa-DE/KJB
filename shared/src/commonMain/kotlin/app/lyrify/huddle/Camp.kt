@@ -4024,7 +4024,7 @@ class Camp(
         // Handing over (S-19): a JOIN waits unanswered, nothing changes the Camp; a HERE still lands.
         if (signal.type != CampSignalType.HERE && signal.type != CampSignalType.LEAVE && lock.withLock { handing != null }) return
         val levels = if (signal.type == CampSignalType.LEAVE) link.huddle().friends.associate { it.id to it.level } else emptyMap()
-        lock.withLock {
+        val member = lock.withLock {
             when (signal.type) {
                 CampSignalType.JOIN -> {
                     if (friend.id !in invited) {
@@ -4048,6 +4048,7 @@ class Camp(
                         joined = joined + Joined(friend.id, friend.toldName, friend.self, CampMemberState.LISTENING, meets = friend.level >= Messages.MEET_LEVEL)
                         log("camp: ${joined.size} listening")
                     }
+                    null
                 }
                 else -> {
                     val member = joined.firstOrNull { it.friendId == friend.id } ?: return
@@ -4073,6 +4074,7 @@ class Camp(
                         skipping = skipping.filterNot { it.friendId == friend.id }
                         _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }, skipAsks = skipsShown(levels), brings = it.brings.filterNot { bring -> bring.byId == friend.id }) }
                     }
+                    member
                 }
             }
         }
