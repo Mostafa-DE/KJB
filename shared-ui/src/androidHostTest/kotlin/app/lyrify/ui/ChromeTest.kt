@@ -27,6 +27,8 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -75,6 +77,7 @@ import app.lyrify.stats.NoPlays
 import java.io.File
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -343,6 +346,7 @@ class ChromeTest {
             callers = rememberCoroutineScope()
             LyrifyTheme { Box { ToastSlot(state = toasts) } }
         }
+        compose.waitForIdle()
         return callers
     }
 
@@ -407,6 +411,38 @@ class ChromeTest {
             }
             assertNull(toasts.current)
         }
+    }
+
+    @Test
+    fun `a message swiped away as it fades behind a refusal comes back too`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        fun swiped(): Deferred<Boolean> {
+            val hint = callers.async { toasts.show("Your last queue is in Recent") }
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.onNodeWithText("Your last queue is in Recent").performTouchInput { swipeRight() }
+            return hint
+        }
+        // With no refusal: how long it slides once the finger is up, till it is gone.
+        val alone = swiped()
+        var slides = 0L
+        while (alone.isActive && slides < 1_000) {
+            compose.mainClock.advanceTimeByFrame()
+            slides += 16
+        }
+        assertTrue("it slides $slides ms", slides in 64..<1_000)
+        assertNull(toasts.current)
+        compose.mainClock.advanceTimeBy(500)
+
+        swiped()
+        compose.mainClock.advanceTimeBy(slides - 48)
+        assertEquals("Your last queue is in Recent", toasts.current?.toast?.text)
+        callers.launch { toasts.show(refusal) }
+        // Its slide ends within its fade.
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(refusal, toasts.current?.toast)
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals("Your last queue is in Recent", toasts.current?.toast?.text)
     }
 
     // Toasts: a compact pill just above the Now bar or the dock (phone test 2026-11-11)
