@@ -10,7 +10,7 @@ type InviteLandingProps = {
   code: string | undefined
   host: string
   /** The browser's own name for itself; undefined until the browser has read it. */
-  userAgent?: string
+  userAgent: string | undefined
 }
 
 function CopyButton({ text }: { text: string }) {

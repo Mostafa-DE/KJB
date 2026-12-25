@@ -29,7 +29,8 @@ dashboard, never in a file.
 `HUDDLE_APPLE_APP_ID` is KJB's App ID on the iPhone (`<Team ID>.<bundle ID>`), so invite links open KJB there. The
 server puts it in a public file (`/.well-known/apple-app-site-association`), which makes the Team ID public: tell the
 team's owner first. Set it before the first iPhone installs KJB, as the invite page already says the link opens there.
-Without it that file answers `404`; with one that is not an App ID too, and the log says so.
+Without it that file answers `404`; with one that is not an App ID too, and the log says so when the file is first
+asked for.
 
 `PORT` comes from Railway. `FCM_BASE_URL` is for the tests only. Song files need the bucket's five, which the IaC file
 maps from the `songs` bucket's own variables: `HUDDLE_BUCKET` (its S3 name), `HUDDLE_BUCKET_ENDPOINT`,

@@ -62,7 +62,8 @@ in an app store.
 - Send a song's own file too, 150 MB at most: it comes to your friend's KJB in the background and is saved in their
   kjb music folder (Music/kjb when they have none). Settings > Huddle can keep those downloads to Wi-Fi.
 - When KJB is closed, a notification tells you a friend sent you a song, asks for one again or started a Camp (Join or
-  Not now). Your phone is woken with an empty message, and KJB then fetches what came, locked, from its own server.
+  Not now). Your phone is woken with a message that never says from whom or what, and KJB then fetches what came,
+  locked, from its own server.
   Three notification channels (Camp invites, Songs from friends, Sending and receiving songs) can each be turned off
   in your phone's settings.
 

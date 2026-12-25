@@ -647,7 +647,8 @@ every 10 minutes.
   addresses that read them; never the key, so never the song.
 - A wake-up's Firebase token passes through memory on its way to Google and is never stored or logged; its rate
   counter is keyed by the token's SHA-256. Google sees that a phone was woken, from KJB's Firebase project, and never
-  from whom or why: the message holds only `{"w": "1"}`.
+  from whom or why: the message holds only `{"w": "1"}` and the words an iPhone shows, always the same. Those Apple
+  sees too.
 - Camp states and signals are sealed like every other message: the server sees that a Camp runs (their times and
   sizes), roughly how many take part and when it pauses, never who, what song or where in it. Since KJB 4.3 that
   includes reactions (`camp` messages, at most one a second from a member), each member's `HERE` check-in to its
