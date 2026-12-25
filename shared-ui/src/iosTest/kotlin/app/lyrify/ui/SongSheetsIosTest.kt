@@ -5,8 +5,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -89,6 +94,20 @@ class SongSheetsIosTest {
         CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) { LyrifyTheme(content = content) }
     }
 
+    /** What is on screen, by its words: each node's own. */
+    private fun ComposeUiTest.lines(): List<Pair<List<String>, Boolean>> =
+        onAllNodes(hasText("", substring = true)).fetchSemanticsNodes().map { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } to (SemanticsActions.OnClick in node.config) }
+
+    /** Each thing to tap and each of Song info's lines, by its first words. */
+    private fun ComposeUiTest.rows(): Set<String> = lines().filter { (words, taps) -> taps && words.isNotEmpty() || words.size > 1 }.map { (words) -> words.first() }.toSet()
+
+    /** Waits till [done]; a wait that ran out says what was on screen. */
+    private fun ComposeUiTest.waitTill(what: String, done: () -> Boolean) = try {
+        waitUntil(what, 10_000, done)
+    } catch (e: ComposeTimeoutException) {
+        throw AssertionError("$what: not after 10 s, shown was ${lines().map { it.first }}", e)
+    }
+
     @Test
     fun aSongsMenuShowsItsRowsAndHandsBackTheOneTapped() = runComposeUiTest {
         val tapped = mutableListOf<SheetRow>()
@@ -115,7 +134,7 @@ class SongSheetsIosTest {
         waitForIdle()
         assertEquals(listOf("Wren"), artists)
         assertEquals(listOf(SheetRow.ADD_TO, SheetRow.SONG_INFO), tapped)
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("This looks like a book.").fetchSemanticsNodes().isNotEmpty() }
+        waitTill("the song looks like a book") { onAllNodesWithText("This looks like a book.").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -216,35 +235,33 @@ class SongSheetsIosTest {
                     }
                 }
                 fun waitFor(text: String) {
-                    waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+                    waitTill("\"$text\" is there") { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
                     waitForIdle()
                 }
-                val rows = listOf(
-                    "Add to…", "Share", "Send to a friend", "Favourite", "Go to album", "Go to artist", "More like this", "Play next", "Keep this mood", "Lyrics", "Make a tone",
-                    "Cut", "Song info", "Edit tags", "Covers & tags", "Mark as book", "Hide", "Move to trash",
-                )
                 runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
                 waitFor("Song info")
-                assertEquals(listOf("Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+                // The song's head has its artist's and album's links; its bookmark is by its time.
+                assertEquals(setOf("Wren", "Harbour Glass", "Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book", "1:01"), rows())
                 onNodeWithText("Bookmarks").assertExists()
                 onNodeWithText("Bridge").assertExists()
                 onNodeWithText("Share").performClick()
-                waitUntil(timeoutMillis = 10_000) { sent.isNotEmpty() }
+                waitTill("the song is shared") { sent.isNotEmpty() }
                 assertEquals(listOf("Paper Lantern"), sent)
-                assertNull(sheets.open)
-
-                runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
-                waitFor("This looks like a book.")
-                onNodeWithText("Mark as book").performScrollTo().performClick()
-                waitUntil(timeoutMillis = 10_000) { marks.state.value.marks == BookMarks(songs = setOf(lantern.path)) }
                 assertNull(sheets.open)
 
                 runOnIdle { sheets.show(OpenSheet.Info(lantern.ref)) }
                 waitFor("Format")
-                assertEquals(emptyList(), listOf("Plays", "Last played", "Lyrics", "Edit tags").filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+                assertEquals(setOf("Title", "Artist", "Album", "Track", "Length", "File", "Format"), rows())
                 runOnIdle { sheets.show(OpenSheet.More(listOf(lantern.ref))) }
                 waitFor("1 selected")
-                assertEquals(listOf("Song info"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+                assertEquals(setOf("Song info"), rows())
+
+                // Last of the song's own sheets, as its message shows over the next one.
+                runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
+                waitFor("This looks like a book.")
+                onNodeWithText("Mark as book").performScrollTo().performClick()
+                waitTill("the song is marked as a book") { marks.state.value.marks == BookMarks(songs = setOf(lantern.path)) }
+                assertNull(sheets.open)
 
                 runOnIdle { sheets.show(OpenSheet.AddTo(listOf(lantern.ref), null, "Paper Lantern")) }
                 waitFor("New playlist")
@@ -253,7 +270,7 @@ class SongSheetsIosTest {
                 onNodeWithText("New playlist").performScrollTo().performClick()
                 waitFor("Create")
                 onNodeWithText("Create").performClick()
-                waitUntil(timeoutMillis = 10_000) { sheets.open == null }
+                waitTill("New playlist closes") { sheets.open == null }
                 // The sheet closes first; the write starts only as the screen's own work runs, which runBlocking would hold up.
                 waitForIdle()
                 assertEquals(listOf(listOf(lantern.ref)), runBlocking { withTimeout(10.seconds) { graph.playlists.state.first { it.playlists.isNotEmpty() } } }.playlists.map { it.songs })

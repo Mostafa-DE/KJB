@@ -293,23 +293,31 @@ class SongMenuSheetTest {
             }
             CompositionLocalProvider(LocalUiGraph provides graph) { Shell { key(on) { SongSheetsHost(sheets, ui) } } }
         }
-        // Each sheet's rows, those of the features first.
+        // All of each sheet's rows, those of the features first; the song's head has its artist's and album's links.
+        fun words(vararg names: String) = names.map { sharedWords(it) }
         val rows = listOf(
             OpenSheet.Menu(bell.ref) to (
-                listOf("huddle_send", "suggest_more_like", "suggest_keep_mood", "lib_lyrics", "player_menu_tone", "cut_row", "lib_edit_tags", "tools_covers", "book_mark", "lib_hide", "lib_move_to_trash") to
-                    listOf("player_menu_add_to", "share", "lib_favourite", "player_menu_album", "player_menu_artist", "lib_play_next", "lib_song_info")
+                words("huddle_send", "suggest_more_like", "suggest_keep_mood", "lib_lyrics", "player_menu_tone", "cut_row", "lib_edit_tags", "tools_covers", "book_mark", "lib_hide", "lib_move_to_trash") to
+                    words("player_menu_add_to", "share", "lib_favourite", "player_menu_album", "player_menu_artist", "lib_play_next", "lib_song_info") + "Kit Calloway" + "Road Trip"
                 ),
-            OpenSheet.Info(bell.ref) to (listOf("lib_edit_tags", "lib_info_plays", "lib_lyrics") to listOf("lib_info_title", "lib_info_format")),
-            OpenSheet.More(listOf(bell.ref)) to (listOf("lib_edit_tags", "lib_hide", "lib_move_to_trash") to listOf("lib_song_info")),
+            OpenSheet.Info(bell.ref) to (
+                words("lib_edit_tags", "lib_info_plays", "lib_info_last_played", "lib_lyrics") to
+                    words("lib_info_title", "lib_info_artist", "lib_info_album", "lib_info_length", "lib_info_file", "lib_info_format")
+                ),
+            OpenSheet.More(listOf(bell.ref)) to (words("lib_edit_tags", "lib_hide", "lib_move_to_trash") to words("lib_song_info")),
         )
+        // Each thing to tap and each of Song info's lines, by its first words.
+        fun shown() = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes().mapNotNull { node ->
+            val lines = node.config.getOrNull(SemanticsProperties.Text).orEmpty()
+            lines.firstOrNull()?.text.takeIf { SemanticsActions.OnClick in node.config || lines.size > 1 }
+        }.sorted()
         for (has in listOf(true, false)) {
             on = has
             for ((sheet, words) in rows) {
                 val (featured, always) = words
                 compose.runOnIdle { sheets.show(sheet) }
-                fun shown() = (featured + always).filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() }
                 // Song info's plays are read off the main thread.
-                val due = if (has) featured + always else always
+                val due = (if (has) featured + always else always).sorted()
                 waitFor("$sheet, features $has, has $due", 5_000, ::shown) { shown() == due }
             }
         }
@@ -358,19 +366,20 @@ class SongMenuSheetTest {
             }
         }.filterValues { it != null }
         fun there(word: String) = compose.onAllNodesWithText(sharedWords(word)).fetchSemanticsNodes().isNotEmpty()
-        // The rows by their words, and how many things there are to tap: a row whose words went missing still counts.
-        fun drawn(tools: Boolean): Pair<Set<SheetRow>, Int> {
+        // How many things there are to tap once the rows [due] are there, by their words: a row whose words went missing still counts.
+        fun taps(tools: Boolean, due: Set<SheetRow>): Int {
             compose.runOnIdle {
                 has = tools
                 sheets.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2)))
             }
-            compose.waitForIdle()
-            return words.filterValues { there(it!!) }.keys to compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size
+            fun shown() = words.filterValues { there(it!!) }.keys
+            // A suggestion's rows come once the queues are read.
+            waitFor("tools $tools, has $due", 5_000, { shown().map { it.name } }) { shown() == due }
+            return compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size
         }
-        val (every, taps) = drawn(tools = true)
-        assertEquals(words.keys, every)
+        val every = taps(tools = true, words.keys)
         val theirs = setOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.MOVE_TO_TRASH)
-        assertEquals(words.keys - theirs to taps - theirs.size, drawn(tools = false))
+        assertEquals(every - theirs.size, taps(tools = false, words.keys - theirs))
         // Song info's plays, and Move to trash of a selection.
         compose.runOnIdle { sheets.show(OpenSheet.Info(bell.ref)) }
         compose.waitForIdle()
