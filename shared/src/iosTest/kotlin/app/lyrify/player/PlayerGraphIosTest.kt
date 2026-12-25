@@ -19,6 +19,7 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.settings.LibrarySettings
@@ -93,6 +94,7 @@ import platform.UIKit.UIGraphicsImageRendererFormat
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.posix.QOS_CLASS_UTILITY
+import platform.posix.chmod
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -185,6 +187,12 @@ class PlayerGraphIosTest {
 
     /** iOS gives KJB no sound. */
     private var refuses = false
+
+    /** When a cover was read for the lock screen ([counting]). */
+    private val asks = MutableStateFlow(emptyList<TimeSource.Monotonic.ValueTimeMark>())
+
+    /** A picture of 300 x 150. */
+    private val jpeg by lazy { UIGraphicsImageRenderer(CGSizeMake(300.0, 150.0)).JPEGDataWithCompressionQuality(0.9) { }.let { checkNotNull(it.bytes).readBytes(it.length.toInt()) } }
 
     /** Whether the graph starts for a Play. */
     private var starts = true
@@ -1651,6 +1659,17 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a song removed as its queue has no other to go on with leaves the lock screen`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        assertNotNull(shown)
+        player.core.change { book -> checkNotNull(book.addTo(book.currentId!!, listOf(SongRef("Music/gone 1.wav")))).book }
+        player.core.change { book -> book.removeUids(book.currentId!!, listOf(player.uids()[0])) }
+        until("empty") { player.engine.loaded.isEmpty() }
+        assertTrue(mainUntil { shown == null }, "still shown: $shown")
+    }
+
+    @Test
     fun `ticks tell the lock screen nothing`() {
         val player = playingPast(500)
         pump(300.milliseconds)
@@ -1692,17 +1711,15 @@ class PlayerGraphIosTest {
         until("the queues and the extras read") { player.core.ready.value && player.extras.ready.value }
         player.extras.change { it.withSpeed(null) { Speed(0.95f) } }
         player.playAll()
-        until("told it plays") { player.playing.value }
+        until("told as heard") { player.transport.value.positionMs > 0 }
         fun rates() = listOf(MPNowPlayingInfoPropertyPlaybackRate, MPNowPlayingInfoPropertyDefaultPlaybackRate).map { shownNumber(it)?.toFloat() }
         assertEquals(listOf<Float?>(0.95f, 0.95f), rates())
-        // Beside the player's own, which tells no more while it only plays.
-        val campSpeed = MutableStateFlow<Speed?>(Speed(0.95f))
-        val inCamp = NowPlaying(player, library, MutableStateFlow(Settings()), campSpeed, { null }, scope) { _, _ -> { } }
-        assertEquals(listOf<Float?>(1f, 1f), rates())
-        // The Camp ends at the book's very speed, so the player has no change to tell.
-        campSpeed.value = null
+        // The Camp drifts at the song's very speed, so the player has no change to tell, nor as it ends.
+        player.campSpeed.value = Speed(0.95f)
+        assertTrue(mainUntil { rates() == listOf<Float?>(1f, 1f) }, "in the Camp: ${rates()}")
+        assertEquals(0.95f, player.transport.value.speed)
+        player.campSpeed.value = null
         assertTrue(mainUntil { rates() == listOf<Float?>(0.95f, 0.95f) }, "after the Camp: ${rates()}")
-        inCamp.close()
     }
 
     @Test
@@ -1825,6 +1842,68 @@ class PlayerGraphIosTest {
         assertTrue(mainUntil { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
     }
 
+    /** The lock screen of [player] beside its own, its covers read by [read] and that told in [asks]. */
+    private fun counting(player: IosPlayerGraph, campSpeed: MutableStateFlow<Speed?> = MutableStateFlow(null), read: (SongPicture) -> CoverFound<ByteArray>?) =
+        NowPlaying(player, library, settings, campSpeed, { path -> SongPicture.of(path, file(path), null) }, scope, { _, _ -> { } }) { picture ->
+            asks.update { it + TimeSource.Monotonic.markNow() }
+            read(picture)
+        }
+
+    @Test
+    fun `a cover that could not be read once is shown with nothing done to the player`() {
+        val songsFolder = folder / "songs"
+        longSong(songsFolder, "long-48000-0.wav")
+        FileSystem.SYSTEM.write(songsFolder / "cover.jpg") { write(jpeg) }
+        songs = listOf(song("Music/long-48000-0.wav"))
+        // 0300: its files open, but which there are can't be read.
+        chmod(songsFolder.toString(), 0xC0u)
+        try {
+            paused()
+            assertFalse(mainUntil(1.seconds, turns = 0) { shown?.get(MPMediaItemPropertyArtwork) != null }, "a cover of a folder that can't be read")
+        } finally {
+            chmod(songsFolder.toString(), 0x1C0u) // 0700
+        }
+        assertTrue(mainUntil(20.seconds) { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
+    }
+
+    @Test
+    fun `a cover that can never be read is asked for three times and then at the next thing told`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        val campSpeed = MutableStateFlow<Speed?>(null)
+        val beside = counting(player, campSpeed) { null }
+        assertTrue(mainUntil(30.seconds) { asks.value.size == 3 }, "asked ${asks.value.size} times")
+        val (first, second, third) = asks.value
+        assertTrue(second - first > 1.5.seconds && third - second > 9.seconds, "after ${second - first} and ${third - second}")
+        assertFalse(mainUntil(1.seconds, turns = 0) { asks.value.size > 3 }, "asked on")
+        // At once, so no wait of the tries before was still on.
+        campSpeed.value = Speed(1f)
+        assertTrue(mainUntil(5.seconds, turns = 0) { asks.value.size == 4 }, "not asked again")
+        beside.close()
+    }
+
+    @Test
+    fun `a picture too large in its pixels or its bytes is no cover on the lock screen and asked for once`() {
+        FileSystem.SYSTEM.createDirectories(folder / "songs")
+        songs = listOf(song("Music/long-48000-0.wav"))
+        FileSystem.SYSTEM.write(folder / "songs" / "cover.jpg") { write(jpeg) }
+        val player = paused()
+        assertTrue(mainUntil { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
+        // Its header's height and width, after the marker, the length and the depth: 8,000 and 8,001.
+        val frame = (2 until jpeg.size - 9).first { jpeg[it] == 0xFF.toByte() && jpeg[it + 1].toInt() and 0xFF in 0xC0..0xC2 }
+        val claims = jpeg.copyOf().also { byteArrayOf(0x1F, 0x40, 0x1F, 0x41).copyInto(it, frame + 5) }
+        for (large in listOf(claims, jpeg + ByteArray(8 * 1024 * 1024))) {
+            FileSystem.SYSTEM.write(folder / "songs" / "cover.jpg") { write(large) }
+            asks.value = emptyList()
+            val beside = counting(player, read = SongPicture::read)
+            assertTrue(mainUntil { asks.value.isNotEmpty() }, "not asked for")
+            // Past the second try at one that can't be read.
+            assertFalse(mainUntil(4.seconds, turns = 0) { shown?.get(MPMediaItemPropertyArtwork) != null }, "a cover of ${large.size} bytes")
+            assertEquals(1, asks.value.size)
+            beside.close()
+        }
+    }
+
     @Test
     fun `a button pressed with nothing to play or a song whose file is gone answers so`() {
         val empty = player(read = false)
@@ -1833,6 +1912,8 @@ class PlayerGraphIosTest {
         until("the queues read") { empty.core.ready.value }
         assertEquals(8, pressed.size)
         assertEquals(setOf(MPRemoteCommandHandlerStatusNoActionableNowPlayingItem), pressed.values.map { it(1.0) }.toSet())
+        library.value = LibraryState.Unreadable
+        assertEquals(setOf(MPRemoteCommandHandlerStatusNoActionableNowPlayingItem), pressed.values.map { it(1.0) }.toSet(), "the songs can't be read")
         closed()
 
         songs = listOf(song("Music/gone.wav"))
@@ -1870,6 +1951,8 @@ class PlayerGraphIosTest {
     @Test
     fun `a Play while a live Camp waits at a song's end is no failed one but where iOS gives no sound`() {
         songs = listOf(song("Music/first-48-mono.wav"))
+        // Else the player parks at its first song.
+        camp.following = true
         val player = paused()
         player.engine.setPauseAtEndOfItems(true)
         player.engine.campWaits = true

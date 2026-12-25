@@ -111,7 +111,7 @@ class IosPlayerGraph(
     val liveCamp: StateFlow<String?> = camp.flatMapLatest { it?.liveCamp ?: flowOf(null) }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** A live Camp's speed, null outside one (CampPart.speed on Android). */
-    private val campSpeed = MutableStateFlow<Speed?>(null)
+    internal val campSpeed = MutableStateFlow<Speed?>(null)
 
     /**
      * The song playing, when a Camp or a friend brought it and the library has not read it: it plays on from the file it opened

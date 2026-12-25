@@ -62,6 +62,7 @@ internal class NowPlaying(
     private val picture: (String) -> SongPicture?,
     scope: CoroutineScope,
     private val listen: (MPRemoteCommand, (Double?) -> MPRemoteCommandHandlerStatus) -> () -> Unit,
+    private val read: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read,
 ) {
     private data class Told(val title: String, val artist: String?, val album: String?, val durationMs: Long, val speed: Float, val playing: Boolean, val book: Boolean, val cover: MPMediaItemArtwork?)
 
@@ -91,7 +92,7 @@ internal class NowPlaying(
             // One read at a time: a song skipped past is waited for, and its cover dropped.
             wanted.collectLatest { of ->
                 if (of == null || of == cover?.first) return@collectLatest
-                val found = withContext(Dispatchers.IO) { of.picture.read()?.let { of to (it as? CoverFound.Own)?.let { own -> lockCover(own.cover) } } }
+                val found = withContext(Dispatchers.IO) { read(of.picture)?.let { of to (it as? CoverFound.Own)?.let { own -> lockCover(own.cover) } } }
                 if (found != null) {
                     cover = found
                     tell()
