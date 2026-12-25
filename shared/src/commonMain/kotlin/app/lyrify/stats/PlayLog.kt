@@ -9,8 +9,7 @@ import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 import app.lyrify.audio.OutputKind
-import app.lyrify.data.STARTED_OVER_SUFFIX
-import app.lyrify.data.writeSynced
+import app.lyrify.data.StartedOver
 import app.lyrify.library.SongRef
 import app.lyrify.player.OWN_QUEUE_KEY
 import app.lyrify.player.SourceKind
@@ -405,7 +404,7 @@ internal fun keepAside(fileSystem: FileSystem, file: Path, now: Long, noteDir: P
     val dir = file.parent
     if (dir == null || !fileSystem.exists(file)) return null
     try {
-        writeSynced(fileSystem, noteDir / "${file.name}$STARTED_OVER_SUFFIX", ByteArray(0))
+        StartedOver(fileSystem, noteDir, file.name).mark()
     } catch (_: IOException) {
         return null
     }

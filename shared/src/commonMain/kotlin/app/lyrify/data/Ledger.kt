@@ -343,18 +343,68 @@ interface LedgerStore {
     suspend fun drop(path: String): Boolean
 }
 
-/** Android's StartedOver note's suffix: the note of the store `<store>` is `<store>-started-over`. */
+/** [StartedOver]'s suffix: the note of the store `<store>` is `<store>-started-over`. */
 internal const val STARTED_OVER_SUFFIX: String = "-started-over"
 
 /**
+ * The note a store leaves in [dir] ([mark]) when a file that is not that store at all makes it start over empty: a
+ * store with its copy of the file, the play logs and the equalizer with theirs, and the stores that keep no copy (names
+ * kept apart, recent searches, downloads) as they find it. While it is there ([pending]) the store lacks what the user
+ * had, so a backup leaves the store out and rotation keeps the backups that still have it (Android's backup/AutoBackup.kt).
+ * The store's own writes keep it: only a restore of its section ([clear], AppBackupStores.restored) or the user's Start
+ * fresh takes it away.
+ */
+class StartedOver(private val fileSystem: FileSystem, dir: Path, val store: String) {
+    private val note = dir / "$store$STARTED_OVER_SUFFIX"
+
+    val pending: Boolean get() = fileSystem.metadataOrNull(note)?.isRegularFile == true
+
+    /** Throws an IOException when it cannot be made: the read then fails as one, and the file stays as it is. */
+    fun mark() = writeSynced(fileSystem, note, ByteArray(0))
+
+    fun clear() {
+        try {
+            fileSystem.delete(note, mustExist = false)
+        } catch (_: IOException) {
+            // Still there then, as [pending] says.
+        }
+    }
+
+    companion object {
+        /** Every note in [dir] still there: Settings tells the user while there is one, and Start fresh clears them all. */
+        fun all(fileSystem: FileSystem, dir: Path): List<StartedOver> = fileSystem.listOrNull(dir).orEmpty()
+            .filter { it.name.endsWith(STARTED_OVER_SUFFIX) }
+            .map { StartedOver(fileSystem, dir, it.name.removeSuffix(STARTED_OVER_SUFFIX)) }
+            .filter { it.pending }
+
+        /**
+         * Start fresh: every note in [dir] goes, but for a store that still [reads] none (its fresh file could not be
+         * written), whose note is made again, so the notice stays. The notes still there.
+         */
+        suspend fun startFresh(fileSystem: FileSystem, dir: Path, reads: suspend (StartedOver) -> Boolean): List<StartedOver> =
+            all(fileSystem, dir).filter { note ->
+                note.clear()
+                if (!reads(note)) {
+                    try {
+                        note.mark()
+                    } catch (_: IOException) {
+                        // Gone then, the notice with it; the store still reads as none, so backups leave it out.
+                    }
+                }
+                note.pending
+            }
+    }
+}
+
+/**
  * The unreadable [bytes] of [store] (`huddle`, `queues`, `settings`, `playlists`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
- * the [kept] newest copies only, and first the note Android's StartedOver reads (`<store>-started-over`), as its
+ * the [kept] newest copies only, and first its [StartedOver] note, as Android's
  * serializers do; the copy's name. [backupDir] is made when missing. Throws an IOException when the note or the copy
  * cannot be made: the store then stays as it is.
  */
 fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit, kept: Int = 1): String {
     fileSystem.createDirectories(backupDir)
-    writeSynced(fileSystem, backupDir / "$store$STARTED_OVER_SUFFIX", ByteArray(0))
+    StartedOver(fileSystem, backupDir, store).mark()
     return keepCopy(fileSystem, backupDir, store, bytes, clock, log, kept)
 }
 
