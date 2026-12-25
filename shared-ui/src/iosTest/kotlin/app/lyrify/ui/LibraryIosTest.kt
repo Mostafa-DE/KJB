@@ -460,6 +460,8 @@ class LibraryIosTest {
             Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Shuffle", "Go to artist")),
             Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next", "Shuffle")),
             Triple(Page.Playlist("p1"), "More for this playlist", listOf("Rename", "Delete playlist")),
+            // Changed on purpose (U4e): with Settings to take it back in, a folder has Hide folder.
+            Triple(Page.Folder("Music"), "More for this folder", listOf("Hide folder")),
         ).forEach { (shown, more, has) ->
             page = shown
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(more).fetchSemanticsNodes().isNotEmpty() }
@@ -468,11 +470,6 @@ class LibraryIosTest {
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(has.first()).fetchSemanticsNodes().isNotEmpty() }
             assertEquals(has, rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }, more)
         }
-        // Changed on purpose (U4b council r1): Hide folder was all a folder's menu had, with no way back but its Undo.
-        page = Page.Folder("Music")
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Music").fetchSemanticsNodes().isNotEmpty() }
-        scrollTo("Made-up Tide")
-        onNodeWithContentDescription("More for this folder").assertDoesNotExist()
         listOf(BuiltInList.FAVOURITES to "Favourites", BuiltInList.RECENTLY_ADDED to "Recently added").forEach { (list, title) ->
             page = Page.BuiltIn(list)
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() && onAllNodesWithContentDescription("Made-up Tide, Wren", substring = true).fetchSemanticsNodes().isNotEmpty() }
