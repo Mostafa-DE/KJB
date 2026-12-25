@@ -28,7 +28,7 @@ import kotlin.native.HiddenFromObjC
 data class SongPicture(val file: Path, val size: Long?, val modifiedMs: Long?, val folder: Path?) {
     /** The song's own picture, else its folder's best, none over [EmbeddedLyrics.MAX_PICTURE_BYTES]; null when that can't be told now, or for a song that can't be read. Blocking. */
     fun read(): CoverFound<ByteArray>? {
-        val own = AvTagReader().picture(file)
+        val own = AvTagReader().picture(file) ?: CoverFound.NoArt
         if (own != CoverFound.NoArt || folder == null) return own
         return try {
             // Of equals the first by name, where Android takes the first its storage lists.
