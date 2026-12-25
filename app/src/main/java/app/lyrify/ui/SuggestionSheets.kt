@@ -43,8 +43,6 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Queue
-import app.lyrify.player.QueueItem
-import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.Undo
 import app.lyrify.player.sourceLabel
@@ -351,20 +349,6 @@ internal fun AutoplayMessage(ui: PlayerUi?) {
 
 /** Autoplay's message shows only for a song that has just come on. */
 private const val TOOK_OVER_MS = 5_000L
-
-/**
- * Where Autoplay's card goes among [shown] (the queue's songs in the order shown): before the first song Autoplay put
- * there; at the end while none is there yet and the queue's last song is near; null in a book's queue, and otherwise.
- */
-fun autoplayCut(queue: Queue, shown: List<QueueItem>): Int? {
-    if (queue.source.kind == SourceKind.BOOK || shown.isEmpty()) return null
-    val first = shown.indexOfFirst { it.suggested == Suggested.AUTOPLAY }
-    return when {
-        first >= 0 -> first
-        queue.index >= queue.items.lastIndex - 1 -> shown.size
-        else -> null
-    }
-}
 
 /** A card of Up next: its [icon] (with the suggestion [badge]), title, [line] and a [trailing] control. */
 @Composable

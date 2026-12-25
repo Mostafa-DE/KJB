@@ -241,7 +241,7 @@ class PlayerDragTest {
 
     @Test
     fun `KJB never takes the bottom edge from Android, with no gesture exclusion, and the strip sits above both insets`() {
-        val player = java.io.File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val player = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         val frame = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerFrame.kt").readText()
         assertFalse((player + frame).contains("systemGestureExclusion"))
         assertTrue(frame.contains("WindowInsets.mandatorySystemGestures"))

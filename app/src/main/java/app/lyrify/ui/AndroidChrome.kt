@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -297,5 +298,13 @@ object AndroidCovers : CoverPort {
 
     @Composable
     override fun backdropReady(art: SongArt): Boolean = LocalContext.current.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null
+
+    @Composable
+    override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) {
+        val context = LocalContext.current
+        LaunchedEffect(covers, playerPx, barPx) {
+            covers.forEach { art -> coverAheadRequests(context, art, playerPx, barPx).forEach { context.imageLoader.execute(it) } }
+        }
+    }
 }
 

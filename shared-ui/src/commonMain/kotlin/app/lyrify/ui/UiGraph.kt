@@ -34,6 +34,7 @@ import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
@@ -192,6 +193,13 @@ interface UiGraph {
     fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics?
 
     /**
+     * What the song at [path] can share of its lyrics ([lyricsShare]), again as its ledger [entry] changes; null while read
+     * and for a song without any. A slot (u-plan.md 8.1's Slots rule): Android's is Share.kt's; the iPhone shares none yet.
+     */
+    @Composable
+    fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare?
+
+    /**
      * "Search myself" for [track], a song without lyrics; asked only while [UiFeatures.lyricsLookup] is on. A slot
      * (u-plan.md 8.1's Slots rule): Android's is LyricsViews.kt's, which stays in :app with LRCLIB.
      */
@@ -204,6 +212,24 @@ interface UiGraph {
      */
     @Composable
     fun QuoteSheet(quote: Quote, onDismiss: () -> Unit)
+
+    /**
+     * A queue's suggestions (QueueScreens.kt), asked only while [UiFeatures.suggestions] is on: why [song] is suggested
+     * [after] another, null while it is worked out or with reasons off, and the cards of Smart shuffle and Autoplay.
+     * Slots (u-plan.md 8.1's Slots rule): Android's are SuggestionSheets.kt's, which stays in :app with the suggestions.
+     */
+    @Composable
+    fun rememberReason(song: Song, after: Song?): String?
+
+    @Composable
+    fun SmartShuffleCard()
+
+    @Composable
+    fun AutoplayCard(queue: Queue)
+
+    /** Autoplay's message as its first song comes on after the queue's end, kept by the shell ([rememberOwnNow]); a slot as [AutoplayCard]. */
+    @Composable
+    fun AutoplayMessage(ui: PlayerUi?)
 
     /**
      * About one song in how many Smart shuffle now makes a suggestion, for its message; asked only as Shuffle turns to it
@@ -358,10 +384,6 @@ data class UiFeatures(
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
-    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing, and Welcome's sentence on it. */
-    val lyricsLookup: Boolean,
-    /** A hold on the lyrics selects their words, with Quote and Copy all lyrics ([UiGraph.SelectableLyrics]): off on the iPhone till U3f's f-4. */
-    val selectLyrics: Boolean,
     /** The Books tab: off on the iPhone till U3h, whose player plays them. */
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
@@ -374,6 +396,14 @@ data class UiFeatures(
     val phoneAccess: Boolean,
     /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
     val crashReports: Boolean,
+    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing, and Welcome's sentence on it. */
+    val lyricsLookup: Boolean,
+    /** A hold on the lyrics selects their words, with Quote and Copy all lyrics ([UiGraph.SelectableLyrics]): off on the iPhone till U3f's f-4. */
+    val selectLyrics: Boolean,
+    /** KJB's equalizer, a row of the player's "⋯". */
+    val equalizer: Boolean,
+    /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */
+    val outputPicker: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
@@ -385,6 +415,22 @@ data class UiFeatures(
 
     /** Whether Library may have [tab] at all: Books only where its feature is. */
     fun offers(tab: LibraryTab): Boolean = tab != LibraryTab.BOOKS || books
+
+    /** Whether the player's "⋯" ([playerMenuRows]) may have [row] at all: only where its feature is. */
+    fun offers(row: SheetRow): Boolean = when (row) {
+        SheetRow.ADD_TO, SheetRow.SONG_INFO -> songSheets
+        SheetRow.SEND -> sendSongs
+        SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD -> suggestions
+        SheetRow.PLAY_ON -> outputPicker
+        SheetRow.EQUALIZER -> equalizer
+        SheetRow.TONE, SheetRow.CUT -> tones
+        SheetRow.MOVE_TO_TRASH -> trash
+        SheetRow.SHARE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS,
+        // The lists' own, never in the player's menu.
+        SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.FAVOURITE, SheetRow.PLAY_NEXT, SheetRow.LYRICS, SheetRow.EDIT_TAGS,
+        SheetRow.COVERS_TAGS, SheetRow.BOOK, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST, SheetRow.HIDE,
+        -> true
+    }
 }
 
 /**

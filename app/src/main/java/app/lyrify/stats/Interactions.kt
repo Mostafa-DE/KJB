@@ -66,8 +66,7 @@ class InteractionLog(
         work.trySend { note(interaction(now, InteractionKind.OPEN, target)) }
     }
 
-    /** The user turned to the lyrics of the song at [path]. */
-    fun lyrics(path: String) {
+    override fun lyrics(path: String) {
         val now = now()
         work.trySend { note(interaction(now, InteractionKind.LYRICS, Target(TargetKind.SONG, path))) }
     }

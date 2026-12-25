@@ -446,14 +446,14 @@ class LyricsFollowTest {
         compose.setContent {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }) {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides remember { ToastState() }) {
                 LyrifyTheme { LyricsPanel(playing, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
             }
         }
         compose.waitUntil(5_000) { shows("Paper lanterns over the bay 0") }
         // The next song, a frame at a time until its lines show (its file read meanwhile): never the first song's on the way,
         // from the frame the panel shows the next song (its cover chip's label).
-        val next = compose.activity.getString(R.string.player_show_cover, "Brass Bell")
+        val next = sharedWords("player_show_cover", "Brass Bell")
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread { playing = ui(1) }
         var frames = 0
@@ -479,12 +479,12 @@ class LyricsFollowTest {
         compose.setContent {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             val lyrics = LyricsUi(ledger, PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }) {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides remember { ToastState() }) {
                 LyrifyTheme { LyricsPanel(playing, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
             }
         }
         val none = compose.activity.getString(R.string.player_no_lyrics)
-        val search = compose.activity.getString(R.string.player_search_lyrics)
+        val search = sharedWords("player_search_lyrics")
         compose.waitUntil(5_000) { shows(none) }
         compose.onNodeWithText(search).assertExists()
         compose.runOnIdle { playing = ui(paths[1]) }
@@ -514,13 +514,13 @@ class LyricsFollowTest {
         compose.setContent {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             val lyrics = LyricsUi(ledger, PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }, LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides remember { ToastState() }, LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 LyrifyTheme { Box(Modifier.width(360.dp).height(420.dp)) { LyricsPanel(playing, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) } }
             }
         }
         compose.waitForIdle()
         val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(compose.activity.getString(R.string.player_full_screen)).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        compose.onNodeWithText(sharedWords("player_full_screen")).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
         val layout = layouts.single()
         assertTrue("Full screen: ${layout.lineCount} lines, ellipsized ${layout.isLineEllipsized(0)}", layout.lineCount == 1 && !layout.isLineEllipsized(0))
     }
@@ -618,6 +618,19 @@ class LyricsFollowTest {
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("player_no_lyrics")).assertExists()
         compose.onAllNodesWithText(search).assertCountEquals(0)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun whereLyricsAreNotLookedUpThePlayersPanelOffersNoSearchEither() {
+        lookup = false
+        val playing = lantern()
+        loaded.value = playing
+        setFull { LyricsPanel(playing, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
+        compose.onNodeWithText(sharedWords("player_no_lyrics")).assertExists()
+        compose.onAllNodesWithText(sharedWords("player_search_lyrics")).assertCountEquals(0)
+        lookup = true
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("player_search_lyrics")).assertExists()
     }
 
     @Test(timeout = TIMEOUT_MS)

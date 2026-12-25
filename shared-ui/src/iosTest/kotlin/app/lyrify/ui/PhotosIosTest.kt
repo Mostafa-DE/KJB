@@ -96,9 +96,15 @@ import platform.PhotosUI.PHPickerConfiguration
 import platform.PhotosUI.PHPickerViewController
 import platform.UIKit.UIPresentationController
 import platform.UIKit.UIViewController
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.NSEC_PER_SEC
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_semaphore_create
+import platform.darwin.dispatch_semaphore_signal
+import platform.darwin.dispatch_semaphore_wait
+import platform.darwin.dispatch_time
 import platform.posix.QOS_CLASS_UTILITY
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -140,6 +146,9 @@ class PhotosIosTest {
         assertNull(bomb.picture)
         assertTrue(bomb in covers, "the null is kept, so each draw does not read it again")
         assertNull(covers[bomb])
+        // ImageIO itself gives no size for a claim that large, so the limit is held by real covers on both sides of it.
+        val sides = listOf(COVER_CLAIM_MAX, COVER_CLAIM_MAX + 1).map { side -> NowCover(greyJpeg(side)).picture?.let { it.width to it.height } }
+        assertEquals(listOf(128 to 128, null), sides)
     }
 
     @Test
@@ -411,14 +420,20 @@ private class SlowPhoto : NSItemProvider() {
         return progress
     }
 
-    /** The photo in [file], or none, given as iOS does: off the main thread, the file gone once it is heard. */
+    /**
+     * The photo in [file], or none, given as iOS does: off the main thread, the file gone once it is heard. The main thread
+     * waits for that, so a read left for its queue finds no file every time.
+     */
     fun arrives(file: NSURL?) {
         val hear = checkNotNull(answer)
+        val gone = dispatch_semaphore_create(0)
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
             hear(file, null)
             file?.let { NSFileManager.defaultManager.removeItemAtURL(it, null) }
             dispatch_async(dispatch_get_main_queue()) { answered = true }
+            dispatch_semaphore_signal(gone)
         }
+        assertEquals(0L, dispatch_semaphore_wait(gone, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC.toLong())), "the photo is heard")
     }
 }
 
