@@ -46,13 +46,13 @@ class AddMusicIosTest {
     private val told = mutableListOf<String>()
     private val nothing = Imported(emptyList(), emptyList(), emptyList(), emptyList())
 
-    private fun ComposeUiTest.show(songs: List<MusicAppSong>? = emptyList(), width: Dp = Dp.Unspecified) = setContent {
+    private fun ComposeUiTest.show(songs: List<MusicAppSong>? = emptyList(), restricted: Boolean = false, width: Dp = Dp.Unspecified) = setContent {
         CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
             LyrifyTheme {
                 Box(Modifier.widthIn(max = width).fillMaxSize()) {
                     ToastSlot(Modifier.align(Alignment.BottomCenter))
                     AddMusicSheet(
-                        open, adding, { songs },
+                        open, adding, { songs }, { restricted },
                         onFiles = { told += "files" },
                         onSongs = { picked -> told += "songs ${picked.map { it.id }}" },
                         onStop = { told += "stop" },
@@ -69,7 +69,7 @@ class AddMusicIosTest {
 
     private fun ComposeUiTest.await(text: String) = waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
 
-    private fun song(id: Int, title: String, artist: String?, here: Boolean = true) = MusicAppSong(id.toULong(), title, artist, if (here) NSURL.fileURLWithPath("/$id") else null)
+    private fun song(id: Int, title: String, artist: String?, here: Boolean = true) = MusicAppSong(id.toULong(), title, artist, 201_000, if (here) NSURL.fileURLWithPath("/$id") else null)
 
     @Test
     fun `songs of the Music app are picked by a tap or all at once and one it keeps says why`() = runComposeUiTest {
@@ -99,6 +99,14 @@ class AddMusicIosTest {
     }
 
     @Test
+    fun `a permission the person can't give isn't asked of them`() = runComposeUiTest {
+        show(songs = null, restricted = true)
+        onNodeWithText("From your Music app").performClick()
+        await("Your phone's restrictions keep KJB from seeing the songs in your Music app. You can still add songs from Files.")
+        onNodeWithText("Open settings").assertDoesNotExist()
+    }
+
+    @Test
     fun `an import under way shows how far it is and can be stopped or left to go on`() = runComposeUiTest {
         adding = Adding.Running(0, 0)
         show()
@@ -107,6 +115,8 @@ class AddMusicIosTest {
         await("12 of 40")
         onNodeWithText("Stop").performClick()
         assertEquals(listOf("stop"), told)
+        // It may take a while: a copy under way isn't cut.
+        onNodeWithText("Stop").assertIsNotEnabled()
 
         open = false
         waitForIdle()
@@ -209,7 +219,8 @@ class AddMusicIosTest {
         await("Added 12 songs, no more room")
         val laid = mutableListOf<TextLayoutResult>()
         onNodeWithText("Added 12 songs, no more room", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
-        assertFalse(laid.single().hasVisualOverflow, "cut")
+        // Not hasVisualOverflow: for a Text of plain words that says true of any that leave room beside them.
+        assertFalse(laid.single().run { size.width < multiParagraph.maxIntrinsicWidth }, "cut")
         mainClock.advanceTimeBy(10_000)
         waitForIdle()
         onNodeWithText("Added 12 songs, no more room").assertDoesNotExist()
