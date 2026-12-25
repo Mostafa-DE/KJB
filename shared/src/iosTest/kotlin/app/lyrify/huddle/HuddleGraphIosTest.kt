@@ -253,9 +253,9 @@ class HuddleGraphIosTest {
         }
     }
 
-    /** huddle.json's address once it is [push]. */
+    /** huddle.json's address once it is [push]; huddle.json not to be read at first may be read again up to 16 s later. */
     private suspend fun IosHuddleGraph.addressed(push: String) {
-        assertNotNull(withTimeoutOrNull(15_000) { huddle.state.first { it.push == push } }, "not $push: ${huddle.state.first().push}, asked ${firebase.steps}")
+        assertNotNull(withTimeoutOrNull(20_000) { huddle.state.first { it.push == push } }, "not $push: ${huddle.state.first().push}, asked ${firebase.steps}")
     }
 
     @Test
@@ -266,6 +266,11 @@ class HuddleGraphIosTest {
         post(UIApplicationDidEnterBackgroundNotification)
         post(UIApplicationWillEnterForegroundNotification)
         assertFalse(mainUntil(1.seconds) { firebase.steps.isNotEmpty() }, "asked ${firebase.steps}")
+        // On a slow machine that second may end before the address is looked at: the first friend's steps are then not the first.
+        assertTrue(made.huddle.setName("Wren"))
+        assertTrue(made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) is Accepted.Joined)
+        made.addressed("wren-1")
+        assertEquals(listOf("start", "delete", "start", "register", "token"), firebase.steps.take(5))
     }
 
     @Test

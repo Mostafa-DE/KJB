@@ -186,6 +186,13 @@ class SharedSourceRulesTest {
         assertTrue(come, "if started { Messaging.messaging().apnsToken = token } else { early = token }" in come)
         val start = firebase.substringAfter("func start(").substringBefore("\n    }\n").substringAfter("FirebaseApp.configure")
         assertTrue(start, "if let early = self.early { Messaging.messaging().apnsToken = early }" in start)
+        val given = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.sumOf { Regex("""apnsToken\s*=[^=]""").findAll(codeOf(it.readText())).count() }
+        assertEquals("Apple's token is handed over in these two places alone", 2, given)
+
+        // One answer held, the last one asked for: the try before has given up.
+        assertTrue("private var registering: ((KotlinBoolean) -> Void)?" in firebase)
+        assertTrue("self.registering = answer" in firebase.substringAfter("func register(").substringBefore("\n    }\n"))
+        assertTrue(come, come.trimEnd().endsWith("registering?(KotlinBoolean(bool: token != nil)) registering = nil"))
     }
 
     @Test
