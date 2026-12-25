@@ -223,7 +223,8 @@ class PlayerCore(
         val (kept, repeat) = ReadAgain().read(storage::load)
         while (true) {
             val before = _book.value
-            val book = before.over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
+            // The place first: [over] says the queue playing played now, which is newer than its place.
+            val book = withPlace(before, live.value).over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
             // In the file first: both books count their ids from 1, so a place told of the new one must not meet the old one.
             val written = book === kept || storage.saveBook(book)
             if (_book.value !== before) continue
