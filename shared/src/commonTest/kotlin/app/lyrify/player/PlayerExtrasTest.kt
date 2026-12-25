@@ -30,7 +30,7 @@ class PlayerExtrasTest {
 
     @Test
     fun `song state DataStore could not start over is read again by itself`() = runTest {
-        // The second read comes at once.
+        // The second read comes at once, the third a second later: after the change.
         val reads = Reads(times = 2)
         val kept = SongState(usual = Speed(1.25f))
         var file = kept

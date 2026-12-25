@@ -237,14 +237,14 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun updateSettings(change: (Settings) -> Settings): Boolean = Lyrify.settings(app).update(change)
 
-    /** Null while the queues could not be read, Repeat read with them, as [queues]. */
+    /** Null while the queues are unread, Repeat read with them, or not written after a late read, as [queues]. */
     override suspend fun repeat(): Repeat? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
         core.repeat.value.takeIf { core.stored }
     }
 
-    /** False while the queues could not be read, as [updateQueues]. */
+    /** False while the queues are unread, or not written after a late read, as [updateQueues]. */
     override suspend fun replaceRepeat(repeat: Repeat): Boolean = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }

@@ -335,8 +335,7 @@ class BookDriver(
 
     /** The queue played to its end with Repeat off: a book's last part is done, the book finished. */
     fun ended() {
-        val now = playing() ?: return
-        store.change { it.finished(now.book, clock()) }
+        finished((playing() ?: return).book)
     }
 
     /** The service stops. */
@@ -380,13 +379,15 @@ class BookDriver(
     private fun leave(left: PlayingBook, atMs: Long, natural: Boolean) {
         val book = left.book
         if (store.goesBack(book)) return
-        store.change { state ->
-            when {
-                !natural -> state.withPlace(book, BookPlace(left.partIndex, atMs), clock())
-                left.partIndex < book.parts.lastIndex -> state.withPlace(book, BookPlace(left.partIndex + 1, 0), clock())
-                else -> state.finished(book, clock())
-            }
-        }
+        if (natural && left.partIndex == book.parts.lastIndex) return finished(book)
+        val at = if (natural) BookPlace(left.partIndex + 1, 0) else BookPlace(left.partIndex, atMs)
+        store.change { it.withPlace(book, at, clock()) }
+    }
+
+    /** [book] was heard to its end: also when its place is read only later, it goes on from its start. */
+    private fun finished(book: Book) {
+        store.chose(book)
+        store.change { it.finished(book, clock()) }
     }
 
     private companion object {

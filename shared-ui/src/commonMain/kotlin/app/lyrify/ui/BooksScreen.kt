@@ -316,6 +316,7 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
         }
         if (state.entryOf(book)?.finished != true) {
             SheetAction(glyph(Glyph.CHECK), stringResource(Res.string.book_mark_finished)) {
+                store.chose(book)
                 store.change { it.markFinished(book) }
                 onDismiss()
             }
