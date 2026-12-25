@@ -59,9 +59,10 @@ class SlotFollowTest {
 
     /**
      * An iPhone's way to the speaker: it renders [ioMs] at a time and starts a song two of these after its Play
-     * (AvNodeGraph.play), and the output takes [outputMs] more than the speed unit's own (AvNodeGraph.pathDelayUs).
+     * (AvNodeGraph.play), and the output takes [outputMs] more than the speed unit's own (AvNodeGraph.pathDelayUs). It stamps
+     * a render [stampAheadMs] ahead of when it ran.
      */
-    private data class Output(val ioMs: Long, val outputMs: Long) {
+    private data class Output(val ioMs: Long, val outputMs: Long, val stampAheadMs: Long = 0) {
         val pathUs: Long get() = (outputMs + ioMs) * 1_000 + LOOK_AHEAD_US
     }
 
@@ -75,7 +76,6 @@ class SlotFollowTest {
             songs.forEach { formats[it.path] = SongFormat(48_000, (it.durationMs - shorterMs) * 48) }
         }
         private val stirred = MutableStateFlow(0L)
-
         var following = false
         val core = PlayerCore(QueuePlaceTest.Files(), scope.backgroundScope, { scope.testScheduler.currentTime })
         val engine: SlotEngine = SlotEngine(graph, object : SlotListener {
@@ -165,6 +165,7 @@ class SlotFollowTest {
                 graph.pathDelayUs = it.pathUs
                 graph.ioBufferUs = it.ioMs * 1_000
                 graph.startFrames = 2 * it.ioMs * 48
+                graph.stampAheadMs = it.stampAheadMs
             }
             scope.backgroundScope.launch(bridged) { combine(core.ready.filter { it }, core.book) { _, book -> book }.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
             scope.backgroundScope.launch {
@@ -704,7 +705,7 @@ class SlotFollowTest {
             val loop = kit.follows()
             wait(80_000)
             kit.assertInStep(forMs = 60_000, "$output")
-            assertEquals(emptyList(), kit.heard.filter { it.atMs > testScheduler.currentTime - 60_000 }.zipWithNext().filter { (a, b) -> a.speed != b.speed || b.positionMs - a.positionMs !in 0..150 }.take(3), "$output: no jump and no other speed")
+            assertEquals(emptyList(), kit.heard.filter { it.atMs > testScheduler.currentTime - 60_000 }.zipWithNext().filter { (a, b) -> a.speed != b.speed || b.positionMs - a.positionMs !in 5..15 }.take(3), "$output: no jump and no other speed")
             loop.cancel()
         }
     }
@@ -727,8 +728,8 @@ class SlotFollowTest {
     }
 
     @Test
-    fun `a locked iPhone sounds the Camp's place to 20 ms over every output`() = runTest {
-        val offMs = outputs.filter { it.ioMs == 93L }.associateWith { output ->
+    fun `a locked iPhone sounds the Camp's place to 20 ms over every output however iOS stamps a render`() = runTest {
+        val offMs = outputs.filter { it.ioMs == 93L }.flatMap { listOf(it, it.copy(stampAheadMs = 93)) }.associateWith { output ->
             val kit = IPhone(this, camped(own = setOf("kit")), output = output)
             val loop = kit.follows()
             wait(40_000)
@@ -750,5 +751,5 @@ class SlotFollowTest {
     }
 }
 
-/** What the speed unit reads ahead at speed 1 (AvNodeGraph.ios.kt, LOOK_AHEAD and LOOK_AHEAD_AT_RATE at 48 kHz). */
+/** What the speed unit reads ahead at speed 1: AvNodeGraph.ios.kt's LOOK_AHEAD and LOOK_AHEAD_AT_RATE at 48 kHz, copied, as no test on the JVM sees them. */
 private const val LOOK_AHEAD_US: Long = (2_048 + 1_536) * 1_000_000L / 48_000

@@ -59,6 +59,9 @@ class SlotEngineTest {
         /** How far past its last render a slot played now starts, as AvNodeGraph's two IO buffers. */
         var startFrames = 0L
 
+        /** How far ahead of a render's run [advance] stamps it, as iOS may: an IO buffer, or not at all. */
+        var stampAheadMs = 0L
+
         /** How long after its schedule a slot can sound: played sooner, it starts that late. */
         var prepareMs = 0L
         private var rate = 1f
@@ -175,7 +178,7 @@ class SlotEngineTest {
                     return@forEach
                 }
                 val frame = nodeNow - starts.getValue(slot)
-                renders[slot] = Render(frame, nodeNow, nowNs - unrenderedMs * 1_000_000)
+                renders[slot] = Render(frame, nodeNow, nowNs + (stampAheadMs - unrenderedMs) * 1_000_000)
                 if (frame >= lengths.getValue(slot) && scheduled(slot).isNotEmpty()) finish(slot)
             }
             deliver()
@@ -433,7 +436,7 @@ class SlotEngineTest {
     }
 
     @Test
-    fun `the heard position is the last render minus the path delay times the rate`() {
+    fun `the heard position right at a render is the render minus the path delay times the rate`() {
         graph.pathDelayUs = 40_000
         engine.setSpeed(1.25f, 1f, keepPitch = true)
         playing()
@@ -1221,6 +1224,82 @@ class SlotEngineTest {
                 }
             }
         }
+    }
+
+    /**
+     * On a locked iPhone, its first render at 1 s and each a buffer after the one before: the place read [sinceMs] after
+     * render [n] ran, stamped [aheadMs] ahead of that, less what it is right at the render.
+     */
+    private fun goneOnMs(n: Long, aheadMs: Long, sinceMs: Long, on: FakeNodeGraph = graph): Long {
+        val ranAt = (1_000 + n * 93) * 1_000_000
+        on.render(0, frames(10) + n * 93 * 48, atNs = ranAt + aheadMs * 1_000_000)
+        on.nowNs = ranAt + sinceMs * 1_000_000
+        return engine.positionMs - (10_000 - 293 + n * 93)
+    }
+
+    private fun locked(on: FakeNodeGraph = graph) {
+        on.pathDelayUs = 293_000
+        on.ioBufferUs = 93_000
+        playing()
+    }
+
+    @Test
+    fun `one render stamped a hair ahead of now moves no place`() {
+        locked()
+        assertEquals(0, goneOnMs(0, aheadMs = 1, sinceMs = 0))
+        assertEquals(listOf(0L, 30L, 46L, 60L, 92L), listOf(0L, 30L, 46L, 60L, 92L).map { goneOnMs(1, aheadMs = 0, sinceMs = it) })
+    }
+
+    @Test
+    fun `a phone whose stamps change from when a buffer is out to when it ran is read right from the first clear one and back again`() {
+        locked()
+        assertEquals(20, goneOnMs(0, aheadMs = 93, sinceMs = 20))
+        assertEquals(60, goneOnMs(1, aheadMs = 0, sinceMs = 60))
+        assertEquals(10, goneOnMs(2, aheadMs = 0, sinceMs = 10))
+        assertEquals(20, goneOnMs(3, aheadMs = 93, sinceMs = 20))
+        assertEquals(80, goneOnMs(4, aheadMs = 93, sinceMs = 80))
+    }
+
+    @Test
+    fun `a render stamped further ahead than its buffer is placed as at the render and never past what is heard`() {
+        locked()
+        for (n in 0L..1L) for (sinceMs in listOf(0L, 50L, 92L)) assertEquals(0, goneOnMs(n, aheadMs = 293, sinceMs))
+        assertEquals(60, goneOnMs(2, aheadMs = 0, sinceMs = 60))
+        assertEquals(10, goneOnMs(3, aheadMs = 0, sinceMs = 10))
+    }
+
+    @Test
+    fun `a stall and a graph at rest say nothing of how iOS stamps`() {
+        locked()
+        assertEquals(20, goneOnMs(0, aheadMs = 93, sinceMs = 20))
+        // Out 200 ms ago and none since: no more than the buffer.
+        assertEquals(93, goneOnMs(1, aheadMs = 93, sinceMs = 293))
+        assertEquals(80, goneOnMs(2, aheadMs = 93, sinceMs = 80))
+        graph.running = false
+        goneOnMs(3, aheadMs = 93, sinceMs = 153)
+        graph.running = true
+        assertEquals(80, goneOnMs(4, aheadMs = 93, sinceMs = 80))
+    }
+
+    @Test
+    fun `a new graph is asked anew how it stamps`() {
+        locked()
+        assertEquals(20, goneOnMs(0, aheadMs = 93, sinceMs = 20))
+        val new = FakeNodeGraph().apply { formats += graph.formats }
+        engine.replace(new)
+        locked(new)
+        assertEquals(30, goneOnMs(0, aheadMs = 0, sinceMs = 30, on = new))
+    }
+
+    @Test
+    fun `the time since a render counts at the song's speed`() {
+        graph.pathDelayUs = 300_000
+        graph.ioBufferUs = 93_000
+        engine.setSpeed(1.25f, 1f, keepPitch = true)
+        playing()
+        graph.render(0, frames(10), atNs = 1_000_000_000)
+        graph.nowNs += 60_000_000
+        assertEquals(10_000L - 300, engine.positionMs, "240 ms behind the render at 1.25")
     }
 
     @Test
