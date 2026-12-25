@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Adding music to KJB's own folder, on a phone whose other music it can't see -->
+    <string name="add_title">Add music</string>
+    <string name="add_files">From Files</string>
+    <string name="add_files_line">Songs or whole folders. KJB keeps its own copy.</string>
+    <string name="add_app">From your Music app</string>
+    <string name="add_app_line">Songs downloaded to your phone</string>
+    <string name="add_app_empty">There are no songs in your Music app.</string>
+    <string name="add_app_refused">KJB isn't allowed to see the songs in your Music app. Turn that on in your phone's settings, then come back here.</string>
+    <string name="add_open_settings">Open settings</string>
+    <string name="add_search">Search songs or artists</string>
+    <!-- Under a song that can't be picked -->
+    <string name="add_unavailable">Protected or not downloaded, so KJB can't play it</string>
+    <plurals name="add_button">
+        <item quantity="one">Add %1$s song</item>
+        <item quantity="other">Add %1$s songs</item>
+    </plurals>
+    <string name="add_running">Adding music</string>
+    <string name="add_fetching">Getting the files ready</string>
+    <string name="add_running_line">You can close this and keep using KJB. If you leave KJB for long, the rest waits until you're back.</string>
+    <string name="add_stop">Stop</string>
+    <!-- How it ended: the title, then a line for each thing that was left out -->
+    <plurals name="add_added">
+        <item quantity="one">Added %1$s song</item>
+        <item quantity="other">Added %1$s songs</item>
+    </plurals>
+    <!-- Lyrics files that came without a new song -->
+    <plurals name="add_lyrics">
+        <item quantity="one">Added %1$s lyrics file</item>
+        <item quantity="other">Added %1$s lyrics files</item>
+    </plurals>
+    <string name="add_none">No new songs</string>
+    <!-- The message when something was left out, as "Added 2 songs, 5 left out" -->
+    <string name="add_left_out">%1$s, %2$s left out</string>
+    <string name="add_details">Details</string>
+    <plurals name="add_there">
+        <item quantity="one">%1$s song was here already</item>
+        <item quantity="other">%1$s songs were here already</item>
+    </plurals>
+    <!-- Songs, or lyrics files picked by themselves -->
+    <plurals name="add_no_room">
+        <item quantity="one">No room for %1$s more. Free up some space, then add it again.</item>
+        <item quantity="other">No room for %1$s more. Free up some space, then add them again.</item>
+    </plurals>
+    <plurals name="add_not_playable">
+        <item quantity="one">KJB can't play this kind of file:</item>
+        <item quantity="other">KJB can't play these kinds of files:</item>
+    </plurals>
+    <plurals name="add_failed">
+        <item quantity="one">This file couldn't be added:</item>
+        <item quantity="other">These files couldn't be added:</item>
+    </plurals>
+    <string name="add_more">and %1$s more</string>
+    <string name="add_stopped">You stopped it. The songs already added stay.</string>
+</resources>

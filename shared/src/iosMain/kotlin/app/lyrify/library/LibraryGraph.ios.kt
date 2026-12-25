@@ -14,8 +14,10 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.readBytes
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okio.FileSystem
+import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.AVFoundation.AVKeyValueStatusLoaded
@@ -68,7 +71,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 @HiddenFromObjC
 class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, settings: Flow<Settings>, nextLook: Duration = NEXT_LOOK) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> phoneLog("library work failed: ${e::class.simpleName}") })
 
     val source = FolderSource(
         FileSystem.SYSTEM,
@@ -92,6 +95,8 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
         scope,
         log = phoneLog,
     )
+
+    val music = MusicImport(this)
 
     /**
      * Gives the folders, songs and .lrc files Finder put into the folder at [path] with a backslash in their name one both
@@ -133,7 +138,10 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
 
         /** The process's graph; [folder] is read only when it is made. */
         fun graph(folder: () -> Path = { documents() }): IosLibraryGraph = synchronized(lock) {
-            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also { made = it }
+            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also {
+                made = it
+                it.scope.launch(Dispatchers.IO) { putHint(it.folder) }
+            }
         }
 
         /** The graph let go, so the next [graph] makes another: for tests, as the process's lives as long as KJB. */
@@ -141,7 +149,19 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
             synchronized(lock) { made.also { made = null } }?.close()
         }
 
-        /** KJB's Documents folder, which the Files app and Finder show: songs and their .lrc files only (design 6.4). */
+        /** Says in [folder] what it's for while nothing else is there: the Files app doesn't show an empty one. */
+        internal fun putHint(folder: Path) {
+            try {
+                if (FileSystem.SYSTEM.list(folder).any { !it.name.startsWith('.') }) return
+                FileSystem.SYSTEM.write(folder / "Put your songs here.txt", mustCreate = true) {
+                    writeUtf8("KJB plays the songs you put in this folder. Lyrics go next to their song, in a .lrc file with the same name.\n")
+                }
+            } catch (_: IOException) {
+                // safe: the next start tries again, but on a full phone the file may stay, empty; its name says it all
+            }
+        }
+
+        /** KJB's Documents folder, which the Files app and Finder show: songs, their .lrc files and [putHint]'s only (design 6.4). */
         fun documents(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, null, true, null)?.path).toPath()
     }
 }

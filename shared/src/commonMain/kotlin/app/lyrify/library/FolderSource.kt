@@ -62,8 +62,15 @@ class Picked(
     internal val type: String get() = name.substringAfterLast('.', "").lowercase()
 }
 
-/** The songs an import added, those that were there already, and the names of the files it left out: those KJB can't play here (S-7) and those that couldn't be copied. [lyrics] counts the .lrc files that came without a new song. */
-data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val lyrics: Int = 0)
+/** The phone has no room for a file ([Picked.copyTo]). */
+class NoRoomException : IOException("no room")
+
+/**
+ * The songs an import added, those that were there already, and the names of the files it left out: those KJB can't play
+ * here (S-7) and those that couldn't be copied. [noRoom] counts the songs, and .lrc files picked by themselves,
+ * it did not get to once the phone was full, and [lyrics] the .lrc files that came without a new song.
+ */
+data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val noRoom: Int = 0, val lyrics: Int = 0)
 
 /**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
@@ -180,20 +187,31 @@ class FolderSource(
      * Copies [picked] into [root], songs and their .lrc files, in the folders they were in, with names both phones can have
      * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
      * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
-     * itself keeps its name, so it finds its song. Songs are put in one import at a time, but none waits for another's copy.
+     * itself keeps its name, so it finds its song. The first song there is no room for ends it. Songs are put in one import at
+     * a time, but none waits for another's copy. [onSong] hears before each song, and at the end, how many are done, of how
+     * many, and what came of them: all there is to tell once it's cancelled.
      */
-    suspend fun importFiles(picked: List<Picked>): Imported = withContext(reads) {
+    suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = withContext(reads) {
         val (wanted, others) = picked.partition { it.type in PLAYABLE || it.type == LYRICS }
         val songs = mutableListOf<SongRef>()
         val there = mutableListOf<SongRef>()
         val failed = mutableListOf<String>()
+        // Picked by itself, any file is told of; a folder may hold covers and notes, which nobody asked for.
+        val notPlayable = others.filter { it.folders.isEmpty() || it.type in NOT_PLAYABLE }.map { it.name }
+        var noRoom = 0
         var lyrics = 0
+        fun soFar() = Imported(songs.toList(), there.toList(), notPlayable, failed.toList(), noRoom, lyrics)
         // A song and its .lrc by their name; 01.mp3 and 01.MP3 are two songs, each with a .lrc of its own if there are two.
         val groups = wanted.groupBy { file -> Triple(file.from, file.folders.map { normalize(it, NormalForm.NFC) }, normalize(file.name.substringBeforeLast('.'), NormalForm.NFC)) }.flatMap { (song, files) ->
             val types = files.groupBy { it.type }.values
             List(types.maxOf { it.size }) { at -> song to types.mapNotNull { it.getOrNull(at) } }
         }
-        groups.forEach { (song, group) ->
+        groups.forEachIndexed { done, (song, group) ->
+            if (noRoom > 0) {
+                noRoom++
+                return@forEachIndexed
+            }
+            onSong(done, groups.size, soFar())
             val folder = song.second.fold(root) { at, name -> safeStem(name, "Music").let { at / if (at == root && it.equals(APP_DATA, ignoreCase = true)) "$it (2)" else it } }
             val base = safeStem(song.third, "Song")
             // Whole before it's in [root], so a copy cut short is never listed.
@@ -205,6 +223,7 @@ class FolderSource(
                     try {
                         file.copyTo(parts.getValue(file))
                     } catch (e: IOException) {
+                        if (e is NoRoomException) throw e
                         failed += file.name
                         left -= file
                         // Its lyrics don't come in without it, unless another song of their name does.
@@ -248,6 +267,8 @@ class FolderSource(
                         left -= file
                     }
                 }
+            } catch (_: NoRoomException) {
+                noRoom++
             } catch (e: IOException) {
                 failed += left.map { it.name }
             } finally {
@@ -260,8 +281,7 @@ class FolderSource(
                 }
             }
         }
-        // Picked by itself, any file is told of; a folder may hold covers and notes, which nobody asked for.
-        Imported(songs, there, others.filter { it.folders.isEmpty() || it.type in NOT_PLAYABLE }.map { it.name }, failed, lyrics)
+        soFar().also { onSong(groups.size, groups.size, it) }
     }
 
     /**
