@@ -1886,6 +1886,7 @@ class PhoneStatesTest {
     @Test
     fun `a call in a hold ends the silence and its end brings it back but plays nothing and without leave to resume KJB goes`() {
         for (mayResume in listOf(true, false)) {
+            phone.taskLeftMs = 30_000
             held()
             call()
             assertEquals(listOf("silence stops", "task begins"), asked)
