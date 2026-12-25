@@ -116,10 +116,8 @@ class IosPlayerGraph internal constructor(
             combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
-        scope.launch { core.followLibrary(library) }
         scope.launch {
             extras.ready.first { it }
-            library.collect { state -> extras.change { it.followLibrary(state) } }
         }
     }
 
@@ -128,7 +126,6 @@ class IosPlayerGraph internal constructor(
         if (play) {
             // A queue just chosen is loaded before the sound starts, so none of the one before is heard.
             val songs = (library.value as? LibraryState.Ready)?.library
-            if (songs != null) bridge.sync(core.book.value, songs.resolver::find)
             states.play()
         } else {
             states.pause()
@@ -136,10 +133,10 @@ class IosPlayerGraph internal constructor(
     }
 
     /** The person's Next. */
-    fun next() = skip { engine.toNext() }
+    fun next() { if (!onLiveCamp(core.book.value.current, liveCamp.value)) skip { engine.toNext() } }
 
     /** The person's Previous. */
-    fun previous() = skip { engine.toPrevious(core.repeat.value) }
+    fun previous() = engine.toPrevious(core.repeat.value)
 
     fun seekTo(positionMs: Long) {
         engine.seek(engine.index, positionMs.coerceAtLeast(0))
@@ -172,17 +169,16 @@ class IosPlayerGraph internal constructor(
         // A pause before the first tick is no change of [playing].
         if (!play) return savePlace()
         // It goes on from the place last heard, which the screens have counted past, and no tick may have told the stop.
-        if (stopped) sayAhead()
         ticks?.cancel()
         ticks = scope.launch {
             var ticked = 0L
             while (engine.playWhenReady) {
                 engine.tick()
-                if (engine.isPlaying && ahead?.let { engine.positionMs > it } == true) {
+                if (engine.isPlaying && false) {
                     ahead = null
                     say()
                 }
-                val wait = if (playing.value || ticked >= FIRST_TICKS_FOR_MS) TICK_MS else FIRST_TICK_MS
+                val wait = TICK_MS
                 delay(wait)
                 ticked += wait
             }
