@@ -46,6 +46,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
 import app.lyrify.stats.PlayEvent
+import app.lyrify.stats.PlayEvents
 import app.lyrify.tags.PayloadHash
 import io.ktor.http.HttpHeaders
 import io.ktor.server.request.uri
@@ -1347,6 +1348,7 @@ class HuddleGraphIosTest {
         // The songs here are of 8 s: "Skip short clips" would leave the library, and so the Camp, none.
         library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings(playback = PlaybackSettings(skipShortClips = false))))),
         nodes: ((String) -> Path?) -> NodeGraph = { AvNodeGraph(it, checkNotNull(output).engine, output::render1) },
+        plays: PlayEvents = PlayEvents { IosHuddleGraph.played.trySend(it) },
         route: () -> OutputKey = { OutputKey(OutputKind.WIRED) },
     ): IosPlayerGraph {
         val books = object : BookStorage {
@@ -1356,7 +1358,7 @@ class HuddleGraphIosTest {
         }
         val store = BookStore(books, made.scope)
         // No book plays here, so no file is read for chapters.
-        return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(settings), folder = folder, newNodes = nodes, newPhone = { PlayersPhone(route) }).also {
+        return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(settings), folder = folder, newNodes = nodes, newPhone = { PlayersPhone(route) }, shareablePlays = plays).also {
             // Closed after the test, also a failed one: its plays go to the next test's graph else.
             player = it
             if (attached) it.attach(made, flowOf(emptyList()))
@@ -1586,6 +1588,22 @@ class HuddleGraphIosTest {
         // As each step of a live Camp asks for its song.
         assertEquals(song, made.files.playable(made.files.incoming.value.getValue(FILE).file.hash))
         assertTrue(mainUntil { shown() == listOf<Any?>("Paper Lantern", "Rook") }, "${shown()}")
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
+    }
+
+    @Test
+    fun `a Camp's song the library lacks is told to friends sharing with its length`() = runBlocking {
+        val (made, song) = brought()
+        val output = OfflineOutput()
+        val begun = mutableListOf<PlayEvent.Started>()
+        val player = player(made, emptyList(), output, plays = { if (it is PlayEvent.Started) begun += it })
+        player.core.campWrite { it.play(listOf(song), 0, QueueSource(SourceKind.CAMP, "camp-1", "Rook"), 1) }
+        assertTrue(mainUntil { player.engine.loaded.size == 1 }, "not loaded")
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil(each = { output.render() }) { player.engine.isPlaying }, "not heard")
+        assertEquals(listOf(song to 200_000L), begun.map { it.song to it.durationMs }.distinct(), "friends sharing were told another length than its card's")
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()
@@ -2664,6 +2682,23 @@ class HuddleGraphIosTest {
         answer.value = SENT
         assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
         assertEquals(listOf(NowState.PLAYING, NowState.PAUSED), nows.map { it.state })
+    }
+
+    @Test
+    fun `a part begun and ended before the watch looked gives iOS's time back as KJB leaves the front`() = runBlocking {
+        // No friends, so no live link whose own close is under way too.
+        val made = launch(started = true)
+        // Held as by a Camp: the link let go looks at what is under way too, and would give the time back for the watch.
+        made.huddle.syncWhileInFront()
+        assertTrue(mainUntil { made.front.value && made.socket?.held?.value == true && made.underWay.subscriptionCount.value > 0 }, "nothing watches yet")
+        mainTurn()
+        holdIo()
+        made.underWay.value = 1
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertEquals(listOf("asked"), tasks)
+        made.underWay.value = 0
+        held.value = false
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "the watch saw no part, so iOS's time is kept: $tasks")
     }
 
     @Test
