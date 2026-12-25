@@ -333,7 +333,8 @@ class SongActions(
     /**
      * The heart for [songs]: all of them favourites already in [now], they all stop being one; else the others become
      * one. [now] has none after a failed read, so Undo takes back only what the stored ones say was changed: with no read,
-     * nothing put on, as any of them may have been one, and all that was taken off, as a heart shows on only once read.
+     * nothing put on, as any of them may have been one, and all that was taken off, as a heart shows on only once read:
+     * a list that is open keeps the hearts it had when a later read fails.
      */
     suspend fun favourite(songs: List<SongRef>, now: List<SongRef>): Outcome {
         val known = now.mapTo(HashSet()) { it.path }
