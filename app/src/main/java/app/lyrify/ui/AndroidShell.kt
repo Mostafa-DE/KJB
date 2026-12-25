@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -256,7 +257,14 @@ fun AppShell(
             // The page layer with its Now bar and dock: under the views, but over the views a back swipe from a page
             // goes back to (the player it was opened from), shrinking to show them.
             val overViews = swipe.taking is BackTaking.Pages
-            Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { swipe.taking is BackTaking.Pages }) {
+            // Under an open view it says nothing: VoiceOver reaches what is covered too.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .zIndex(if (overViews) 2f else 0f)
+                    .backPeek(swipe) { swipe.taking is BackTaking.Pages }
+                    .then(if (state.views.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}),
+            ) {
                 CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
                     // Every page's scrolls pass here on their way up, for Hide while scrolling; nothing is taken from them.
                     Box(Modifier.fillMaxSize().nestedScroll(hide)) {

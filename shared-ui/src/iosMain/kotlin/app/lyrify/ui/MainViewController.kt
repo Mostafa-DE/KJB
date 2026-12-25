@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -199,7 +200,14 @@ private fun IosShell(settings: Settings) {
             SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).doubleTapHost(doubleTaps)) {
                 // Under the views, but over the views a back swipe from a page goes back to, as on Android.
                 val overViews = swipe.taking is BackTaking.Pages
-                Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { swipe.taking is BackTaking.Pages }) {
+                // Under an open view it says nothing: VoiceOver reaches what is covered too.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(if (overViews) 2f else 0f)
+                        .backPeek(swipe) { swipe.taking is BackTaking.Pages }
+                        .then(if (nav.state.views.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}),
+                ) {
                     CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
                         Box(Modifier.fillMaxSize().nestedScroll(hide)) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
