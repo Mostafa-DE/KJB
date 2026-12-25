@@ -130,19 +130,26 @@ gets covers from the Cover Art Archive and archive.org.
 - To find similar artists (Settings > Library > Find similar artists online, on by default), KJB sends the names of
   artists you play to MusicBrainz and their MusicBrainz ids to ListenBrainz, slowly, in the background. The lists it gets
   back stay on your phone; suggestions never wait for them.
-- Huddle, once you use it: what you send, your name, and what you play with a small picture of its cover and when you
-  started and last stopped playing go to your friends through KJB's Huddle server (kjb-huddle.up.railway.app). Each is
+- Huddle, once you use it: what you send, your name, and what you play go to your friends through KJB's Huddle server
+  (kjb-huddle.up.railway.app). With what you play go a small picture of its cover, whether it is one of your
+  favourites, where you are in it, and when you started playing and last paused or stopped. Each is
   locked on your phone so only your friends' phones can open it. The server deletes it once delivered, and stores no names, songs or IP addresses; it sees your
-  phone's address only while your phone talks to it. An invite link holds your name, a random number that tells
+  phone's address and your KJB's version only while your phone talks to it, and each message's kind and size, never
+  what is in it. An invite link holds your name, a random number that tells
   your friends' KJB it is you (so a friend's new invite never makes them a friend twice), and any song you invite with.
 - A song file you send is locked on your phone with a key only your friends get, kept on KJB's storage for 3 days at
-  most, and deleted once your friends have it. The storage sees its size, never the song.
+  most, and deleted once your friends have it. The storage sees its size and your phone's
+  address, never the song.
 - KJB uses Google's Firebase to wake your phone when a friend sends you something. Google delivers an empty wake-up,
   on iPhone one that always says the same, and sees that one came, never from whom or what: KJB then fetches the
   message from its own server, locked. Your friends' KJB knows your phone's Firebase address, locked, and gets a new
-  one when a friend leaves. Without Google Play services there are no wake-ups; KJB gets what came when you open it.
-  On iPhone, Apple's push service delivers the wake-up. It sees that one came, never from whom or what.
-- When a friend taps Get your copy on a song, your phone sends them its copy at once, the same way. Turn on Settings >
+  one when a friend leaves; the server passes it to Google to wake your phone, and never keeps it. To give your Android
+  phone that address, Google is told its brand and model, whether it is a phone or a tablet, its Android version and
+  which app installed KJB. Without Google Play services there are no wake-ups; KJB gets what came when you open it.
+  On iPhone, Apple's push service delivers the wake-up. It sees that one came, never from whom or what. To give your
+  iPhone its Firebase address, Google is told its model, iOS version, language and time zone.
+- When a friend taps Get your copy on a song, your phone sends them its copy at once, the same way, or tells
+  them you don't have it. When a friend sends you a song file, it tells them whether you already have the song. Turn on Settings >
   Huddle > Ask me before sending to choose each time.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from
   KJB's release page on GitHub.

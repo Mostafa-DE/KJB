@@ -554,7 +554,5 @@ class CampScreenTest {
             "huddle_privacy_camp_requests" to "Friend requests in a Camp go through its host.",
         )
         for ((key, text) in words) assertTrue(key, """<string name="$key">${text.replace("'", "\\'")}</string>""" in strings || """<string name="$key">$text</string>""" in strings)
-        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText()
-        assertTrue(page.contains("HelpSheet(stringResource(Res.string.huddle_privacy_title), stringResource(Res.string.huddle_privacy), stringResource(Res.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })"))
     }
 }

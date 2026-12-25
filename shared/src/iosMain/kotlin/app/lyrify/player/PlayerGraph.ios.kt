@@ -6,7 +6,6 @@ import app.lyrify.books.BookChapters
 import app.lyrify.books.BookPlayFilter
 import app.lyrify.books.BookStore
 import app.lyrify.books.IosBooks
-import app.lyrify.books.inBook
 import app.lyrify.books.playIsBook
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampView
