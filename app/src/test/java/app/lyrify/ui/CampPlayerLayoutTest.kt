@@ -199,6 +199,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
 import android.graphics.Bitmap
@@ -4992,6 +4993,56 @@ class CampPlayerLayoutTest {
 
     /** Huddle's sends in [inTheAppsCamp]: each mailbox and the sealed message put in it. */
     private val sent = CopyOnWriteArrayList<Pair<String, String>>()
+
+    /**
+     * For each way to put a sheet away: whether [next] shows once [first] is put away, and whether nothing is left over the
+     * app once [next] is too. [ask] asks both.
+     */
+    private fun asksInARow(first: String, next: String, ask: () -> Unit): Map<String, Pair<Boolean, Boolean>> = SHEET_WAYS.associateWith { way ->
+        ask()
+        compose.waitUntil(10_000) { compose.sheetShows(first) }
+        compose.putSheetAway(way, first)
+        val shown = compose.sheetShows(next)
+        compose.putSheetAway(way, next)
+        (shown to !ShadowDialog.getLatestDialog().isShowing).also {
+            camp(CampView())
+            compose.mainClock.advanceTimeBy(1_000)
+        }
+    }
+
+    private val eachInTurn = SHEET_WAYS.associateWith { true to true }
+
+    @Test
+    fun theNextAskInACampShowsHoweverTheOneBeforeItIsPutAway() {
+        // Material never shows a sheet again that was put away: the next ask in its window was there unseen, over the whole app.
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
+        val hosting = CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw")
+        val strangers = state.copy(members = listOf(CampMember("Rook", CampMemberState.LISTENING, "s-rook", meets = true), CampMember("Moss", CampMemberState.LISTENING, "s-moss", meets = true)))
+        inTheAppsCamp(listOf(friend, kit)) {
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            val rows = mapOf(
+                "asks to join" to asksInARow(sharedWords("camp_asks_join", "Auk"), sharedWords("camp_asks_join", "Kit")) {
+                    camp(hosting.copy(knocks = listOf(CampKnock("f-auk", "Auk"), CampKnock("f-kit", "Kit"))))
+                },
+                "asks to invite" to asksInARow(sharedWords("camp_wants_invite", "Auk", "Moss"), sharedWords("camp_wants_invite", "Kit", "Rook")) {
+                    camp(hosting.copy(brings = listOf(CampBring("f-auk", "Auk", "f-moss", "Moss"), CampBring("f-kit", "Kit", "f-rook", "Rook"))))
+                },
+                "friend requests" to asksInARow(sharedWords("camp_wants_friends", "Rook"), sharedWords("camp_wants_friends", "Moss")) {
+                    camp(member.copy(state = strangers, keep = true, meets = listOf(CampMeet("s-rook", "Rook", "code-1"), CampMeet("s-moss", "Moss", "code-2"))))
+                },
+            )
+            assertEquals(rows.mapValues { eachInTurn }, rows)
+        }
+    }
+
+    @Test
+    fun theNextSongsOtherVersionIsAskedAboutHoweverTheOneBeforeItIsPutAway() {
+        anotherVersion({ it }) {
+            val both = HuddleGraph.camp(compose.activity).view.value
+            val rows = asksInARow(lantern.title, "Brass Bell.mp3") { camp(both) }
+            assertEquals(eachInTurn, rows)
+        }
+    }
 
     /** Made in [inTheAppsCamp]: a friend request's slot waits for this, the server's answer. */
     private var creating = CompletableDeferred(Unit)

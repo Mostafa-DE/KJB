@@ -1,9 +1,15 @@
 package app.lyrify.ui
 
+import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,14 +18,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.core.app.ActivityOptionsCompat
+import androidx.core.net.toUri
+import app.lyrify.R
+import app.lyrify.backup.BackupFixtures
+import app.lyrify.backup.BackupSnapshot
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibrarySource
+import app.lyrify.library.PlaylistsState
+import app.lyrify.library.SongsRead
+import app.lyrify.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,66 +60,228 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
-/** A sheet that stays up while what it asks changes, as the Camp's asks to join do, one friend after another. */
+/** Every way to put a sheet away but its own buttons. */
+internal val SHEET_WAYS: List<String> = listOf("content", "handle", "scrim", "back")
+
+/** Whether the sheet that says [text] is on the screen. */
+internal fun ComposeTestRule.sheetShows(text: String): Boolean = runCatching { onNodeWithText(text).assertIsDisplayed() }.isSuccess
+
+/** The sheet that says [text] put away [way] ([SHEET_WAYS]), as far as it has that way, and the screen left to settle. */
+internal fun ComposeTestRule.putSheetAway(way: String, text: String) {
+    fun SemanticsNodeInteraction.dragAway() = performTouchInput { swipeDown(startY = centerY, endY = centerY + 1_500f, durationMillis = 150) }
+    val handle = onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true)
+    val scrim = onNode(hasContentDescription("Close sheet"))
+    when (way) {
+        "content" -> if (sheetShows(text)) onNodeWithText(text).dragAway()
+        "handle" -> if (runCatching { handle.assertIsDisplayed() }.isSuccess) handle.dragAway()
+        "scrim" -> if (runCatching { scrim.assertExists() }.isSuccess) scrim.performSemanticsAction(SemanticsActions.OnClick)
+        "back" -> (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+        else -> error("no such way: $way")
+    }
+    settle()
+}
+
+private fun ComposeTestRule.settle() {
+    repeat(3) {
+        waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+        mainClock.advanceTimeBy(1_000)
+    }
+    waitForIdle()
+}
+
+/** A sheet that stays up while what it asks changes, and one that stays while it works (restore, Import from app and its Undo). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
 class SheetDismissTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    /** Who the sheet asks about; null: no sheet. */
-    private var asked by mutableStateOf<String?>(null)
-    private val turnedAway = mutableListOf<String>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var putBack: () -> Unit = {}
 
-    private fun settle() {
-        compose.waitForIdle()
-        shadowOf(Looper.getMainLooper()).idle()
-        compose.mainClock.advanceTimeBy(1_000)
-        compose.waitForIdle()
+    @After
+    fun putThePhoneBack() {
+        putBack()
+        scope.cancel()
     }
 
-    private fun show() {
-        compose.setContent {
-            CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
-                LyrifyTheme {
-                    asked?.let { name ->
-                        LyrifySheet(
-                            onDismiss = {
-                                turnedAway += name
-                                asked = null
-                            },
-                        ) { Text("$name asks to join") }
-                    }
-                }
+    private fun text(id: Int) = compose.activity.getString(id)
+
+    private fun waitFor(what: String, shown: () -> Boolean) {
+        runCatching {
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                shown()
             }
         }
+        assertTrue(what, shown())
     }
 
-    private fun SemanticsNodeInteraction.dragAway() = performTouchInput { swipeDown(startY = centerY, endY = centerY + 1_500f, durationMillis = 150) }
+    /** Whether the sheet's button [words] can be tapped. */
+    private fun button(words: String): Boolean = compose.onAllNodes(hasText(words) and hasClickAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+
+    private fun tap(words: String) = compose.onNode(hasText(words) and hasClickAction()).performClick()
+
+    private fun show(content: @Composable () -> Unit) = compose.setContent {
+        CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+    }
 
     @Test
     fun aSheetPutAwayAnswersForWhatItShowsNowAndNotForWhatItOpenedWith() {
-        show()
-        val ways = listOf("content", "handle", "scrim", "back")
-        val answered = ways.associateWith { way ->
-            turnedAway.clear()
-            asked = "Wren"
-            settle()
-            asked = "Auk"
-            settle()
-            compose.onNodeWithText("Auk asks to join").assertIsDisplayed()
-
-            when (way) {
-                "content" -> compose.onNodeWithText("Auk asks to join").dragAway()
-                "handle" -> compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).dragAway()
-                "scrim" -> compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
-                else -> (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+        var asked by mutableStateOf<String?>(null)
+        val turnedAway = mutableListOf<String>()
+        show {
+            asked?.let { name ->
+                LyrifySheet(
+                    onDismiss = {
+                        turnedAway += name
+                        asked = null
+                    },
+                ) { Text("$name asks to join") }
             }
-            settle()
+        }
+        val answered = SHEET_WAYS.associateWith { way ->
+            turnedAway.clear()
+            for (name in listOf("Wren", "Auk")) {
+                asked = name
+                compose.settle()
+                compose.onNodeWithText("$name asks to join").assertIsDisplayed()
+            }
+            compose.putSheetAway(way, "Auk asks to join")
             turnedAway.toList()
         }
 
-        assertEquals(ways.associateWith { listOf("Auk") }, answered)
+        assertEquals(SHEET_WAYS.associateWith { listOf("Auk") }, answered)
+    }
+
+    /** The app's library holds one song, and its playlists are put back after the test. */
+    private fun usePhone() {
+        val source = object : LibrarySource {
+            override fun read() = SongsRead.Songs(listOf(BackupFixtures.lantern))
+            override fun stamp(): String? = "1"
+            override val changes = emptyFlow<Unit>()
+        }
+        val library = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
+        val playlists = LibraryGraph.playlists(compose.activity)
+        val before = runBlocking { playlists.stored() } ?: PlaylistsState()
+        putBack = {
+            runBlocking { playlists.update { before } }
+            LibraryGraph.putRepository(library)
+        }
+    }
+
+    /** The playlists' store held by another write, so what writes there next is at work until the answer is called. */
+    private fun holdPlaylists(): () -> Unit {
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        scope.launch {
+            LibraryGraph.playlists(compose.activity).update {
+                held.countDown()
+                release.await(60, TimeUnit.SECONDS)
+                it
+            }
+        }
+        assertTrue("the store is held", held.await(10, TimeUnit.SECONDS))
+        return release::countDown
+    }
+
+    /** What the document [name] holds, as the picker's answer reads it. */
+    private fun document(name: String, bytes: ByteArray): Uri {
+        val uri = "content://kjb.test/$name".toUri()
+        shadowOf(compose.activity.contentResolver).registerInputStreamSupplier(uri) { bytes.inputStream() }
+        return uri
+    }
+
+    /** Whether the sheet that says [text] still shows after each way to put it away. */
+    private fun stays(text: String): Map<String, Boolean> = SHEET_WAYS.associateWith { way ->
+        compose.putSheetAway(way, text)
+        compose.sheetShows(text)
+    }
+
+    private val always = SHEET_WAYS.associateWith { true }
+
+    private fun assertPutAway(way: String, text: String) {
+        compose.putSheetAway(way, text)
+        compose.onNodeWithText(text).assertDoesNotExist()
+        assertFalse("its window is gone", ShadowDialog.getLatestDialog().isShowing)
+    }
+
+    @Test(timeout = 120_000)
+    fun anImportAndItsUndoStayInSightWhileTheyWorkAndTheSummaryIsPutAway() {
+        usePhone()
+        val list = document("Tide.m3u", "#EXTM3U\n${BackupFixtures.lantern.path}\n".encodeToByteArray())
+        show { rememberImportFromApp() }
+        val found = text(R.string.import_found_file)
+        val done = compose.activity.resources.getQuantityString(R.plurals.import_done, 1, "1")
+        fun import() {
+            scope.launch { ImportHandoff.shared.hand(listOf(list.toString())) }
+            waitFor("the preview") { button(text(R.string.import_now)) }
+            tap(text(R.string.import_now))
+        }
+
+        val imported = holdPlaylists()
+        import()
+        waitFor("the import works") { !button(text(R.string.import_now)) }
+        assertEquals("the import", always, stays(found))
+        imported()
+        waitFor("the summary") { compose.sheetShows(done) }
+
+        val undone = holdPlaylists()
+        tap(text(R.string.import_undo))
+        waitFor("the Undo works") { !button(text(R.string.import_undo)) }
+        assertEquals("its Undo", always, stays(done))
+        undone()
+        waitFor("undone") { compose.onAllNodes(hasText(done)).fetchSemanticsNodes().isEmpty() }
+
+        import()
+        waitFor("the summary again") { compose.sheetShows(done) }
+        assertPutAway("content", done)
+    }
+
+    /** The restore sheet, opened by the answer: on the backup of [snapshot], picked in the phone's own picker. */
+    private fun restoreOf(snapshot: BackupSnapshot): () -> Unit {
+        usePhone()
+        val backup = document("phone.kjb", BackupFixtures.zip(snapshot))
+        val picker = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                    dispatchResult(requestCode, backup)
+                }
+            }
+        }
+        lateinit var actions: BackupActions
+        show { CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { actions = rememberBackupActions {} } }
+        return {
+            compose.runOnIdle { actions.restore() }
+            waitFor("the summary") { button(text(R.string.restore_button)) }
+        }
+    }
+
+    @Test(timeout = 120_000)
+    fun aRestoreStaysInSightWhileItWorksAndWhatItBroughtBackIsPutAway() {
+        restoreOf(BackupSnapshot(playlists = BackupFixtures.playlists)).invoke()
+        val restored = holdPlaylists()
+        tap(text(R.string.restore_button))
+        waitFor("the restore works") { !button(text(R.string.restore_button)) }
+        assertEquals("the restore", always, stays(text(R.string.restore_cancel)))
+        restored()
+        waitFor("what came back") { compose.sheetShows(text(R.string.restore_done)) }
+        assertPutAway("content", text(R.string.restore_done))
+    }
+
+    @Test(timeout = 120_000)
+    fun aRestoreAWrongPassphraseStoppedIsPutAwayAgain() {
+        // Named as locked, and nothing opens it.
+        val open = restoreOf(BackupSnapshot(playlists = BackupFixtures.playlists, huddle = """{"format":2,"kdf":"none"}"""))
+        for (way in SHEET_WAYS) {
+            open()
+            tap(text(R.string.restore_button))
+            waitFor("the wrong passphrase, $way") { compose.onAllNodes(hasText(sharedWords("huddle_restore_wrong"))).fetchSemanticsNodes().isNotEmpty() }
+            assertPutAway(way, text(R.string.restore_cancel))
+        }
     }
 }
