@@ -162,6 +162,7 @@ class ExtrasDriver(
         // Named again: its length may be known only since the library was read.
         val song = songOf(was.uid) ?: was
         current = song
+        extras.chose(song.path)
         if (extras.state.value.part?.path != song.path) resume(song, startMs = 0, natural = false)
     }
 

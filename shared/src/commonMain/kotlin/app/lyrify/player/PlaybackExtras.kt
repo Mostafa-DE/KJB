@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -386,8 +385,8 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     /** A song started, so a part read only later is let go: it would move the song playing, or loop by itself when its own comes. */
     var started = false
 
-    /** Whether the state read only later is in. */
-    private val late = MutableStateFlow(false)
+    /** The library as read last ([followLibrary]), for a state read only later. */
+    private var library: LibraryState? = null
 
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
@@ -424,21 +423,26 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             val kept = if (started) stored.copy(part = null) else stored
             readable = true
             usualKept = kept.usual
-            val now = _state.value.over(kept, unplaced)
-            unplaced.retainAll(kept.places.keys)
+            // The library may know songs by new paths already, as the player may since: a song started goes by both.
+            val moved = library?.let(kept::followLibrary) ?: kept
+            library?.let { unplaced += kept.copy(places = kept.places.filterKeys(unplaced::contains)).followLibrary(it).places.keys }
+            val now = _state.value.over(moved, unplaced)
+            unplaced.retainAll(kept.places.keys + moved.places.keys)
             _state.value = now
-            late.value = true
             keep(stored)
         }
     }
 
     /**
-     * Each library read of [libraries], once the state is read, and the last one again for a state read later: a moved song's
-     * state follows it, and songs gone leave (never on an empty read).
+     * Each library read of [libraries], once the state is read or could not be: a moved song's state follows it, and songs
+     * gone leave (never on an empty read).
      */
     suspend fun followLibrary(libraries: Flow<LibraryState>) {
         _ready.first { it }
-        combine(libraries, late) { library, _ -> library }.collect { library -> change { it.followLibrary(library) } }
+        libraries.collect { read ->
+            library = read
+            change { it.followLibrary(read) }
+        }
     }
 
     /** The song at [path] starts from its start: while song state could not be read, maybe for want of its place. */
