@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +44,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.lyrify.library.FolderSource
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
+import app.lyrify.library.TagsRead
 import app.lyrify.lyrics.LrcLine
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Queue
@@ -57,10 +65,15 @@ import app.lyrify.settings.LyricsSize
 import app.lyrify.settings.LyricsWeight
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import kotlinx.coroutines.flow.emptyFlow
+import okio.ByteString.Companion.encodeUtf8
+import okio.FileSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -179,5 +192,47 @@ class LyricsLinesIosTest {
         onNodeWithTag("lines").performTouchInput { swipeUp() }
         waitForIdle()
         assertTrue(onAllNodesWithText("Lantern line 0").fetchSemanticsNodes().isEmpty(), "enabled, the same swipe scrolls them")
+    }
+
+    @Test
+    fun aSongsLyricsAreItsFilesReadAgainInFrontAndNeverTheSongsBefore() = runComposeUiTest {
+        val disk = FileSystem.SYSTEM
+        val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-lyrics-${Random.nextLong().toULong()}").also { disk.createDirectories(it) }
+        try {
+            disk.write(folder / "Paper Lantern.flac") { writeByte(0) }
+            // An ID3v2.3 tag with one USLT frame.
+            val words = "Over the harbour glass"
+            disk.write(folder / "Night Ferry.mp3") {
+                write("ID3".encodeUtf8()).writeByte(3).writeByte(0).writeByte(0).writeInt(10 + 5 + words.length)
+                write("USLT".encodeUtf8()).writeInt(5 + words.length).writeShort(0).writeByte(0).writeUtf8("eng").writeByte(0).writeUtf8(words)
+            }
+            val source = FolderSource(disk, folder, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
+            val songs = assertIs<SongsRead.Songs>(source.read()).songs.associateBy { it.title }
+            var path by mutableStateOf(songs.getValue("Paper Lantern").ref.path)
+            val seen = mutableListOf<Pair<String, PanelLyrics?>>()
+            lateinit var front: LifecycleRegistry
+            val owner = object : LifecycleOwner {
+                override val lifecycle: Lifecycle get() = front
+            }
+            front = LifecycleRegistry.createUnsafe(owner).apply { currentState = Lifecycle.State.RESUMED }
+            setContent {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                    val lyrics = rememberFileLyrics(source, path, book = false)
+                    SideEffect { seen += path to lyrics }
+                }
+            }
+            fun waitFor(lyrics: PanelLyrics) = waitUntil(timeoutMillis = 10_000) { seen.lastOrNull() == path to lyrics }
+            waitFor(PanelLyrics.None)
+            runOnIdle { front.currentState = Lifecycle.State.CREATED }
+            disk.write(folder / "Paper Lantern.lrc") { writeUtf8("[00:01.00]Paper lanterns rise") }
+            runOnIdle { front.currentState = Lifecycle.State.RESUMED }
+            val lantern = PanelLyrics.Synced(listOf(LrcLine(1_000, "Paper lanterns rise")))
+            waitFor(lantern)
+            runOnIdle { path = songs.getValue("Night Ferry").ref.path }
+            waitFor(PanelLyrics.Plain(listOf(words)))
+            assertEquals(emptyList(), seen.filter { (song, lyrics) -> song == path && lyrics == lantern })
+        } finally {
+            disk.deleteRecursively(folder)
+        }
     }
 }
