@@ -91,7 +91,7 @@ class HuddleGraphIosTest {
         var answers = true
         private var made = 0
         private var registered = false
-        override var started = false
+        private var started = false
 
         override fun start(answer: (Boolean) -> Unit) {
             steps += "start"

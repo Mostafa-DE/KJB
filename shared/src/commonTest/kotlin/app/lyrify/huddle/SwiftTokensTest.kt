@@ -39,11 +39,8 @@ class SwiftTokensTest {
     private var registered: ((Boolean) -> Unit)? = null
 
     private val firebase = object : SwiftFirebase {
-        override var started = false
-
         override fun start(answer: (Boolean) -> Unit) {
             asked += "start"
-            started = config == true
             config?.let(answer)
         }
 

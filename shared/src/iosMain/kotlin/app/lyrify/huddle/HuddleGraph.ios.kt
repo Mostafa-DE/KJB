@@ -15,22 +15,16 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.channels.onSuccess
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.onTimeout
-import kotlinx.coroutines.selects.select
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -64,6 +58,7 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
 import platform.posix.QOS_CLASS_UTILITY
+import kotlin.concurrent.Volatile
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -84,8 +79,6 @@ internal class IosHuddleGraph(
     version: String,
     http: HttpPort = KtorHttp(),
     sockets: SocketPort = KtorSockets(),
-    /** Android's HuddlePush.RETRY_MS: the first wait before a push token huddle.json could not keep is tried again. */
-    retryMs: Long = RETRY_MS,
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -118,8 +111,12 @@ internal class IosHuddleGraph(
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
     )
 
-    /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
-    val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
+    /** Firebase over KJBApp.swift, and this phone's wake-up address over that, once KJB's launch handed it over ([keepAddress]). */
+    @Volatile
+    private var tokens: SwiftTokens? = null
+
+    @Volatile
+    private var address: PushAddress? = null
 
     /** Held so the phone keeps telling it each network change. */
     private var networks: nw_path_monitor_t = null
@@ -135,18 +132,33 @@ internal class IosHuddleGraph(
         scope.coroutineContext.job.cancelAndJoin()
     }
 
+    /** This phone's wake-up address kept over [firebase], which is asked for nothing before there is a friend ([PushAddress]). */
+    fun keepAddress(firebase: SwiftFirebase) {
+        val tokens = SwiftTokens(firebase).also { this.tokens = it }
+        val address = PushAddress(huddle, tokens, scope, log).also { this.address = it }
+        scope.launch { address.keep() }
+    }
+
+    /** [token], told by Firebase itself: with none kept it counts only once the one before was deleted ([SwiftTokens.deleted]). */
+    fun told(token: String): Job = scope.launch {
+        if (huddle.state.first().push != null || tokens?.deleted == true) address?.newToken(token)
+    }
+
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 
     /**
      * Android's front rule (I2c-D7): Huddle syncs while KJB is in the foreground, as from Android's ON_START to ON_STOP, from
-     * now when it is ([started]); and its live link hears each new network the phone moves to, as Android's onAvailable
-     * tells it. On the main queue, where UIKit is read.
+     * now when it is ([started]), and each time it comes back the wake-up address is checked; and its live link hears each
+     * new network the phone moves to, as Android's onAvailable tells it. On the main queue, where UIKit is read.
      */
     private fun watch(started: () -> Boolean) = dispatch_async(dispatch_get_main_queue()) {
         var front: Job? = null
         val center = NSNotificationCenter.defaultCenter
         observers = listOf(
-            center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> front = front ?: huddle.syncWhileInFront() },
+            center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ ->
+                front = front ?: huddle.syncWhileInFront()
+                scope.launch { address?.check() }
+            },
             center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ ->
                 front?.cancel()
                 front = null
@@ -187,36 +199,6 @@ internal class IosHuddleGraph(
             }
         }
 
-        /**
-         * Firebase's [tokens] written ([write], [Huddle.setPush]) one at a time, so the last wins: the newest waits while one
-         * is written. One huddle.json could not keep is tried again as Android's HuddlePush.newToken tries, after
-         * [firstWaitMs], then twice as long each time up to an hour, at once with a newer token; kept or not, as the iPhone
-         * has no keepAddress yet (I5).
-         */
-        @OptIn(ExperimentalCoroutinesApi::class)
-        internal suspend fun writeTokens(tokens: ReceiveChannel<String?>, firstWaitMs: Long, log: (String) -> Unit, write: suspend (String?) -> Boolean) {
-            for (heard in tokens) {
-                var token = heard
-                var wait = firstWaitMs
-                try {
-                    while (!write(token)) {
-                        log("huddle push: wake-up address not kept (not_written), tried again later")
-                        // One or the other, never both: a token that comes as the wait ends is not lost to it.
-                        select<Unit> {
-                            tokens.onReceiveCatching { it.onSuccess { newer -> token = newer } }
-                            onTimeout(wait) {}
-                        }
-                        wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // That token only, as Android's newToken launch loses it: the one writer stays for the next.
-                    log("huddle push: wake-up address not written (${e::class.simpleName})")
-                }
-            }
-        }
-
         /** Application Support's KJB folder, where the iPhone keeps what Android keeps in its app files (I2c-D3). */
         fun kjbFolder(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSApplicationSupportDirectory, NSUserDomainMask, null, true, null)?.path).toPath() / "KJB"
 
@@ -230,20 +212,21 @@ internal class IosHuddleGraph(
         private const val HUDDLE_HOST = "kjb-huddle.up.railway.app"
         private const val HUDDLE_DOMAIN = "huddle.kjb.mostafade.com"
         private const val REPOSITORY = "https://github.com/Mostafa-DE/KJB"
-        private const val RETRY_MS: Long = 60_000
-        private const val RETRY_MAX_MS: Long = 60 * 60_000
     }
 }
 
-/** Huddle started as KJB launches (KJBApp.swift), Firebase or not, off the main thread as Android's MainActivity starts its graph. */
-fun startHuddle(@Suppress("UNUSED_PARAMETER") firebase: SwiftFirebase) {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { IosHuddleGraph.graph() }
+/**
+ * Huddle started as KJB launches (KJBApp.swift), off the main thread as Android's MainActivity starts its graph. Swift's
+ * [firebase] starts only once there is a friend.
+ */
+fun startHuddle(firebase: SwiftFirebase) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { IosHuddleGraph.graph().keepAddress(firebase) }
 }
 
 /**
- * This phone's wake-up address, Firebase Messaging's registration token, as Swift hears it (KJBApp.swift), or null once it
- * is gone: kept in your profile and told to friends ([Huddle.setPush]) by the graph's one writer ([IosHuddleGraph.tokens]).
+ * This phone's wake-up address, Firebase Messaging's registration token, as Firebase tells it by itself (KJBApp.swift). Its
+ * null comes after each delete, which KJB asked for itself: it changes nothing.
  */
 fun pushToken(token: String?) {
-    IosHuddleGraph.graph().tokens.trySend(token)
+    if (token != null) IosHuddleGraph.graph().told(token)
 }
