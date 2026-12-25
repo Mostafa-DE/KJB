@@ -8,6 +8,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
+import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.stats.DriverSql
 import io.ktor.http.HttpHeaders
@@ -789,6 +790,25 @@ class HuddleGraphIosTest {
         assertNotNull(release.socket)
         assertNull(release.huddle.serverClock())
         assertEquals(listOf("https://kjb-huddle.test/api/v1/clock"), asked)
+    }
+
+    @Test
+    fun `a launch over a folder of its own has its songs in there and one without KJB's Info plist opens none`() = runBlocking {
+        IosSettings.close()
+        IosSettings.store { folder / "KJB" }
+        try {
+            assertFailsWith<IllegalStateException> { IosHuddleGraph.graph({ folder }, { null }, { offline }) { false } }
+            assertFalse(FileSystem.SYSTEM.exists(folder / "Documents"))
+
+            FileSystem.SYSTEM.createDirectories(folder / "Documents")
+            FileSystem.SYSTEM.write(folder / "Documents" / "Tide Bell.mp3") { write(audio(20_000)) }
+            IosHuddleGraph.graph({ folder }, plist::get, { offline }) { false }
+            // The process's library, made by then: the folder given here is not read.
+            assertEquals("Tide Bell", song(IosLibraryGraph.graph { folder / "another" }).title)
+        } finally {
+            IosLibraryGraph.close()
+            IosSettings.close()
+        }
     }
 
     @Test

@@ -439,8 +439,8 @@ class IosHuddleGraph(
             folder: () -> Path = ::kjbFolder,
             plist: (String) -> String? = { NSBundle.mainBundle.objectForInfoDictionaryKey(it) as? String },
             http: () -> HttpPort = ::KtorHttp,
-            documents: () -> Path = { IosLibraryGraph.documents() },
-            library: () -> IosLibraryGraph = { IosLibraryGraph.graph() },
+            documents: (home: Path) -> Path = { home -> IosLibraryGraph.documents(home) },
+            library: (documents: Path) -> IosLibraryGraph = { documents -> IosLibraryGraph.graph { documents } },
             settings: () -> Flow<Settings> = { IosSettings.store().settings },
             arguments: () -> List<String> = { NSProcessInfo.processInfo.arguments.filterIsInstance<String>() },
             debug: Boolean = kotlin.native.Platform.isDebugBinary,
@@ -450,12 +450,16 @@ class IosHuddleGraph(
         ): IosHuddleGraph = synchronized(lock) {
             made ?: run {
                 val offline = offlineFolder(arguments(), debug)
+                // Before any song: a test binary has no Info.plist of KJB's, so one that names no folder ends here.
+                val host = info(plist, "KJBHuddleHost", HUDDLE_HOST)
+                val home = offline ?: folder()
+                val songs = documents(home)
                 IosHuddleGraph(
-                    offline ?: folder(),
-                    documents(),
-                    library(),
+                    home,
+                    songs,
+                    library(songs),
                     settings(),
-                    info(plist, "KJBHuddleHost", HUDDLE_HOST),
+                    host,
                     info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN),
                     info(plist, "CFBundleShortVersionString", ""),
                     if (offline != null) NoNetwork else http(),

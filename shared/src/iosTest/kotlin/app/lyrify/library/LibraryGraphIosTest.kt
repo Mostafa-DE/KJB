@@ -3,6 +3,7 @@
 package app.lyrify.library
 
 import app.lyrify.NormalForm
+import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.normalize
 import app.lyrify.player.fixture
@@ -155,7 +156,10 @@ class LibraryGraphIosTest {
 
     @Test
     fun `KJB's songs are in the app's Documents folder`() {
-        assertTrue(IosLibraryGraph.documents().toString().endsWith("/Documents"), IosLibraryGraph.documents().toString())
+        val phones = IosLibraryGraph.documents(IosHuddleGraph.kjbFolder())
+        assertTrue(phones.toString().endsWith("/Documents") && !phones.toString().startsWith(IosHuddleGraph.kjbFolder().toString()), phones.toString())
+        assertEquals(phones, IosLibraryGraph.documents())
+        assertEquals(folder / "Documents", IosLibraryGraph.documents(folder), "a test's own")
     }
 
     @Test
